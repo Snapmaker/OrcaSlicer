@@ -1385,8 +1385,13 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
     auto emit_local_z_unplanned_toolchange = [&]() -> std::string {
         if (extruder_id < 0 || !gcodegen.writer().need_toolchange(extruder_id))
             return "";
-        const double current_z          = gcodegen.writer().get_position().z();
-        const double tower_z            = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        const double current_z = gcodegen.writer().get_position().z();
+        double tower_z = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        if (gcodegen.config().wipe_tower_no_sparse_layers.value && m_layer_idx >= 0 &&
+            size_t(m_layer_idx) < m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
+            const float tower_layer_height = m_tool_changes[m_layer_idx].front().layer_height;
+            tower_z = (m_last_wipe_tower_print_z > EPSILON) ? m_last_wipe_tower_print_z : tower_layer_height;
+        }
         const double toolchange_print_z = tower_z - gcodegen.config().z_offset.value;
 
         if (m_layer_idx >= 0 && size_t(m_layer_idx) < m_local_z_tool_changes.size() &&

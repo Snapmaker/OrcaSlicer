@@ -10232,6 +10232,18 @@ msgstr "多色尖端成型流量"
 msgid "Flow used for ramming the filament before the tool change."
 msgstr "换色前耗材尖端成型的流量"
 
+msgid "Travel time after ramming"
+msgstr "尖端成型后的空驶时间"
+
+msgid "To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. This setting defines the travel time. Set to 0 to disable."
+msgstr "为了防止溢料，尖端成型完成后，喷嘴会进行一段时间的反向空驶，该设置用于定义空驶时间，0表示禁用。"
+
+msgid "Pre-cooling target temperature"
+msgstr "预降温目标温度"
+
+msgid "To prevent oozing, the nozzle temperature is lowered when printing the ramming line. Therefore, the ramming line time must be longer than the cooling time. Set to 0 to disable."
+msgstr "为了防止溢料，打印尖端成型线时会降低喷嘴温度。因此，尖端成型线时间必须大于冷却时间。0表示禁用。"
+
 msgid "Density"
 msgstr "密度"
 

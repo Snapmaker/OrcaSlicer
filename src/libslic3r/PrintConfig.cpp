@@ -2565,7 +2565,25 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 10. });
-    
+
+    def = this->add("filament_ramming_travel_time", coFloats);
+    def->label = L("Travel time after ramming");
+    def->tooltip = L("To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. "
+                     "This setting defines the travel time. Set to 0 to disable.");
+    def->sidetext = "s";	// seconds, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
+
+    def = this->add("filament_pre_cooling_temperature", coInts);
+    def->label = L("Pre-cooling target temperature");
+    def->tooltip = L("To prevent oozing, the nozzle temperature is lowered when printing the ramming line. "
+                     "Therefore, the ramming line time must be longer than the cooling time. Set to 0 to disable.");
+    def->sidetext = u8"°C";	// degrees Celsius, don't need translation
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts { 0 });
+
     def = this->add("filament_density", coFloats);
     def->label = L("Density");
     def->tooltip = L("Filament density. For statistics only.");
@@ -7717,6 +7735,8 @@ const std::vector<std::string>& filament_flow_variant_options()
         "filament_multitool_ramming",
         "filament_multitool_ramming_volume",
         "filament_multitool_ramming_flow",
+        "filament_ramming_travel_time",
+        "filament_pre_cooling_temperature",
         "filament_minimal_purge_on_wipe_tower",
     };
     return options;

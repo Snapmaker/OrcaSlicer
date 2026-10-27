@@ -1375,6 +1375,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBools,               filament_multitool_ramming))
     ((ConfigOptionFloats,              filament_multitool_ramming_volume))
     ((ConfigOptionFloats,              filament_multitool_ramming_flow))
+    ((ConfigOptionFloats,              filament_ramming_travel_time))
+    ((ConfigOptionInts,                filament_pre_cooling_temperature))
     ((ConfigOptionFloats,              filament_stamping_loading_speed))
     ((ConfigOptionFloats,              filament_stamping_distance))
     ((ConfigOptionFloats, filament_tower_interface_pre_extrusion_dist))

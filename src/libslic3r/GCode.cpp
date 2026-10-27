@@ -1038,6 +1038,10 @@ GCodeString WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
                 toolchange_gcode_str += gcodegen.writer().travel_to_xy(
                     gcodegen.point_to_gcode(detour.points[i]), "Return to wipe tower");
             }
+        } else {
+            gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+            toolchange_gcode_str += gcodegen.writer().travel_to_xy(
+                gcodegen.point_to_gcode(target_obj), "Return to wipe tower");
         }
         gcodegen.set_last_pos(target_obj);
     }

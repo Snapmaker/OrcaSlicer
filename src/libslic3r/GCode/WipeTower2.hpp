@@ -177,6 +177,8 @@ public:
 		bool			    multitool_ramming;
 		float               multitool_ramming_time = 0.f;
 		float               multitool_ramming_volume = 0.f;
+        float ramming_travel_time = 0.f;
+        int precool_target_temp = 0;
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;

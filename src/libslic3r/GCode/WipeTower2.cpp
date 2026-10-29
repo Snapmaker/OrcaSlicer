@@ -1267,10 +1267,12 @@ public:
     void set_is_prime(bool is_prime) { m_is_prime = is_prime; }
     bool get_is_prime() const { return m_is_prime; }
 
-    WipeTowerWriter2& format_line_M104(int target_temp, int target_extruder, bool wait_for_moves = true, const std::string& comment = std::string())
+    WipeTowerWriter2& format_line_M104(int target_temp, int target_extruder, bool is_heating, bool wait_for_moves = true, const std::string& comment = std::string())
     {
         std::string buffer;
-        if (wait_for_moves)
+        // Only wait before cooling: G1 is non-blocking, so M104 cool-down must not start mid-travel.
+        // Heating can start early and does not need M400.
+        if (wait_for_moves && !is_heating)
             buffer += "M400\n";
         buffer += "M104";
         if (target_extruder != -1)
@@ -1599,6 +1601,8 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         m_filpar[idx].ramming_speed.push_back(flow);
         m_filpar[idx].multitool_ramming_time = flow > 0.f ? vol / flow : 0.f;
         m_filpar[idx].multitool_ramming_volume = vol;
+        m_filpar[idx].ramming_travel_time = float(get_value_at(config, config.filament_ramming_travel_time, ConfigFlowDomain::Filament, idx));
+        m_filpar[idx].precool_target_temp = get_value_at(config, config.filament_pre_cooling_temperature, ConfigFlowDomain::Filament, idx);
     }
 
     m_used_filament_length.resize(
@@ -2277,19 +2281,19 @@ WipeTower::NozzleChangeResult WipeTower2::toolchange_unload_new(const WipeTowerI
                 (line_width - m_perimeter_width) / 2.f) / line_width);
 
         float ramming_e = e * (nozzle_change_box_width / real_length);
+        if (m_filpar[m_current_tool].precool_target_temp != 0)
+            writer.format_line_M104(m_filpar[m_current_tool].precool_target_temp, int(m_current_tool), false, true,
+                                  "Wipe tower nozzle change pre cooling").set_fan(100);
         m_left_to_right = true;
         for (int i = 0; true; ++i) {
             if (m_left_to_right)
-                //writer.extrude(xr, writer.y(), ramming_speed);
                 writer.ram(xl, xr, 0.f, 0.f, ramming_e, ramming_speed);
             else
-                //writer.extrude(xl, writer.y(), ramming_speed);
                 writer.ram(xr, xl, 0.f, 0.f, ramming_e, ramming_speed);
             if (i == nozzle_change_line_count - 1)
                 break;
             if ((writer.y() + dy - cleaning_box.ru.y() + (line_width + m_perimeter_width) / 2) > (float)EPSILON)
                 break;
-            //writer.extrude_explicit(writer.x(), writer.y() + dy, ramming_e, ramming_speed, true);
             writer.travel(writer.x(), writer.y() + dy);
             m_left_to_right = !m_left_to_right;
         }
@@ -2297,12 +2301,39 @@ WipeTower::NozzleChangeResult WipeTower2::toolchange_unload_new(const WipeTowerI
         block->cur_depth += nozzle_change_depth;
         block->last_nozzle_change_id = old_filament_id;
 
-        result.wipe_path.push_back(writer.pos_rotated());
-        if (m_left_to_right) {
-            result.wipe_path.push_back(Vec2f(0, writer.pos_rotated().y()));
+        if (m_filpar[m_current_tool].ramming_travel_time > WT_EPSILON) {
+            bool  left_to_right = !m_left_to_right;
+            float travel_feedrate = ramming_speed;
+            float leg_dist = xr - xl - 2.f * m_perimeter_width;
+            float need_travel_dist = m_filpar[m_current_tool].ramming_travel_time * travel_feedrate / 60.f;
+            float real_travel_dist = nozzle_change_line_count * leg_dist;
+            if (real_travel_dist < need_travel_dist && need_travel_dist > WT_EPSILON)
+                travel_feedrate *= real_travel_dist / need_travel_dist;
+
+            writer.travel(writer.x(), writer.y() + dy / 2.f);
+            for (int i = 0; true; ++i) {
+                need_travel_dist -= leg_dist;
+                float offset_dist = need_travel_dist < 0.f ? -need_travel_dist : 0.f;
+                if (left_to_right)
+                    writer.travel(xr - m_perimeter_width - offset_dist, writer.y(), travel_feedrate);
+                else
+                    writer.travel(xl + m_perimeter_width + offset_dist, writer.y(), travel_feedrate);
+                if (need_travel_dist < WT_EPSILON)
+                    break;
+                if (i == nozzle_change_line_count - 1)
+                    break;
+                writer.travel(writer.x(), writer.y() - dy);
+                left_to_right = !left_to_right;
+            }
         }
         else {
-            result.wipe_path.push_back(Vec2f(m_wipe_tower_width, writer.pos_rotated().y()));
+            result.wipe_path.push_back(writer.pos_rotated());
+            if (m_left_to_right) {
+                result.wipe_path.push_back(Vec2f(0, writer.pos_rotated().y()));
+            }
+            else {
+                result.wipe_path.push_back(Vec2f(m_wipe_tower_width, writer.pos_rotated().y()));
+            }
         }
     }
     writer.change_analyzer_line_width(m_perimeter_width);
@@ -4672,7 +4703,9 @@ WipeTower::ToolChangeResult WipeTower2::finish_block_solid(const WipeTowerBlock&
         }
         if (layer_type == WipeTowerLayerType::Contact && m_enable_tower_interface_features &&
             m_filpar[m_current_tool].filament_tower_interface_print_temp != m_filpar[m_current_tool].temperature) {
-            writer.format_line_M104(m_filpar[m_current_tool].temperature, m_current_tool);
+            writer.format_line_M104(m_filpar[m_current_tool].temperature, m_current_tool,
+                m_filpar[m_current_tool].temperature > m_filpar[m_current_tool].filament_tower_interface_print_temp,
+                true, "Wipe tower interface layer leave restore");
         }
         writer.append("; CP EMPTY GRID END\n"
             ";------------------\n\n\n\n\n\n\n");

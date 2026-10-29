@@ -3530,16 +3530,25 @@ std::vector<Vec2f> WipeTower2::get_wall_skip_points(size_t layer_id)
     return {};
 }
 
-int WipeTower2::get_wall_filament_for_layer(const WipeTowerInfo& layer)
+int WipeTower2::get_wall_filament_for_layer(const WipeTowerInfo& layer, int max_used_category)
 {
-    if (layer.tool_changes.empty()) {
+    if (layer.tool_changes.empty() || max_used_category == -1) {
         return -1;
     }
     if (m_wall_filament > 0) {
         return m_wall_filament - 1;
     }
     if (!layer.tool_changes.empty()) {
-        return layer.tool_changes[0].new_tool;
+        for(const auto& it : layer.tool_changes){
+            int new_category = get_filament_category(it.new_tool);
+            if (new_category == max_used_category) {
+                return it.new_tool;
+            }
+            int old_category = get_filament_category(it.old_tool);
+            if(old_category == max_used_category){
+                return it.old_tool;
+            }
+        }
     }
     return -1;
 }
@@ -3556,7 +3565,7 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
     m_layer_info = m_plan.begin();
     m_current_height = 0.f;
 
-    //int wall_filament = get_wall_filament_for_all_layer();
+    int max_used_category = get_max_used_category_for_all_layer();
     // We don't know which extruder to start with, so take the first actual toolchange on the tower.
     for (const auto& layer : m_plan) {
         if (!layer.local_z_tool_changes.empty()) {
@@ -3608,7 +3617,7 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
         }
 
         WipeTower::ToolChangeResult finish_layer_tcr;
-        int wall_idx = get_wall_filament_for_layer(layer);
+        int wall_idx = get_wall_filament_for_layer(layer, max_used_category);
 
         for (const WipeTowerInfo::ToolChange& toolchange : layer.local_z_tool_changes) {
             bool solid_nozzlechange = false;
@@ -4430,6 +4439,47 @@ int WipeTower2::get_wall_filament_for_all_layer()
         }
     }
     return filament_id;
+}
+
+int WipeTower2::get_max_used_category_for_all_layer()
+{
+    std::map<int, int> category_counts;
+    std::map<int, int> filament_counts;
+    int current_tool = m_current_tool;
+    for (const auto& layer : m_plan) {
+        if (layer.tool_changes.empty()) {
+            category_counts[get_filament_category(current_tool)]++;
+            continue;
+        }
+        std::unordered_set<int> used_category;
+        std::unordered_set<int> used_tools;
+        for (size_t i = 0; i < layer.tool_changes.size(); ++i) {
+            if (i == 0) {
+                filament_counts[layer.tool_changes[i].old_tool]++;
+                category_counts[get_filament_category(layer.tool_changes[i].old_tool)]++;
+                used_tools.insert(layer.tool_changes[i].old_tool);
+                used_category.insert(get_filament_category(layer.tool_changes[i].old_tool));
+            }
+            if (!used_category.count(get_filament_category(layer.tool_changes[i].new_tool)))
+                category_counts[get_filament_category(layer.tool_changes[i].new_tool)]++;
+            if (!used_tools.count(layer.tool_changes[i].new_tool))
+                filament_counts[layer.tool_changes[i].new_tool]++;
+            used_tools.insert(layer.tool_changes[i].new_tool);
+            used_category.insert(get_filament_category(layer.tool_changes[i].new_tool));
+        }
+        current_tool = layer.tool_changes.empty() ? current_tool : layer.tool_changes.back().new_tool;
+    }
+
+    if(category_counts.empty()){
+        return -1;
+    }
+    int max_used_category = category_counts.begin()->first;
+    for(const auto& it : category_counts){
+        if(it.second > category_counts[max_used_category]){
+            max_used_category = it.first;
+        }
+    }
+    return max_used_category;
 }
 
 WipeTower::box_coordinates WipeTower2::align_perimeter(const WipeTower::box_coordinates& perimeter_box)

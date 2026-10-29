@@ -255,6 +255,7 @@ private:
     WipeTower::box_coordinates align_perimeter(const WipeTower::box_coordinates& perimeter_box);
     Vec2f get_next_pos(const WipeTower::box_coordinates& cleaning_box, float wipe_length, bool solid_toolchange = false);
     int get_wall_filament_for_all_layer();
+    int get_max_used_category_for_all_layer();
 
     struct WipeTowerInfo;
 
@@ -416,7 +417,7 @@ private:
     std::vector<float> m_used_filament_length;
 	std::vector<std::pair<float, std::vector<float>>> m_used_filament_length_until_layer;
 
-    int get_wall_filament_for_layer(const WipeTowerInfo& layer);
+    int get_wall_filament_for_layer(const WipeTowerInfo& layer, int max_used_category);
 
     // Return index of first toolchange that switches to non-soluble extruder
     // ot -1 if there is no such toolchange.

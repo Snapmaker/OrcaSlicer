@@ -16,6 +16,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerHelper.hpp"
+#include "GCode/PrintExtents.hpp"
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
 #include "FilamentHotBedNozzleRules.hpp"
@@ -2837,6 +2838,31 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
 // It is up to the caller to show an error message.
 std::string Print::export_gcode(const std::string& path_template, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
+    // No-sparse-layers check, run at G-code export so that it also re-runs when only the tower position changed 
+    if (m_config.wipe_tower_no_sparse_layers && ! m_wipe_tower_data.tool_changes.empty()) {
+        const BoundingBoxf tower_bbx = get_wipe_tower_extrusions_extents(*this, m_wipe_tower_data.tool_ordering.back().print_z);
+        BoundingBoxf model_bbx;
+        for (const PrintObject *print_object : m_objects)
+            model_bbx.merge(get_print_object_extrusions_extents(*print_object, print_object->max_z()));
+
+        if (tower_bbx.defined && model_bbx.defined) {
+            const bool y_overlap = tower_bbx.min.y() < model_bbx.max.y() && model_bbx.min.y() < tower_bbx.max.y();
+            const bool x_overlap = tower_bbx.min.x() < model_bbx.max.x() && model_bbx.min.x() < tower_bbx.max.x();
+            const double y_gap = std::max(tower_bbx.min.y() - model_bbx.max.y(), model_bbx.min.y() - tower_bbx.max.y());
+            double min_y_gap = m_config.extruder_clearance_radius.value; // extruder_clearance_radius
+            if (y_overlap) {
+                throw Slic3r::RuntimeError(L("No-sparse-layers printing is not possible: "
+                                             "the prime tower overlaps the model in the Y direction"));
+            }
+            if (x_overlap && y_gap <= min_y_gap) {
+                throw Slic3r::RuntimeError((boost::format(
+                    L("No-sparse-layers printing is not possible: the prime tower and the model "
+                    "overlap in the X direction and their Y gap is only %1% mm, less than the required %2% mm.")) 
+                    % y_gap % min_y_gap).str());
+            }
+        }
+    }
+
     // output everything to a G-code file
     // The following call may die if the filename_format template substitution fails.
     std::string path = this->output_filepath(path_template);

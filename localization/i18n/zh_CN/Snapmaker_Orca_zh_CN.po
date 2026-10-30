@@ -12044,6 +12044,13 @@ msgstr "无稀疏层 （实验）"
 msgid "If enabled, the wipe tower will not be printed on layers with no tool changes. On layers with a tool change, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print."
 msgstr "如果启用，将不会在没有换色的层打印擦拭塔。存在换色的层时，挤出机将降低高度打印擦拭塔。用户应该确保不会与打印内容发生冲突。"
 
+msgid "No-sparse-layers printing is not possible: the prime tower overlaps the model in the Y direction"
+msgstr "无法进行无稀疏层打印：擦料塔与模型在 Y 方向重叠"
+
+#, boost-format
+msgid "No-sparse-layers printing is not possible: the prime tower and the model overlap in the X direction and their Y gap is only %1% mm, less than the required %2% mm."
+msgstr "无法进行无稀疏层打印：擦料塔与模型在 X 方向重叠，且 Y 方向间距仅 %1% mm，小于要求的 %2% mm。"
+
 msgid "Prime all printing extruders"
 msgstr "所有挤出机画线"
 

@@ -1668,6 +1668,24 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    if (m_config.ooze_prevention.value && !m_config.single_extruder_multi_material.value &&
+        m_config.standby_temperature_delta.value != 0) {
+        const int standby_delta = m_config.standby_temperature_delta.value;
+        for (const unsigned int extruder_id : extruders) {
+            if (m_config.idle_temperature.get_at(extruder_id) != 0)
+                continue;
+            const int nozzle_temp = m_config.nozzle_temperature.get_at(extruder_id);
+            const int first_layer_nozzle_temp = m_config.nozzle_temperature_initial_layer.get_at(extruder_id);
+            if (nozzle_temp + standby_delta < 0 || first_layer_nozzle_temp + standby_delta < 0)
+                return StringObjectException{
+                    Slic3r::format(_u8L("Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle "
+                                        "temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) "
+                                        "below zero. Please reduce the absolute value of the temperature variation or raise the nozzle "
+                                        "temperature."), standby_delta, extruder_id + 1, nozzle_temp, first_layer_nozzle_temp),
+                                        nullptr, "standby_temperature_delta"};
+        }
+    }
+
     if (m_config.print_sequence == PrintSequence::ByObject) {
         if (m_config.timelapse_type == TimelapseType::tlSmooth)
             return {L("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled.")};

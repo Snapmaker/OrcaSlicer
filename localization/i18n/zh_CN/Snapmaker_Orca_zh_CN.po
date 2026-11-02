@@ -8829,6 +8829,9 @@ msgstr "当前仅支持使用相对挤出器寻址（use_relative_e_distances=1�
 msgid "Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off."
 msgstr "只有当'single_extruder_multi_material'关闭时，擦拭塔才支持防渗。"
 
+msgid "Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) below zero. Please reduce the absolute value of the temperature variation or raise the nozzle temperature."
+msgstr "已启用 Ooze 预防：待机温差（%1%°C）会使耗材 %2% 的喷嘴温度降至零度以下（喷嘴温度 %3%°C，首层喷嘴温度 %4%°C）。请减小温度变化的绝对值或提高喷嘴温度。"
+
 msgid "The prime tower is currently only supported for the Marlin, RepRap/Sprinter, RepRapFirmware and Repetier G-code flavors."
 msgstr "擦拭塔目前仅支持Marlin、RepRap/Sprinter、RepRapFirmware和Repetier G-code风格。"
 

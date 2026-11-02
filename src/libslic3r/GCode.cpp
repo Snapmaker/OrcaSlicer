@@ -5897,9 +5897,9 @@ LayerResult GCode::process_layer(const Print& print,
             const SupportLayer& support_layer = *layer_to_print.support_layer;
             const PrintObject&  object        = *layer_to_print.original_object;
             if (!support_layer.support_fills.entities.empty()) {
-                ExtrusionRole role          = support_layer.support_fills.role();
-                bool          has_support   = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
-                bool          has_interface = role == erMixed || role == erSupportMaterialInterface;
+                ExtrusionRole role = support_layer.support_fills.role();
+                bool has_support = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
+                bool has_interface = role == erMixed || role == erSupportMaterialInterface || role == erIroning;
                 // Extruder ID of the support base. -1 if "don't care".
                 unsigned int support_extruder = object.config().support_filament.value - 1;
                 // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?

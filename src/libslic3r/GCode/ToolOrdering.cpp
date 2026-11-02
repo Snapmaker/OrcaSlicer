@@ -850,7 +850,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         layer_tools.layer_height = support_layer->height;
         ExtrusionRole role = support_layer->support_fills.role();
         bool has_support = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
-        bool has_interface = role == erMixed || role == erSupportMaterialInterface;
+        bool has_interface = role == erMixed || role == erSupportMaterialInterface || role == erIroning;
         unsigned int extruder_support = resolve_mixed(object.config().support_filament.value,
             layer_tools.layer_index, float(support_layer->print_z), float(support_layer->height), &object);
         unsigned int extruder_interface = resolve_mixed(object.config().support_interface_filament.value,

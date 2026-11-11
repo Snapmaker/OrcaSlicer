@@ -3262,7 +3262,8 @@ void ObjectList::boolean()
                 for (const ModelInstance* i : object->instances) {
                     // Then for each instance, we apply the paint at the given instance place
                     saved_painting->mesh = vols_mesh;
-                    saved_painting->mesh.transform(i->get_matrix());
+                    // Match the instance transform used by combine_mesh_fff(), including mirrored instances.
+                    saved_painting->mesh.transform(i->get_matrix(), true);
 
                     // Then paint it
                     new_volume->restore_painting(saved_painting, true);

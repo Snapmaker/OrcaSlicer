@@ -193,7 +193,8 @@ std::optional<TriangleSelector::SavedPainting> VolumeInfo::save_painting() const
     if (wxGetApp().app_config->get_bool("keep_painting")) {
         std::optional<TriangleSelector::SavedPainting> saved_painting = mv->save_painting();
         if (saved_painting) {
-            saved_painting->mesh.transform(trafo);
+            // Match the handedness correction applied to the boolean input meshes.
+            saved_painting->mesh.transform(trafo, true);
         }
         return saved_painting;
     }

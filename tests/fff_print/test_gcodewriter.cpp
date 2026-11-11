@@ -7,6 +7,34 @@
 
 using namespace Slic3r;
 
+TEST_CASE("String and chunked writer interfaces emit identical move sequences", "[GCodeWriter][GCodeString]")
+{
+    GCodeWriter string_writer, chunk_writer;
+    for (auto* writer : {&string_writer, &chunk_writer}) {
+        writer->apply_print_config(static_cast<const PrintConfig&>(FullPrintConfig::defaults()));
+        writer->set_extruders({0});
+        writer->set_extruder(0);
+    }
+    std::string expected;
+    GCodeString actual;
+    expected += string_writer.set_speed(1200., "speed", ";_EXTRUDE_SET_SPEED");
+    chunk_writer.set_speed(actual, 1200., "speed", ";_EXTRUDE_SET_SPEED");
+    expected += string_writer.travel_to_xy(Vec2d(1., 2.), "XY");
+    chunk_writer.travel_to_xy(actual, Vec2d(1., 2.), "XY");
+    expected += string_writer.travel_to_xyz(Vec3d(3., 4., 0.2), "XYZ", true);
+    chunk_writer.travel_to_xyz(actual, Vec3d(3., 4., 0.2), "XYZ", true);
+    expected += string_writer.travel_to_z(0.4, "Z", true);
+    chunk_writer.travel_to_z(actual, 0.4, "Z", true);
+    expected += string_writer.extrude_to_xy(Vec2d(5., 6.), 0.1, "extrude XY");
+    chunk_writer.extrude_to_xy(actual, Vec2d(5., 6.), 0.1, "extrude XY");
+    expected += string_writer.extrude_arc_to_xy(Vec2d(7., 8.), Vec2d(1., 0.), 0.2, true, "arc");
+    chunk_writer.extrude_arc_to_xy(actual, Vec2d(7., 8.), Vec2d(1., 0.), 0.2, true, "arc");
+    expected += string_writer.extrude_to_xyz(Vec3d(9., 10., 0.6), 0.3, "extrude XYZ");
+    chunk_writer.extrude_to_xyz(actual, Vec3d(9., 10., 0.6), 0.3, "extrude XYZ");
+    REQUIRE(actual.equals(expected));
+    REQUIRE(string_writer.get_position() == chunk_writer.get_position());
+}
+
 SCENARIO("lift() is not ignored after unlift() at normal values of Z", "[GCodeWriter]") {
     GIVEN("A config with z-hop and a single extruder.") {
         GCodeWriter writer;

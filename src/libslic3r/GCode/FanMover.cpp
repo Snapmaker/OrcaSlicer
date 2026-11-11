@@ -3,6 +3,7 @@
 #include "GCodeReader.hpp"
 
 #include <iomanip>
+#include <cstring>
 /*
 #include <memory.h>
 #include <string.h>
@@ -19,26 +20,36 @@
 
 namespace Slic3r {
 
-const std::string& FanMover::process_gcode(const std::string& gcode, bool flush)
+GCodeString FanMover::process_gcode(GCodeString &&gcode, bool flush)
 {
-    m_process_output = "";
+    m_process_output.clear();
 
     // recompute buffer time to recover from rounding
     m_buffer_time_size = 0;
     for (auto& data : m_buffer) m_buffer_time_size += data.time;
 
-    if(!gcode.empty())
-        m_parser.parse_buffer(gcode,
+    // Feed the gcode to the parser block by block: block boundaries are line
+    // boundaries (GCodeString I1), and the reader keeps its state across
+    // parse_buffer() calls, so the parsed line stream is identical to a single
+    // whole-layer parse. Empty blocks are skipped by for_each_block.
+    bool parsing_stopped = false;
+    gcode.for_each_block([this, &parsing_stopped](const char *data, size_t len) {
+        if (parsing_stopped)
+            return;
+        m_parser.parse_buffer(std::string_view(data, len),
             [this](GCodeReader& reader, const GCodeReader::GCodeLine& line) { /*m_process_output += line.raw() + "\n";*/ this->_process_gcode_line(reader, line); });
+        parsing_stopped = std::memchr(data, '\0', len) != nullptr;
+    });
 
     if (flush) {
         while (!m_buffer.empty()) {
-            m_process_output += m_buffer.front().raw + "\n";
+            m_process_output += m_buffer.front().raw;
+            m_process_output += '\n';
             remove_from_buffer(m_buffer.begin());
         }
     }
 
-    return m_process_output;
+    return std::move(m_process_output);
 }
 
 bool is_end_of_word(char c) {
@@ -108,15 +119,15 @@ int16_t get_fan_speed(const std::string &line, GCodeFlavor flavor) {
 
 }
 
-void FanMover::_put_in_middle_G1(std::list<BufferData>::iterator item_to_split, float nb_sec_since_itemtosplit_start, BufferData &&line_to_write) {
+void FanMover::_put_in_middle_G1(std::deque<BufferData>::iterator item_to_split, float nb_sec_since_itemtosplit_start, BufferData &&line_to_write) {
     assert(item_to_split != m_buffer.end());
     if (nb_sec_since_itemtosplit_start > item_to_split->time * 0.9) {
         // doesn't really need to be split, print it after
-        m_buffer.insert(next(item_to_split), line_to_write);
+        m_buffer.insert(next(item_to_split), std::move(line_to_write));
     } else if (nb_sec_since_itemtosplit_start < item_to_split->time * 0.1) {
         // doesn't really need to be split, print it before
         //will also print before if line_to_split.time == 0
-        m_buffer.insert(item_to_split, line_to_write);
+        m_buffer.insert(item_to_split, std::move(line_to_write));
     } else if (item_to_split->raw.size() > 2
         && item_to_split->raw[0] == 'G' && item_to_split->raw[1] == '1' && item_to_split->raw[2] == ' ') {
         float percent = nb_sec_since_itemtosplit_start / item_to_split->time;
@@ -155,25 +166,32 @@ void FanMover::_put_in_middle_G1(std::list<BufferData>::iterator item_to_split, 
             }
         }
         //add before then line_to_write, then there is the modified data.
-        m_buffer.insert(item_to_split, before);
-        m_buffer.insert(item_to_split, line_to_write);
+        //an insertion into the deque invalidates iterators, so chain through the returned one
+        auto it_before = m_buffer.insert(item_to_split, std::move(before));
+        m_buffer.insert(next(it_before), std::move(line_to_write));
 
     } else {
         //not a G1, print it before
-        m_buffer.insert(item_to_split, line_to_write);
+        m_buffer.insert(item_to_split, std::move(line_to_write));
     }
 }
 
 void FanMover::_print_in_middle_G1(BufferData& line_to_split, float nb_sec, const std::string &line_to_write) {
     if (nb_sec < line_to_split.time * 0.1) {
         // doesn't really need to be split, print it after
-        m_process_output += line_to_split.raw + "\n";
-        m_process_output += line_to_write + (line_to_write.back() == '\n'?"":"\n");
+        m_process_output += line_to_split.raw;
+        m_process_output += '\n';
+        m_process_output += line_to_write;
+        if (line_to_write.back() != '\n')
+            m_process_output += '\n';
     } else if (nb_sec > line_to_split.time * 0.9) {
         // doesn't really need to be split, print it before
         //will also print before if line_to_split.time == 0
-        m_process_output += line_to_write + (line_to_write.back() == '\n' ? "" : "\n");
-        m_process_output += line_to_split.raw + "\n";
+        m_process_output += line_to_write;
+        if (line_to_write.back() != '\n')
+            m_process_output += '\n';
+        m_process_output += line_to_split.raw;
+        m_process_output += '\n';
     }else if(line_to_split.raw.size() > 2
         && line_to_split.raw[0] == 'G' && line_to_split.raw[1] == '1' && line_to_split.raw[2] == ' ') {
         float percent = nb_sec / line_to_split.time;
@@ -196,14 +214,21 @@ void FanMover::_print_in_middle_G1(BufferData& line_to_split, float nb_sec, cons
                 change_axis_value(before, 'E', line_to_split.e + line_to_split.de * percent, 5);
             }
         }
-        m_process_output += before + "\n";
-        m_process_output += line_to_write + (line_to_write.back() == '\n' ? "" : "\n");
-        m_process_output += line_to_split.raw + "\n";
+        m_process_output += before;
+        m_process_output += '\n';
+        m_process_output += line_to_write;
+        if (line_to_write.back() != '\n')
+            m_process_output += '\n';
+        m_process_output += line_to_split.raw;
+        m_process_output += '\n';
 
     } else {
         //not a G1, print it before
-        m_process_output += line_to_write + (line_to_write.back() == '\n' ? "" : "\n");
-        m_process_output += line_to_split.raw + "\n";
+        m_process_output += line_to_write;
+        if (line_to_write.back() != '\n')
+            m_process_output += '\n';
+        m_process_output += line_to_split.raw;
+        m_process_output += '\n';
     }
 }
 
@@ -361,7 +386,8 @@ void FanMover::_process_gcode_line(GCodeReader& reader, const GCodeReader::GCode
                                     _print_in_middle_G1(m_buffer.front(), m_buffer_time_size - nb_seconds_delay, line.raw());
                                     remove_from_buffer(m_buffer.begin());
                                 } else {
-                                    m_process_output += line.raw() + "\n";
+                                    m_process_output += line.raw();
+                                    m_process_output += '\n';
                                 }
                                 m_front_buffer_fan_speed = fan_speed;
                             }
@@ -494,7 +520,8 @@ void FanMover::_process_gcode_line(GCodeReader& reader, const GCodeReader::GCode
                         
                     m_front_buffer_fan_speed = frontdata.fan_speed;
                 } else {
-                    m_process_output += frontdata.raw + "\n";
+                    m_process_output += frontdata.raw;
+                    m_process_output += '\n';
                     if (frontdata.fan_speed >= 0) {
                         //note that this is the only place where the fan_speed is set and we print from the buffer, as if the fan_speed >= 0 => time == 0
                         //and as this flush all time == 0 lines from the back of the queue...
@@ -505,9 +532,13 @@ void FanMover::_process_gcode_line(GCodeReader& reader, const GCodeReader::GCode
             remove_from_buffer(m_buffer.begin());
         }
     }
+#ifndef NDEBUG
+    // Debug-only cross-check of the incremental m_buffer_time_size maintained by
+    // put_in_buffer / remove_from_buffer; the rescan has no side effects on the output.
     double sum = 0;
     for (auto& data : m_buffer) sum += data.time;
     assert( std::abs(m_buffer_time_size - sum) < 0.01);
+#endif
 }
 
 } // namespace Slic3r

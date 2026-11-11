@@ -5,8 +5,6 @@
 
 #include "../GCode.hpp"
 #include "AdaptivePAProcessor.hpp"
-#include <sstream>
-#include <iostream>
 #include <cmath>
 
 namespace Slic3r {
@@ -20,16 +18,15 @@ namespace Slic3r {
  *
  * @param gcodegen A reference to the GCode object that generates the G-code.
  */
-AdaptivePAProcessor::AdaptivePAProcessor(GCode &gcodegen, const std::vector<unsigned int> &tools_used)
-    : m_gcodegen(gcodegen),
-      m_config(gcodegen.config()),
-      m_last_predicted_pa(0.0),
-      m_max_next_feedrate(0.0),
-      m_next_feedrate(0.0),
-      m_current_feedrate(0.0),
-      m_last_extruder_id(-1),
-      m_pa_change_pattern(R"(; PA_CHANGE:T(\d+) MM3MM:([0-9]*\.[0-9]+) ACCEL:(\d+) BR:(\d+) RC:(\d+) OV:(\d+))"),
-      m_g1_f_pattern(R"(G1 F([0-9]+))")
+AdaptivePAProcessor::AdaptivePAProcessor(GCode& gcodegen, const std::vector<unsigned int>& tools_used)
+    : m_gcodegen(gcodegen)
+    , m_config(gcodegen.config())
+    , m_last_predicted_pa(0.0)
+    , m_max_next_feedrate(0.0)
+    , m_next_feedrate(0.0)
+    , m_current_feedrate(0.0)
+    , m_last_extruder_id(-1)
+    , m_pa_change_pattern(R"(; PA_CHANGE:T(\d+) MM3MM:([0-9]*\.[0-9]+) ACCEL:(\d+) BR:(\d+) RC:(\d+) OV:(\d+))")
 {
     // Constructor body can be used for further initialization if necessary
     for (unsigned int tool : tools_used) {
@@ -61,40 +58,49 @@ AdaptivePAInterpolator* AdaptivePAProcessor::getInterpolator(unsigned int tool_i
  * This method processes the G-code for a single layer, identifying the appropriate
  * pressure advance settings and applying them based on the current state and configurations.
  *
- * @param gcode A string containing the G-code for the layer.
- * @return A string containing the processed G-code with adaptive pressure advance applied.
+ * @param gcode The G-code for the layer (chunked buffer, see GCodeString).
+ * @return The processed G-code with adaptive pressure advance applied.
  */
-std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
-    std::istringstream stream(gcode);
-    std::string line;
-    std::ostringstream output;
+GCodeString AdaptivePAProcessor::process_layer(GCodeString&& gcode)
+{
+    GCodeString      output;
+    size_t           unchanged_start = 0;
+    bool             changed         = false;
     double mm3mm_value = 0.0;
     unsigned int accel_value = 0;
-    std::string pa_change_line;
+    std::string_view pa_change_line;
     bool wipe_command = false;
 
+    // Zero-copy line scanner over the chunked layer buffer. Splits on '\n'
+    // exactly like std::getline does (a trailing line without '\n' is still
+    // returned, a trailing empty segment after the final '\n' is not). The
+    // returned views point into gcode's blocks, which stay alive and unmodified
+    // for the whole function, including lookahead through copied cursors.
+    GCodeString::LineCursor input_cursor(gcode);
+    std::string_view        line;
+    size_t                  line_start, line_length;
+
     // Iterate through each line of the layer G-code
-    while (std::getline(stream, line)) {
-        
+    while (input_cursor.next(line, line_start, line_length)) {
         // If a wipe start command is found, ignore all speed changes till the wipe end part is found
-        if (line.find("WIPE_START") != std::string::npos) {
+        if (line.find("WIPE_START") != std::string_view::npos) {
             wipe_command = true;
         }
-                
+
         // Update current feed rate (this is preceding an extrude or wipe command only). Ignore any speed changes that are emitted during a wipe move.
         // Travel feedrate is output as part of a G1 X Y (Z) F command
         if ( (line.find("G1 F") == 0) && (!wipe_command) ) { // prune lines quickly before running pattern matching
             std::size_t pos = line.find('F');
-            if (pos != std::string::npos){
-                m_current_feedrate = std::stod(line.substr(pos + 1)) / 60.0; // Convert from mm/min to mm/s
+            if (pos != std::string_view::npos) {
+                m_current_feedrate = std::stod(std::string(line.substr(pos + 1))) / 60.0; // Convert from mm/min to mm/s
             }
         }
-        
+
         // Wipe end found, continue searching for current feed rate.
-        if (line.find("WIPE_END") != std::string::npos) {
+        if (line.find("WIPE_END") != std::string_view::npos) {
             wipe_command = false;
         }
-        
+
         // Reset next feedrate to zero enable searching for the first encountered
         // feedrate change command after the PA change tag.
         m_next_feedrate = 0;
@@ -107,84 +113,94 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
         // For a mixed extruder layer with both adaptive PA enabled and disabled when the new tool is selected
         // the PA for that material is set. As no tag below will be found for this extruder, the original PA is retained.
         if (line.find("; PA_CHANGE") == 0) { // prune lines quickly before running regex check as regex is more expensive to run
-            if (std::regex_search(line, m_match, m_pa_change_pattern)) {
+            // Delay copying unchanged ranges until a tag actually changes the
+            // output. A layer without PA tags transfers its original blocks.
+            output.append(gcode, unchanged_start, line_start);
+            unchanged_start = line_start + line_length;
+            changed         = true;
+            if (std::regex_search(line.begin(), line.end(), m_match, m_pa_change_pattern)) {
                 int extruder_id = std::stoi(m_match[1].str());
                 mm3mm_value = std::stod(m_match[2].str());
                 accel_value = std::stod(m_match[3].str());
                 int isBridge = std::stoi(m_match[4].str());
                 int roleChange = std::stoi(m_match[5].str());
                 int isOverhang = std::stoi(m_match[6].str());
-                
+
                 // Check if the extruder ID has changed
                 bool extruder_changed = (extruder_id != m_last_extruder_id);
                 m_last_extruder_id = extruder_id;
-                
+
                 // Save the PA_CHANGE line to output later after finding feedrate
                 pa_change_line = line;
-                
-                // Look ahead for feedrate before any line containing both G and E commands
-                std::streampos current_pos = stream.tellg();
-                std::string next_line;
+
+                // Look ahead for feedrate before any line containing both G and E commands.
+                // A cursor copy contains only a buffer pointer and two offsets.
+                // Scanning it leaves the main cursor untouched and avoids retaining
+                // an ever-growing vector of views for all previously scanned lines.
+                auto             lookahead_cursor = input_cursor;
+                std::string_view next_line;
                 double temp_feed_rate = 0;
                 bool extrude_move_found = false;
                 int line_counter = 0;
-                
+
+                auto next_lookahead_line = [&]() -> bool {
+                    size_t start, len;
+                    return lookahead_cursor.next(next_line, start, len);
+                };
+
                 // Carry on searching on the layer gcode lines to find the print speed
                 // If a G1 Fxxxx pattern is found, the new speed is identified
                 // Carry on searching for feedrates to find the maximum print speed
                 // until a feature change pattern or a wipe command is detected
-                while (std::getline(stream, next_line)) {
+                while (next_lookahead_line()) {
                     line_counter++;
                     // Found an extrude move, set extrude move found flag and move to the next line
-                    if ((!extrude_move_found) && next_line.find("G1 ") == 0 &&
-                        next_line.find('X') != std::string::npos &&
-                        next_line.find('Y') != std::string::npos &&
-                        next_line.find('E') != std::string::npos) {
+                    if ((!extrude_move_found) && next_line.find("G1 ") == 0 && next_line.find('X') != std::string_view::npos &&
+                        next_line.find('Y') != std::string_view::npos && next_line.find('E') != std::string_view::npos) {
                         // Pattern matched, break the loop
                         extrude_move_found = true;
                         continue;
                     }
-                    
+
                     // Found a travel move after we've found at least one extrude move
                     // We now need to stop searching for speeds as we're done printing this island
-                    if (next_line.find("G1 ") == 0 &&
-                        next_line.find('X') != std::string::npos && // X is present
-                        next_line.find('Y') != std::string::npos && // Y is present
-                        next_line.find('E') == std::string::npos && // no "E" present
-                        extrude_move_found) {                       // An extrude move has happened already
+                    if (next_line.find("G1 ") == 0 && next_line.find('X') != std::string_view::npos && // X is present
+                        next_line.find('Y') != std::string_view::npos &&                               // Y is present
+                        next_line.find('E') == std::string_view::npos &&                               // no "E" present
+                        extrude_move_found) { // An extrude move has happened already
                         // First travel move after extrude move found. Stop searching
                         break;
                     }
-                    
+
                     // Found a WIPE command
                     // If we have a wipe command, usually the wipe speed is different (larger) than the max print speed
                     // for that feature. So stop searching if a wipe command is found because we do not want to overwrite the
                     // speed used for PA calculation by the Wipe speed.
-                    if (next_line.find("WIPE") != std::string::npos) {
+                    if (next_line.find("WIPE") != std::string_view::npos) {
                         break; // Stop searching if wipe command is found
                     }
-                    
+
                     // Found another PA_CHANGE pattern
                     // If RC = 1, it means we have a role change, so stop trying to find the max speed for the feature.
                     // This is possibly redundant as a new feature would always have a travel move preceding it
                     // but check anyway. However check last so to not invoke it without reason...
                     if (next_line.find("; PA_CHANGE") == 0) { // prune lines quickly before running pattern matching
                         std::size_t rc_pos = next_line.rfind("RC:");
-                        if (rc_pos != std::string::npos) {
-                            int rc_value = std::stoi(next_line.substr(rc_pos + 3));
+                        if (rc_pos != std::string_view::npos) {
+                            int rc_value = std::stoi(std::string(next_line.substr(rc_pos + 3)));
                             if (rc_value == 1) {
                                 break; // Role change found, stop searching
                             }
                         }
                     }
-                    
+
                     // Found a Feedrate change command
                     // If the new feedrate is greater than any feedrate encountered so far after the PA change command, use that to calculate the PA value
                     // Also if this is the first feedrate we encounter, store it as the next feedrate.
                     if (next_line.find("G1 F") == 0) { // prune lines quickly before running pattern matching
                         std::size_t pos = next_line.find('F');
-                        if (pos != std::string::npos) {
-                            double feedrate = std::stod(next_line.substr(pos + 1)) / 60.0; // Convert from mm/min to mm/s
+                        if (pos != std::string_view::npos) {
+                            double feedrate = std::stod(std::string(next_line.substr(pos + 1))) / 60.0; // Convert from mm/min to mm/s
                             if(line_counter==1){ // this is the first command after the PA change pattern, and hence before any extrusion has happened. Reset
                                                 // the current speed to this one
                                 m_current_feedrate = feedrate;
@@ -199,17 +215,15 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
                         continue;
                     }
                 }
-                
+
                 // If we found a new maximum feedrate after the PA change command, use it
                 if (temp_feed_rate > 0) {
                     m_max_next_feedrate = temp_feed_rate;
                 } else // If we didnt find a new feedrate at all after the PA change command, use the current feedrate.
                     m_max_next_feedrate = m_current_feedrate;
-                
-                // Restore stream position
-                stream.clear();
-                stream.seekg(current_pos);
-                
+
+                // The main cursor still points at the first line after this tag.
+
                 // Calculate the predicted PA using the upcomming feature maximum feedrate
                 // Get the interpolator for the active tool
                 AdaptivePAInterpolator* interpolator = getInterpolator(m_last_extruder_id);
@@ -220,7 +234,8 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
                 if(!interpolator){ // Tool not found in the interpolator map
                     // Tool not found in the PA interpolator to tool map
                     predicted_pa = get_value_at(m_config, m_config.enable_pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) ? get_value_at(m_config, m_config.pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) : 0;
-                    if(m_config.gcode_comments) output << "; APA: Tool doesnt have APA enabled\n";
+                    if (m_config.gcode_comments)
+                        output += "; APA: Tool doesnt have APA enabled\n";
                 } else if (!interpolator->isInitialised() || (!m_config.adaptive_pressure_advance.get_at(m_last_extruder_id)) )
                     // Check if the model is not initialised by the constructor for the active extruder
                     // Also check that adaptive PA is enabled for that extruder. This should not be needed
@@ -229,7 +244,8 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
                 {
                     // Model failed or adaptive pressure advance not enabled - use default value from m_config
                     predicted_pa = get_value_at(m_config, m_config.enable_pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) ? get_value_at(m_config, m_config.pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) : 0;
-                    if(m_config.gcode_comments) output << "; APA: Interpolator setup failed, using default pressure advance\n";
+                    if (m_config.gcode_comments)
+                        output += "; APA: Interpolator setup failed, using default pressure advance\n";
                 } else { // Model setup succeeded
                     // Proceed to identify the print speed to use to calculate the adaptive PA value
                     if(isOverhang > 0){  // If we are in an overhang area, use the minimum between current print speed
@@ -254,33 +270,55 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
                     
                     if (predicted_pa < 0) { // If extrapolation fails, fall back to the default PA for the extruder.
                         predicted_pa = get_value_at(m_config, m_config.enable_pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) ? get_value_at(m_config, m_config.pressure_advance, ConfigFlowDomain::Filament, m_last_extruder_id) : 0;
-                        if(m_config.gcode_comments) output << "; APA: Interpolation failed, using fallback pressure advance value\n";
+                        if (m_config.gcode_comments)
+                            output += "; APA: Interpolation failed, using fallback pressure advance value\n";
                     }
                 }
                 if(m_config.gcode_comments) {
                     // Output debug GCode comments
-                    output << pa_change_line << '\n'; // Output PA change command tag
+                    output += pa_change_line; // Output PA change command tag
+                    output += '\n';
                     if(isBridge && m_config.adaptive_pressure_advance_bridges.get_at(m_last_extruder_id) > EPSILON)
-                        output << "; APA Model Override (bridge)\n";
-                    output << "; APA Current Speed: " << std::to_string(m_current_feedrate) << "\n";
-                    output << "; APA Next Speed: " << std::to_string(m_next_feedrate) << "\n";
-                    output << "; APA Max Next Speed: " << std::to_string(m_max_next_feedrate) << "\n";
-                    output << "; APA Speed Used: " << std::to_string(adaptive_PA_speed) << "\n";
-                    output << "; APA Flow rate: " << std::to_string(mm3mm_value * m_max_next_feedrate) << "\n";
-                    output << "; APA Prev PA: " << std::to_string(m_last_predicted_pa) << " New PA: " << std::to_string(predicted_pa) << "\n"; 
+                        output += "; APA Model Override (bridge)\n";
+                    output += "; APA Current Speed: ";
+                    output += std::to_string(m_current_feedrate);
+                    output += '\n';
+                    output += "; APA Next Speed: ";
+                    output += std::to_string(m_next_feedrate);
+                    output += '\n';
+                    output += "; APA Max Next Speed: ";
+                    output += std::to_string(m_max_next_feedrate);
+                    output += '\n';
+                    output += "; APA Speed Used: ";
+                    output += std::to_string(adaptive_PA_speed);
+                    output += '\n';
+                    output += "; APA Flow rate: ";
+                    output += std::to_string(mm3mm_value * m_max_next_feedrate);
+                    output += '\n';
+                    output += "; APA Prev PA: ";
+                    output += std::to_string(m_last_predicted_pa);
+                    output += " New PA: ";
+                    output += std::to_string(predicted_pa);
+                    output += '\n';
                 }
                 if (extruder_changed || std::fabs(predicted_pa - m_last_predicted_pa) > EPSILON) {
-                    output << m_gcodegen.writer().set_pressure_advance(predicted_pa); // Use m_writer to set pressure advance
+                    output += m_gcodegen.writer().set_pressure_advance(predicted_pa); // Use m_writer to set pressure advance
                     m_last_predicted_pa = predicted_pa; // Update the last predicted PA value
                 }
             }
-        }else {
-            // Output the current line as this isn't a PA change tag
-            output << line << '\n';
         }
     }
 
-    return output.str();
+    if (!changed) {
+        // Preserve getline's normalization of an unterminated final line.
+        if (!gcode.empty() && gcode.at(gcode.size() - 1) != '\n')
+            gcode.append('\n');
+        return std::move(gcode);
+    }
+    output.append(gcode, unchanged_start, gcode.size());
+    if (unchanged_start < gcode.size() && gcode.at(gcode.size() - 1) != '\n')
+        output.append('\n');
+    return output;
 }
 
 } // namespace Slic3r

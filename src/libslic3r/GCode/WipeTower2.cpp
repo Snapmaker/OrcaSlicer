@@ -1849,6 +1849,11 @@ WipeTower::ToolChangeResult WipeTower2::tool_change_new(const WipeTowerInfo::Too
         result.new_tool = int(new_tool);
         result.print_z = m_z_pos;
         result.layer_height = m_layer_height;
+        result.start_pos             = Vec2f::Zero();
+        result.end_pos               = Vec2f::Zero();
+        result.tool_change_start_pos = Vec2f::Zero();
+        result.elapsed_time          = 0.f;
+        result.priming               = false;
         return result;
     }
     m_cur_block = block;
@@ -3320,6 +3325,20 @@ static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first,
     assert(first.new_tool == second.initial_tool);
     if (first.new_tool != second.initial_tool) {
         return first;
+    }
+    // A missing tower block produces a bookkeeping-only result. Its positions
+    // do not describe a move, so do not connect them to the other result.
+    if (first.gcode.empty() && first.extrusions.empty() && first.nozzle_change_result.gcode.empty()) {
+        auto out         = second;
+        out.initial_tool = first.initial_tool;
+        out.is_contact   = first.is_contact || second.is_contact;
+        return out;
+    }
+    if (second.gcode.empty() && second.extrusions.empty() && second.nozzle_change_result.gcode.empty()) {
+        auto out       = first;
+        out.new_tool   = second.new_tool;
+        out.is_contact = first.is_contact || second.is_contact;
+        return out;
     }
     WipeTower::ToolChangeResult out = first;
     if ((first.end_pos - second.start_pos).norm() > (float)EPSILON) {

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cfloat>
 #include <algorithm>
+#include <string_view>
 
 #include "../libslic3r.h"
 #include "../PrintConfig.hpp"
@@ -33,10 +34,7 @@ static constexpr long max_ignored_gap_between_extruding_segments = 3;
 
 PressureEqualizer::PressureEqualizer(const Slic3r::GCodeConfig &config) : m_use_relative_e_distances(config.use_relative_e_distances.value)
 {
-    // Preallocate some data, so that output_buffer.data() will return an empty string.
-    output_buffer.assign(32, 0);
-    output_buffer_length      = 0;
-    output_buffer_prev_length = 0;
+    m_output_prev_length = 0;
 
     m_current_extruder = 0;
     // Zero the position of the XYZE axes + the current feed
@@ -91,24 +89,27 @@ PressureEqualizer::PressureEqualizer(const Slic3r::GCodeConfig &config) : m_use_
 #endif
 }
 
-void PressureEqualizer::process_layer(const std::string &gcode)
+void PressureEqualizer::process_layer(const GCodeString& gcode)
 {
     if (!gcode.empty()) {
-        const char *gcode_begin = gcode.c_str();
-        while (*gcode_begin != 0) {
-            // Find end of the line.
-            const char *gcode_end = gcode_begin;
-            // Slic3r always generates end of lines in a Unix style.
-            for (; *gcode_end != 0 && *gcode_end != '\n'; ++gcode_end);
-
+        GCodeString::LineCursor cursor(gcode);
+        std::string_view        line;
+        size_t                  start, len;
+        bool parsing_stopped = false;
+        while (!parsing_stopped && cursor.next(line, start, len)) {
+            // Preserve the legacy C-string layer boundary at the first NUL.
+            const size_t nul = line.find('\0');
+            if (nul != std::string_view::npos) {
+                if (nul == 0)
+                    break;
+                line = line.substr(0, nul);
+                parsing_stopped = true;
+            }
             m_gcode_lines.emplace_back();
-            if (!this->process_line(gcode_begin, gcode_end, m_gcode_lines.back())) {
+            if (!this->process_line(line.data(), line.data() + line.size(), m_gcode_lines.back())) {
                 // The line has to be forgotten. It contains comment marks, which shall be filtered out of the target g-code.
                 m_gcode_lines.pop_back();
             }
-            gcode_begin = gcode_end;
-            if (*gcode_begin == '\n')
-                ++gcode_begin;
         }
         assert(!this->opened_extrude_set_speed_block);
     }
@@ -119,16 +120,17 @@ void PressureEqualizer::process_layer(const std::string &gcode)
     long idx_end_current_extrusion = 0;
     while (idx_end_current_extrusion < m_gcode_lines.size()) {
         // find beginning of next extrusion segment from current pos
-        const long idx_begin_current_extrusion   = find_if(m_gcode_lines.begin() + idx_end_current_extrusion, m_gcode_lines.end(),
-                                                          [](GCodeLine line) { return line.extruding(); }) - m_gcode_lines.begin();
+        const long idx_begin_current_extrusion = find_if(m_gcode_lines.begin() + idx_end_current_extrusion, m_gcode_lines.end(),
+                                                         [](const GCodeLine& line) { return line.extruding(); }) -
+                                                 m_gcode_lines.begin();
         // (extrusion begin idx = extrusion end idx) here because we start with extrusion length of zero
         idx_end_current_extrusion = idx_begin_current_extrusion;
 
         // inner loop extends the extrusion segment over small travel moves
         while (idx_end_current_extrusion < m_gcode_lines.size()) {
             // find end of the current extrusion segment
-            const auto just_after_end_extrusion = find_if(m_gcode_lines.begin() + idx_end_current_extrusion, m_gcode_lines.end(),
-                                                          [](GCodeLine line) { return !line.extruding(); });
+            const auto just_after_end_extrusion       = find_if(m_gcode_lines.begin() + idx_end_current_extrusion, m_gcode_lines.end(),
+                                                                [](const GCodeLine& line) { return !line.extruding(); });
             idx_end_current_extrusion = std::max<long>(0,(just_after_end_extrusion - m_gcode_lines.begin()) - 1);
             const long idx_begin_segment_continuation = advance_segment_beyond_small_gap(idx_end_current_extrusion);
             if (idx_begin_segment_continuation > idx_end_current_extrusion) {
@@ -193,17 +195,18 @@ LayerResult PressureEqualizer::process_layer(LayerResult &&input)
     LayerResult *prev_layer_result = m_layer_results.front();
     m_layer_results.pop();
 
-    output_buffer_length      = 0;
-    output_buffer_prev_length = 0;
+    m_output.clear();
+    m_output_prev_length = 0;
     for (size_t line_idx = 0; line_idx < next_layer_first_idx; ++line_idx)
         output_gcode_line(line_idx);
     m_gcode_lines.erase(m_gcode_lines.begin(), m_gcode_lines.begin() + int(next_layer_first_idx));
 
-    if (output_buffer_length > 0)
-        prev_layer_result->gcode = std::string(output_buffer.data());
+    // Hand the whole layer over block by block (zero-copy). m_output is re-filled
+    // from scratch next layer, nothing reads it below.
+    prev_layer_result->gcode = std::move(m_output);
 
     assert(!input.nop_layer_result || m_layer_results.empty());
-    LayerResult out = *prev_layer_result;
+    LayerResult out = std::move(*prev_layer_result);
     delete prev_layer_result;
     return out;
 }
@@ -258,9 +261,8 @@ static inline float parse_float(const char *&line, const size_t line_length)
 bool PressureEqualizer::process_line(const char *line, const char *line_end, GCodeLine &buf)
 {
     const size_t len = line_end - line;
-    if (strncmp(line, EXTRUSION_ROLE_TAG.data(), EXTRUSION_ROLE_TAG.length()) == 0) {
-        line += EXTRUSION_ROLE_TAG.length();
-        int role = atoi(line);
+    if (std::string_view(line, len).substr(0, EXTRUSION_ROLE_TAG.length()) == EXTRUSION_ROLE_TAG) {
+        int role                 = atoi(std::string(line + EXTRUSION_ROLE_TAG.length(), line_end).c_str());
         m_current_extrusion_role = ExtrusionRole(role);
 #ifdef PRESSURE_EQUALIZER_DEBUG
         ++line_idx;
@@ -272,11 +274,14 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
     buf.type = GCODELINETYPE_OTHER;
     buf.modified = false;
     if (buf.raw.size() < len + 1)
-        buf.raw.assign(line, line + len + 1);
-    else
-        memcpy(buf.raw.data(), line, len);
+        buf.raw.resize(len + 1);
+    memcpy(buf.raw.data(), line, len);
     buf.raw[len] = 0;
     buf.raw_length = len;
+    // The per-line owned copy is required by delayed output anyway. Parse it
+    // directly so strtol/eatws have a terminator without flattening the layer.
+    line     = buf.raw.data();
+    line_end = line + len;
 
     memcpy(buf.pos_start, m_current_pos, sizeof(float)*5);
     memcpy(buf.pos_end, m_current_pos, sizeof(float)*5);
@@ -289,9 +294,9 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
     buf.max_volumetric_extrusion_rate_slope_negative = 0.f;
 	buf.extrusion_role = m_current_extrusion_role;
 
-    std::string str_line(line, line_end);
-    const bool found_extrude_set_speed_tag = boost::contains(str_line, EXTRUDE_SET_SPEED_TAG);
-    const bool found_extrude_end_tag = boost::contains(str_line, EXTRUDE_END_TAG);
+    const std::string_view str_line(line, size_t(line_end - line));
+    const bool             found_extrude_set_speed_tag = str_line.find(EXTRUDE_SET_SPEED_TAG) != std::string_view::npos;
+    const bool             found_extrude_end_tag       = str_line.find(EXTRUDE_END_TAG) != std::string_view::npos;
     assert(!found_extrude_set_speed_tag || !found_extrude_end_tag);
 
     if (found_extrude_set_speed_tag)
@@ -466,6 +471,10 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
 
     buf.extruder_id = m_current_extruder;
     memcpy(buf.pos_end, m_current_pos, sizeof(float)*5);
+    // Positions remain unchanged during flow adjustment. Calculate the same
+    // float distance once instead of taking its square root in every lookback.
+    // Output splitting still uses dist_xyz(), as it modifies the positions.
+    buf.original_distance = buf.adjustable_flow && buf.extruding() ? buf.dist_xyz() : 0.f;
 #ifdef PRESSURE_EQUALIZER_DEBUG
     ++line_idx;
 #endif
@@ -608,6 +617,9 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
     feedrate_per_extrusion_role.fill(std::numeric_limits<float>::max());
     feedrate_per_extrusion_role[int(m_gcode_lines[line_idx].extrusion_role)] = m_gcode_lines[line_idx].volumetric_extrusion_rate_start;
 
+    // Only this entry is seeded. Every other role stays at max() throughout
+    // the reverse pass, so scanning all roles for every visited line is redundant.
+    const size_t negative_role = size_t(m_gcode_lines[line_idx].extrusion_role);
     while (line_idx != fist_line_idx) {
         size_t idx_prev = line_idx - 1;
         for (; !m_gcode_lines[idx_prev].extruding() && idx_prev != fist_line_idx; --idx_prev);
@@ -623,7 +635,7 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
         line_idx        = idx_prev;
         GCodeLine &line = m_gcode_lines[line_idx];
 
-        for (size_t iRole = 1; iRole < size_t(ExtrusionRole::erCount); ++ iRole) {
+        if (const size_t iRole = negative_role; iRole > 0 && iRole < size_t(ExtrusionRole::erCount)) {
             const float &rate_slope = m_max_volumetric_extrusion_rate_slopes[iRole].negative;
             if (rate_slope == 0 || feedrate_per_extrusion_role[iRole] == std::numeric_limits<float>::max())
                 continue; // The negative rate is unlimited or the rate for ExtrusionRole iRole is unlimited.
@@ -649,7 +661,8 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
             }
 
             if (line.adjustable_flow) {
-                float rate_start = sqrt(rate_end * rate_end + 2 * line.volumetric_extrusion_rate * line.dist_xyz() * rate_slope / line.feedrate());
+                float rate_start = sqrt(rate_end * rate_end +
+                                        2 * line.volumetric_extrusion_rate * line.original_distance * rate_slope / line.feedrate());
                 if (rate_start < line.volumetric_extrusion_rate_start) {
                     // Limit the volumetric extrusion rate at the start of this segment due to a segment
                     // of ExtrusionType iRole, which will be extruded in the future.
@@ -669,6 +682,9 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
     feedrate_per_extrusion_role[size_t(m_gcode_lines[line_idx].extrusion_role)] = m_gcode_lines[line_idx].volumetric_extrusion_rate_end;
 
     assert(m_gcode_lines[line_idx].extruding());
+    // The forward pass seeds the first segment's role, which may differ from
+    // the role used by the reverse pass. Keep the original exclusion of role 0.
+    const size_t positive_role = size_t(m_gcode_lines[line_idx].extrusion_role);
     while (line_idx != last_line_idx) {
         size_t idx_next = line_idx + 1;
         for (; !m_gcode_lines[idx_next].extruding() && idx_next != last_line_idx; ++idx_next);
@@ -684,7 +700,7 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
         line_idx = idx_next;
         GCodeLine &line = m_gcode_lines[line_idx];
 
-        for (size_t iRole = 1; iRole < size_t(ExtrusionRole::erCount); ++ iRole) {
+        if (const size_t iRole = positive_role; iRole > 0 && iRole < size_t(ExtrusionRole::erCount)) {
             const float &rate_slope = m_max_volumetric_extrusion_rate_slopes[iRole].positive;
             if (rate_slope == 0 || feedrate_per_extrusion_role[iRole] == std::numeric_limits<float>::max())
                 continue; // The positive rate is unlimited or the rate for ExtrusionRole iRole is unlimited.
@@ -709,7 +725,8 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
             }
 
             if (line.adjustable_flow) {
-                float rate_end = sqrt(rate_start * rate_start + 2 * line.volumetric_extrusion_rate * line.dist_xyz() * rate_slope / line.feedrate());
+                float rate_end = sqrt(rate_start * rate_start +
+                                      2 * line.volumetric_extrusion_rate * line.original_distance * rate_slope / line.feedrate());
                 if (rate_end < line.volumetric_extrusion_rate_end) {
                     // Limit the volumetric extrusion rate at the start of this segment due to a segment
                     // of ExtrusionType iRole, which was extruded before.
@@ -726,9 +743,13 @@ void PressureEqualizer::adjust_volumetric_rate(const size_t fist_line_idx, const
     }
 }
 
-inline void PressureEqualizer::push_to_output(GCodeG1Formatter &formatter)
+inline bool is_just_line_with_extrude_set_speed_tag(std::string_view line);
+
+inline void PressureEqualizer::push_to_output(GCodeG1Formatter& formatter, bool speed_only)
 {
-    return this->push_to_output(formatter.string(), false);
+    m_output_prev_length   = m_output.size();
+    m_output_prev_is_speed = speed_only;
+    formatter.append_to(m_output);
 }
 
 inline void PressureEqualizer::push_to_output(const std::string &text, bool add_eol)
@@ -738,54 +759,31 @@ inline void PressureEqualizer::push_to_output(const std::string &text, bool add_
 
 inline void PressureEqualizer::push_to_output(const char *text, const size_t len, bool add_eol)
 {
-    // New length of the output buffer content.
-    size_t len_new = output_buffer_length + len + 1;
-    if (add_eol)
-        ++len_new;
-
-    // Resize the output buffer to a power of 2 higher than the required memory.
-    if (output_buffer.size() < len_new) {
-        size_t v = len_new;
-        // Compute the next highest power of 2 of 32-bit v
-        // http://graphics.stanford.edu/~seander/bithacks.html
-        v--;
-        v |= v >> 1;
-        v |= v >> 2;
-        v |= v >> 4;
-        v |= v >> 8;
-        v |= v >> 16;
-        v++;
-        output_buffer.resize(v);
-    }
-
     // Copy the text to the output.
     if (len != 0) {
-        memcpy(output_buffer.data() + output_buffer_length, text, len);
-        this->output_buffer_prev_length = this->output_buffer_length;
-        output_buffer_length += len;
+        m_output_prev_length   = m_output.size();
+        m_output_prev_is_speed = is_just_line_with_extrude_set_speed_tag(std::string_view(text, len));
+        m_output.append(text, len);
     }
     if (add_eol)
-        output_buffer[output_buffer_length++] = '\n';
-    output_buffer[output_buffer_length] = 0;
+        m_output.append('\n');
 }
 
-inline bool is_just_line_with_extrude_set_speed_tag(const std::string &line)
+inline bool is_just_line_with_extrude_set_speed_tag(std::string_view line)
 {
-    if (line.empty() && !boost::starts_with(line, "G1 ") && !boost::ends_with(line, EXTRUDE_SET_SPEED_TAG))
+    if (line.substr(0, 4) != "G1 F")
         return false;
-
-    const char       *p_line   = line.data() + 3;
-    const char *const line_end = line.data() + line.length() - 1;
-    while (!is_eol(*p_line)) {
-        if (toupper(*p_line++) == 'F')
-            break;
-        else
-            return false;
-    }
-    parse_float(p_line, line_end - p_line);
-    eatws(p_line);
-    p_line += EXTRUDE_SET_SPEED_TAG.length();
-    return p_line <= line_end && is_eol(*p_line);
+    const char* end = line.data() + line.size();
+    float       feedrate;
+    const auto  parsed = fast_float::from_chars(line.data() + 4, end, feedrate);
+    if (parsed.ec != std::errc())
+        return false;
+    const char* p = parsed.ptr;
+    while (p != end && is_ws(*p))
+        ++p;
+    const std::string_view rest(p, size_t(end - p));
+    return rest.substr(0, EXTRUDE_SET_SPEED_TAG.size()) == EXTRUDE_SET_SPEED_TAG &&
+           (rest.size() == EXTRUDE_SET_SPEED_TAG.size() || is_eol(rest[EXTRUDE_SET_SPEED_TAG.size()]));
 }
 
 void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_feedrate, const char *comment)
@@ -796,22 +794,26 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
     // Quantize speed changes to a minimum of 1mm/sec, to reduce gcode volume for trivial speed changes.
     new_feedrate = std::round(new_feedrate / 60.0) * 60.0;
     const GCodeLine &line = m_gcode_lines[line_idx];
-    if (line_idx > 0 && output_buffer_length > 0) {
-        const std::string prev_line_str = std::string(output_buffer.begin() + int(this->output_buffer_prev_length),
-                                                      output_buffer.begin() + int(this->output_buffer_length) + 1);
-        if (is_just_line_with_extrude_set_speed_tag(prev_line_str))
-            this->output_buffer_length = this->output_buffer_prev_length; // Remove the last line because it only sets the speed for an empty block of g-code lines, so it is useless.
-        else
+    if (line_idx > 0 && m_output.size() > 0) {
+        // Classify when emitting, rather than copying/scanning the previous
+        // output on every split. Blank lines may cross a block boundary after
+        // that segment; the cached classification still remains valid.
+        if (m_output_prev_is_speed) {
+            // Remove the last line because it only sets the speed for an empty block of g-code lines, so it is useless.
+            // rewind_to() may land in the middle of a line; the following appends continue that line,
+            // same as the old length-counter rollback did.
+            m_output.rewind_to(m_output_prev_length);
+        } else
             push_to_output(EXTRUDE_END_TAG.data(), EXTRUDE_END_TAG.length(), true);
     } else
         push_to_output(EXTRUDE_END_TAG.data(), EXTRUDE_END_TAG.length(), true);
 
     GCodeG1Formatter feedrate_formatter;
     feedrate_formatter.emit_f(new_feedrate);
-    feedrate_formatter.emit_string(std::string(EXTRUDE_SET_SPEED_TAG.data(), EXTRUDE_SET_SPEED_TAG.length()));
+    feedrate_formatter.emit_string(EXTRUDE_SET_SPEED_TAG);
     if (line.extrusion_role == ExtrusionRole::erExternalPerimeter)
-        feedrate_formatter.emit_string(std::string(EXTERNAL_PERIMETER_TAG.data(), EXTERNAL_PERIMETER_TAG.length()));
-    push_to_output(feedrate_formatter);
+        feedrate_formatter.emit_string(EXTERNAL_PERIMETER_TAG);
+    push_to_output(feedrate_formatter, true);
 
     GCodeG1Formatter extrusion_formatter;
     for (size_t axis_idx = 0; axis_idx < 3; ++axis_idx)
@@ -820,7 +822,7 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
     extrusion_formatter.emit_axis('E', m_use_relative_e_distances ? (line.pos_end[3] - line.pos_start[3]) : line.pos_end[3], GCodeFormatter::E_EXPORT_DIGITS);
 
     if (comment != nullptr)
-        extrusion_formatter.emit_string(std::string(comment));
+        extrusion_formatter.emit_string(comment);
 
     push_to_output(extrusion_formatter);
 }

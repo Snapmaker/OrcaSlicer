@@ -63,7 +63,7 @@ AdaptivePAInterpolator* AdaptivePAProcessor::getInterpolator(unsigned int tool_i
  */
 GCodeString AdaptivePAProcessor::process_layer(GCodeString&& gcode)
 {
-    GCodeString      output;
+    GCodeString      output(gcode.arena());
     size_t           unchanged_start = 0;
     bool             changed         = false;
     double mm3mm_value = 0.0;

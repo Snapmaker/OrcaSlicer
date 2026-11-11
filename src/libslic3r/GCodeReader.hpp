@@ -110,12 +110,19 @@ public:
     // Parsing of a G-code buffer, which does not need to be NUL terminated.
     template<typename Callback> void parse_buffer(std::string_view buffer, Callback callback)
     {
+        GCodeLine scratch;
+        this->parse_buffer(buffer, scratch, callback);
+    }
+
+    // Caller-owned scratch retains raw-line capacity across immutable input spans.
+    // Parsing/quit state still starts afresh for each buffer, as in the original API.
+    template<typename Callback> void parse_buffer(std::string_view buffer, GCodeLine &gline, Callback &&callback)
+    {
         m_parsing = true;
         if (buffer.empty())
             return;
         const char* ptr = buffer.data();
         const char *end = ptr + buffer.size();
-        GCodeLine gline;
         // Stop at the end of the buffer or at an embedded NUL, like the NUL terminated parsing did.
         while (m_parsing && ptr < end && *ptr != 0) {
             gline.reset();

@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <cstring>
+#include <locale>
+#include <ostream>
+#include <streambuf>
 #include <GCode/GCodeProcessor.hpp>
 
 #ifdef __APPLE__
@@ -14,6 +18,63 @@
 
 namespace Slic3r {
 
+// The classic locale keeps the legacy ostream defaultfloat/precision rules.
+// Keep bytes private until the command is complete; unexpected growth spills
+// to owning storage instead of truncating or changing writer cache order.
+namespace {
+class VelocityStreambuf final : public std::streambuf
+{
+    char        local[256];
+    std::string spill;
+    void        save_prefix()
+    {
+        spill.append(pbase(), size_t(pptr() - pbase()));
+        setp(local, local + sizeof(local));
+    }
+
+protected:
+    int_type overflow(int_type ch) override
+    {
+        save_prefix();
+        if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(ch);
+            pbump(1);
+        }
+        return traits_type::not_eof(ch);
+    }
+    std::streamsize xsputn(const char* text, std::streamsize count) override
+    {
+        const auto original = count;
+        while (count > 0) {
+            if (pptr() == epptr())
+                save_prefix();
+            const size_t take = std::min(size_t(count), size_t(epptr() - pptr()));
+            std::memcpy(pptr(), text, take);
+            pbump(int(take));
+            text += take;
+            count -= std::streamsize(take);
+        }
+        return original;
+    }
+
+public:
+    VelocityStreambuf() { setp(local, local + sizeof(local)); }
+    std::string_view finish()
+    {
+        if (spill.empty())
+            return {pbase(), size_t(pptr() - pbase())};
+        save_prefix();
+        return spill;
+    }
+};
+struct VelocityOStream
+{
+    VelocityStreambuf buffer;
+    std::ostream      stream;
+    VelocityOStream() : stream(&buffer) { stream.imbue(std::locale::classic()); }
+    void append_to(GCodeString& out) { out.append(buffer.finish()); }
+};
+} // namespace
 bool GCodeWriter::full_gcode_comment = true;
 
 bool GCodeWriter::supports_separate_travel_acceleration(GCodeFlavor flavor)
@@ -314,6 +375,70 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
 
 }
 
+// The string-returning overload intentionally remains the independent legacy
+// implementation and the fallback for arbitrary locale facets.
+void GCodeWriter::set_accel_and_jerk(GCodeString& out, unsigned int acceleration, double jerk)
+{
+    // Only Klipper supports setting acceleration and jerk at the same time. Throw an error if we try to do this on other flavours.
+    if (FLAVOR_IS_NOT(gcfKlipper))
+        throw std::runtime_error("set_accel_and_jerk() is only supported by Klipper");
+
+    // Clamp the acceleration to the allowed maximum.
+    if (m_max_acceleration > 0 && acceleration > m_max_acceleration)
+        acceleration = m_max_acceleration;
+
+    // Pure duplicate clamp computation only for the early no-op decision.
+    // The emitted path retains the original clamp/state-write ordering below.
+    double effective_jerk = jerk;
+    if (m_max_jerk_x > 0 && effective_jerk > m_max_jerk_x)
+        effective_jerk = m_max_jerk_x;
+    if (m_max_jerk_y > 0 && effective_jerk > m_max_jerk_y)
+        effective_jerk = m_max_jerk_y;
+    if ((acceleration == 0 || acceleration == m_last_acceleration) && !(effective_jerk > 0.01 && !is_approx(effective_jerk, m_last_jerk)))
+        return;
+
+    // Nonclassic facets may legally query/seek their ostringstream. Keep
+    // that concrete stream behavior, not merely num_put text insertion.
+    if (std::locale() != std::locale::classic()) {
+        out.append(this->set_accel_and_jerk(acceleration, jerk));
+        return;
+    }
+    bool            is_empty = true;
+    VelocityOStream formatted;
+    std::ostream&   gcode = formatted.stream;
+    gcode << "SET_VELOCITY_LIMIT";
+    if (acceleration != 0 && acceleration != m_last_acceleration) {
+        gcode << " ACCEL=" << acceleration;
+        unsigned int filament_id = m_extruder != nullptr ? m_extruder->id() : 0;
+        if (get_value_at(this->config, this->config.accel_to_decel_enable, ConfigFlowDomain::Process, filament_id)) {
+            gcode << " ACCEL_TO_DECEL="
+                  << acceleration * get_value_at(this->config, this->config.accel_to_decel_factor, ConfigFlowDomain::Process, filament_id) /
+                         100;
+        }
+        m_last_acceleration = acceleration;
+        is_empty            = false;
+    }
+    // Clamp the jerk to the allowed maximum.
+    if (m_max_jerk_x > 0 && jerk > m_max_jerk_x)
+        jerk = m_max_jerk_x;
+    if (m_max_jerk_y > 0 && jerk > m_max_jerk_y)
+        jerk = m_max_jerk_y;
+
+    if (jerk > 0.01 && !is_approx(jerk, m_last_jerk)) {
+        gcode << " SQUARE_CORNER_VELOCITY=" << jerk;
+        m_last_jerk = jerk;
+        is_empty    = false;
+    }
+
+    if (is_empty)
+        return;
+
+    if (GCodeWriter::full_gcode_comment)
+        gcode << " ; adjust VELOCITY_LIMIT(accel/jerk)";
+    gcode << "\n";
+
+    formatted.append_to(out);
+}
 std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     std::ostringstream gcode;
     if (FLAVOR_IS(gcfMarlinFirmware) && junction_deviation > 0 && m_max_junction_deviation > 0) {

@@ -24,7 +24,9 @@ class PressureEqualizer
 public:
     PressureEqualizer() = delete;
     explicit PressureEqualizer(const Slic3r::GCodeConfig &config);
-    ~PressureEqualizer() = default;
+    ~PressureEqualizer();
+    PressureEqualizer(const PressureEqualizer&) = delete;
+    PressureEqualizer& operator=(const PressureEqualizer&) = delete;
 
     // Process a next batch of G-code lines.
     // The last LayerResult must be LayerResult::make_nop_layer_result() because it always returns GCode for the previous layer.

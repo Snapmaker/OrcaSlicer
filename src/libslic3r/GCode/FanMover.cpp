@@ -22,7 +22,10 @@ namespace Slic3r {
 
 GCodeString FanMover::process_gcode(GCodeString &&gcode, bool flush)
 {
-    m_process_output.clear();
+    if (gcode.arena() && m_process_output.arena() != gcode.arena())
+        m_process_output = GCodeString(gcode.arena());
+    else
+        m_process_output.clear();
 
     // recompute buffer time to recover from rounding
     m_buffer_time_size = 0;

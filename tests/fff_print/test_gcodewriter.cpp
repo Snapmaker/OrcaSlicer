@@ -2,6 +2,10 @@
 #include <catch2/matchers/catch_matchers.hpp>
 
 #include <memory>
+#include <cmath>
+#include <limits>
+#include <locale>
+#include <ostream>
 
 #include "libslic3r/GCodeWriter.hpp"
 
@@ -394,5 +398,165 @@ SCENARIO("lift schedules Z-hop for the three lift types", "[GCodeWriter]") {
             REQUIRE(writer.lift(LiftType::LazyLift).empty());
             REQUIRE(writer.unlift().empty());
         }
+    }
+}
+
+namespace {
+struct ScopedVelocityLocale
+{
+    explicit ScopedVelocityLocale(const std::locale& value) : previous(std::locale()) { std::locale::global(value); }
+    ~ScopedVelocityLocale() { std::locale::global(previous); }
+    std::locale previous;
+};
+
+struct VelocityGroupedNumbers : std::numpunct<char>
+{
+    char        do_decimal_point() const override { return ','; }
+    char        do_thousands_sep() const override { return '_'; }
+    std::string do_grouping() const override { return "\3"; }
+};
+
+struct VelocityPositionNumbers : std::num_put<char>
+{
+    template<class T> iter_type put_position(iter_type out, std::ios_base& io, char fill, T value) const
+    {
+        auto&      stream   = dynamic_cast<std::ostream&>(io);
+        const auto position = stream.tellp();
+        stream.seekp(position); // legal facet behavior on the legacy ostringstream
+        const std::string text = "[position=" + std::to_string(static_cast<long long>(std::streamoff(position))) + "]";
+        for (char c : text)
+            *out++ = c;
+        return std::num_put<char>::do_put(out, io, fill, value);
+    }
+    iter_type do_put(iter_type out, std::ios_base& io, char fill, unsigned long value) const override
+    {
+        return put_position(out, io, fill, value);
+    }
+    iter_type do_put(iter_type out, std::ios_base& io, char fill, double value) const override
+    {
+        return put_position(out, io, fill, value);
+    }
+};
+
+struct VelocityLongNumbers : std::num_put<char>
+{
+    template<class T> iter_type put_long(iter_type out, std::ios_base& io, char fill, T value) const
+    {
+        for (size_t i = 0; i < 400; ++i)
+            *out++ = 'Q';
+        return std::num_put<char>::do_put(out, io, fill, value);
+    }
+    iter_type do_put(iter_type out, std::ios_base& io, char fill, unsigned long value) const override
+    {
+        return put_long(out, io, fill, value);
+    }
+    iter_type do_put(iter_type out, std::ios_base& io, char fill, double value) const override { return put_long(out, io, fill, value); }
+};
+} // namespace
+
+TEST_CASE("Combined velocity buffer setter preserves exact cached-state golden output", "[GCodeWriter][GCodeString]")
+{
+    ScopedVelocityLocale locale(std::locale::classic());
+    ScopedGCodeComment   comments(false);
+    FullPrintConfig      config                      = FullPrintConfig::defaults();
+    config.gcode_flavor.value                        = gcfKlipper;
+    config.machine_max_acceleration_extruding.values = {1500};
+    config.machine_max_jerk_x.values                 = {8};
+    config.machine_max_jerk_y.values                 = {6};
+    config.accel_to_decel_enable.values              = {true};
+    config.accel_to_decel_factor.values              = {50};
+    GCodeWriter writer;
+    writer.apply_print_config(config);
+    GCodeString output(GCodeString::make_arena());
+    output.append("prefix\n");
+    writer.set_accel_and_jerk(output, 500, 8);
+    REQUIRE(output.equals("prefix\nSET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=250 SQUARE_CORNER_VELOCITY=6\n"));
+    output.clear();
+    writer.set_accel_and_jerk(output, 9000, 8);
+    REQUIRE(output.equals("SET_VELOCITY_LIMIT ACCEL=1500 ACCEL_TO_DECEL=750\n"));
+    output.clear();
+    writer.set_accel_and_jerk(output, 9000, 8);
+    REQUIRE(output.empty());
+
+    // Standalone jerk intentionally caches the requested value before clamping;
+    // the combined setter caches the clamped value. Do not merge those rules.
+    REQUIRE(writer.set_jerk_xy(8) == "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=6\n");
+    writer.set_accel_and_jerk(output, 0, 8);
+    REQUIRE(output.equals("SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=6\n"));
+    output.clear();
+    writer.set_accel_and_jerk(output, 0, 0.01);
+    REQUIRE(output.empty());
+    writer.set_accel_and_jerk(output, 0, std::nextafter(0.01, 1.));
+    REQUIRE(output.equals("SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=0.01\n"));
+}
+
+TEST_CASE("Combined velocity buffer setter matches unchanged legacy API across states and locales", "[GCodeWriter][GCodeString]")
+{
+    const std::locale locales[] = {std::locale::classic(), std::locale(std::locale::classic(), new VelocityGroupedNumbers),
+                                   std::locale(std::locale::classic(), new VelocityPositionNumbers),
+                                   std::locale(std::locale::classic(), new VelocityLongNumbers)};
+    const double      infinity  = std::numeric_limits<double>::infinity();
+    const double      nan       = std::numeric_limits<double>::quiet_NaN();
+    size_t            cases = 0, long_fallbacks = 0;
+    for (const auto& locale : locales) {
+        ScopedVelocityLocale locale_guard(locale);
+        for (bool comment : {false, true}) {
+            ScopedGCodeComment comment_guard(comment);
+            for (bool limited : {false, true})
+                for (bool deceleration : {false, true})
+                    for (int tool : {-1, 0, 2})
+                        for (double factor : {50., -50., -0., .1, 1.23456, infinity, nan}) {
+                            FullPrintConfig config                           = FullPrintConfig::defaults();
+                            config.gcode_flavor.value                        = gcfKlipper;
+                            config.machine_max_acceleration_extruding.values = {limited ? 10000. : 0.};
+                            config.machine_max_jerk_x.values                 = {limited ? 10. : 0.};
+                            config.machine_max_jerk_y.values                 = {limited ? 5. : 0.};
+                            config.accel_to_decel_enable.values              = {deceleration, !deceleration, deceleration};
+                            config.accel_to_decel_factor.values              = {factor, 3., factor * .75};
+                            GCodeWriter legacy, direct;
+                            for (auto* writer : {&legacy, &direct}) {
+                                writer->apply_print_config(config);
+                                if (tool >= 0) {
+                                    writer->set_extruders({0, 2});
+                                    writer->set_extruder(static_cast<unsigned int>(tool));
+                                }
+                            }
+                            GCodeString output(GCodeString::make_arena());
+                            for (unsigned acceleration : {0u, 500u, 500u, 10000u, 1u, std::numeric_limits<unsigned>::max()})
+                                for (double jerk : {-0., .01, std::nextafter(.01, 1.), .5, 5., 1000., 1.e20, infinity, nan}) {
+                                    output.clear();
+                                    output.append("prefix\n");
+                                    const std::string expected = legacy.set_accel_and_jerk(acceleration, jerk);
+                                    direct.set_accel_and_jerk(output, acceleration, jerk);
+                                    REQUIRE(output.equals("prefix\n" + expected));
+                                    ++cases;
+                                    long_fallbacks += expected.size() > 256;
+                                    if (cases % 13 == 0)
+                                        REQUIRE(direct.set_jerk_xy(jerk) == legacy.set_jerk_xy(jerk));
+                                    if (cases % 17 == 0)
+                                        REQUIRE(direct.set_print_acceleration(acceleration) == legacy.set_print_acceleration(acceleration));
+                                }
+                        }
+        }
+    }
+    REQUIRE(cases == 36288);
+    REQUIRE(long_fallbacks > 0);
+}
+
+TEST_CASE("Combined velocity buffer setter throws before output and cache mutations on unsupported flavors", "[GCodeWriter]")
+{
+    ScopedVelocityLocale locale(std::locale::classic());
+    ScopedGCodeComment   comments(false);
+    for (auto flavor : {gcfMarlinFirmware, gcfRepetier, gcfRepRapFirmware}) {
+        GCodeWriter writer;
+        configure_writer(writer, flavor);
+        GCodeString output(GCodeString::make_arena());
+        output.append("prefix\n");
+        REQUIRE_THROWS_WITH(writer.set_accel_and_jerk(output, 500, .5), "set_accel_and_jerk() is only supported by Klipper");
+        REQUIRE(output.equals("prefix\n"));
+        writer.config.gcode_flavor.value           = gcfKlipper;
+        writer.config.accel_to_decel_enable.values = {false};
+        writer.set_accel_and_jerk(output, 500, .5);
+        REQUIRE(output.equals("prefix\nSET_VELOCITY_LIMIT ACCEL=500 SQUARE_CORNER_VELOCITY=0.5\n"));
     }
 }

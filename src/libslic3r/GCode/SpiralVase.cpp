@@ -130,8 +130,8 @@ GCodeString SpiralVase::process_layer(GCodeString &&gcode, bool last_layer)
     std::vector<SpiralVase::SpiralPoint>* previous_layer = m_previous_layer;
 
     bool smooth_spiral = m_smooth_spiral;
-    GCodeString new_gcode;
-    GCodeString transition_gcode;
+    GCodeString new_gcode(gcode.arena());
+    GCodeString transition_gcode(gcode.arena());
     float max_xy_dist_for_smoothing = m_max_xy_smoothing;
     //FIXME Tapering of the transition layer only works reliably with relative extruder distances.
     // For absolute extruder distances it will be switched off.

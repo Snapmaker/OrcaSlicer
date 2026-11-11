@@ -250,6 +250,13 @@ public:
     Point           gcode_to_point(const Vec2d &point) const;
     Vec2d point_to_gcode_quantized(const Point& point) const;
     const FullPrintConfig &config() const { return m_config; }
+    const GCodeString::ArenaHandle &gcode_arena() const { return m_gcode_arena; }
+    GCodeString make_gcode_string(std::string_view text = {}) const
+    {
+        GCodeString result(m_gcode_arena);
+        result.append(text);
+        return result;
+    }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -530,6 +537,17 @@ private:
     };
     std::map<const PrintRegionConfig*, std::vector<RegionConfigOptionBinding>> m_region_config_bindings;
     void apply_region_config(const PrintRegionConfig& region_config);
+    // Export-local final names; map nodes keep returned references stable.
+    std::map<const PrintObject*, std::map<size_t, std::string>> m_instance_names;
+    std::string m_uncached_instance_name;
+    const std::string& cached_instance_name(const PrintObject* object, size_t inst_id);
+    void clear_instance_name_cache()
+    {
+        m_instance_names.clear();
+        m_uncached_instance_name.clear();
+    }
+    friend struct GCodeInstanceNameCacheTestAccess;
+
     struct OverhangQueryData
     {
         std::vector<size_t>      object_order;
@@ -656,6 +674,8 @@ private:
     Point                               m_last_pos;
     bool                                m_last_pos_defined;
 
+    // Outlives all filter buffers; pages are recycled when their last logical view is released.
+    GCodeString::ArenaHandle            m_gcode_arena;
     std::unique_ptr<CoolingBuffer>      m_cooling_buffer;
     std::unique_ptr<SpiralVase>         m_spiral_vase;
 

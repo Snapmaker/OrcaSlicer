@@ -604,7 +604,7 @@ TEST_CASE("GCodeString multithreaded smoke", "[GCodeString]")
     REQUIRE(ok.load());
 }
 
-TEST_CASE("GCodeString deep copy and move semantics", "[GCodeString]")
+TEST_CASE("GCodeString independent copy and move semantics", "[GCodeString]")
 {
     GCodeString src;
     src.append("G28\nG1 X10\nG1 Y10\n");
@@ -636,4 +636,425 @@ TEST_CASE("GCodeString deep copy and move semantics", "[GCodeString]")
     move_assigned = std::move(moved);
     REQUIRE(move_assigned.to_string() == "G28\nG1 X10\nG1 Y10\nappended to source\n");
     REQUIRE(moved.empty());
+}
+
+TEST_CASE("GCodeString aligned ranges borrow and coalesce without text copies", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString source(arena);
+    for (size_t i = 0; i < 10000; ++i)
+        source.append("G1 X1 Y2 E3\n");
+    REQUIRE(arena->statistics().allocated_pages == 1);
+    const auto source_blocks = block_ranges(source);
+    REQUIRE(source_blocks.size() == 1);
+
+    GCodeString             output(arena);
+    GCodeString::LineCursor cursor(source);
+    std::string_view        line;
+    size_t                  start = 0, length = 0;
+    while (cursor.next(line, start, length))
+        output.append(source, start, start + length);
+    REQUIRE(output.equals(source.to_string()));
+    REQUIRE(block_ranges(output) == source_blocks);
+    REQUIRE(arena->statistics().allocated_pages == 1);
+
+    // Publishing the source ranges does not seal every line or move any
+    // published bytes when the producer continues writing its private tail.
+    const std::string expected = output.to_string();
+    source.append(std::string(BLOCK, 'x')).append("\nnext\n");
+    REQUIRE(output.equals(expected));
+    REQUIRE(block_ranges(output) == source_blocks);
+    source.clear();
+    REQUIRE(output.equals(expected));
+}
+
+TEST_CASE("GCodeString export moves borrow short text and preserve arena identity", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString output(arena);
+    output.append("prefix\n");
+    GCodeString part(arena);
+    part.append("G1 X12\n");
+    const auto original = block_ranges(part);
+    output.append(std::move(part));
+    REQUIRE(part.empty());
+    REQUIRE(part.arena() == arena);
+    REQUIRE(output.arena() == arena);
+    REQUIRE(block_ranges(output).back() == original.front());
+    REQUIRE(output.equals("prefix\nG1 X12\n"));
+    part.append("reused\n");
+    REQUIRE(output.equals("prefix\nG1 X12\n"));
+
+    auto        other_arena = GCodeString::make_arena();
+    GCodeString empty_destination(other_arena);
+    empty_destination.append(std::move(part));
+    REQUIRE(empty_destination.arena() == other_arena);
+    REQUIRE(part.arena() == arena);
+    REQUIRE(empty_destination.equals("reused\n"));
+    REQUIRE(other_arena->statistics().live_pages == 0);
+    const size_t source_pages = arena->statistics().allocated_pages;
+    empty_destination.append("new destination bytes\n");
+    REQUIRE(other_arena->statistics().live_pages == 1);
+    REQUIRE(arena->statistics().allocated_pages == source_pages);
+    REQUIRE(empty_destination.equals("reused\nnew destination bytes\n"));
+
+    // Also exercise cursor handoff to a nonempty destination which has only
+    // borrowed spans and no private page yet.
+    auto        third_arena = GCodeString::make_arena();
+    GCodeString borrowed_destination(third_arena);
+    borrowed_destination.append(output, 0, output.size());
+    part.append("another foreign tail\n");
+    borrowed_destination.append(std::move(part));
+    REQUIRE(third_arena->statistics().live_pages == 0);
+    borrowed_destination.append("owned destination tail\n");
+    REQUIRE(third_arena->statistics().live_pages == 1);
+    REQUIRE(borrowed_destination.arena() == third_arena);
+    REQUIRE(borrowed_destination.equals("prefix\nG1 X12\nanother foreign tail\nowned destination tail\n"));
+}
+
+TEST_CASE("GCodeString reuses its private output page across borrowed ranges", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString source(arena);
+    source.append("original\n");
+    const char* source_bytes = block_ranges(source).front().first;
+    GCodeString output(arena);
+    std::string expected;
+    for (size_t i = 0; i < 2000; ++i) {
+        output.append("changed\n");
+        output.append(source, 0, source.size());
+        expected += "changed\noriginal\n";
+    }
+    REQUIRE(output.equals(expected));
+    REQUIRE(arena->statistics().allocated_pages == 2);
+    REQUIRE(arena->statistics().live_pages == 2);
+    size_t unchanged = 0;
+    output.for_each_block([&](const char* ptr, size_t len) {
+        if (ptr == source_bytes) {
+            REQUIRE(len == source.size());
+            ++unchanged;
+        }
+    });
+    REQUIRE(unchanged == 2000);
+    check_block_invariants(output);
+    REQUIRE(cursor_joined_lines(output) == reference_joined_lines(expected));
+}
+
+TEST_CASE("GCodeString rewind and partial joins preserve published page ranges", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString source(arena);
+    source.append("one\npartial");
+    GCodeString snapshot(source);
+    const char* original_one = source.view_at(0, 3).data();
+
+    GCodeString output(arena);
+    output.append(source, 0, source.size());
+    output.append(" completed\nlast\n");
+    REQUIRE(output.equals("one\npartial completed\nlast\n"));
+    REQUIRE(output.view_at(0, 3).data() == original_one);
+    REQUIRE(source.equals("one\npartial"));
+    REQUIRE(snapshot.equals("one\npartial"));
+
+    source.rewind_to(6); // inside the still-published partial line
+    source.append("new\n");
+    REQUIRE(source.equals("one\npanew\n"));
+    REQUIRE(snapshot.equals("one\npartial"));
+    REQUIRE(output.equals("one\npartial completed\nlast\n"));
+    REQUIRE(snapshot.view_at(0, 3).data() == original_one);
+
+    snapshot.rewind_to(4); // at a line boundary, then append a new span
+    snapshot.append("different\n");
+    REQUIRE(snapshot.equals("one\ndifferent\n"));
+    REQUIRE(output.equals("one\npartial completed\nlast\n"));
+    check_block_invariants(source);
+    check_block_invariants(snapshot);
+    check_block_invariants(output);
+}
+
+TEST_CASE("GCodeString partial feedrate edits reuse unpublished private page space", "[GCodeString][GCodeArena]")
+{
+    auto              arena = GCodeString::make_arena();
+    const std::string line  = "G1 X1 Y2 F1200 E3\n";
+    const size_t      value = line.find("1200");
+    GCodeString       source(arena);
+    std::string       original;
+    for (size_t i = 0; i < 2000; ++i) {
+        source.append(line);
+        original += line;
+    }
+    REQUIRE(arena->statistics().allocated_pages == 1);
+
+    GCodeString output(arena);
+    std::string expected;
+    for (size_t i = 0; i < 2000; ++i) {
+        const size_t start = i * line.size();
+        // CoolingBuffer's actual shape: borrow an incomplete line prefix,
+        // replace F's numeric text, then join the unchanged suffix.
+        output.append(source, start, start + value);
+        output.append("900");
+        output.append(source, start + value + 4, start + line.size());
+        expected += "G1 X1 Y2 F900 E3\n";
+        if (i % 3 == 0) {
+            output.append(source, start, start + line.size());
+            expected += line;
+        }
+    }
+    REQUIRE(output.equals(expected));
+    REQUIRE(source.equals(original));
+    REQUIRE(arena->statistics().allocated_pages == 2);
+    REQUIRE(arena->statistics().live_pages == 2);
+    check_block_invariants(output);
+    REQUIRE(cursor_joined_lines(output) == reference_joined_lines(expected));
+}
+
+TEST_CASE("GCodeString ranges keep their source arena alive across owners", "[GCodeString][GCodeArena]")
+{
+    auto                              output_arena = GCodeString::make_arena();
+    GCodeString                       output(output_arena);
+    std::weak_ptr<GCodeString::Arena> source_owner;
+    {
+        auto source_arena = GCodeString::make_arena();
+        source_owner      = source_arena;
+        GCodeString source(source_arena);
+        source.append("retained\n");
+        output.append(source, 0, source.size());
+        source.clear();
+    }
+    REQUIRE_FALSE(source_owner.expired());
+    REQUIRE(output.arena() == output_arena);
+    REQUIRE(output.equals("retained\n"));
+    output.clear();
+    REQUIRE(source_owner.expired());
+    REQUIRE(output.arena() == output_arena);
+}
+
+TEST_CASE("GCodeArena recycles only unpinned pages within its free budget", "[GCodeString][GCodeArena]")
+{
+    auto                     arena = GCodeString::make_arena();
+    std::vector<GCodeString> builders;
+    for (size_t i = 0; i < 20; ++i) {
+        builders.emplace_back(arena);
+        builders.back().append("pinned\n");
+    }
+    GCodeString pinned(builders.front());
+    const auto  pinned_bytes = block_ranges(pinned);
+    REQUIRE(arena->statistics().live_pages == 20);
+    builders.clear();
+    auto stats = arena->statistics();
+    REQUIRE(stats.live_pages == 1);
+    REQUIRE(stats.free_bytes <= GCodeString::Arena::MAX_FREE_BYTES);
+    REQUIRE(stats.free_bytes == GCodeString::Arena::MAX_FREE_BYTES);
+
+    GCodeString reused(arena);
+    reused.append("new owner\n");
+    REQUIRE(arena->statistics().reused_pages > stats.reused_pages);
+    REQUIRE(block_ranges(pinned) == pinned_bytes);
+    REQUIRE(pinned.equals("pinned\n"));
+    reused.clear();
+    pinned.clear();
+    REQUIRE(arena->statistics().live_pages == 0);
+
+    const size_t before = arena->statistics().free_bytes;
+    GCodeString  jumbo(arena);
+    jumbo.append(std::string(BLOCK + 127, 'J')).append('\n');
+    REQUIRE(jumbo.size() == BLOCK + 128);
+    jumbo.clear();
+    REQUIRE(arena->statistics().live_pages == 0);
+    REQUIRE(arena->statistics().free_bytes == before); // jumbo allocations are not pooled
+}
+
+TEST_CASE("GCodeArena cancellation releases builders while retained slices remain valid", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString retained(arena);
+    try {
+        GCodeString source(arena);
+        source.append("before cancellation\n");
+        retained.append(source, 0, source.size());
+        GCodeString interrupted(arena);
+        interrupted.append(source).append("unfinished");
+        throw 17;
+    } catch (int code) {
+        REQUIRE(code == 17);
+    }
+    REQUIRE(retained.equals("before cancellation\n"));
+    REQUIRE(arena->statistics().live_pages == 1);
+    retained.clear();
+    REQUIRE(arena->statistics().live_pages == 0);
+}
+
+TEST_CASE("GCodeString borrowed binary ranges and self appends match owning text", "[GCodeString][GCodeArena]")
+{
+    auto              arena = GCodeString::make_arena();
+    GCodeString       source(arena);
+    const std::string binary("G1 X1\0 tail\nG1 X2\npartial\0", 26);
+    source.append(binary);
+    GCodeString snapshot(source);
+    GCodeString output(arena);
+    output.append("joined:").append(source, 2, source.size()).append(" end\n");
+    REQUIRE(output.equals("joined:" + binary.substr(2) + " end\n"));
+    REQUIRE(snapshot.equals(binary));
+    check_block_invariants(output);
+    REQUIRE(cursor_joined_lines(output) == reference_joined_lines(output.to_string()));
+
+    source.append(source, 0, source.size());
+    REQUIRE(source.equals(binary + binary));
+    source.append(source);
+    REQUIRE(source.equals(binary + binary + binary + binary));
+    REQUIRE(snapshot.equals(binary));
+    check_block_invariants(source);
+}
+
+TEST_CASE("GCodeString randomized borrowed edits match std string", "[GCodeString][GCodeArena]")
+{
+    auto         arena = GCodeString::make_arena();
+    GCodeString  source(arena);
+    std::string  reference;
+    std::mt19937 rng(63219);
+    for (size_t i = 0; i < 1400; ++i) {
+        std::string line = random_line(rng, 300 + rng() % 400) + '\n';
+        source.append(line);
+        reference += line;
+    }
+    source.append("unterminated");
+    reference += "unterminated";
+    for (size_t i = 0; i < 300; ++i) {
+        size_t begin = rng() % (source.size() + 1);
+        size_t end   = rng() % (source.size() + 1);
+        if (begin > end)
+            std::swap(begin, end);
+        GCodeString output(arena);
+        std::string expected = i % 2 ? "prefix\n" : "partial prefix";
+        output.append(expected).append(source, begin, end);
+        expected += reference.substr(begin, end - begin);
+        GCodeString  published(output);
+        const size_t cut = rng() % (output.size() + 1);
+        output.rewind_to(cut);
+        output.append("tail\n");
+        REQUIRE(output.equals(expected.substr(0, cut) + "tail\n"));
+        REQUIRE(published.equals(expected));
+        REQUIRE(source.equals(reference));
+        check_block_invariants(output);
+        REQUIRE(cursor_joined_lines(output) == reference_joined_lines(output.to_string()));
+    }
+}
+
+TEST_CASE("GCodeArena supports cross thread page handoff and independent builders", "[GCodeString][GCodeArena]")
+{
+    auto                     arena = GCodeString::make_arena();
+    std::vector<GCodeString> inputs;
+    for (size_t i = 0; i < 32; ++i) {
+        inputs.emplace_back(arena);
+        inputs.back().append("from producer\nretained tail");
+    }
+    std::atomic<bool>        ok{true};
+    std::vector<std::thread> threads;
+    for (size_t thread = 0; thread < 4; ++thread) {
+        threads.emplace_back([&, thread]() {
+            for (size_t index = thread; index < inputs.size(); index += 4) {
+                GCodeString snapshot(inputs[index]);
+                GCodeString output(arena);
+                output.append(inputs[index]).append(" completed\n");
+                inputs[index].rewind_to(5);
+                inputs[index].append(" rewritten\n");
+                inputs[index].clear();
+                if (!snapshot.equals("from producer\nretained tail") || !output.equals("from producer\nretained tail completed\n"))
+                    ok = false;
+                for (size_t line = 0; line < 2000; ++line)
+                    output.append("G1 X2 Y3 E4\n");
+                if (output.arena() != arena)
+                    ok = false;
+            }
+        });
+    }
+    for (auto& thread : threads)
+        thread.join();
+    REQUIRE(ok.load());
+    REQUIRE(arena->statistics().live_pages == 0);
+    REQUIRE(arena->statistics().free_bytes <= GCodeString::Arena::MAX_FREE_BYTES);
+}
+
+
+TEST_CASE("Explicit copied ranges pack short commands across deleted source gaps", "[GCodeString][GCodeArena]")
+{
+    auto              arena = GCodeString::make_arena();
+    GCodeString       source(arena), copied(arena), borrowed(arena);
+    const std::string command = "G1 X1 Y2 E3\n";
+    const std::string gap     = "G1 F1200 ;_EXTRUDE_SET_SPEED\n";
+    std::string       expected;
+    for (size_t i = 0; i < 2000; ++i) {
+        source.append(command).append(gap);
+        expected += command;
+    }
+    for (size_t i = 0; i < 2000; ++i) {
+        const size_t start = i * (command.size() + gap.size());
+        copied.append_copy(source, start, start + command.size());
+        borrowed.append(source, start, start + command.size());
+    }
+    REQUIRE(copied.equals(expected));
+    REQUIRE(borrowed.equals(expected));
+    REQUIRE(block_ranges(source).size() == 1);
+    REQUIRE(block_ranges(copied).size() == 1);
+    REQUIRE(block_ranges(borrowed).size() == 2000);
+    REQUIRE(block_ranges(copied).front().first != block_ranges(source).front().first);
+    REQUIRE(block_ranges(borrowed).front().first == block_ranges(source).front().first);
+    REQUIRE(arena->statistics().allocated_pages == 2);
+    check_block_invariants(copied);
+    REQUIRE(cursor_joined_lines(copied) == reference_joined_lines(expected));
+}
+
+TEST_CASE("Explicit copied ranges preserve binary partial and cross page edits", "[GCodeString][GCodeArena]")
+{
+    auto        arena = GCodeString::make_arena();
+    GCodeString source(arena);
+    std::string reference;
+    for (size_t i = 0; i < 1200; ++i)
+        reference += std::string(600, 'x') + "\n";
+    reference[200] = '\0';
+    source.append(reference);
+    REQUIRE(block_ranges(source).size() > 1);
+    const size_t begin = 17, end = reference.size() - 23;
+    GCodeString  copied(arena);
+    copied.append("partial prefix").append_copy(source, begin, end).append("joined tail\n");
+    const std::string expected = "partial prefix" + reference.substr(begin, end - begin) + "joined tail\n";
+    REQUIRE(copied.equals(expected));
+    GCodeString  published(copied);
+    const size_t cut = copied.size() / 2 + 13;
+    copied.rewind_to(cut);
+    copied.append_copy(source, 2, 777).append('\n');
+    REQUIRE(copied.equals(expected.substr(0, cut) + reference.substr(2, 775) + '\n'));
+    REQUIRE(published.equals(expected));
+    REQUIRE(source.equals(reference));
+    check_block_invariants(copied);
+    REQUIRE(cursor_joined_lines(copied) == reference_joined_lines(copied.to_string()));
+
+    GCodeString       self(arena);
+    const std::string binary("abc\n\0def", 8);
+    self.append(binary);
+    self.append_copy(self, 1, 7);
+    REQUIRE(self.equals(binary + binary.substr(1, 6)));
+    check_block_invariants(self);
+    const size_t unchanged = self.size();
+    self.append_copy(self, 3, 3);
+    REQUIRE(self.size() == unchanged);
+}
+
+TEST_CASE("Explicit copied ranges use the destination arena and do not retain source pages", "[GCodeString][GCodeArena]")
+{
+    auto                              destination_arena = GCodeString::make_arena();
+    GCodeString                       copied(destination_arena);
+    std::weak_ptr<GCodeString::Arena> source_owner;
+    {
+        auto source_arena = GCodeString::make_arena();
+        source_owner      = source_arena;
+        GCodeString source(source_arena);
+        source.append("copied\n");
+        copied.append_copy(source, 0, source.size());
+        REQUIRE(source_arena->statistics().allocated_pages == 1);
+        REQUIRE(destination_arena->statistics().live_pages == 1);
+    }
+    REQUIRE(source_owner.expired());
+    REQUIRE(copied.arena() == destination_arena);
+    REQUIRE(copied.equals("copied\n"));
 }

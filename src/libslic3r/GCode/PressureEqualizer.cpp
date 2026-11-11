@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <algorithm>
 #include <string_view>
+#include <memory>
 
 #include "../libslic3r.h"
 #include "../PrintConfig.hpp"
@@ -87,6 +88,15 @@ PressureEqualizer::PressureEqualizer(const Slic3r::GCodeConfig &config) : m_use_
 #ifdef PRESSURE_EQUALIZER_DEBUG
     line_idx = 0;
 #endif
+}
+
+PressureEqualizer::~PressureEqualizer()
+{
+    // A canceled pipeline may still have its delayed layer queued.
+    while (!m_layer_results.empty()) {
+        delete m_layer_results.front();
+        m_layer_results.pop();
+    }
 }
 
 void PressureEqualizer::process_layer(const GCodeString& gcode)
@@ -183,16 +193,22 @@ LayerResult PressureEqualizer::process_layer(LayerResult &&input)
     const size_t next_layer_first_idx = m_gcode_lines.size();
 
     if (!input.nop_layer_result) {
+        if (input.gcode.arena() && m_output.arena() != input.gcode.arena())
+            m_output = GCodeString(input.gcode.arena());
         this->process_layer(input.gcode);
         input.gcode.clear(); // GCode is already processed, so it isn't needed to store it.
-        m_layer_results.emplace(new LayerResult(input));
+        // Queue insertion may allocate; retain ownership until it succeeds.
+        auto layer_result = std::make_unique<LayerResult>(input);
+        m_layer_results.emplace(layer_result.get());
+        layer_result.release();
     }
 
     if (is_first_layer) // Buffer previous input result and output NOP.
         return LayerResult::make_nop_layer_result();
 
     // Export previous layer.
-    LayerResult *prev_layer_result = m_layer_results.front();
+    // Output construction may throw after pop, so keep the delayed layer owned.
+    std::unique_ptr<LayerResult> prev_layer_result(m_layer_results.front());
     m_layer_results.pop();
 
     m_output.clear();
@@ -207,7 +223,6 @@ LayerResult PressureEqualizer::process_layer(LayerResult &&input)
 
     assert(!input.nop_layer_result || m_layer_results.empty());
     LayerResult out = std::move(*prev_layer_result);
-    delete prev_layer_result;
     return out;
 }
 

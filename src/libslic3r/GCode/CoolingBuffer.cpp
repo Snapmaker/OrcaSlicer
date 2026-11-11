@@ -1,12 +1,13 @@
 #include "../GCode.hpp"
 #include "CoolingBuffer.hpp"
-#include <boost/algorithm/string/predicate.hpp>
-#include <boost/algorithm/string/replace.hpp>
 #include <boost/log/trivial.hpp>
 #include <iostream>
 #include <float.h>
+#include <cstring>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <fast_float/fast_float.h>
 
 #if 0
     #define DEBUG
@@ -49,7 +50,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_t
 void CoolingBuffer::reset(const Vec3d &position)
 {
     // BBS: add I and J axis to store center of arc
-    m_current_pos.assign(7, 0.f);
+    m_current_pos.fill(0.f);
     m_current_pos[0] = float(position.x());
     m_current_pos[1] = float(position.y());
     m_current_pos[2] = float(position.z());
@@ -423,29 +424,70 @@ finished:
 	return new_feedrate;
 }
 
-std::string CoolingBuffer::process_layer(std::string &&gcode, size_t layer_id, bool flush)
+GCodeString CoolingBuffer::process_layer(GCodeString&& gcode, size_t layer_id, bool flush)
 {
-    // Cache the input G-code.
+    // Cache the input G-code. Block-stealing append, zero byte copies (falls back to
+    // a copying append by itself if our tail would split a line across blocks).
     if (m_gcode.empty())
         m_gcode = std::move(gcode);
     else
-        m_gcode += gcode;
+        m_gcode.append(std::move(gcode));
 
-    std::string out;
+    GCodeString out;
     if (flush) {
         // This is either an object layer or the very last print layer. Calculate cool down over the collected support layers
         // and one object layer.
         std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
+        // apply_layer_cooldown copies every byte it emits out of m_gcode, so the
+        // clear() below (block recycling) cannot invalidate the returned G-code.
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
         m_gcode.clear();
     }
     return out;
 }
 
+// Parse a floating point value from a G-code word, which is not terminated by a null character.
+// Parse normal decimal G-code values directly from the bounded line. Keep atof
+// as a fallback for unusual custom input (hexadecimal, overflow, invalid words).
+static inline double atof_in_line(const char* begin, const char* end)
+{
+    // Skip the leading white spaces of the value the same way atof() does.
+    for (; begin < end && (*begin == ' ' || *begin == '\t' || *begin == '\r' || *begin == '\v' || *begin == '\f'); ++begin)
+        ;
+    const char* number = begin;
+    if (number != end && *number == '+')
+        ++number;
+    double     value;
+    const auto result = fast_float::from_chars(number, end, value);
+    if (result.ec == std::errc() && !(result.ptr != end && (*result.ptr == 'x' || *result.ptr == 'X')))
+        return value;
+    std::string str(begin, end);
+    return atof(str.c_str());
+}
+
+// Parse an integer value from the rest of a G-code line with atoi() semantics
+// (leading white spaces skipped, optional sign, then digits), but bounded to the
+// line, since the line lives in a chunked GCodeString and is not null terminated.
+static inline int atoi_in_line(std::string_view sv)
+{
+    size_t i = 0;
+    for (; i < sv.size() && (sv[i] == ' ' || sv[i] == '\t' || sv[i] == '\n' || sv[i] == '\v' || sv[i] == '\f' || sv[i] == '\r'); ++i)
+        ;
+    bool negative = false;
+    if (i < sv.size() && (sv[i] == '+' || sv[i] == '-')) {
+        negative = (sv[i] == '-');
+        ++i;
+    }
+    int value = 0;
+    for (; i < sv.size() && sv[i] >= '0' && sv[i] <= '9'; ++i)
+        value = value * 10 + (sv[i] - '0');
+    return negative ? -value : value;
+}
+
 // Parse the layer G-code for the moves, which could be adjusted.
 // Return the list of parsed lines, bucketed by an extruder.
-std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::string &gcode, std::vector<float> &current_pos) const
+std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const GCodeString& gcode, std::array<float, 7>& current_pos) const
 {
     std::vector<PerExtruderAdjustments> per_extruder_adjustments(m_extruder_ids.size());
     std::vector<size_t>                 map_extruder_to_per_extruder_adjustment(m_num_extruders, 0);
@@ -468,8 +510,6 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
 
     unsigned int      current_extruder  = m_current_extruder;
     PerExtruderAdjustments *adjustment  = &per_extruder_adjustments[map_extruder_to_per_extruder_adjustment[current_extruder]];
-    const char       *line_start = gcode.c_str();
-    const char       *line_end   = line_start;
     // Index of an existing CoolingLine of the current adjustment, which holds the feedrate setting command
     // for a sequence of extrusion moves.
     size_t            active_speed_modifier = size_t(-1);
@@ -478,35 +518,51 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
     // Time of any other movements before the first extrusion will be excluded from the layer time.
     bool layer_had_extrusion = false;
 
-    for (; *line_start != 0; line_start = line_end) 
-    {
-        while (*line_end != '\n' && *line_end != 0)
-            ++ line_end;
+    // Zero-copy line walk over the chunked buffer. The CoolingLine line_start / line_end
+    // stay global byte offsets into "gcode", numerically identical to the former
+    // c_str() pointer arithmetic, so apply_layer_cooldown can revisit them.
+    GCodeString::LineCursor cursor(gcode);
+    std::string_view        sline;
+    size_t                  gstart = 0;
+    size_t                  glen   = 0;
+    bool parsing_stopped = false;
+    while (!parsing_stopped && cursor.next(sline, gstart, glen)) {
+        // The legacy C-string scan stops at the first NUL, including one in
+        // the middle of a line. Keep raw tail bytes for apply_layer_cooldown.
+        const size_t nul = sline.find('\0');
+        if (nul != std::string_view::npos) {
+            if (nul == 0)
+                break;
+            sline = sline.substr(0, nul);
+            glen = nul;
+            parsing_stopped = true;
+        }
         // sline will not contain the trailing '\n'.
-        std::string sline(line_start, line_end);
+        const char* sline_end = sline.data() + sline.size();
         // CoolingLine will contain the trailing '\n'.
-        if (*line_end == '\n')
-            ++ line_end;
-        CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
-        if (boost::starts_with(sline, "G0 "))
+        CoolingLine line(0, gstart, gstart + glen);
+        if (sline.rfind("G0 ", 0) == 0)
             line.type = CoolingLine::TYPE_G0;
-        else if (boost::starts_with(sline, "G1 "))
+        else if (sline.rfind("G1 ", 0) == 0)
             line.type = CoolingLine::TYPE_G1;
-        else if (boost::starts_with(sline, "G92 "))
+        else if (sline.rfind("G92 ", 0) == 0)
             line.type = CoolingLine::TYPE_G92;
-        else if (boost::starts_with(sline, "G2 "))
+        else if (sline.rfind("G2 ", 0) == 0)
             line.type = CoolingLine::TYPE_G2;
-        else if (boost::starts_with(sline, "G3 "))
+        else if (sline.rfind("G3 ", 0) == 0)
             line.type = CoolingLine::TYPE_G3;
         if (line.type) {
             // G0, G1 or G92
             // Parse the G-code line.
-            std::vector<float> new_pos(current_pos);
+            std::array<float, 7> new_pos(current_pos);
             const char *c = sline.data() + 3;
             for (;;) {
-                // Skip whitespaces.
-                for (; *c == ' ' || *c == '\t'; ++ c);
-                if (*c == 0 || *c == ';')
+                // Skip whitespaces. Bounded by sline_end: the byte at sline_end is
+                // '\n' (or one past the final line) and is never a whitespace, so the
+                // bound does not change the outcome of the former unbounded loop.
+                for (; c != sline_end && (*c == ' ' || *c == '\t'); ++c)
+                    ;
+                if (c == sline_end || *c == 0 || *c == ';')
                     break;
 
                 assert(is_decimal_separator_point()); // for atof
@@ -515,7 +571,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                               (*c == 'E') ? 3 : (*c == 'F') ? 4 :
                               (*c == 'I') ? 5 : (*c == 'J') ? 6 : size_t(-1);
                 if (axis != size_t(-1)) {
-                    new_pos[axis] = float(atof(++c));
+                    new_pos[axis] = float(atof_in_line(++c, sline_end));
                     if (axis == 4) {
                         // Convert mm/min to mm/sec.
                         new_pos[4] /= 60.f;
@@ -528,17 +584,18 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     }
                 }
                 // Skip this word.
-                for (; *c != ' ' && *c != '\t' && *c != 0; ++ c);
+                for (; c != sline_end && *c != ' ' && *c != '\t' && *c != 0; ++c)
+                    ;
             }
-            bool external_perimeter = boost::contains(sline, ";_EXTERNAL_PERIMETER");
-            bool wipe               = boost::contains(sline, ";_WIPE");
+            bool external_perimeter = sline.find(";_EXTERNAL_PERIMETER") != std::string_view::npos;
+            bool wipe               = sline.find(";_WIPE") != std::string_view::npos;
             if (external_perimeter)
                 line.type |= CoolingLine::TYPE_EXTERNAL_PERIMETER;
             if (wipe)
                 line.type |= CoolingLine::TYPE_WIPE;
 
             // Orca: only slow down movements since the first extrusion
-            if (boost::contains(sline, ";_EXTRUDE_SET_SPEED"))
+            if (sline.find(";_EXTRUDE_SET_SPEED") != std::string_view::npos)
                 layer_had_extrusion = true;
             
             // ORCA: Dont slowdown external perimeters for layer time feature
@@ -548,7 +605,7 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             
             // ORCA: Dont slowdown external perimeters for layer time works by not marking the external perimeter as adjustable, 
             // hence the slowdown algorithm ignores it.
-            if (boost::contains(sline, ";_EXTRUDE_SET_SPEED") && ! wipe && adjust_external) {
+            if (sline.find(";_EXTRUDE_SET_SPEED") != std::string_view::npos && !wipe && adjust_external) {
                 line.type |= CoolingLine::TYPE_ADJUSTABLE;
                 active_speed_modifier = adjustment->lines.size();
             }
@@ -607,11 +664,11 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                     line.type = 0;
                 }
             }
-            current_pos = std::move(new_pos);
-        } else if (boost::starts_with(sline, ";_EXTRUDE_END")) {
+            current_pos = new_pos;
+        } else if (sline.rfind(";_EXTRUDE_END", 0) == 0) {
             line.type = CoolingLine::TYPE_EXTRUDE_END;
             active_speed_modifier = size_t(-1);
-        } else if (boost::starts_with(sline, m_toolchange_prefix)) {
+        } else if (sline.rfind(m_toolchange_prefix, 0) == 0) {
             unsigned int new_extruder = 0;
             auto ret = std::from_chars(sline.data() + m_toolchange_prefix.size(), sline.data() + sline.size(), new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
@@ -630,32 +687,32 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                         BOOST_LOG_TRIVIAL(error) << "CoolingBuffer encountered an invalid toolchange, maybe from a custom gcode: " << sline;
                 }
             }
-        } else if (boost::starts_with(sline, ";_OVERHANG_FAN_START")) {
+        } else if (sline.rfind(";_OVERHANG_FAN_START", 0) == 0) {
             line.type = CoolingLine::TYPE_OVERHANG_FAN_START;
-        } else if (boost::starts_with(sline, ";_OVERHANG_FAN_END")) {
+        } else if (sline.rfind(";_OVERHANG_FAN_END", 0) == 0) {
             line.type = CoolingLine::TYPE_OVERHANG_FAN_END;
-        } else if (boost::starts_with(sline, ";_INTERNAL_BRIDGE_FAN_START")) { // ORCA: Add support for separate internal bridge fan speed control
+        } else if (sline.rfind(";_INTERNAL_BRIDGE_FAN_START", 0) == 0) { // ORCA: Add support for separate internal bridge fan speed control
             line.type = CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START;
-        } else if (boost::starts_with(sline, ";_INTERNAL_BRIDGE_FAN_END")) { // ORCA: Add support for separate internal bridge fan speed control
+        } else if (sline.rfind(";_INTERNAL_BRIDGE_FAN_END", 0) == 0) { // ORCA: Add support for separate internal bridge fan speed control
             line.type = CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_END;
-        } else if (boost::starts_with(sline, ";_SUPP_INTERFACE_FAN_START")) {
+        } else if (sline.rfind(";_SUPP_INTERFACE_FAN_START", 0) == 0) {
             line.type = CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START;
-        } else if (boost::starts_with(sline, ";_SUPP_INTERFACE_FAN_END")) {
+        } else if (sline.rfind(";_SUPP_INTERFACE_FAN_END", 0) == 0) {
             line.type = CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_END;
-        } else if (boost::starts_with(sline, ";_IRONING_FAN_START")) { // ORCA: Add support for ironing fan speed control
+        } else if (sline.rfind(";_IRONING_FAN_START", 0) == 0) { // ORCA: Add support for ironing fan speed control
             line.type = CoolingLine::TYPE_IRONING_FAN_START;
-        } else if (boost::starts_with(sline, ";_IRONING_FAN_END")) { // ORCA: Add support for ironing fan speed control
+        } else if (sline.rfind(";_IRONING_FAN_END", 0) == 0) { // ORCA: Add support for ironing fan speed control
             line.type = CoolingLine::TYPE_IRONING_FAN_END;
-        } else if (boost::starts_with(sline, "G4 ")) {
+        } else if (sline.rfind("G4 ", 0) == 0) {
             // Parse the wait time.
             line.type = CoolingLine::TYPE_G4;
             size_t pos_S = sline.find('S', 3);
             size_t pos_P = sline.find('P', 3);
             assert(is_decimal_separator_point()); // for atof
-            line.time = line.time_max = float(
-                (pos_S > 0) ? atof(sline.c_str() + pos_S + 1) :
-                (pos_P > 0) ? atof(sline.c_str() + pos_P + 1) * 0.001 : 0.);
-        } else if (boost::starts_with(sline, ";_FORCE_RESUME_FAN_SPEED")) {
+            line.time = line.time_max = float((pos_S != std::string_view::npos) ? atof_in_line(sline.data() + pos_S + 1, sline_end) :
+                                              (pos_P != std::string_view::npos) ? atof_in_line(sline.data() + pos_P + 1, sline_end) * 0.001 :
+                                                                                  0.);
+        } else if (sline.rfind(";_FORCE_RESUME_FAN_SPEED", 0) == 0) {
             line.type = CoolingLine::TYPE_FORCE_RESUME_FAN;
         }
 
@@ -916,17 +973,55 @@ float CoolingBuffer::calculate_layer_slowdown(std::vector<PerExtruderAdjustments
     return elapsed_time_total0;
 }
 
+// Append the "rest of line" comment to "out" with the cooling markers stripped.
+// Byte-identical to the former std::string + boost::replace_all(comment, marker, "")
+// chain: every occurrence of ";_EXTRUDE_SET_SPEED" (always) and, depending on the
+// line type, ";_EXTERNAL_PERIMETER" / ";_WIPE" is removed, all other bytes pass
+// through verbatim. All markers start with ';' and none contains another, so a
+// single left-to-right scan at the original positions matches the sequential
+// replace_all passes exactly.
+static void append_comment_markers_stripped(GCodeString& out, std::string_view comment, bool strip_external_perimeter, bool strip_wipe)
+{
+    static constexpr std::string_view marker_set_speed = ";_EXTRUDE_SET_SPEED";
+    static constexpr std::string_view marker_external  = ";_EXTERNAL_PERIMETER";
+    static constexpr std::string_view marker_wipe      = ";_WIPE";
+    size_t                            i                = 0;
+    while (i < comment.size()) {
+        // Copy everything up to the next ';' in one chunk.
+        const size_t semicolon = comment.find(';', i);
+        const size_t plain_end = (semicolon == std::string_view::npos) ? comment.size() : semicolon;
+        if (plain_end > i)
+            out.append(comment.data() + i, plain_end - i);
+        if (semicolon == std::string_view::npos)
+            break;
+        // At a ';': drop the marker if it matches, otherwise emit the ';' verbatim.
+        size_t marker_len = 0;
+        if (comment.compare(semicolon, marker_set_speed.size(), marker_set_speed) == 0)
+            marker_len = marker_set_speed.size();
+        else if (strip_external_perimeter && comment.compare(semicolon, marker_external.size(), marker_external) == 0)
+            marker_len = marker_external.size();
+        else if (strip_wipe && comment.compare(semicolon, marker_wipe.size(), marker_wipe) == 0)
+            marker_len = marker_wipe.size();
+        if (marker_len > 0)
+            i = semicolon + marker_len;
+        else {
+            out.append(';');
+            i = semicolon + 1;
+        }
+    }
+}
+
 // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
 // Returns the adjusted G-code.
-std::string CoolingBuffer::apply_layer_cooldown(
+GCodeString CoolingBuffer::apply_layer_cooldown(
     // Source G-code for the current layer.
-    const std::string                      &gcode,
+    const GCodeString& gcode,
     // ID of the current layer, used to disable fan for the first n layers.
-    size_t                                  layer_id, 
+    size_t layer_id,
     // Total time of this layer after slow down, used to control the fan.
-    float                                   layer_time,
+    float layer_time,
     // Per extruder list of G-code lines and their cool down attributes.
-    std::vector<PerExtruderAdjustments>    &per_extruder_adjustments)
+    std::vector<PerExtruderAdjustments>& per_extruder_adjustments)
 {
     // First sort the adjustment lines by of multiple extruders by their position in the source G-code.
     std::vector<const CoolingLine*> lines;
@@ -941,8 +1036,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         std::sort(lines.begin(), lines.end(), [](const CoolingLine *ln1, const CoolingLine *ln2) { return ln1->line_start < ln2->line_start; } );
     }
     // Second generate the adjusted G-code.
-    std::string new_gcode;
-    new_gcode.reserve(gcode.size() * 2);
+    GCodeString new_gcode;
     bool overhang_fan_control= false;
     int  overhang_fan_speed   = 0;
     bool internal_bridge_fan_control= false; // ORCA: Add support for separate internal bridge fan speed control
@@ -1040,7 +1134,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
         }
     };
 
-    const char         *pos               = gcode.c_str();
+    // Current read position as a global byte offset into "gcode".
+    size_t              pos               = 0;
     int                 current_feedrate  = 0;
     change_extruder_set_fan(true);
 
@@ -1054,20 +1149,24 @@ std::string CoolingBuffer::apply_layer_cooldown(
     bool need_set_fan = false;
 
     for (const CoolingLine *line : lines) {
-        const char *line_start  = gcode.c_str() + line->line_start;
-        const char *line_end    = gcode.c_str() + line->line_end;
+        const size_t line_start = line->line_start;
+        const size_t line_end   = line->line_end;
         if (line_start > pos)
-            new_gcode.append(pos, line_start - pos);
+            // Copy the segment between the previous line and this one, possibly
+            // spanning block boundaries.
+            new_gcode.append(gcode, pos, line_start);
         if (line->type & CoolingLine::TYPE_SET_TOOL) {
             unsigned int new_extruder = 0;
-            auto ret = std::from_chars(line_start + m_toolchange_prefix.size(), line_end, new_extruder);
+            // A line never crosses a block boundary (I1), so a contiguous view is safe.
+            std::string_view lv  = gcode.view_at(line_start, line_end - line_start);
+            auto             ret = std::from_chars(lv.data() + m_toolchange_prefix.size(), lv.data() + lv.size(), new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
                 if (new_extruder != m_current_extruder) {
                     m_current_extruder = new_extruder;
                     change_extruder_set_fan(true);
                 }
             }
-            new_gcode.append(line_start, line_end - line_start);
+            new_gcode.append(gcode, line_start, line_end);
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
             if (overhang_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
                 need_set_fan = true;
@@ -1120,23 +1219,42 @@ std::string CoolingBuffer::apply_layer_cooldown(
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
             // Just remove this comment.
         } else if (line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE | CoolingLine::TYPE_HAS_F)) {
+            // This line is a G0/G1/G2/G3 word never crossing a block boundary (I1):
+            // take a contiguous zero-copy view of it. lv includes the trailing '\n'.
+            const std::string_view lv = gcode.view_at(line_start, line_end - line_start);
             // Find the start of a comment, or roll to the end of line.
-            const char *end = line_start;
-            for (; end < line_end && *end != ';'; ++ end);
-            // Find the 'F' word.
-            const char *fpos            = strstr(line_start + 2, " F") + 2;
-            int         new_feedrate    = current_feedrate;
+            size_t end_idx = 0;
+            for (; end_idx < lv.size() && lv[end_idx] != ';'; ++end_idx)
+                ;
+            size_t end_pos = line_start + end_idx;
+            // Find the 'F' word: the first " F" starting at line_start + 2. The search is
+            // bounded to this line; the former strstr() ran past the line end, relying on
+            // the NUL terminator of the whole buffer (every marked line emitted by this
+            // slicer carries its F word, so the found position is identical).
+            size_t fpos_idx = lv.substr(0, end_idx).find(" F", 2);
+            if (fpos_idx == std::string_view::npos) {
+                // A marker in custom G-code need not have a feedrate word.
+                // Preserve the command and clean only its internal markers.
+                new_gcode.append(lv.data(), end_idx);
+                append_comment_markers_stripped(new_gcode, lv.substr(end_idx), (line->type & CoolingLine::TYPE_EXTERNAL_PERIMETER) != 0,
+                                                (line->type & CoolingLine::TYPE_WIPE) != 0);
+                pos = line_end;
+                continue;
+            }
+            // First char of the F value (just past the 'F').
+            const size_t fpos_pos     = std::min(line_start + fpos_idx + 2, line_end);
+            int          new_feedrate = current_feedrate;
             // Modify the F word of the current G-code line.
-            bool        modify          = false;
+            bool modify = false;
             // Remove the F word from the current G-code line.
-            bool        remove          = false;
-            assert(fpos != nullptr);
-            new_feedrate = line->slowdown ? int(floor(60. * line->feedrate + 0.5)) : atoi(fpos);
+            bool remove  = false;
+            new_feedrate = line->slowdown ? int(floor(60. * line->feedrate + 0.5)) :
+                                            atoi_in_line(lv.substr(std::min(fpos_idx + 2, lv.size())));
             if (new_feedrate == current_feedrate) {
                 // No need to change the F value.
                 if ((line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) || line->length == 0.)
                     // Feedrate does not change and this line does not move the print head. Skip the complete G-code line including the G-code comment.
-                    end = line_end;
+                    end_idx = lv.size();
                 else
                     // Remove the feedrate from the G0/G1 line. The G-code line may become empty!
                     remove = true;
@@ -1146,60 +1264,59 @@ std::string CoolingBuffer::apply_layer_cooldown(
             } else {
                 // The F value is different from current_feedrate, but not slowed down, thus the G-code line will not be modified.
                 // Emit the line without the comment.
-                new_gcode.append(line_start, end - line_start);
+                new_gcode.append(gcode, line_start, end_pos);
                 current_feedrate = new_feedrate;
             }
             if (modify || remove) {
                 if (modify) {
                     // Replace the feedrate.
-                    new_gcode.append(line_start, fpos - line_start);
+                    new_gcode.append(gcode, line_start, fpos_pos);
                     current_feedrate = new_feedrate;
                     char buf[64];
-                    sprintf(buf, "%d", int(current_feedrate));
-                    new_gcode += buf;
+                    int  buf_len = snprintf(buf, sizeof(buf), "%d", int(current_feedrate));
+                    new_gcode.append(buf, buf_len);
                 } else {
                     // Remove the feedrate word.
-                    const char *f = fpos;
-                    // Roll the pointer before the 'F' word.
-                    for (f -= 2; f > line_start && (*f == ' ' || *f == '\t'); -- f);
+                    // Roll the index before the 'F' word (onto the space of " F").
+                    size_t f_idx = fpos_idx;
+                    for (; f_idx > 0 && (lv[f_idx] == ' ' || lv[f_idx] == '\t'); --f_idx)
+                        ;
 
-                    if ((f - line_start == 1) && *line_start == 'G' && (*f == '1' || *f == '0')) {
+                    if ((f_idx == 1) && lv[0] == 'G' && (lv[1] == '1' || lv[1] == '0')) {
                         // BBS: only remain "G1" or "G0" of this line after remove 'F' part, don't save
                     } else {
                         // Append up to the F word, without the trailing whitespace.
-                        new_gcode.append(line_start, f - line_start + 1);
+                        new_gcode.append(gcode, line_start, line_start + f_idx + 1);
                     }
                 }
                 // Skip the non-whitespaces of the F parameter up the comment or end of line.
-                for (; fpos != end && *fpos != ' ' && *fpos != ';' && *fpos != '\n'; ++ fpos);
+                size_t fpos = fpos_idx + 2;
+                for (; fpos < end_idx && lv[fpos] != ' ' && lv[fpos] != ';' && lv[fpos] != '\n'; ++fpos)
+                    ;
                 // Append the rest of the line without the comment.
-                if (fpos < end)
+                if (fpos < end_idx)
                     // The G-code line is not empty yet. Emit the rest of it.
-                    new_gcode.append(fpos, end - fpos);
-                else if (remove && new_gcode == "G1") {
+                    new_gcode.append(gcode, line_start + fpos, end_pos);
+                else if (remove && new_gcode.equals("G1")) {
                     // The G-code line only contained the F word, now it is empty. Remove it completely including the comments.
-                    new_gcode.resize(new_gcode.size() - 2);
-                    end = line_end;
+                    new_gcode.rewind_to(new_gcode.size() - 2);
+                    end_idx = lv.size();
+                    end_pos = line_end;
                 }
             }
             // Process the rest of the line.
-            if (end < line_end) {
+            if (end_idx < lv.size()) {
                 if (line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) {
                     // Process comments, remove ";_EXTRUDE_SET_SPEED", ";_EXTERNAL_PERIMETER", ";_WIPE"
-                    std::string comment(end, line_end);
-                    boost::replace_all(comment, ";_EXTRUDE_SET_SPEED", "");
-                    if (line->type & CoolingLine::TYPE_EXTERNAL_PERIMETER)
-                        boost::replace_all(comment, ";_EXTERNAL_PERIMETER", "");
-                    if (line->type & CoolingLine::TYPE_WIPE)
-                        boost::replace_all(comment, ";_WIPE", "");
-                    new_gcode += comment;
+                    append_comment_markers_stripped(new_gcode, lv.substr(end_idx), (line->type & CoolingLine::TYPE_EXTERNAL_PERIMETER) != 0,
+                                                    (line->type & CoolingLine::TYPE_WIPE) != 0);
                 } else {
                     // Just attach the rest of the source line.
-                    new_gcode.append(end, line_end - end);
+                    new_gcode.append(gcode, end_pos, line_end);
                 }
             }
         } else {
-            new_gcode.append(line_start, line_end - line_start);
+            new_gcode.append(gcode, line_start, line_end);
         }
 
         if (need_set_fan) {
@@ -1231,9 +1348,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
         }
         pos = line_end;
     }
-    const char *gcode_end = gcode.c_str() + gcode.size();
-    if (pos < gcode_end)
-        new_gcode.append(pos, gcode_end - pos);
+    if (pos < gcode.size())
+        new_gcode.append(gcode, pos, gcode.size());
 
     return new_gcode;
 }

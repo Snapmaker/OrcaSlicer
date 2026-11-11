@@ -1,3 +1,4 @@
+#include <cstring>
 #include "SpiralVase.hpp"
 #include "GCode.hpp"
 #include <sstream>
@@ -63,7 +64,7 @@ SpiralVase::SpiralPoint nearest_point_on_lines(SpiralVase::SpiralPoint          
 }
 } // namespace SpiralVase
 
-std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
+GCodeString SpiralVase::process_layer(GCodeString &&gcode, bool last_layer)
 {
     /*  This post-processor relies on several assumptions:
         - all layers are processed through it, including those that are not supposed
@@ -72,24 +73,32 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
           at the beginning
         - each layer is composed by suitable geometry (i.e. a single complete loop)
         - loops were not clipped before calling this method  */
-    
+
     // If we're not going to modify G-code, just feed it to the reader
-    // in order to update positions.
+    // in order to update positions. Chunk boundaries fall on line boundaries,
+    // so the reader may consume the buffer block by block and the layer is
+    // passed on with no copy at all.
     if (! m_enabled) {
-        m_reader.parse_buffer(gcode);
-        return gcode;
+        bool parsing_stopped = false;
+        gcode.for_each_block([this, &parsing_stopped](const char *data, size_t len) {
+            if (parsing_stopped)
+                return;
+            m_reader.parse_buffer(std::string_view(data, len));
+            parsing_stopped = std::memchr(data, '\0', len) != nullptr;
+        });
+        return std::move(gcode);
     }
-    
+
     // Get total XY length for this layer by summing all extrusion moves.
     float total_layer_length = 0;
     float layer_height = 0;
     float z = 0.f;
-    
+
     {
         //FIXME Performance warning: This copies the GCodeConfig of the reader.
         GCodeReader r = m_reader;  // clone
         bool set_z = false;
-        r.parse_buffer(gcode, [&total_layer_length, &layer_height, &z, &set_z]
+        auto collect_stats = [&total_layer_length, &layer_height, &z, &set_z]
             (GCodeReader &reader, const GCodeReader::GCodeLine &line) {
             if (line.cmd_is("G1")) {
                 if (line.extruding(reader)) {
@@ -102,6 +111,15 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
                     }
                 }
             }
+        };
+        // Chunk boundaries fall on line boundaries, so the cloned reader can
+        // consume the layer block by block with no flattening copy.
+        bool parsing_stopped = false;
+        gcode.for_each_block([&r, &collect_stats, &parsing_stopped](const char *data, size_t len) {
+            if (parsing_stopped)
+                return;
+            r.parse_buffer(std::string_view(data, len), collect_stats);
+            parsing_stopped = std::memchr(data, '\0', len) != nullptr;
         });
     }
 
@@ -112,8 +130,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
     std::vector<SpiralVase::SpiralPoint>* previous_layer = m_previous_layer;
 
     bool smooth_spiral = m_smooth_spiral;
-    std::string new_gcode;
-    std::string transition_gcode;
+    GCodeString new_gcode;
+    GCodeString transition_gcode;
     float max_xy_dist_for_smoothing = m_max_xy_smoothing;
     //FIXME Tapering of the transition layer only works reliably with relative extruder distances.
     // For absolute extruder distances it will be switched off.
@@ -127,7 +145,7 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
 
     float len = 0.f;
     SpiralVase::SpiralPoint last_point = previous_layer != NULL && previous_layer->size() >0? previous_layer->at(previous_layer->size()-1): SpiralVase::SpiralPoint(0,0);
-    m_reader.parse_buffer(gcode, [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate]
+    auto process_line = [&new_gcode, &z, total_layer_length, layer_height, transition_in, &len, &current_layer, &previous_layer, &transition_gcode, transition_out, smooth_spiral, &max_xy_dist_for_smoothing, &last_point, starting_flowrate, finishing_flowrate]
         (GCodeReader &reader, GCodeReader::GCodeLine line) {
         if (line.cmd_is("G1")) {
             // Orca: Filter out retractions at layer change
@@ -136,7 +154,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
                 // If this is the initial Z move of the layer, replace it with a
                 // (redundant) move to the last Z of previous layer.
                 line.set(Z, z);
-                new_gcode += line.raw() + '\n';
+                new_gcode += line.raw();
+                new_gcode += '\n';
                 return;
             } else {
                 float dist_XY = line.dist_XY(reader);
@@ -156,7 +175,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
                             GCodeReader::GCodeLine transitionLine(line);
                             float finishing_e_factor = finishing_flowrate + ((1.f -factor) * (1.f - finishing_flowrate));
                             transitionLine.set(E, line.e() * finishing_e_factor, 5 /*decimal_digits*/);
-                            transition_gcode += transitionLine.raw() + '\n';
+                            transition_gcode += transitionLine.raw();
+                            transition_gcode += '\n';
                         }
                         // This line is the core of Spiral Vase mode, ramp up the Z smoothly
                         line.set(Z, z + factor * layer_height);
@@ -189,7 +209,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
                                 }
                             }
                         }
-                        new_gcode += line.raw() + '\n';
+                        new_gcode += line.raw();
+                        new_gcode += '\n';
                     }
                     return;
                     /*  Skip travel moves: the move to first perimeter point will
@@ -202,16 +223,28 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_layer)
                 }
             }
         }
-        new_gcode += line.raw() + '\n';
+        new_gcode += line.raw();
+        new_gcode += '\n';
         if(transition_out) {
-            transition_gcode += line.raw() + '\n';
+            transition_gcode += line.raw();
+            transition_gcode += '\n';
         }
+    };
+    // Chunk boundaries fall on line boundaries, so the reader state carries
+    // across blocks exactly as with a flattened string.
+    bool parsing_stopped = false;
+    gcode.for_each_block([this, &process_line, &parsing_stopped](const char *data, size_t blk_len) {
+        if (parsing_stopped)
+            return;
+        m_reader.parse_buffer(std::string_view(data, blk_len), process_line);
+        parsing_stopped = std::memchr(data, '\0', blk_len) != nullptr;
     });
 
     delete m_previous_layer;
     m_previous_layer = current_layer;
-    
-    return new_gcode + transition_gcode;
+
+    new_gcode += std::move(transition_gcode);
+    return new_gcode;
 }
 
 }

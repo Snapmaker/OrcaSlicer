@@ -38,6 +38,7 @@
 #include <string_view>
 
 #include <regex>
+#include <locale>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/find.hpp>
 #include <boost/foreach.hpp>
@@ -591,7 +592,7 @@ GCodeString WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
             "Error: WipeTowerIntegration::append_tcr unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    GCodeString gcode;
+    GCodeString gcode(gcodegen.gcode_arena());
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -772,7 +773,7 @@ GCodeString WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
         // Warm path: the surrounding toolchange snippet assembly stays std::string
         // based, so the travel move is generated into a chunked buffer and joined
         // with one small copy per toolchange.
-        GCodeString start_pos_gcode;
+        GCodeString start_pos_gcode(gcodegen.gcode_arena());
         gcodegen.travel_to(start_pos_gcode, wipe_tower_point_to_object_point(gcodegen, start_pos + plate_origin_2d), erMixed,
                            "Move to start pos");
         std::string start_pos_str = start_pos_gcode.to_string();
@@ -857,7 +858,7 @@ GCodeString WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
             "Error: WipeTowerIntegration::append_tcr2 unexpected toolchange: layer_idx=%1% tool_change_idx=%2% requested=%3% expected=%4% initial=%5%",
             m_layer_idx, m_tool_change_idx, new_extruder_id, tcr.new_tool, tcr.initial_tool));
 
-    GCodeString gcode;
+    GCodeString gcode(gcodegen.gcode_arena());
 
     // Toolchangeresult.gcode assumes the wipe tower corner is at the origin (except for priming lines)
     // We want to rotate and shift all extrusions (gcode postprocessing) and starting and ending position
@@ -945,7 +946,7 @@ GCodeString WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     if (has_nozzle_change) {
         // move to start_pos before nozzle change
         // Warm path: generated into a chunked buffer, joined with one small copy.
-        GCodeString start_pos_gcode;
+        GCodeString start_pos_gcode(gcodegen.gcode_arena());
         Point start_pos = wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.start_pos) + plate_origin_2d);
         if (will_go_down) {
             start_pos_gcode += gcodegen.writer().travel_to_xy(gcodegen.point_to_gcode(start_pos), "Move to nozzle change start pos");
@@ -1413,7 +1414,7 @@ Vec2d WipeTowerIntegration::extruder_offset_at(size_t extruder_id) const
 
 GCodeString WipeTowerIntegration::prime(GCode& gcodegen)
 {
-    GCodeString gcode;
+    GCodeString gcode(gcodegen.gcode_arena());
     if (!gcodegen.is_BBL_Printer()) {
         for (const WipeTower::ToolChangeResult& tcr : m_priming) {
             if (!tcr.extrusions.empty())
@@ -1426,7 +1427,7 @@ GCodeString WipeTowerIntegration::prime(GCode& gcodegen)
 GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, bool finish_layer,
                                               bool local_z_unplanned, double local_z_nominal_layer_z)
 {
-    GCodeString gcode;
+    GCodeString gcode(gcodegen.gcode_arena());
     auto realign_nominal_toolchange_idx = [&](int requested_extruder_id) {
         if (requested_extruder_id < 0 || m_layer_idx < 0 || m_layer_idx >= (int)m_tool_changes.size())
             return;
@@ -1502,7 +1503,7 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
                                      << " layer_idx=" << m_layer_idx
                                      << " extruder_id=" << extruder_id
                                      << " tool_change_idx=" << m_tool_change_idx;
-            return GCodeString(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
+            return gcodegen.make_gcode_string(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
         }
 
         size_t &slot_idx = m_local_z_reserve_slot_idx[size_t(m_layer_idx)];
@@ -1513,7 +1514,7 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
                                        << " extruder_id=" << extruder_id
                                        << " reserved_slots=" << layer_slots.size()
                                        << " consumed_slots=" << slot_idx;
-            return GCodeString(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
+            return gcodegen.make_gcode_string(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
         }
 
         const WipeTower::box_coordinates &slot = layer_slots[slot_idx++];
@@ -1522,7 +1523,7 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
             BOOST_LOG_TRIVIAL(debug) << "Local-Z reserve has no matching wipe-tower layer metadata, using direct extruder switch"
                                      << " layer_idx=" << m_layer_idx
                                      << " extruder_id=" << extruder_id;
-            return GCodeString(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
+            return gcodegen.make_gcode_string(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
         }
 
         const float layer_height = m_tool_changes[m_layer_idx].front().layer_height;
@@ -1564,7 +1565,7 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
                 (layer_height * (line_width - layer_height * float(1.f - M_PI / 4.f)) / filament_area) * std::max(0.f, extra_flow) :
                 0.f;
         if (line_width <= 0.f || flow_per_mm <= 0.f)
-            return GCodeString(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
+            return gcodegen.make_gcode_string(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
 
         const float inset_x = std::min(line_width, std::max(0.f, (slot.ru.x() - slot.ld.x()) * 0.25f));
         const float inset_y = std::min(line_width * 0.5f, std::max(0.f, (slot.ru.y() - slot.rd.y()) * 0.25f));
@@ -1573,7 +1574,7 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
         const float y_min   = slot.ld.y() + inset_y;
         const float y_max   = slot.lu.y() - inset_y;
         if (x_max - x_min <= float(EPSILON) || y_max - y_min <= float(EPSILON))
-            return GCodeString(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
+            return gcodegen.make_gcode_string(gcodegen.set_extruder(unsigned(extruder_id), toolchange_print_z));
 
         std::vector<Vec2f> local_path;
         local_path.reserve(16);
@@ -1795,7 +1796,7 @@ bool WipeTowerIntegration::is_empty_wipe_tower_gcode(GCode& gcodegen, int extrud
 
 GCodeString WipeTowerIntegration::finalize(GCode& gcodegen)
 {
-    GCodeString gcode;
+    GCodeString gcode(gcodegen.gcode_arena());
     return gcode;
 }
 
@@ -2647,7 +2648,15 @@ static BambuBedType to_bambu_bed_type(BedType type)
 
 void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGeneratorCallback thumbnail_cb)
 {
+    // Release delayed text from a previous export before opening a new arena session.
+    m_cooling_buffer.reset();
+    m_spiral_vase.reset();
+    m_pressure_equalizer.reset();
+    m_pa_processor.reset();
+    m_fan_mover.reset();
+    m_gcode_arena = GCodeString::make_arena();
     m_region_config_bindings.clear();
+    clear_instance_name_cache();
     m_overhang_query_cache = {};
     PROFILE_FUNC();
 
@@ -2664,8 +2673,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
     m_last_mm3_per_mm = 0.;
 #endif // ENABLE_GCODE_VIEWER_DATA_CHECKING
-
-    m_fan_mover.release();
 
     m_writer.set_is_bbl_machine(is_bbl_printers);
 
@@ -3273,7 +3280,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     // flush FanMover buffer to avoid modifying the start gcode if it's manual.
     if (!machine_start_gcode.empty() && this->m_fan_mover.get() != nullptr)
-        file.write(this->m_fan_mover.get()->process_gcode(GCodeString(), true));
+        file.write(this->m_fan_mover.get()->process_gcode(GCodeString(m_gcode_arena), true));
 
     // Process filament-specific gcode.
     /* if (has_wipe_tower) {
@@ -3418,7 +3425,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                     }
                     file.write(m_writer.travel_to_z(m_max_layer_z));
                     {
-                        GCodeString gcode;
+                        GCodeString gcode(m_gcode_arena);
                         this->travel_to(gcode, Point(0, 0), erNone, "move to origin position for next object");
                         file.write(gcode);
                     }
@@ -3535,7 +3542,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     // if needed, write the gcode_label_objects_end
     {
-        GCodeString gcode;
+        GCodeString gcode(m_gcode_arena);
         m_writer.add_object_change_labels(gcode);
         file.write(gcode);
     }
@@ -5174,16 +5181,27 @@ static Point find_start_point(ExtrusionLoop& loop, float start_angle)
 // Orca: Klipper can't parse object names with spaces and other spetical characters
 std::string sanitize_instance_name(const std::string& name)
 {
-    // Replace sequences of non-word characters with an underscore
-    std::string result = std::regex_replace(name, std::regex("[ !@#$%^&*()=+\\[\\]{};:\",']+"), "_");
-    // Remove leading and trailing underscores
-    if (!result.empty() && result.front() == '_') {
+    // Compile once only for the classic-locale path. A regex built under an
+    // arbitrary caller locale must retain the legacy per-call construction.
+    static constexpr char invalid_characters[] = "[ !@#$%^&*()=+\\[\\]{};:\",']+";
+    std::string           result;
+    if (std::locale() == std::locale::classic()) {
+        static const std::regex classic_pattern = []() {
+            std::regex pattern;
+            pattern.imbue(std::locale::classic());
+            pattern.assign(invalid_characters);
+            return pattern;
+        }();
+        result = std::regex_replace(name, classic_pattern, "_");
+    } else {
+        result = std::regex_replace(name, std::regex(invalid_characters), "_");
+    }
+    // These remove ONE underscore at each end. Repeated sanitation is not
+    // generally idempotent, so keep get_instance_name's second pass intact.
+    if (!result.empty() && result.front() == '_')
         result.erase(result.begin());
-    }
-    if (!result.empty() && result.back() == '_') {
+    if (!result.empty() && result.back() == '_')
         result.erase(result.end() - 1);
-    }
-
     return result;
 }
 
@@ -5194,7 +5212,21 @@ inline std::string get_instance_name(const PrintObject* object, size_t inst_id)
     return sanitize_instance_name(name);
 }
 
-inline std::string get_instance_name(const PrintObject* object, const PrintInstance& inst) { return get_instance_name(object, inst.id); }
+// This helper is used only during object-info setup and the serial generation stage.
+// Nonclassic locales retain per-call formatting, including stateful custom facets.
+const std::string& GCode::cached_instance_name(const PrintObject* object, size_t inst_id)
+{
+    if (std::locale() != std::locale::classic()) {
+        m_uncached_instance_name = get_instance_name(object, inst_id);
+        return m_uncached_instance_name;
+    }
+    auto& names = m_instance_names[object];
+    auto  found = names.find(inst_id);
+    if (found == names.end())
+        found = names.emplace(inst_id, get_instance_name(object, inst_id)).first;
+    return found->second;
+}
+
 
 GCodeString GCode::generate_skirt(const Print&                     print,
                                   const ExtrusionEntityCollection& skirt,
@@ -5206,7 +5238,7 @@ GCodeString GCode::generate_skirt(const Print&                     print,
                                   std::vector<coordf_t>&           skirt_done)
 {
     bool        first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
-    GCodeString gcode;
+    GCodeString gcode(m_gcode_arena);
     // Extrude skirt at the print_z of the raft layers and normal object layers
     // not at the print_z of the interlaced support material layers.
     // Map from extruder ID to <begin, end> index of skirt loops to be extruded with that extruder.
@@ -5342,7 +5374,7 @@ LayerResult GCode::process_layer(const Print& print,
     // The layer is generated straight into the chunked buffer; the extrusion
     // chain appends into it and the finished buffer is handed to LayerResult
     // with a block-stealing move (no whole-layer copies).
-    GCodeString gcode;
+    GCodeString gcode(m_gcode_arena);
     assert(is_decimal_separator_point()); // for the sprintfs
 
     // add tag for processor
@@ -6828,7 +6860,7 @@ LayerResult GCode::process_layer(const Print& print,
             gcode += generate_skirt(print, print.skirt(), Point(0, 0), layer.object()->config().skirt_start_angle, layer_tools, layer,
                                     extruder_id, m_skirt_done);
 
-        GCodeString gcode_toolchange;
+        GCodeString gcode_toolchange(m_gcode_arena);
         if (has_wipe_tower) {
             if (!m_wipe_tower->is_empty_wipe_tower_gcode(*this, extruder_id, extruder_id == layer_extruders.back())) {
                 if (need_insert_timelapse_gcode_for_traditional && !has_insert_timelapse_gcode) {
@@ -7029,7 +7061,7 @@ LayerResult GCode::process_layer(const Print& print,
                         const auto gflavor = print.config().gcode_flavor.value;
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
-                                                          get_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                                                          cached_instance_name(&instance_to_print.print_object, inst.id) + "\n");
                         } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
                             std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
                             m_writer.set_object_start_str(str);
@@ -7193,7 +7225,7 @@ LayerResult GCode::process_layer(const Print& print,
                         const auto gflavor = print.config().gcode_flavor.value;
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
-                                                        get_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                                                        cached_instance_name(&instance_to_print.print_object, inst.id) + "\n");
                         } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
@@ -7980,11 +8012,12 @@ void GCode::GCodeOutputStream::write(const GCodeString &what)
 {
     // Chunk boundaries of a GCodeString fall on line boundaries, therefore each block may be
     // written out and fed to the processor independently, with no intermediate flattening copy.
+    GCodeReader::GCodeLine scratch;
     bool parsing_stopped = false;
-    what.for_each_block([this, &parsing_stopped](const char *data, size_t len) {
+    what.for_each_block([this, &scratch, &parsing_stopped](const char *data, size_t len) {
         fwrite(data, 1, len, this->f);
         if (!parsing_stopped) {
-            this->m_processor.process_buffer(std::string_view(data, len));
+            this->m_processor.process_buffer(std::string_view(data, len), scratch);
             parsing_stopped = std::memchr(data, '\0', len) != nullptr;
         }
     });
@@ -8173,7 +8206,7 @@ void GCode::_extrude(GCodeString &gcode, const ExtrusionPath& path, std::string_
 
     if (!skip_accel_jerk_switch_for_short_pointillism) {
         if (m_writer.get_gcode_flavor() == gcfKlipper) {
-            gcode += m_writer.set_accel_and_jerk(acceleration_i, jerk);
+            m_writer.set_accel_and_jerk(gcode, acceleration_i, jerk);
 
         } else {
             gcode += m_writer.set_print_acceleration(acceleration_i);
@@ -8971,7 +9004,7 @@ void GCode::travel_to(GCodeString &gcode, const Point& point, ExtrusionRole role
         }
     }
     if (m_writer.get_gcode_flavor() == gcfKlipper) {
-        gcode += m_writer.set_accel_and_jerk(acceleration_to_set, jerk_to_set);
+        m_writer.set_accel_and_jerk(gcode, acceleration_to_set, jerk_to_set);
     } else {
         gcode += m_writer.set_travel_acceleration(acceleration_to_set);
         gcode += m_writer.set_jerk_xy(jerk_to_set);
@@ -9631,7 +9664,7 @@ std::string GCode::set_object_info(Print* print)
                 inst.id        = inst_id++;
                 auto bbox      = inst.get_bounding_box();
                 auto center    = print->translate_to_print_space(Vec2d(bbox.center().x(), bbox.center().y()));
-                auto inst_name = get_instance_name(object, inst);
+                const auto& inst_name = cached_instance_name(object, inst.id);
                 if (gflavor == gcfKlipper) {
                     gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
                           << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";

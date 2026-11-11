@@ -433,14 +433,14 @@ GCodeString CoolingBuffer::process_layer(GCodeString&& gcode, size_t layer_id, b
     else
         m_gcode.append(std::move(gcode));
 
-    GCodeString out;
+    GCodeString out(m_gcode.arena());
     if (flush) {
         // This is either an object layer or the very last print layer. Calculate cool down over the collected support layers
         // and one object layer.
         std::vector<PerExtruderAdjustments> per_extruder_adjustments = this->parse_layer_gcode(m_gcode, m_current_pos);
         float layer_time_stretched = this->calculate_layer_slowdown(per_extruder_adjustments);
-        // apply_layer_cooldown copies every byte it emits out of m_gcode, so the
-        // clear() below (block recycling) cannot invalidate the returned G-code.
+        // Selected source ranges are packed into compact output storage.
+        // Clearing the input leaves the returned output bytes intact.
         out = this->apply_layer_cooldown(m_gcode, layer_id, layer_time_stretched, per_extruder_adjustments);
         m_gcode.clear();
     }
@@ -1011,6 +1011,14 @@ static void append_comment_markers_stripped(GCodeString& out, std::string_view c
     }
 }
 
+static void append_cooling_source_range(GCodeString& output, const GCodeString& source, size_t begin, size_t end)
+{
+    // Pack all selected ranges to keep output spans compact. This avoids
+    // retaining source fragments and repeated downstream parse/write calls
+    // for lines separated by removed cooling markers.
+    output.append_copy(source, begin, end);
+}
+
 // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
 // Returns the adjusted G-code.
 GCodeString CoolingBuffer::apply_layer_cooldown(
@@ -1036,7 +1044,7 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
         std::sort(lines.begin(), lines.end(), [](const CoolingLine *ln1, const CoolingLine *ln2) { return ln1->line_start < ln2->line_start; } );
     }
     // Second generate the adjusted G-code.
-    GCodeString new_gcode;
+    GCodeString new_gcode(gcode.arena());
     bool overhang_fan_control= false;
     int  overhang_fan_speed   = 0;
     bool internal_bridge_fan_control= false; // ORCA: Add support for separate internal bridge fan speed control
@@ -1152,9 +1160,9 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
         const size_t line_start = line->line_start;
         const size_t line_end   = line->line_end;
         if (line_start > pos)
-            // Copy the segment between the previous line and this one, possibly
+            // Append the segment between the previous line and this one, possibly
             // spanning block boundaries.
-            new_gcode.append(gcode, pos, line_start);
+            append_cooling_source_range(new_gcode, gcode, pos, line_start);
         if (line->type & CoolingLine::TYPE_SET_TOOL) {
             unsigned int new_extruder = 0;
             // A line never crosses a block boundary (I1), so a contiguous view is safe.
@@ -1166,7 +1174,7 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
                     change_extruder_set_fan(true);
                 }
             }
-            new_gcode.append(gcode, line_start, line_end);
+            append_cooling_source_range(new_gcode, gcode, line_start, line_end);
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
             if (overhang_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
                 need_set_fan = true;
@@ -1263,14 +1271,21 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
                 modify = true;
             } else {
                 // The F value is different from current_feedrate, but not slowed down, thus the G-code line will not be modified.
-                // Emit the line without the comment.
-                new_gcode.append(gcode, line_start, end_pos);
                 current_feedrate = new_feedrate;
+                if ((line->type & (CoolingLine::TYPE_ADJUSTABLE | CoolingLine::TYPE_EXTERNAL_PERIMETER | CoolingLine::TYPE_WIPE)) == 0) {
+                    // No cooling markers need stripping. Append the complete unchanged
+                    // line in one range instead of joining command and comment copies.
+                    append_cooling_source_range(new_gcode, gcode, line_start, line_end);
+                    end_idx = lv.size();
+                } else {
+                    // The command is unchanged, but its cooling markers are removed below.
+                    append_cooling_source_range(new_gcode, gcode, line_start, end_pos);
+                }
             }
             if (modify || remove) {
                 if (modify) {
                     // Replace the feedrate.
-                    new_gcode.append(gcode, line_start, fpos_pos);
+                    append_cooling_source_range(new_gcode, gcode, line_start, fpos_pos);
                     current_feedrate = new_feedrate;
                     char buf[64];
                     int  buf_len = snprintf(buf, sizeof(buf), "%d", int(current_feedrate));
@@ -1286,7 +1301,7 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
                         // BBS: only remain "G1" or "G0" of this line after remove 'F' part, don't save
                     } else {
                         // Append up to the F word, without the trailing whitespace.
-                        new_gcode.append(gcode, line_start, line_start + f_idx + 1);
+                        append_cooling_source_range(new_gcode, gcode, line_start, line_start + f_idx + 1);
                     }
                 }
                 // Skip the non-whitespaces of the F parameter up the comment or end of line.
@@ -1296,7 +1311,7 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
                 // Append the rest of the line without the comment.
                 if (fpos < end_idx)
                     // The G-code line is not empty yet. Emit the rest of it.
-                    new_gcode.append(gcode, line_start + fpos, end_pos);
+                    append_cooling_source_range(new_gcode, gcode, line_start + fpos, end_pos);
                 else if (remove && new_gcode.equals("G1")) {
                     // The G-code line only contained the F word, now it is empty. Remove it completely including the comments.
                     new_gcode.rewind_to(new_gcode.size() - 2);
@@ -1312,11 +1327,11 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
                                                     (line->type & CoolingLine::TYPE_WIPE) != 0);
                 } else {
                     // Just attach the rest of the source line.
-                    new_gcode.append(gcode, end_pos, line_end);
+                    append_cooling_source_range(new_gcode, gcode, end_pos, line_end);
                 }
             }
         } else {
-            new_gcode.append(gcode, line_start, line_end);
+            append_cooling_source_range(new_gcode, gcode, line_start, line_end);
         }
 
         if (need_set_fan) {
@@ -1349,7 +1364,7 @@ GCodeString CoolingBuffer::apply_layer_cooldown(
         pos = line_end;
     }
     if (pos < gcode.size())
-        new_gcode.append(gcode, pos, gcode.size());
+        append_cooling_source_range(new_gcode, gcode, pos, gcode.size());
 
     return new_gcode;
 }

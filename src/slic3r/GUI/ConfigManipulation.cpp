@@ -789,6 +789,14 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     (config->opt_int("skirt_height") > 1 || config->opt_enum<DraftShield>("draft_shield") != dsEnabled);
     toggle_line("support_speed", have_support_material || have_skirt_height);
     toggle_line("support_interface_speed", have_support_material && have_support_interface);
+    // Support top interface speed split: only meaningful with top interface layers.
+    bool have_top_interface_speed_split = have_support_material && have_support_interface &&
+        config->opt_int("support_interface_top_layers") > 0;
+    toggle_line("support_top_interface_speed_split", have_top_interface_speed_split);
+    bool top_interface_speed_split_on = have_top_interface_speed_split &&
+        config->opt_bool("support_top_interface_speed_split");
+    for (auto el : {"support_top_interface_top_speed", "support_top_interface_middle_speed", "support_top_interface_first_speed"})
+        toggle_line(el, top_interface_speed_split_on);
 
     // BBS
     //toggle_field("support_material_synchronize_layers", have_support_soluble);

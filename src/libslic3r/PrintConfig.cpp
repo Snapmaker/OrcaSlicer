@@ -5681,6 +5681,60 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 80. });
 
+    def = this->add("support_top_interface_speed_split", coBool);
+    def->label = L("Split top interface speeds");
+    def->category = L("Speed");
+    def->tooltip = L("Split the top support interface speed per actual interface layer group of each separate "
+                     "horizontal contact area.\n\n"
+                     "Applies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides "
+                     "always keep the original support interface speed, as do areas that cannot be reliably "
+                     "identified as horizontal.\n\n"
+                     "When enabled, the top interface layers below each separate horizontal contact area are "
+                     "classified independently: the interface layer closest to the model underside is printed "
+                     "with the top interface speed, the deepest interface layer of that group with the first "
+                     "layer speed, and the layers in between with the middle layer speed. This also applies "
+                     "when a top Z distance is configured; the outermost interface layer below the gap is "
+                     "still the top layer.\n\n"
+                     "When the interface group is a single layer, the top speed is used; when it has two "
+                     "layers, the first and the top speeds are used. Contact areas that are geometrically "
+                     "separate are always classified independently, even when the support body below them is "
+                     "connected, and the same applies to separate tips of the same tree support.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("support_top_interface_top_speed", coFloats);
+    def->label = L("Top interface top layer");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the top interface layer closest to a horizontal model underside. Sloped and "
+                     "curved undersides are not affected and keep the support interface speed. "
+                     "Requires \"Split top interface speeds\" to be enabled.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 80. });
+
+    def = this->add("support_top_interface_middle_speed", coFloats);
+    def->label = L("Top interface middle layers");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the top interface layers between the deepest one and the one closest to a "
+                     "horizontal model underside. Requires \"Split top interface speeds\" to be enabled.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 80. });
+
+    def = this->add("support_top_interface_first_speed", coFloats);
+    def->label = L("Top interface first layer");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the deepest top interface layer of each horizontal contact group, which "
+                     "connects the interface stack to the support body. The \"first layer\" here is a layer "
+                     "of this interface stack, not the first layer of the print job. "
+                     "Requires \"Split top interface speeds\" to be enabled.");
+    def->sidetext = "mm/s";	// milimeters per second, don't need translation
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 80. });
+
     def = this->add("support_base_pattern", coEnum);
     def->label = L("Base pattern");
     def->category = L("Support");
@@ -7594,6 +7648,9 @@ const std::vector<std::string>& process_flow_variant_options()
         "small_perimeter_threshold",
         "support_speed",
         "support_interface_speed",
+        "support_top_interface_top_speed",
+        "support_top_interface_middle_speed",
+        "support_top_interface_first_speed",
         "initial_layer_speed",
         "initial_layer_infill_speed",
         "initial_layer_travel_speed",

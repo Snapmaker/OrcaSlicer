@@ -6,6 +6,7 @@
 #include <vector>
 #include "ClipperUtils.hpp"
 #include "ExPolygon.hpp"
+#include "FlatInterfaceSupport.hpp"
 #include "Point.hpp"
 #include "Slicing.hpp"
 #include "MinimumSpanningTree.hpp"
@@ -92,6 +93,7 @@ struct SupportNode
             }
             is_sharp_tail = parent->is_sharp_tail;
             skin_direction = parent->skin_direction;
+            flat_sourced = parent->flat_sourced;
         }
     }
 
@@ -149,6 +151,16 @@ struct SupportNode
      */
     int support_roof_layers_below;
     int obj_layer_nr;
+
+    // Support top interface speed split (horizontal contact groups only): the tip's
+    // overhang matched a horizontal (bed-parallel) model underside, therefore the
+    // roof stack printed for this branch may use the split speeds. Sloped / curved
+    // undersides never set this and keep the plain interface speed.
+    bool flat_sourced = false;
+    // Set after the drops are complete: this node is interface material but none of
+    // its child branches is, i.e. it is the deepest interface layer of its group
+    // (the "first layer" of the speed split).
+    bool split_first_layer = false;
 
     /*!
      * \brief Whether to try to go towards the build plate.
@@ -505,6 +517,11 @@ public:
     };
     std::map<const ExPolygon*, OverhangType> overhang_types;
     std::vector<std::pair<Vec3f, Vec3f>>      m_vertical_enforcer_points;
+
+    // Support top interface speed split (horizontal contact groups only): valid when
+    // flat_split_active, collected from the object meshes once per generate().
+    bool              flat_split_active = false;
+    FlatContactPatches flat_patches;
 
 private:
     /*!

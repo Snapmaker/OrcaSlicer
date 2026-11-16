@@ -21698,3 +21698,27 @@ msgstr ""
 #~ "Zusammenführung der Äste und spart viel Material (Standard), während der "
 #~ "Hybridmodus bei großen überhängenden Flächen eine ähnliche Struktur wie "
 #~ "bei normalen Stützstrukturen erzeugt."
+
+msgid "Split top interface speeds"
+msgstr "Obere Kontaktschicht-Geschwindigkeiten aufteilen"
+
+msgid "Split the top support interface speed per actual interface layer group of each separate horizontal contact area.\n\nApplies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides always keep the original support interface speed, as do areas that cannot be reliably identified as horizontal.\n\nWhen enabled, the top interface layers below each separate horizontal contact area are classified independently: the interface layer closest to the model underside is printed with the top interface speed, the deepest interface layer of that group with the first layer speed, and the layers in between with the middle layer speed. This also applies when a top Z distance is configured; the outermost interface layer below the gap is still the top layer.\n\nWhen the interface group is a single layer, the top speed is used; when it has two layers, the first and the top speeds are used. Contact areas that are geometrically separate are always classified independently, even when the support body below them is connected, and the same applies to separate tips of the same tree support."
+msgstr "Teilt die Geschwindigkeit der oberen Stützkontaktschicht je tatsächlicher Interface-Gruppe jedes einzelnen horizontalen Kontakts auf.\n\nGilt nur für horizontale (parallel zum Druckbett verlaufende) Modell-Unterseiten. Schräge und gekrümmte Unterseiten behalten stets die ursprüngliche Stütz-Interface-Geschwindigkeit, ebenso Bereiche, die nicht zuverlässig als horizontal erkannt werden können.\n\nIst die Funktion aktiviert, werden die oberen Interface-Schichten unter jedem einzelnen horizontalen Kontaktbereich unabhängig klassifiziert: die Interface-Schicht nächst der Modell-Unterseite druckt mit der oberen Interface-Geschwindigkeit, die tiefste Interface-Schicht der Gruppe mit der Geschwindigkeit der ersten Schicht und die dazwischenliegenden Schichten mit der mittleren Interface-Geschwindigkeit. Dies gilt auch bei konfiguriertem oberen Z-Abstand; die äußerste Interface-Schicht unter dem Abstand bleibt die oberste Schicht.\n\nBesteht die Interface-Gruppe aus einer einzelnen Schicht, wird die obere Geschwindigkeit verwendet; bei zwei Schichten die der ersten und der obersten. Geometrisch getrennte Kontaktbereiche werden stets unabhängig klassifiziert, selbst wenn der Stützkörper darunter verbunden ist; dasselbe gilt für einzelne Spitzen desselben Baumstütze."
+
+msgid "Top interface top layer"
+msgstr "Obere Kontaktschicht: oberste Lage"
+
+msgid "Speed of the top interface layer closest to a horizontal model underside. Sloped and curved undersides are not affected and keep the support interface speed. Requires \"Split top interface speeds\" to be enabled."
+msgstr "Geschwindigkeit der Interface-Schicht nächst einer horizontalen Modell-Unterseite. Schräge und gekrümmte Unterseiten sind nicht betroffen und behalten die Stütz-Interface-Geschwindigkeit. Erfordert aktiviertes \"Obere Kontaktschicht-Geschwindigkeiten aufteilen\"."
+
+msgid "Top interface middle layers"
+msgstr "Obere Kontaktschicht: mittlere Lagen"
+
+msgid "Speed of the top interface layers between the deepest one and the one closest to a horizontal model underside. Requires \"Split top interface speeds\" to be enabled."
+msgstr "Geschwindigkeit der oberen Interface-Schichten zwischen der tiefsten und der nächst einer horizontalen Modell-Unterseite. Erfordert aktiviertes \"Obere Kontaktschicht-Geschwindigkeiten aufteilen\"."
+
+msgid "Top interface first layer"
+msgstr "Obere Kontaktschicht: unterste Lage"
+
+msgid "Speed of the deepest top interface layer of each horizontal contact group, which connects the interface stack to the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgstr "Geschwindigkeit der tiefsten oberen Interface-Schicht jeder horizontalen Kontaktgruppe, die das Interface mit dem Stützkörper verbindet. Die \"erste Schicht\" ist hier eine Schicht dieses Interface-Stapels, nicht die erste Schicht des Druckauftrags. Erfordert aktiviertes \"Obere Kontaktschicht-Geschwindigkeiten aufteilen\"."

@@ -11,6 +11,7 @@
 
 #include "../libslic3r.h"
 #include "../Polygon.hpp"
+#include "FlatInterfaceSupport.hpp"
 #include "SupportCommon.hpp"
 #include "SupportTransitionLayer.hpp"
 
@@ -692,20 +693,21 @@ inline SupportGeneratorLayer& layer_allocate(
 class InterfacePlacer {
 public:
     InterfacePlacer(
-        const SlicingParameters         &slicing_parameters, 
+        const SlicingParameters         &slicing_parameters,
         const SupportParameters         &support_parameters,
-        const TreeSupportSettings       &config, 
-        SupportGeneratorLayerStorage    &layer_storage, 
+        const TreeSupportSettings       &config,
+        SupportGeneratorLayerStorage    &layer_storage,
         SupportGeneratorLayersPtr       &top_contacts,
         SupportGeneratorLayersPtr       &top_interfaces,
-        SupportGeneratorLayersPtr       &top_base_interfaces) 
+        SupportGeneratorLayersPtr       &top_base_interfaces)
     :
         slicing_parameters(slicing_parameters), support_parameters(support_parameters), config(config),
-        layer_storage(layer_storage), top_contacts(top_contacts), top_interfaces(top_interfaces), top_base_interfaces(top_base_interfaces)  
+        layer_storage(layer_storage), top_contacts(top_contacts), top_interfaces(top_interfaces), top_base_interfaces(top_base_interfaces)
     {}
     InterfacePlacer(const InterfacePlacer& rhs) :
         slicing_parameters(rhs.slicing_parameters), support_parameters(rhs.support_parameters), config(rhs.config),
-        layer_storage(rhs.layer_storage), top_contacts(rhs.top_contacts), top_interfaces(rhs.top_interfaces), top_base_interfaces(rhs.top_base_interfaces) 
+        layer_storage(rhs.layer_storage), top_contacts(rhs.top_contacts), top_interfaces(rhs.top_interfaces), top_base_interfaces(rhs.top_base_interfaces),
+        flat_split_active(rhs.flat_split_active), flat_patches(rhs.flat_patches)
     {}
 
     const SlicingParameters    &slicing_parameters;
@@ -713,15 +715,28 @@ public:
     const TreeSupportSettings  &config;
     SupportGeneratorLayersPtr&  top_contacts_mutable() { return this->top_contacts; }
 
+    // Support top interface speed split (horizontal contact groups only): registry of
+    // the horizontal undersides of the object, valid when flat_split_active. The roof
+    // stack pieces overlapping a horizontal footprint are recorded per patch on the
+    // interface layers; everything else keeps the plain interface speed.
+    bool                       flat_split_active = false;
+    const FlatContactPatches  *flat_patches = nullptr;
+
 public:
     // Insert the contact layer and some of the inteface and base interface layers below.
-    void add_roofs(std::vector<Polygons> &&new_roofs, const size_t insert_layer_idx)
+    void add_roofs(std::vector<Polygons> &&new_roofs, const size_t insert_layer_idx,
+        // Support top interface speed split: flat sourced sub areas of every roof level
+        // (indexed like new_roofs), plus the model underside window they were matched in.
+        const std::vector<Polygons> *flat_roofs = nullptr, coordf_t flat_z_low = 0., coordf_t flat_z_high = 0.)
     {
         if (! new_roofs.empty()) {
             std::lock_guard<std::mutex> lock(m_mutex_layer_storage);
             for (size_t idx = 0; idx < new_roofs.size(); ++ idx)
-                if (! new_roofs[idx].empty())
+                if (! new_roofs[idx].empty()) {
                     add_roof_unguarded(std::move(new_roofs[idx]), insert_layer_idx - idx, idx);
+                    if (flat_roofs != nullptr && flat_patches != nullptr && idx < flat_roofs->size() && ! (*flat_roofs)[idx].empty())
+                        add_flat_roof_unguarded((*flat_roofs)[idx], insert_layer_idx - idx, idx, flat_z_low, flat_z_high);
+                }
         }
     }
 
@@ -747,10 +762,37 @@ public:
             dtt_roof <= support_parameters.num_top_interface_layers_only() ? this->top_interfaces : this->top_base_interfaces;
         SupportGeneratorLayer*& l = layers[insert_layer_idx];
         if (l == nullptr)
-            l = &layer_allocate_unguarded(layer_storage, dtt_roof == 0 ? SupporLayerType::TopContact : SupporLayerType::TopInterface, 
+            l = &layer_allocate_unguarded(layer_storage, dtt_roof == 0 ? SupporLayerType::TopContact : SupporLayerType::TopInterface,
                     slicing_parameters, config, insert_layer_idx);
         // will be unioned in finalize_interface_and_support_areas()
         append(l->polygons, std::move(new_roofs));
+    }
+
+    // Support top interface speed split: record the flat sourced piece of a roof level
+    // per horizontal contact patch on the target layer. Caller holds the layer storage
+    // mutex.
+    void add_flat_roof_unguarded(const Polygons &flat_piece, const size_t insert_layer_idx, const size_t dtt_roof,
+                                 coordf_t flat_z_low, coordf_t flat_z_high)
+    {
+        SupportGeneratorLayersPtr &layers =
+            dtt_roof == 0 ? this->top_contacts :
+            dtt_roof <= support_parameters.num_top_interface_layers_only() ? this->top_interfaces : this->top_base_interfaces;
+        SupportGeneratorLayer*& l = layers[insert_layer_idx];
+        if (l == nullptr)
+            return;
+        std::vector<std::pair<size_t, Polygons>> attr;
+        flat_patches->attribute_per_patch(flat_piece, flat_z_low, flat_z_high, &attr);
+        for (auto &entry : attr) {
+            bool merged = false;
+            for (FlatSplitAttribution &dst : l->flat_split_areas)
+                if (dst.patch_id == entry.first) {
+                    dst.polygons = union_(std::move(dst.polygons), std::move(entry.second));
+                    merged = true;
+                    break;
+                }
+            if (! merged)
+                l->flat_split_areas.emplace_back(entry.first, std::move(entry.second));
+        }
     }
 
 private:

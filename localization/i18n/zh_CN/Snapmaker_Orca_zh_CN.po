@@ -15777,3 +15777,27 @@ msgstr "参与冷却降速的悬垂阈值"
 
 msgid "Decide which overhang part join the cooling function to slow down the speed. Expressed as percentage which indicates how much width of the line is without support from the lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree."
 msgstr "决定哪部分悬垂结构参与冷却降速。以线宽无下层支撑的比例表示。100% 表示无论悬垂程度如何，所有外墙都强制参与冷却降速。"
+
+msgid "Split top interface speeds"
+msgstr "支撑顶部接触面速度细分"
+
+msgid "Split the top support interface speed per actual interface layer group of each separate horizontal contact area.\n\nApplies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides always keep the original support interface speed, as do areas that cannot be reliably identified as horizontal.\n\nWhen enabled, the top interface layers below each separate horizontal contact area are classified independently: the interface layer closest to the model underside is printed with the top interface speed, the deepest interface layer of that group with the first layer speed, and the layers in between with the middle layer speed. This also applies when a top Z distance is configured; the outermost interface layer below the gap is still the top layer.\n\nWhen the interface group is a single layer, the top speed is used; when it has two layers, the first and the top speeds are used. Contact areas that are geometrically separate are always classified independently, even when the support body below them is connected, and the same applies to separate tips of the same tree support."
+msgstr "按每个独立水平接触区域实际生成的界面层组细分支撑顶部界面速度。\n\n仅适用于水平（平行于打印平台）的模型下表面。倾斜与曲面下表面始终使用原有支撑界面速度，无法可靠识别为水平面的区域同样回退。\n\n开启后，每个独立水平接触区域下方的顶部界面层独立分类：最靠近模型下表面的界面层使用顶层接触面速度，该层组最深的界面层使用第一层接触面速度，中间各层使用中间层接触面速度。设置顶部 Z 间距时同样适用；间隙下方最外侧的界面层仍为顶层。\n\n界面层组只有一层时使用顶层速度；两层时使用第一层与顶层速度。几何上独立的接触区域始终独立分类，即使下方支撑主体相连；同一树支撑的不同树尖同样如此。"
+
+msgid "Top interface top layer"
+msgstr "顶层接触面速度"
+
+msgid "Speed of the top interface layer closest to a horizontal model underside. Sloped and curved undersides are not affected and keep the support interface speed. Requires \"Split top interface speeds\" to be enabled."
+msgstr "距水平模型下表面最近的顶部界面层速度。倾斜与曲面下表面不受影响，继续使用支撑界面速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface middle layers"
+msgstr "中间层接触面速度"
+
+msgid "Speed of the top interface layers between the deepest one and the one closest to a horizontal model underside. Requires \"Split top interface speeds\" to be enabled."
+msgstr "水平接触组中最深层与最靠近模型下表面的界面层之间各层的速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface first layer"
+msgstr "第一层接触面速度"
+
+msgid "Speed of the deepest top interface layer of each horizontal contact group, which connects the interface stack to the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgstr "每个水平接触组最深的顶部界面层速度，该层将界面层组与支撑主体承接。这里的“第一层”指该界面层组中的层，而非打印任务首层。需开启“支撑顶部接触面速度细分”。"

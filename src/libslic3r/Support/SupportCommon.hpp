@@ -54,6 +54,11 @@ SupportGeneratorLayersPtr generate_raft_base(
 
 void tree_supports_generate_paths(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Flow &flow, const SupportParameters &support_params);
 
+// Support top interface speed split: tag the entities appended to dst starting at
+// position first with the split class (0 top, 1 middle, 2 first layer of a
+// horizontal contact group), recursing into nested collections.
+void set_top_speed_split_class(ExtrusionEntitiesPtr &entities, size_t first, int cls);
+
 void fill_expolygons_with_sheath_generate_paths(
     ExtrusionEntitiesPtr &dst, const Polygons &polygons, Fill *filler, float density, ExtrusionRole role, const Flow &flow, const SupportParameters& support_params, bool with_sheath, bool no_sort);
 

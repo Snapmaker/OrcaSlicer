@@ -286,6 +286,13 @@ public:
     // for tree supports
     ExPolygons base_areas;
 
+    // Support top interface speed split (horizontal contact groups only): interface
+    // material roof areas of flat sourced branches per split class. Disjoint subsets
+    // of roof_areas, filled by their own area groups.
+    ExPolygons flat_split_roof_top_areas;
+    ExPolygons flat_split_roof_middle_areas;
+    ExPolygons flat_split_roof_first_areas;
+
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }
@@ -312,7 +319,10 @@ protected:
     ExPolygons                                roof_1st_layer; // the layer just below roof. When working with PolySupport, this layer should be printed with regular material
     ExPolygons                                floor_areas;
     ExPolygons                                roof_gap_areas; // the areas in the gap between support roof and overhang
-    enum AreaType { BaseType = 0, RoofType = 1, FloorType = 2, Roof1stLayer = 3 };
+    enum AreaType { BaseType = 0, RoofType = 1, FloorType = 2, Roof1stLayer = 3,
+                    // Support top interface speed split (horizontal contact groups only):
+                    // roof areas of flat sourced branches, printed with the split speeds.
+                    RoofFlatTop = 4, RoofFlatMiddle = 5, RoofFlatFirst = 6 };
     struct AreaGroup
     {
         ExPolygon *area;

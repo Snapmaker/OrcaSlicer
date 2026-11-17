@@ -45,10 +45,13 @@ public:
                     Polygons *flat, Polygons *rest) const;
 
     // Attribute polygons already known to be flat sourced to individual patches,
-    // majority overlap per connected component. Components without a dominant
-    // patch are dropped (they stay in the fallback speed regions).
+    // split by footprint overlap per connected component. The part of a flat component
+    // that lies within margin_scaled of the dominant patch footprint (support margin)
+    // is attributed as well; everything further away stays at the plain interface
+    // speed, so a sloped overhang merging into the same component keeps its fallback.
     void attribute_per_patch(const Polygons &flat_src, coordf_t z_low, coordf_t z_high,
-                             std::vector<std::pair<size_t, Polygons>> *out) const;
+                             std::vector<std::pair<size_t, Polygons>> *out,
+                             double margin_scaled = 0.) const;
 
     const std::vector<FlatContactPatch> &patches() const { return m_patches; }
 

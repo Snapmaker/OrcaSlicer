@@ -781,7 +781,7 @@ public:
         if (l == nullptr)
             return;
         std::vector<std::pair<size_t, Polygons>> attr;
-        flat_patches->attribute_per_patch(flat_piece, flat_z_low, flat_z_high, &attr);
+        flat_patches->attribute_per_patch(flat_piece, flat_z_low, flat_z_high, &attr, scale_(1.0));
         for (auto &entry : attr) {
             bool merged = false;
             for (FlatSplitAttribution &dst : l->flat_split_areas)

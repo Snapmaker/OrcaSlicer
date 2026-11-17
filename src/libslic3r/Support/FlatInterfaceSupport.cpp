@@ -7,12 +7,21 @@
 #include "../TriangleMesh.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 #include <vector>
 
 namespace Slic3r {
 
 namespace {
+    // Diagnostic trace, enabled with FLAT_INTERFACE_SPLIT_TRACE=1. Never changes behaviour.
+    bool flat_trace_enabled()
+    {
+        static const bool enabled = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
+        return enabled;
+    }
+
     // A triangle qualifies as "horizontal underside" if its transformed normal is
     // pointing down and deviates from vertical by less than ~1 degree.
     // Tolerance rationale: float32 mesh coordinates contribute a normal error of
@@ -150,6 +159,13 @@ FlatContactPatches FlatContactPatches::collect(const PrintObject &object)
         return pa.y() < pb.y();
     });
 
+    if (flat_trace_enabled()) {
+        std::fprintf(stderr, "FLATSPLIT patches=%zu\n", out.m_patches.size());
+        for (size_t i = 0; i < out.m_patches.size(); ++ i)
+            std::fprintf(stderr, "FLATSPLIT patch[%zu] z=%.4f area=%.2fmm2\n",
+                i, out.m_patches[i].z, out.m_patches[i].area / (1000.0 * 1000.0));
+    }
+
     return out;
 }
 
@@ -173,6 +189,8 @@ void FlatContactPatches::split_flat(const Polygons &src, coordf_t z_low, coordf_
     Polygons mask = this->footprint_union(z_low, z_high);
     if (mask.empty()) {
         *rest = src;
+        if (flat_trace_enabled())
+            std::fprintf(stderr, "FLATSPLIT split z=[%.3f,%.3f] src=%.2f no_mask\n", z_low, z_high, area(src) / 1e6);
         return;
     }
     ExPolygons components = union_ex(src);
@@ -187,48 +205,86 @@ void FlatContactPatches::split_flat(const Polygons &src, coordf_t z_low, coordf_
         else
             polygons_append(*rest, std::move(comp_polys));
     }
+    if (flat_trace_enabled())
+        std::fprintf(stderr, "FLATSPLIT split z=[%.3f,%.3f] src=%.2f flat=%.2f rest=%.2f comps=%zu\n",
+            z_low, z_high, area(src) / 1e6, area(*flat) / 1e6, area(*rest) / 1e6, components.size());
 }
 
 void FlatContactPatches::attribute_per_patch(const Polygons &flat_src, coordf_t z_low, coordf_t z_high,
-                                             std::vector<std::pair<size_t, Polygons>> *out) const
+                                             std::vector<std::pair<size_t, Polygons>> *out,
+                                             double margin_scaled) const
 {
     out->clear();
     if (flat_src.empty() || m_patches.empty())
         return;
 
+    // One physical contact plane may be tiled by several coplanar patches (a ring
+    // assembled from several boxes, a face split by mesh segmentation, ...). A
+    // connected contact component may therefore be covered by the union of several
+    // patches rather than by one dominant patch. Split such a component between the
+    // patches by footprint intersection and keep every covered piece, instead of
+    // dropping the whole component because no single patch reaches the majority.
     ExPolygons components = union_ex(flat_src);
     for (ExPolygon &comp : components) {
         const double comp_area = area(comp);
         if (comp_area <= 0.)
             continue;
         Polygons comp_polys = to_polygons(std::move(comp));
-        size_t   best_patch = size_t(-1);
-        double   best_ov    = 0.;
+        Polygons covered;
+        std::vector<double> patch_areas(m_patches.size(), 0.);
         for (size_t pi = 0; pi < m_patches.size(); ++ pi) {
             const FlatContactPatch &patch = m_patches[pi];
             if (patch.z < z_low || patch.z > z_high || patch.footprint.empty())
                 continue;
             Polygons inter = intersection(comp_polys, patch.footprint);
-            const double ov = area(inter);
-            if (ov > best_ov) {
-                best_ov    = ov;
-                best_patch = pi;
-            }
-        }
-        if (best_patch != size_t(-1) && best_ov >= FLAT_MIN_OVERLAP_RATIO * comp_area) {
+            if (! covered.empty())
+                // Keep the attribution disjoint when coplanar footprints overlap.
+                inter = diff(std::move(inter), covered);
+            if (inter.empty())
+                continue;
+            patch_areas[pi] += area(inter);
+            covered = covered.empty() ? inter : union_(std::move(covered), inter);
             bool merged = false;
             for (auto &entry : *out)
-                if (entry.first == best_patch) {
-                    polygons_append(entry.second, std::move(comp_polys));
+                if (entry.first == pi) {
+                    polygons_append(entry.second, std::move(inter));
                     merged = true;
                     break;
                 }
             if (! merged)
-                out->emplace_back(best_patch, std::move(comp_polys));
+                out->emplace_back(pi, std::move(inter));
         }
-        // Components without a dominant patch are dropped: they stay at the
-        // fallback interface speed regions.
+        // The support margin around the contact (the generated contact polygons are
+        // slightly larger than the model footprint) belongs to the same contact. Only
+        // the strip within margin_scaled of the dominant footprint is attributed; a
+        // neighbouring sloped overhang merging into this component stays further away
+        // and therefore keeps the plain interface speed.
+        if (margin_scaled > 0.) {
+            size_t dominant = size_t(-1);
+            double dominant_area = 0.;
+            for (size_t pi = 0; pi < patch_areas.size(); ++ pi)
+                if (patch_areas[pi] > dominant_area) { dominant_area = patch_areas[pi]; dominant = pi; }
+            if (dominant != size_t(-1)) {
+                Polygons remainder = covered.empty() ? comp_polys : diff(comp_polys, covered);
+                if (! remainder.empty()) {
+                    // "near" is an empty macro under the Windows headers, use another name.
+                    Polygons near_strip = intersection(remainder, offset(m_patches[dominant].footprint, margin_scaled));
+                    if (! near_strip.empty()) {
+                        bool merged = false;
+                        for (auto &entry : *out)
+                            if (entry.first == dominant) {
+                                entry.second = union_(std::move(entry.second), std::move(near_strip));
+                                merged = true;
+                                break;
+                            }
+                        if (! merged)
+                            out->emplace_back(dominant, std::move(near_strip));
+                    }
+                }
+            }
+        }
     }
+    out->erase(std::remove_if(out->begin(), out->end(), [](const std::pair<size_t, Polygons> &e) { return e.second.empty(); }), out->end());
 }
 
 bool top_interface_speed_split_active(const PrintObject &object)

@@ -10,6 +10,8 @@
 #include "MutablePolygon.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <boost/log/trivial.hpp>
 #include <boost/container/static_vector.hpp>
@@ -2006,7 +2008,15 @@ static inline void fill_contact_layer(
         Polygons       flat_raw, rest_raw;
         flat_patches->split_flat(split_src, flat_z_low, flat_z_high, &flat_raw, &rest_raw);
         std::vector<std::pair<size_t, Polygons>> flat_attr;
-        flat_patches->attribute_per_patch(flat_raw, flat_z_low, flat_z_high, &flat_attr);
+        flat_patches->attribute_per_patch(flat_raw, flat_z_low, flat_z_high, &flat_attr, scale_(1.0 + object_config.support_expansion.value));
+        // The extrudable polygons of this layer come from a slightly different source
+        // than the split pieces (the snug contact ring, grid stretching). Relabel the
+        // strip within the patch footprint margin as the same class, so no unclassified
+        // sliver loops remain on the layers of the contact group. The strip is always a
+        // subset of this layer's own polygons, so the extruded geometry stays the
+        // baseline geometry, only the speed labels change.
+        const float footprint_margin = float(scale_(1.0 + object_config.support_expansion.value));
+        double near_strip_total = 0.;
         for (auto &attr : flat_attr) {
             Polygons piece;
             if (snug) {
@@ -2028,8 +2038,18 @@ static inline void fill_contact_layer(
                 SupportGridPattern support_grid_pattern_flat(&attr.second, &slices_margin.polygons, grid_params);
                 piece = support_grid_pattern_flat.extract_support(grid_params.expansion_to_slice, true);
             }
+            Polygons near_strip = intersection(offset(flat_patches->patches()[attr.first].footprint, footprint_margin), new_layer.polygons);
+            if (! near_strip.empty()) {
+                near_strip_total += area(near_strip) / 1e6;
+                piece = piece.empty() ? std::move(near_strip) : union_(std::move(piece), std::move(near_strip));
+            }
             if (! piece.empty())
                 new_layer.flat_split_areas.emplace_back(attr.first, std::move(piece));
+        }
+        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
+            std::fprintf(stderr, "FLATSPLIT fill layer=%zu z=%.2f src=%.2f flat=%.2f pieces=%zu polys=%.2f near=%.2f\n",
+                layer_id, new_layer.print_z, area(split_src) / 1e6, area(flat_raw) / 1e6,
+                new_layer.flat_split_areas.size(), area(new_layer.polygons) / 1e6, near_strip_total);
         }
     }
 }

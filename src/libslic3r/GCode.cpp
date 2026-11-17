@@ -7815,6 +7815,23 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
         for (const ExtrusionEntity* ee : extrusions) {
             ExtrusionRole role = ee->role();
             assert(role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition || role == erIroning);
+            if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && role == erSupportMaterialInterface) {
+                const int dbg_class = ee->top_speed_split_class();
+                double dbg_len = 0.;
+                {
+                    const ExtrusionPath* dp = dynamic_cast<const ExtrusionPath*>(ee);
+                    const ExtrusionMultiPath* dm = dynamic_cast<const ExtrusionMultiPath*>(ee);
+                    const ExtrusionLoop* dl = dynamic_cast<const ExtrusionLoop*>(ee);
+                    const ExtrusionEntityCollection* dc = dynamic_cast<const ExtrusionEntityCollection*>(ee);
+                    if (dp) dbg_len = dp->length();
+                    else if (dm) dbg_len = dm->length();
+                    else if (dl) dbg_len = dl->length();
+                    else if (dc) for (const ExtrusionEntity* de : dc->entities) dbg_len += de->length();
+                }
+                std::fprintf(stderr, "SPLITGCODE layer_z=%.2f role=interface class=%d len=%.1f f=%.1f\n",
+                    m_layer != nullptr ? m_layer->print_z : -1., dbg_class, dbg_len,
+                    (top_speed_split_active && dbg_class >= 0) ? split_speeds[dbg_class] : support_interface_speed);
+            }
             const char* label = (role == erSupportMaterial) ?
                                     support_label :
                                     ((role == erSupportMaterialInterface) ?

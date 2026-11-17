@@ -10,6 +10,8 @@
 #include "clipper/clipper_z.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <boost/container/static_vector.hpp>
 #include <boost/log/trivial.hpp>
@@ -426,6 +428,13 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     const Polygons         &piece = flat_attr_of(layer, patch_id);
                     Polygons               &dst   = (k + 1 == n) ? layer->flat_split_first_areas : layer->flat_split_middle_areas;
                     dst = dst.empty() ? piece : union_(std::move(dst), piece);
+                }
+                if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
+                    std::fprintf(stderr, "FLATSPLIT classify patch=%zu layers=%zu", patch_id, n);
+                    for (size_t k = 0; k < n; ++ k)
+                        std::fprintf(stderr, " [z=%.2f %s]", layers[k]->print_z,
+                            (k + 1 == n) ? "First" : "Middle");
+                    std::fprintf(stderr, "\n");
                 }
             }
             // The contact layers are the top interface layer of their group: all their
@@ -1014,6 +1023,32 @@ struct SupportGeneratorLayerExtruded
         Slic3r::polygons_append(this->layer->polygons, std::move(other.layer->polygons));
         this->layer->polygons = union_safety_offset(this->layer->polygons);
         other.layer->polygons.clear();
+        // 4) Support top interface speed split: keep the class areas of the merged
+        // layer. Same-print_z interface / contact layers may carry the class areas of
+        // different horizontal contact groups (the organic supports precompute their
+        // interface layers right below a same-print_z contact ring); dropping them
+        // here would print those areas with the plain interface speed.
+        if (other.layer != this->layer) {
+            auto merge_split = [](Polygons &dst, Polygons &src) {
+                if (! src.empty())
+                    dst = dst.empty() ? std::move(src) : union_(std::move(dst), std::move(src));
+            };
+            for (FlatSplitAttribution &attr : other.layer->flat_split_areas) {
+                bool merged = false;
+                for (FlatSplitAttribution &dst_attr : this->layer->flat_split_areas)
+                    if (dst_attr.patch_id == attr.patch_id) {
+                        dst_attr.polygons = union_(std::move(dst_attr.polygons), std::move(attr.polygons));
+                        merged = true;
+                        break;
+                    }
+                if (! merged)
+                    this->layer->flat_split_areas.emplace_back(std::move(attr));
+            }
+            other.layer->flat_split_areas.clear();
+            merge_split(this->layer->flat_split_top_areas,    other.layer->flat_split_top_areas);
+            merge_split(this->layer->flat_split_middle_areas, other.layer->flat_split_middle_areas);
+            merge_split(this->layer->flat_split_first_areas,  other.layer->flat_split_first_areas);
+        }
     }
 
     void polygons_append(Polygons &dst) const {
@@ -1922,6 +1957,13 @@ void generate_support_toolpaths(
             constexpr int TopSpeedClassFirst  = 2;
             auto extrude_interface = [&](SupportGeneratorLayerExtruded &layer_ex, InterfaceLayerType interface_layer_type) {
                 if (! layer_ex.empty() && ! layer_ex.polygons_to_extrude().empty()) {
+                    if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr)
+                        std::fprintf(stderr, "FLATSPLIT extrude-layer type=%d pz=%.3f layer_pz=%.3f area=%.2f first=%.2f mid=%.2f top=%.2f\n",
+                            int(interface_layer_type), support_layer.print_z, layer_ex.layer->print_z,
+                            area(layer_ex.polygons_to_extrude()) / 1e6,
+                            area(layer_ex.layer->flat_split_first_areas) / 1e6,
+                            area(layer_ex.layer->flat_split_middle_areas) / 1e6,
+                            area(layer_ex.layer->flat_split_top_areas) / 1e6);
                     bool interface_as_base = interface_layer_type == InterfaceLayerType::InterfaceAsBase;
                     bool raft_contact      = interface_layer_type == InterfaceLayerType::RaftContact;
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
@@ -2004,23 +2046,47 @@ void generate_support_toolpaths(
                          ! layer_ex.layer->flat_split_middle_areas.empty() ||
                          ! layer_ex.layer->flat_split_first_areas.empty());
                     if (has_top_speed_split) {
-                        // Perimeter loop of the full region exactly like the baseline
-                        // (plain role based speed), then partition the baseline inset
-                        // fill region into the classified buckets and the fallback rest.
+                        // Perimeter loop and fill of the layer mirrored from the baseline;
+                        // the perimeter loops are tagged with the class of the region they
+                        // enclose (the loop geometry itself is unchanged), and the baseline
+                        // inset fill region is partitioned into the classified buckets and
+                        // the fallback rest.
                         ExPolygons full_areas = union_safety_offset_ex(layer_ex.polygons_to_extrude());
+                        const Polygons full_polygons = to_polygons(full_areas);
+                        // Raw (not yet inset) class areas, used to classify the loops.
+                        const Polygons raw_top    = intersection(full_polygons, layer_ex.layer->flat_split_top_areas);
+                        const Polygons raw_middle = intersection(full_polygons, layer_ex.layer->flat_split_middle_areas);
+                        const Polygons raw_first  = intersection(full_polygons, layer_ex.layer->flat_split_first_areas);
                         if (!interface_as_base && !raft_contact && config.support_transition_perimeter.value) {
                             ExPolygons perimeter_area = offset_ex(full_areas, -0.5f * float(interface_flow.scaled_spacing()), jtSquare);
-                            Polygons   perimeter_loops;
-                            for (const ExPolygon &expoly : perimeter_area)
-                                polygons_append(perimeter_loops, to_polygons(expoly));
-                            if (! perimeter_loops.empty()) {
+                            std::vector<Polygons> loops_by_class(4);
+                            for (const ExPolygon &expoly : perimeter_area) {
+                                const double loop_area = area(expoly);
+                                const Polygons loop_polys = to_polygons(expoly);
+                                const double   areas[3] = {
+                                    area(intersection(loop_polys, raw_top)),
+                                    area(intersection(loop_polys, raw_middle)),
+                                    area(intersection(loop_polys, raw_first)) };
+                                int best = -1;
+                                double best_area = 0.;
+                                for (int c = 0; c < 3; ++ c)
+                                    if (areas[c] > best_area) { best_area = areas[c]; best = c; }
+                                const bool classified = best >= 0 && loop_area > 0. && best_area >= 0.5 * loop_area;
+                                polygons_append(loops_by_class[classified ? best : 3], loop_polys);
+                            }
+                            for (int c = 0; c < 4; ++ c) {
+                                if (loops_by_class[c].empty())
+                                    continue;
+                                size_t first_new_entity = layer_ex.extrusions.size();
                                 extrusion_entities_append_loops(
                                     layer_ex.extrusions,
-                                    std::move(perimeter_loops),
+                                    std::move(loops_by_class[c]),
                                     ExtrusionRole::erSupportMaterialInterface,
                                     float(interface_flow.mm3_per_mm()),
                                     float(interface_flow.width()),
                                     float(interface_flow.height()));
+                                if (c < 3)
+                                    set_top_speed_split_class(layer_ex.extrusions, first_new_entity, c);
                             }
                             // Baseline inset of the fill area by one line width.
                             full_areas = offset_ex(std::move(full_areas), -float(interface_flow.scaled_width()), jtSquare);
@@ -2031,11 +2097,53 @@ void generate_support_toolpaths(
                         Polygons split_top    = intersection(fill_region, layer_ex.layer->flat_split_top_areas);
                         Polygons split_middle = intersection(fill_region, layer_ex.layer->flat_split_middle_areas);
                         Polygons split_first  = intersection(fill_region, layer_ex.layer->flat_split_first_areas);
+                        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
+                            std::fprintf(stderr, "FLATSPLIT extrude type=%d z=%.2f area=%.2f top=%.2f mid=%.2f first=%.2f\n",
+                                int(interface_layer_type), layer_ex.layer->print_z, area(fill_region) / 1e6,
+                                area(split_top) / 1e6, area(split_middle) / 1e6, area(split_first) / 1e6);
+                            if (std::getenv("FLAT_INTERFACE_SPLIT_BBOX") != nullptr) {
+                                auto dbg_dump = [&](const char *tag, const Polygons &p) {
+                                    if (p.empty()) {
+                                        std::fprintf(stderr, "FLATSPLIT bbox %s empty\n", tag);
+                                        return;
+                                    }
+                                    BoundingBox bb = get_extents(p);
+                                    std::fprintf(stderr, "FLATSPLIT bbox %s [%.2f,%.2f -> %.2f,%.2f]\n", tag,
+                                        unscale_(bb.min.x()), unscale_(bb.min.y()), unscale_(bb.max.x()), unscale_(bb.max.y()));
+                                };
+                                dbg_dump("fill", fill_region);
+                                dbg_dump("top", split_top);
+                                dbg_dump("mid", split_middle);
+                                dbg_dump("first", split_first);
+                                dbg_dump("rest", diff(fill_region, union_(split_top, union_(split_middle, split_first))));
+                            }
+                        }
                         Polygons split_covered = split_top;
                         polygons_append(split_covered, split_middle);
                         polygons_append(split_covered, split_first);
                         split_covered = union_(std::move(split_covered));
-                        fill_interface_area_set(diff(fill_region, split_covered), -1, false);
+                        Polygons rest_plain = diff(fill_region, split_covered);
+                        // The class areas derive from the footprint-exact split pieces,
+                        // while the extrudable polygons reach slightly beyond them (the
+                        // snug smoothing / closing expansions, safety offsets). The
+                        // leftover ring hugs the classified areas of its own contact
+                        // group: relabel it to the class it touches, so every layer of
+                        // the group stays fully classed. The extruded geometry is the
+                        // baseline geometry, only the speed labels change.
+                        const float sliver_margin = float(scale_(1.0 + config.support_expansion.value));
+                        if (! rest_plain.empty() && sliver_margin > 0.f) {
+                            Polygons *classes[3] = { &split_top, &split_middle, &split_first };
+                            for (Polygons *cls : classes) {
+                                if (cls->empty())
+                                    continue;
+                                Polygons near_strip = intersection(rest_plain, offset(*cls, sliver_margin));
+                                if (! near_strip.empty()) {
+                                    *cls = union_(std::move(*cls), std::move(near_strip));
+                                    rest_plain = diff(std::move(rest_plain), std::move(near_strip));
+                                }
+                            }
+                        }
+                        fill_interface_area_set(std::move(rest_plain),    -1,                  false);
                         fill_interface_area_set(std::move(split_top),    TopSpeedClassTop,    false);
                         fill_interface_area_set(std::move(split_middle), TopSpeedClassMiddle, false);
                         fill_interface_area_set(std::move(split_first),  TopSpeedClassFirst,  false);

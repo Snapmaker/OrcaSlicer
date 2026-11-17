@@ -35,6 +35,8 @@ struct InterfaceMove {
     double z      = 0.; // print z of the move (mm)
     double f_mm_s = 0.; // modal feedrate of the move (mm/s)
     double length = 0.; // xy length of the extruding move (mm)
+    double x      = 0.; // end point of the move (mm)
+    double y      = 0.;
 };
 
 static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode)
@@ -66,6 +68,8 @@ static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode
                 move.z      = current_z;
                 move.f_mm_s = current_f;
                 move.length = len;
+                move.x      = new_pos.x();
+                move.y      = new_pos.y();
                 out.emplace_back(move);
             }
         }
@@ -125,6 +129,75 @@ static double plain_length_in_window(const std::vector<InterfaceMove> &moves, do
         if (m.z >= z_lo && m.z <= z_hi && std::abs(m.f_mm_s - INTERFACE_SPEED) < 0.5)
             sum += m.length;
     return sum;
+}
+
+// Verify one contact group. Moves are selected by the contact XY region (the
+// footprint plus a small margin) and by z, exactly those paths belong to the group.
+// The actual interface stack is the contiguous run of fully classed layers ending at
+// the contact layer; every layer inside it must carry exactly one split speed and no
+// plain interface speed may appear inside. Bottom to top: First .. Middle .. Top.
+// A single actual layer is the top layer, two layers are First + Top.
+static void check_contact_group(const std::vector<InterfaceMove> &moves, double x_min, double x_max,
+                                double y_min, double y_max, double z_lo, double z_hi, const char *label)
+{
+    std::map<int, std::map<int, double>> clusters;
+    for (const InterfaceMove &m : moves)
+        if (m.z >= z_lo && m.z <= z_hi && m.x >= x_min && m.x <= x_max && m.y >= y_min && m.y <= y_max)
+            clusters[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+    CAPTURE(label, x_min, x_max, y_min, y_max, z_lo, z_hi, clusters.size());
+    REQUIRE(!clusters.empty());
+
+    auto is_classed = [&](int z) {
+        const auto &c = clusters[z];
+        if (c.empty())
+            return false;
+        for (const auto &f : c)
+            if (f.first != int(FIRST_SPEED) && f.first != int(MIDDLE_SPEED) && f.first != int(TOP_SPEED))
+                return false;
+        return true;
+    };
+    auto single_speed = [&](int z) -> int {
+        const auto &c = clusters[z];
+        REQUIRE(c.size() == 1);
+        double total = 0.;
+        for (const auto &f : c)
+            total += f.second;
+        REQUIRE(total > 0.5);
+        return c.begin()->first;
+    };
+
+    std::vector<int> zs;
+    for (const auto &c : clusters)
+        zs.push_back(c.first);
+    // The contact layer is the topmost fully classed layer.
+    int top_idx = -1;
+    for (int i = int(zs.size()) - 1; i >= 0; -- i)
+        if (is_classed(zs[i])) { top_idx = i; break; }
+    REQUIRE(top_idx >= 0);
+    // Extend the run downwards while the next lower layer is classed and adjacent.
+    int low_idx = top_idx;
+    while (low_idx > 0 && is_classed(zs[low_idx - 1]) && zs[low_idx] - zs[low_idx - 1] <= 25)
+        -- low_idx;
+    const size_t n = size_t(top_idx - low_idx + 1);
+    CAPTURE(n);
+    REQUIRE(n >= 1);
+    // No classed layer may sit below the run (a plain layer was skipped inside the
+    // group); plain bottom interfaces below the group are fine.
+    for (int i = 0; i < low_idx; ++ i) {
+        CAPTURE(zs[i], zs[low_idx]);
+        REQUIRE(!is_classed(zs[i]));
+    }
+    if (n == 1) {
+        REQUIRE(single_speed(zs[top_idx]) == int(TOP_SPEED));
+    } else {
+        REQUIRE(single_speed(zs[low_idx]) == int(FIRST_SPEED));
+        REQUIRE(single_speed(zs[top_idx]) == int(TOP_SPEED));
+        for (size_t i = size_t(low_idx) + 1; i < size_t(top_idx); ++ i) {
+            REQUIRE(single_speed(zs[i]) == int(MIDDLE_SPEED));
+            // Adjacent layers of one group are one printed layer height apart.
+            REQUIRE(zs[i] - zs[i - 1] <= 25);
+        }
+    }
 }
 
 static DynamicPrintConfig split_config(int num_top_layers, double top_z = 0.)
@@ -290,6 +363,48 @@ static TriangleMesh apex_down_pyramid(double x_offset = 0.)
     return TriangleMesh(std::move(its));
 }
 
+// Controlled reproduction model of the reported settings.
+static TriangleMesh user_scenario_mesh()
+{
+    std::vector<TriangleMesh> parts;
+    parts.emplace_back(make_box(-3., -3., 0.,   3.,  3., 18.));   // column A
+    parts.emplace_back(make_box(-16., -16., 20., 16., 16., 22.)); // plate A, contact z=20
+    parts.emplace_back(make_box(-2., -2., 22.,  2.,  2., 28.));   // column B on plate A
+    parts.emplace_back(make_box(-5., -5., 32.,  5.,  5., 34.));   // plate B, contact z=32
+    parts.emplace_back(make_box(24., -2., 0.,  28.,  2., 40.));   // column C
+    // Plate C with a 6x6 hole at z 44..46, centred at (26, 0): one physical contact
+    // plane assembled from four coplanar boxes.
+    parts.emplace_back(make_box(18., -8., 44., 23.,  8., 46.));
+    parts.emplace_back(make_box(29., -8., 44., 34.,  8., 46.));
+    parts.emplace_back(make_box(23., -8., 44., 29., -3., 46.));
+    parts.emplace_back(make_box(23.,  3., 44., 29.,  8., 46.));
+    parts.emplace_back(apex_down_pyramid(50.));                    // sloped fallback
+    return merge_meshes(std::move(parts));
+}
+
+static std::vector<std::pair<const char *, const char *>> user_scenario_styles()
+{
+    return {{"normal(auto)", "default"}, {"normal(auto)", "grid"}, {"normal(auto)", "snug"},
+            {"tree(auto)", "default"}, {"tree(auto)", "organic"}, {"tree(auto)", "tree_slim"},
+            {"tree(auto)", "tree_strong"}, {"tree(auto)", "tree_hybrid"}};
+}
+
+static DynamicPrintConfig user_scenario_config(int num_top_layers)
+{
+    DynamicPrintConfig config = split_config(num_top_layers, 0.2);
+    config.set_deserialize_strict({
+        {"support_interface_bottom_layers", 2},
+        {"support_bottom_z_distance", 0.2},
+        {"tree_support_wall_count", 0},
+        {"support_interface_spacing", 0.5},
+    });
+    return config;
+}
+
+// Verify one contact group: every actual interface layer inside the window carries
+// exactly one of the split speeds, bottom to top First .. Middle .. Top. A group with
+// a single actual layer is the top layer, two layers are First + Top.
+
 } // namespace
 
 static const char *FLAT_TAG = "[SupportFlatInterfaceSpeedSplit]";
@@ -329,6 +444,90 @@ TEST_CASE("probe: dump flat plate gcode", "[.][probe-flat-plate]")
     std::ofstream out4("C:/snapmaker/orca/wt_flat_split/probe_plain_off.gcode", std::ios::binary);
     out4 << plain_off_gcode;
     WARN("probe plain off bytes: " << plain_off_gcode.size());
+}
+
+TEST_CASE("probe: user scenario 4 top / 2 bottom / gap 0.2", "[.][probe-user4]")
+{
+    // Controlled reproduction of the reported settings: top interface layers 4,
+    // bottom interface layers 2, top Z distance 0.2, bottom Z distance 0.2,
+    // support wall count 0, interface spacing 0.5. Contacts: one large plate, one
+    // small plate stacked on it (shared support body), one plate with a hole on its
+    // own column, plus a sloped pyramid that must keep the plain interface speed.
+    TriangleMesh mesh = user_scenario_mesh();
+    auto base = user_scenario_config(4);
+    for (const auto &style : user_scenario_styles()) {
+        DynamicPrintConfig cfg = base;
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        std::string gcode = Test::slice({mesh}, cfg);
+        std::string tag = std::string("user4_") + style.first + "_" + style.second;
+        for (char &c : tag) if (c == '(' || c == ')' || c == '/') c = '_';
+        std::ofstream out(std::string("C:/snapmaker/orca/wt_flat_split/probe_") + tag + ".gcode", std::ios::binary);
+        out << gcode;
+        auto moves = parse_interface_moves(gcode);
+        std::map<int, std::map<int, double>> hist;
+        for (const InterfaceMove &m : moves)
+            hist[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+        WARN("== " << tag << " interface moves=" << moves.size() << " total=" << total_length(moves));
+        for (const auto &z : hist) {
+            std::string s;
+            for (const auto &f : z.second)
+                s += " F" + std::to_string(f.first) + "=" + std::to_string(int(f.second + 0.5));
+            WARN("  z=" << (z.first / 100.) << s);
+        }
+        REQUIRE(!moves.empty());
+    }
+}
+
+TEST_CASE("flat contacts: user scenario 4 top / 2 bottom / gap 0.2 classifies every contact", FLAT_TAG)
+{
+    TriangleMesh mesh = user_scenario_mesh();
+    const auto styles = user_scenario_styles();
+    for (const auto &style : styles) {
+        DynamicPrintConfig cfg = user_scenario_config(4);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        std::string gcode = Test::slice({mesh}, cfg);
+        auto moves = parse_interface_moves(gcode);
+        CAPTURE(style.first, style.second, total_length(moves));
+        REQUIRE(total_length(moves) > 100.);
+
+        // Large plate (contact z=20), small plate stacked over it (z=32) and the plate
+        // with a 6x6 hole (z=44): each group must be fully classed, bottom-to-top
+        // First .. Middle .. Top, no plain interface speed inside the group window.
+        check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
+        check_contact_group(moves, -6., 6., -6., 6., 30.0, 32.0, "small stacked plate");
+        check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
+
+        // The sloped pyramid (x >= 44) is not part of any window; its interface must
+        // keep the plain support interface speed. Bottom interfaces and the first
+        // layers of the columns stay plain as well. The tree styles support slopes
+        // with plain branches and may produce no interface at all outside the contact
+        // stacks, so outside the three stack bands every interface move must be plain,
+        // for every style, and the normal styles must produce a real sloped fallback.
+        auto in_stack_band = [](double z) {
+            return (z >= 17.5 && z <= 20.5) || (z >= 29.5 && z <= 32.5) || (z >= 41.5 && z <= 44.5);
+        };
+        for (const InterfaceMove &m : moves)
+            if (! in_stack_band(m.z))
+                REQUIRE(std::abs(m.f_mm_s - INTERFACE_SPEED) < 0.5);
+        if (std::strncmp(style.first, "normal", 6) == 0)
+            REQUIRE(length_at_speed(moves, INTERFACE_SPEED) > 100.);
+    }
+}
+
+TEST_CASE("flat contacts: number of actual interface layers maps to first/middle/top", FLAT_TAG)
+{
+    TriangleMesh mesh = user_scenario_mesh();
+    for (int n : {1, 2, 3, 4, 6}) {
+        for (const auto &style : {std::make_pair("normal(auto)", "grid"), std::make_pair("tree(auto)", "default")}) {
+            DynamicPrintConfig cfg = user_scenario_config(n);
+            cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+            std::string gcode = Test::slice({mesh}, cfg);
+            auto moves = parse_interface_moves(gcode);
+            CAPTURE(n, style.first, style.second, total_length(moves));
+            check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
+            check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
+        }
+    }
 }
 
 TEST_CASE("flat plate: N=3 stack uses top/middle/first per actual layer", FLAT_TAG)

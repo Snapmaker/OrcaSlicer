@@ -1690,6 +1690,207 @@ void set_top_speed_split_class(ExtrusionEntitiesPtr &entities, size_t first, int
     }
 }
 
+namespace {
+// Support top interface speed split labeling helper: classifies points against the
+// three class areas and segments plain paths at the crossings.
+struct TopSpeedSplitLabeler
+{
+    // The class areas derive from the footprint-exact split pieces while the
+    // extrudable polygons reach slightly beyond them (the snug smoothing / closing
+    // expansions, safety offsets). A point that misses the exact areas but lies
+    // within margin_scaled of one of them still belongs to that class, so the thin
+    // outer ring of a contact group keeps the group speed instead of the plain one.
+    Polygons    inflated[3];
+    BoundingBox bboxes[3];
+
+    void init(const Polygons &top, const Polygons &middle, const Polygons &first, float margin_scaled)
+    {
+        const Polygons *areas[3] = { &top, &middle, &first };
+        for (int c = 0; c < 3; ++ c) {
+            if (! areas[c]->empty() && margin_scaled > 0.f)
+                inflated[c] = offset(*areas[c], margin_scaled);
+            else
+                inflated[c] = *areas[c];
+            bboxes[c] = get_extents(inflated[c]);
+        }
+    }
+
+    int classify(const Point &pt) const
+    {
+        for (int c = 0; c < 3; ++ c) {
+            if (inflated[c].empty() || ! bboxes[c].contains(pt))
+                continue;
+            if (contains(inflated[c], pt))
+                return c;
+        }
+        return -1;
+    }
+
+    void label_loop(ExtrusionLoop &loop) const
+    {
+        // A closed loop stays whole; it gets the class covering most of its length.
+        double lengths[4] = { 0., 0., 0., 0. };
+        for (const ExtrusionPath &path : loop.paths)
+            for (size_t i = 1; i < path.polyline.points.size(); ++ i) {
+                const Point &a = path.polyline.points[i - 1];
+                const Point &b = path.polyline.points[i];
+                const Point  m((a.x() + b.x()) / 2, (a.y() + b.y()) / 2);
+                const int    c = classify(m);
+                lengths[c >= 0 ? c : 3] += (b - a).cast<double>().norm();
+            }
+        int   best      = -1;
+        double best_len = 0.;
+        double total    = lengths[0] + lengths[1] + lengths[2] + lengths[3];
+        for (int c = 0; c < 4; ++ c)
+            if (lengths[c] > best_len) { best_len = lengths[c]; best = c; }
+        const int cls = (best >= 0 && best < 3 && best_len > 0.5 * total) ? best : -1;
+        for (ExtrusionPath &path : loop.paths)
+            path.m_top_speed_split_class = cls;
+    }
+
+    void label_multi(ExtrusionMultiPath &multi) const
+    {
+        double lengths[4] = { 0., 0., 0., 0. };
+        for (const ExtrusionPath &path : multi.paths)
+            for (size_t i = 1; i < path.polyline.points.size(); ++ i) {
+                const Point &a = path.polyline.points[i - 1];
+                const Point &b = path.polyline.points[i];
+                const Point  m((a.x() + b.x()) / 2, (a.y() + b.y()) / 2);
+                const int    c = classify(m);
+                lengths[c >= 0 ? c : 3] += (b - a).cast<double>().norm();
+            }
+        int    best     = -1;
+        double best_len = 0.;
+        double total    = lengths[0] + lengths[1] + lengths[2] + lengths[3];
+        for (int c = 0; c < 4; ++ c)
+            if (lengths[c] > best_len) { best_len = lengths[c]; best = c; }
+        const int cls = (best >= 0 && best < 3 && best_len > 0.5 * total) ? best : -1;
+        for (ExtrusionPath &path : multi.paths)
+            path.m_top_speed_split_class = cls;
+    }
+
+    // Segment one plain path at the class crossings and append the pieces to out at
+    // position idx, keeping the original direction, parameters and order. Every
+    // original parameter interval is emitted exactly once and consecutive pieces
+    // share the crossing point, so the concatenated trajectory equals the original.
+    // Returns the number of pieces placed at [idx, idx + count), so the caller can
+    // skip over them (the pieces are final and must not be revisited).
+    size_t split_path(ExtrusionEntitiesPtr &entities, size_t idx, const ExtrusionPath &path) const
+    {
+        struct Piece { int cls; Points pts; };
+        std::vector<Piece> pieces;
+        const Points      &pts = path.polyline.points;
+        if (pts.size() >= 2) {
+            Point p = pts.front();
+            int   cp = classify(p);
+            Points cur{p};
+            for (size_t i = 1; i < pts.size(); ++ i) {
+                const Point &b = pts[i];
+                int          cb = classify(b);
+                // Safety cap: each while step advances p by at least one scaled unit,
+                // so the step count is bounded by the segment length. The cap only
+                // guards against pathological numeric stalls; on the cap the rest of
+                // the segment keeps the class of its far end.
+                size_t guard = 0;
+                const size_t guard_max = 4096 + std::abs(b.x() - p.x()) + std::abs(b.y() - p.y());
+                while (cp != cb && ++ guard <= guard_max) {
+                    // The class changes inside (p, b): bisect for the crossing.
+                    Point lo = p, hi = b;
+                    int   chi = cb;
+                    for (int it = 0; it < 26; ++ it) {
+                        const Point mid((lo.x() + hi.x()) / 2, (lo.y() + hi.y()) / 2);
+                        const int   c = classify(mid);
+                        if (c == cp) lo = mid; else { hi = mid; chi = c; }
+                    }
+                    const Point x((lo.x() + hi.x()) / 2, (lo.y() + hi.y()) / 2);
+                    cur.push_back(x);
+                    if (cur.size() >= 2)
+                        pieces.push_back({ cp, std::move(cur) });
+                    cur.clear();
+                    cur.push_back(x);
+                    p  = x;
+                    cp = chi;
+                }
+                cur.push_back(b);
+                p = b;
+                cp = cb;
+            }
+            if (cur.size() >= 2)
+                pieces.push_back({ cp, std::move(cur) });
+        }
+        if (pieces.empty()) {
+            // Nothing to segment: keep the original with the point classification.
+            ExtrusionPath *piece = new ExtrusionPath(path);
+            piece->m_top_speed_split_class = classify(pts.front());
+            delete entities[idx];
+            entities[idx] = piece;
+            return 1;
+        }
+        // Build all pieces BEFORE deleting the original: the pieces copy from it, and
+        // deleting entities[idx] invalidates the reference.
+        std::vector<ExtrusionPath *> piece_ptrs;
+        piece_ptrs.reserve(pieces.size());
+        for (Piece &piece : pieces) {
+            ExtrusionPath *piece_path = new ExtrusionPath(path);
+            piece_path->polyline.points = std::move(piece.pts);
+            piece_path->m_top_speed_split_class = piece.cls;
+            piece_ptrs.push_back(piece_path);
+        }
+        delete entities[idx];
+        entities[idx] = piece_ptrs[0];
+        for (size_t k = 1; k < piece_ptrs.size(); ++ k)
+            entities.insert(entities.begin() + idx + k, piece_ptrs[k]);
+        return piece_ptrs.size();
+    }
+};
+} // namespace
+
+// Support top interface speed split: label the entities appended at [first, end)
+// with the class of the region they run in (0 top / 1 middle / 2 first, negative =
+// plain role based speed). Loops and multipaths keep whole and take the class
+// covering most of their length. A plain path crossing several regions is segmented
+// exactly at the crossings, preserving the original trajectory and order.
+void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
+    const Polygons &top_areas, const Polygons &middle_areas, const Polygons &first_areas,
+    float margin_scaled)
+{
+    const bool trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
+    if (trace)
+        std::fprintf(stderr, "FLATSPLIT label enter entities=%zu first=%zu\n", entities.size(), first);
+    TopSpeedSplitLabeler labeler;
+    labeler.init(top_areas, middle_areas, first_areas, margin_scaled);
+    if (trace) {
+        BoundingBox bb = get_extents(top_areas);
+        std::fprintf(stderr, "FLATSPLIT label top polys=%zu bbox=[%.2f,%.2f -> %.2f,%.2f] mid=%zu first=%zu\n",
+            top_areas.size(), unscale_(bb.min.x()), unscale_(bb.min.y()), unscale_(bb.max.x()), unscale_(bb.max.y()),
+            middle_areas.size(), first_areas.size());
+    }
+    for (size_t i = first; i < entities.size(); ++ i) {
+        ExtrusionEntity *ee = entities[i];
+        if (ExtrusionPath *path = dynamic_cast<ExtrusionPath *>(ee)) {
+            // split_path places its pieces at [i, i + count): they are final and the
+            // walk must skip over them, otherwise the pieces get re-classified and
+            // re-split endlessly (their endpoints sit exactly on the class borders).
+            size_t cnt = labeler.split_path(entities, i, *path);
+            if (trace) {
+                std::fprintf(stderr, "FLATSPLIT label path %zu -> %zu pieces, first piece class at (%.3f,%.3f):",
+                    i, cnt, unscale_(path->polyline.points.front().x()), unscale_(path->polyline.points.front().y()));
+                for (size_t k = 0; k < cnt && i + k < entities.size(); ++ k)
+                    std::fprintf(stderr, " %d", dynamic_cast<ExtrusionPath *>(entities[i + k])->m_top_speed_split_class);
+                std::fprintf(stderr, "\n");
+            }
+            i += cnt - 1;
+        } else if (ExtrusionMultiPath *multi = dynamic_cast<ExtrusionMultiPath *>(ee))
+            labeler.label_multi(*multi);
+        else if (ExtrusionLoop *loop = dynamic_cast<ExtrusionLoop *>(ee))
+            labeler.label_loop(*loop);
+        else if (ExtrusionEntityCollection *collection = dynamic_cast<ExtrusionEntityCollection *>(ee))
+            label_top_speed_split(collection->entities, 0, top_areas, middle_areas, first_areas, margin_scaled);
+    }
+    if (trace)
+        std::fprintf(stderr, "FLATSPLIT label leave entities=%zu\n", entities.size());
+}
+
 void generate_support_toolpaths(
     SupportLayerPtrs                    &support_layers,
     const PrintObjectConfig             &config,
@@ -2034,119 +2235,25 @@ void generate_support_toolpaths(
                     };
 
                     // Support top interface speed split (horizontal contact groups only):
-                    // split the interface area of the layer into the classified flat sourced
-                    // areas (top / middle / first layer of a horizontal contact group) and
-                    // the remaining areas, which keep the plain support interface speed.
-                    // The perimeter loop is emitted once over the full region exactly like
-                    // the baseline (plain speed), then the baseline inset fill region is
-                    // partitioned, so no area is filled twice and the trajectories outside
-                    // the classified areas stay identical to the baseline.
+                    // the interface paths are generated EXACTLY like the plain branch (one
+                    // perimeter loop batch over the full region, the baseline inset, one
+                    // fill over the inset region), so the extrusion geometry, the entity
+                    // order and the connection policy are untouched. The split only labels
+                    // the freshly created entities afterwards; an original path that
+                    // really crosses classes is segmented at the crossing, keeping the
+                    // original directed trajectory and emitting every interval once.
                     const bool has_top_speed_split = ! interface_as_base && ! raft_contact &&
                         (! layer_ex.layer->flat_split_top_areas.empty() ||
                          ! layer_ex.layer->flat_split_middle_areas.empty() ||
                          ! layer_ex.layer->flat_split_first_areas.empty());
                     if (has_top_speed_split) {
-                        // Perimeter loop and fill of the layer mirrored from the baseline;
-                        // the perimeter loops are tagged with the class of the region they
-                        // enclose (the loop geometry itself is unchanged), and the baseline
-                        // inset fill region is partitioned into the classified buckets and
-                        // the fallback rest.
-                        ExPolygons full_areas = union_safety_offset_ex(layer_ex.polygons_to_extrude());
-                        const Polygons full_polygons = to_polygons(full_areas);
-                        // Raw (not yet inset) class areas, used to classify the loops.
-                        const Polygons raw_top    = intersection(full_polygons, layer_ex.layer->flat_split_top_areas);
-                        const Polygons raw_middle = intersection(full_polygons, layer_ex.layer->flat_split_middle_areas);
-                        const Polygons raw_first  = intersection(full_polygons, layer_ex.layer->flat_split_first_areas);
-                        if (!interface_as_base && !raft_contact && config.support_transition_perimeter.value) {
-                            ExPolygons perimeter_area = offset_ex(full_areas, -0.5f * float(interface_flow.scaled_spacing()), jtSquare);
-                            std::vector<Polygons> loops_by_class(4);
-                            for (const ExPolygon &expoly : perimeter_area) {
-                                const double loop_area = area(expoly);
-                                const Polygons loop_polys = to_polygons(expoly);
-                                const double   areas[3] = {
-                                    area(intersection(loop_polys, raw_top)),
-                                    area(intersection(loop_polys, raw_middle)),
-                                    area(intersection(loop_polys, raw_first)) };
-                                int best = -1;
-                                double best_area = 0.;
-                                for (int c = 0; c < 3; ++ c)
-                                    if (areas[c] > best_area) { best_area = areas[c]; best = c; }
-                                const bool classified = best >= 0 && loop_area > 0. && best_area >= 0.5 * loop_area;
-                                polygons_append(loops_by_class[classified ? best : 3], loop_polys);
-                            }
-                            for (int c = 0; c < 4; ++ c) {
-                                if (loops_by_class[c].empty())
-                                    continue;
-                                size_t first_new_entity = layer_ex.extrusions.size();
-                                extrusion_entities_append_loops(
-                                    layer_ex.extrusions,
-                                    std::move(loops_by_class[c]),
-                                    ExtrusionRole::erSupportMaterialInterface,
-                                    float(interface_flow.mm3_per_mm()),
-                                    float(interface_flow.width()),
-                                    float(interface_flow.height()));
-                                if (c < 3)
-                                    set_top_speed_split_class(layer_ex.extrusions, first_new_entity, c);
-                            }
-                            // Baseline inset of the fill area by one line width.
-                            full_areas = offset_ex(std::move(full_areas), -float(interface_flow.scaled_width()), jtSquare);
-                        }
-                        Polygons fill_region = to_polygons(std::move(full_areas));
-                        if (fill_region.empty())
-                            fill_region = Polygons(layer_ex.polygons_to_extrude());
-                        Polygons split_top    = intersection(fill_region, layer_ex.layer->flat_split_top_areas);
-                        Polygons split_middle = intersection(fill_region, layer_ex.layer->flat_split_middle_areas);
-                        Polygons split_first  = intersection(fill_region, layer_ex.layer->flat_split_first_areas);
-                        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
-                            std::fprintf(stderr, "FLATSPLIT extrude type=%d z=%.2f area=%.2f top=%.2f mid=%.2f first=%.2f\n",
-                                int(interface_layer_type), layer_ex.layer->print_z, area(fill_region) / 1e6,
-                                area(split_top) / 1e6, area(split_middle) / 1e6, area(split_first) / 1e6);
-                            if (std::getenv("FLAT_INTERFACE_SPLIT_BBOX") != nullptr) {
-                                auto dbg_dump = [&](const char *tag, const Polygons &p) {
-                                    if (p.empty()) {
-                                        std::fprintf(stderr, "FLATSPLIT bbox %s empty\n", tag);
-                                        return;
-                                    }
-                                    BoundingBox bb = get_extents(p);
-                                    std::fprintf(stderr, "FLATSPLIT bbox %s [%.2f,%.2f -> %.2f,%.2f]\n", tag,
-                                        unscale_(bb.min.x()), unscale_(bb.min.y()), unscale_(bb.max.x()), unscale_(bb.max.y()));
-                                };
-                                dbg_dump("fill", fill_region);
-                                dbg_dump("top", split_top);
-                                dbg_dump("mid", split_middle);
-                                dbg_dump("first", split_first);
-                                dbg_dump("rest", diff(fill_region, union_(split_top, union_(split_middle, split_first))));
-                            }
-                        }
-                        Polygons split_covered = split_top;
-                        polygons_append(split_covered, split_middle);
-                        polygons_append(split_covered, split_first);
-                        split_covered = union_(std::move(split_covered));
-                        Polygons rest_plain = diff(fill_region, split_covered);
-                        // The class areas derive from the footprint-exact split pieces,
-                        // while the extrudable polygons reach slightly beyond them (the
-                        // snug smoothing / closing expansions, safety offsets). The
-                        // leftover ring hugs the classified areas of its own contact
-                        // group: relabel it to the class it touches, so every layer of
-                        // the group stays fully classed. The extruded geometry is the
-                        // baseline geometry, only the speed labels change.
-                        const float sliver_margin = float(scale_(1.0 + config.support_expansion.value));
-                        if (! rest_plain.empty() && sliver_margin > 0.f) {
-                            Polygons *classes[3] = { &split_top, &split_middle, &split_first };
-                            for (Polygons *cls : classes) {
-                                if (cls->empty())
-                                    continue;
-                                Polygons near_strip = intersection(rest_plain, offset(*cls, sliver_margin));
-                                if (! near_strip.empty()) {
-                                    *cls = union_(std::move(*cls), std::move(near_strip));
-                                    rest_plain = diff(std::move(rest_plain), std::move(near_strip));
-                                }
-                            }
-                        }
-                        fill_interface_area_set(std::move(rest_plain),    -1,                  false);
-                        fill_interface_area_set(std::move(split_top),    TopSpeedClassTop,    false);
-                        fill_interface_area_set(std::move(split_middle), TopSpeedClassMiddle, false);
-                        fill_interface_area_set(std::move(split_first),  TopSpeedClassFirst,  false);
+                        const size_t first_entity = layer_ex.extrusions.size();
+                        fill_interface_area_set(Polygons(layer_ex.polygons_to_extrude()), -1, true);
+                        label_top_speed_split(layer_ex.extrusions, first_entity,
+                            layer_ex.layer->flat_split_top_areas,
+                            layer_ex.layer->flat_split_middle_areas,
+                            layer_ex.layer->flat_split_first_areas,
+                            float(scale_(1.0 + config.support_expansion.value)));
                     } else
                         fill_interface_area_set(Polygons(layer_ex.polygons_to_extrude()), -1, true);
                 }

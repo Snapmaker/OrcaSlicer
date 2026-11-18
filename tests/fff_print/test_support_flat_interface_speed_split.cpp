@@ -514,6 +514,121 @@ TEST_CASE("flat contacts: user scenario 4 top / 2 bottom / gap 0.2 classifies ev
     }
 }
 
+TEST_CASE("flat contacts: zero gap keeps every contact classified for all styles", FLAT_TAG)
+{
+    // Top z distance 0 runs through the soluble interface branch, and the default
+    // tree style resolves through it as well. The classification must stay intact:
+    // per contact group First .. Middle .. Top on every actual interface layer, and
+    // the plain interface speed everywhere outside the three contact stacks.
+    TriangleMesh mesh = user_scenario_mesh();
+    const auto styles = user_scenario_styles();
+    for (const auto &style : styles) {
+        DynamicPrintConfig cfg = user_scenario_config(4);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_top_z_distance", 0.0}});
+        std::string gcode = Test::slice({mesh}, cfg);
+        auto moves = parse_interface_moves(gcode);
+        CAPTURE(style.first, style.second, total_length(moves));
+        REQUIRE(total_length(moves) > 100.);
+        check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
+        check_contact_group(moves, -6., 6., -6., 6., 30.0, 32.0, "small stacked plate");
+        check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
+        auto in_stack_band = [](double z) {
+            return (z >= 17.5 && z <= 20.5) || (z >= 29.5 && z <= 32.5) || (z >= 41.5 && z <= 44.5);
+        };
+        for (const InterfaceMove &m : moves)
+            if (! in_stack_band(m.z))
+                REQUIRE(std::abs(m.f_mm_s - INTERFACE_SPEED) < 0.5);
+    }
+}
+
+// A single extruding move with its start point, for the directed trajectory
+// comparison: the ON sequence must be a refinement of the OFF one.
+struct DirectedMove {
+    Vec2d  start  = Vec2d::Zero();
+    Vec2d  end    = Vec2d::Zero();
+    double z      = 0.;
+    double f_mm_s = 0.;
+};
+
+static std::vector<DirectedMove> parse_directed_moves(const std::string &gcode)
+{
+    std::vector<DirectedMove> out;
+    GCodeReader parser;
+    double f = 0., z = 0.;
+    Vec2d  pos = Vec2d::Zero();
+    parser.parse_buffer(gcode, [&out, &f, &z, &pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
+            return;
+        if (line.has_f())
+            f = line.f() / 60.0;
+        if (line.has_z())
+            z = line.z();
+        const Vec2d new_pos(line.new_X(self), line.new_Y(self));
+        if (line.extruding(self) && (new_pos - pos).norm() > 0.0005) {
+            DirectedMove m;
+            m.start  = pos;
+            m.end    = new_pos;
+            m.z      = z;
+            m.f_mm_s = f;
+            out.push_back(m);
+        }
+        pos = new_pos;
+    });
+    return out;
+}
+
+TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT_TAG)
+{
+    // The split is not allowed to regroup or regenerate the support toolpaths: the
+    // ON move sequence must be a refinement of the OFF sequence, where every OFF
+    // move is either kept as is or subdivided into collinear pieces that together
+    // cover it exactly, in the same order, with no extra moves anywhere.
+    TriangleMesh mesh = user_scenario_mesh();
+    struct StyleCfg { const char *type; const char *style; };
+    for (const auto &s : {StyleCfg{"normal(auto)", "default"}, StyleCfg{"normal(auto)", "snug"}, StyleCfg{"tree(auto)", "default"}}) {
+        DynamicPrintConfig cfg_off = user_scenario_config(4);
+        cfg_off.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}, {"support_top_interface_speed_split", false}});
+        DynamicPrintConfig cfg_on = user_scenario_config(4);
+        cfg_on.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}});
+        auto off_moves = parse_directed_moves(Test::slice({mesh}, cfg_off));
+        auto on_moves  = parse_directed_moves(Test::slice({mesh}, cfg_on));
+        CAPTURE(s.type, s.style, off_moves.size(), on_moves.size());
+        REQUIRE(off_moves.size() > 1000);
+
+        const double eps = 0.02;
+        size_t j = 0;
+        for (size_t i = 0; i < off_moves.size(); ++ i) {
+            const DirectedMove &m = off_moves[i];
+            Vec2d p = m.start;
+            bool matched = false;
+            while (j < on_moves.size()) {
+                const DirectedMove &n = on_moves[j];
+                CAPTURE(i, j, p.x(), p.y(), n.start.x(), n.start.y());
+                REQUIRE((n.start - p).norm() < eps);
+                const double remaining = (m.end - p).norm();
+                const double dn        = (n.end - n.start).norm();
+                REQUIRE(dn <= remaining + eps);
+                if (remaining > eps && dn > eps) {
+                    const Vec2d d1 = (m.end - m.start).normalized();
+                    const Vec2d d2 = (n.end - n.start).normalized();
+                    REQUIRE(std::abs(d1.x() * d2.y() - d1.y() * d2.x()) < 0.05);
+                    REQUIRE(d1.dot(d2) > 0.98);
+                }
+                p = n.end;
+                ++ j;
+                if ((m.end - p).norm() < eps) {
+                    matched = true;
+                    break;
+                }
+            }
+            CAPTURE(i, m.end.x(), m.end.y(), matched);
+            REQUIRE(matched);
+        }
+        REQUIRE(j == on_moves.size());
+    }
+}
+
 TEST_CASE("flat contacts: number of actual interface layers maps to first/middle/top", FLAT_TAG)
 {
     TriangleMesh mesh = user_scenario_mesh();

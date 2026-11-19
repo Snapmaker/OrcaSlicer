@@ -122,12 +122,27 @@ public:
     std::string finalize(GCode &gcodegen);
     std::vector<float> used_filament_length() const;
 
+    // No-sparse-layers mode skips a tower layer that only finishes the tower with the already loaded
+    // tool, so the compacted tower Z does not advance there. Non-BBL printers always print the first
+    // tower layer.
+    static bool no_sparse_layer_skipped(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int layer_idx,
+                                        bool is_bbl_printer)
+    {
+        return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool &&
+               (is_bbl_printer || layer_idx != 0);
+    }
+
     bool is_first_print() const { return m_is_first_print;}
     void set_is_first_print(bool is) { m_is_first_print = is; }
 
     bool enable_timelapse_print() const { return m_enable_timelapse_print; }
     void set_wipe_tower_bbx(const BoundingBoxf& bbx) { m_wipe_tower_bbx = bbx; }
     void set_rib_offset(const Vec2f& rib_offset) { m_rib_offset = rib_offset; }
+    // True when the tower footprint sits ahead of every model in +Y (tower min Y above each
+    // model's max Y): the lowered toolchange cannot sweep across a model, so the
+    // "restore layer Z before toolchange" move in append_tcr2() is skipped.
+    void set_tower_ahead_of_models(bool ahead) { m_tower_ahead_of_models = ahead; }
+    bool tower_ahead_of_models() const { return m_tower_ahead_of_models; }
 
 private:
     WipeTowerIntegration& operator=(const WipeTowerIntegration&);
@@ -171,6 +186,7 @@ private:
     bool                                                         m_is_first_print;
     BoundingBoxf m_wipe_tower_bbx;
     Vec2f m_rib_offset{ Vec2f(0, 0) };
+    bool m_tower_ahead_of_models = false;
 };
 
 class ColorPrintColors

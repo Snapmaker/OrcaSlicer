@@ -1853,6 +1853,11 @@ WipeTower::ToolChangeResult WipeTower2::tool_change_new(const WipeTowerInfo::Too
         result.new_tool = int(new_tool);
         result.print_z = m_z_pos;
         result.layer_height = m_layer_height;
+        // The empty result still takes part in merge_tcr() and the tower travels, and the Eigen
+        // positions of a ToolChangeResult are not value-initialized.
+        result.start_pos = result.end_pos = result.tool_change_start_pos = Vec2f::Zero();
+        result.elapsed_time = 0.f;
+        result.priming = false;
         return result;
     }
     m_cur_block = block;
@@ -2310,6 +2315,7 @@ WipeTower::NozzleChangeResult WipeTower2::toolchange_unload_new(const WipeTowerI
             if (real_travel_dist < need_travel_dist && need_travel_dist > WT_EPSILON)
                 travel_feedrate *= real_travel_dist / need_travel_dist;
 
+            writer.append(ramming_travel_tag() + "\n");
             writer.travel(writer.x(), writer.y() + dy / 2.f);
             for (int i = 0; true; ++i) {
                 need_travel_dist -= leg_dist;
@@ -2901,11 +2907,16 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_new(bool extrude_perimeter,
         float fill_box_depth = m_wipe_tower_depth - 2 * m_perimeter_width;
         if (m_wipe_tower_blocks.size() == 1)
             fill_box_depth = m_layer_info->depth - 2 * m_perimeter_width;
-        WipeTowerBlock* block = get_block_by_category(m_filpar[m_current_tool].category, false);
-        if (block == nullptr && m_wipe_tower_blocks.size() == 1)
-            block = &m_wipe_tower_blocks.front();
-        const float fill_start_y = block != nullptr ? block->cur_depth : m_perimeter_width;
-        fill_boxes.emplace_back(Vec2f(m_perimeter_width, fill_start_y), m_wipe_tower_width - 2 * m_perimeter_width, fill_depth);
+        if (extrude_fill || extrude_fill_wall) {
+            WipeTowerBlock* block = get_block_by_category(m_filpar[m_current_tool].category, false);
+            if (block == nullptr && m_wipe_tower_blocks.size() == 1)
+                block = &m_wipe_tower_blocks.front();
+            const float fill_start_y = block != nullptr ? block->cur_depth : m_perimeter_width;
+            fill_boxes.emplace_back(Vec2f(m_perimeter_width, fill_start_y), m_wipe_tower_width - 2 * m_perimeter_width, fill_depth);
+        }
+        else {
+            fill_boxes.emplace_back(Vec2f(m_perimeter_width, m_perimeter_width), m_wipe_tower_width - 2 * m_perimeter_width, fill_box_depth);
+        }
     }
 
     writer.set_initial_position((m_left_to_right ? fill_boxes.front().ru : fill_boxes.front().lu), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);

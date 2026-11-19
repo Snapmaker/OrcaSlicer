@@ -2052,6 +2052,14 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(40));
 
+    def = this->add("extruder_clearance_dist_to_rod", coFloat);
+    def->label = L("Distance to rod");
+    def->tooltip = L("Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(40));
+
     def = this->add("nozzle_height", coFloat);
     def->label = L("Nozzle height");
     def->tooltip = L("The height of nozzle tip.");
@@ -2569,7 +2577,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_ramming_travel_time", coFloats);
     def->label = L("Travel time after ramming");
     def->tooltip = L("To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. "
-                     "This setting defines the travel time. Set to 0 to disable.");
+                     "This setting defines the travel time. Set to 0 to disable. "
+                     "Valid range is 0-5 seconds.");
     def->sidetext = "s";	// seconds, don't need translation
     def->min = 0;
     def->mode = comAdvanced;

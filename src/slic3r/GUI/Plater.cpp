@@ -13724,6 +13724,11 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
             if (printer_technology == ptFFF) {
                 view3D->get_canvas3d()->reset_sequential_print_clearance();
+                // No-sparse-layers arranging preview: keep the tower keep-out zone and the
+                // per-instance outlines visible in the prepare view, not only while dragging.
+                // (Deliberate extension over the BambuStudio/OrcaSlicer port, which relies on
+                // the polygons left over from the last drag.)
+                view3D->get_canvas3d()->update_no_sparse_layers_clearance();
                 view3D->get_canvas3d()->set_as_dirty();
                 view3D->get_canvas3d()->request_extra_frame();
             }

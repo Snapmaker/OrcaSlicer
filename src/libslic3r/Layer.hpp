@@ -319,6 +319,13 @@ protected:
     ExPolygons                                roof_1st_layer; // the layer just below roof. When working with PolySupport, this layer should be printed with regular material
     ExPolygons                                floor_areas;
     ExPolygons                                roof_gap_areas; // the areas in the gap between support roof and overhang
+    // Support top interface speed split (horizontal contact groups only):
+    // roof_1st_layer areas of flat sourced branches. They are the body-side part of
+    // the same dense contact group (transition role and support body filament are
+    // kept, only the speed is classified): below == 0 is the deepest group layer
+    // (First), below == 1 is a group middle layer.
+    ExPolygons                                flat_split_roof_1st_first_areas;
+    ExPolygons                                flat_split_roof_1st_middle_areas;
     enum AreaType { BaseType = 0, RoofType = 1, FloorType = 2, Roof1stLayer = 3,
                     // Support top interface speed split (horizontal contact groups only):
                     // roof areas of flat sourced branches, printed with the split speeds.

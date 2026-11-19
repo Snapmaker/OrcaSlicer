@@ -7787,7 +7787,7 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
         double split_speeds[3] = { -1., -1., -1. };
         bool   top_speed_split_active = false;
         if (m_config.support_top_interface_speed_split &&
-            (support_extrusion_role == erSupportMaterialInterface || support_extrusion_role == erMixed) &&
+            (support_extrusion_role == erSupportMaterialInterface || support_extrusion_role == erSupportMaterial || support_extrusion_role == erMixed) &&
             m_layer != nullptr && m_layer->object() != nullptr) {
             const PrintObject &object = *m_layer->object();
             if (object.config().support_top_interface_speed_split) {
@@ -7815,22 +7815,27 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
         for (const ExtrusionEntity* ee : extrusions) {
             ExtrusionRole role = ee->role();
             assert(role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition || role == erIroning);
-            if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && role == erSupportMaterialInterface) {
+            if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && (role == erSupportMaterialInterface || role == erSupportTransition)) {
                 const int dbg_class = ee->top_speed_split_class();
                 double dbg_len = 0.;
+                const ExtrusionPath* dbg_p = nullptr;
                 {
                     const ExtrusionPath* dp = dynamic_cast<const ExtrusionPath*>(ee);
                     const ExtrusionMultiPath* dm = dynamic_cast<const ExtrusionMultiPath*>(ee);
                     const ExtrusionLoop* dl = dynamic_cast<const ExtrusionLoop*>(ee);
                     const ExtrusionEntityCollection* dc = dynamic_cast<const ExtrusionEntityCollection*>(ee);
-                    if (dp) dbg_len = dp->length();
-                    else if (dm) dbg_len = dm->length();
-                    else if (dl) dbg_len = dl->length();
+                    if (dp) { dbg_len = dp->length(); dbg_p = dp; }
+                    else if (dm) { dbg_len = dm->length(); if (! dm->paths.empty()) dbg_p = &dm->paths.front(); }
+                    else if (dl) { dbg_len = dl->length(); if (! dl->paths.empty()) dbg_p = &dl->paths.front(); }
                     else if (dc) for (const ExtrusionEntity* de : dc->entities) dbg_len += de->length();
                 }
-                std::fprintf(stderr, "SPLITGCODE layer_z=%.2f role=interface class=%d len=%.1f f=%.1f\n",
-                    m_layer != nullptr ? m_layer->print_z : -1., dbg_class, dbg_len,
-                    (top_speed_split_active && dbg_class >= 0) ? split_speeds[dbg_class] : support_interface_speed);
+                std::fprintf(stderr, "SPLITGCODE layer_z=%.2f role=%s class=%d len=%.1f f=%.1f front=(%.3f,%.3f)\n",
+                    m_layer != nullptr ? m_layer->print_z : -1.,
+                    role == erSupportMaterialInterface ? "if" : (role == erSupportTransition ? "tr" : "other"),
+                    dbg_class, dbg_len,
+                    (top_speed_split_active && dbg_class >= 0) ? split_speeds[dbg_class] : support_interface_speed,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().x()) : 0.,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().y()) : 0.);
             }
             const char* label = (role == erSupportMaterial) ?
                                     support_label :
@@ -7839,7 +7844,13 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                                          ((role == erIroning) ? support_ironing_label : support_transition_label));
             // BBS
             // const double speed = (role == erSupportMaterial) ? support_speed : support_interface_speed;
-            const int split_class = (role == erSupportMaterialInterface) ? ee->top_speed_split_class() : -1;
+            // The split class is honored for every support role: the interface-material
+            // layers carry it on erSupportMaterialInterface, the roof_1st_layer /
+            // base interface anchoring strips on erSupportTransition, and the base
+            // interface layers (dense body-side group layers) on erSupportMaterial.
+            // Untagged entities keep the plain role based speed.
+            const int split_class = (role == erSupportMaterialInterface || role == erSupportTransition || role == erSupportMaterial) ?
+                ee->top_speed_split_class() : -1;
             const double speed    = (top_speed_split_active && split_class >= 0) ? split_speeds[split_class] : -1.0;
             const ExtrusionPath*             path       = dynamic_cast<const ExtrusionPath*>(ee);
             const ExtrusionMultiPath*        multipath  = dynamic_cast<const ExtrusionMultiPath*>(ee);

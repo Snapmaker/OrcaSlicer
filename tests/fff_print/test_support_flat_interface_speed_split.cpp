@@ -541,6 +541,26 @@ TEST_CASE("flat contacts: zero gap keeps every contact classified for all styles
     }
 }
 
+TEST_CASE("flat contacts: zero gap maps actual interface layer counts for N variants", FLAT_TAG)
+{
+    // N=1/2/3/6 at zero gap: the group follows the ACTUAL interface-material layers.
+    // N=1: Top only; N=2: First+Top; N>=3: First .. Middle .. Top. Expectations come
+    // from the generation-side ground truth (the interface stack of each contact is
+    // exactly N dense interface-material layers at zero gap), not from the classes.
+    TriangleMesh mesh = user_scenario_mesh();
+    for (int n : {1, 2, 3, 6}) {
+        for (const auto &style : {std::make_pair("normal(auto)", "grid"), std::make_pair("tree(auto)", "default")}) {
+            DynamicPrintConfig cfg = user_scenario_config(n);
+            cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_top_z_distance", 0.0}});
+            std::string gcode = Test::slice({mesh}, cfg);
+            auto moves = parse_interface_moves(gcode);
+            CAPTURE(n, style.first, style.second, total_length(moves));
+            check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
+            check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
+        }
+    }
+}
+
 // A single extruding move with its start point, for the directed trajectory
 // comparison: the ON sequence must be a refinement of the OFF one.
 struct DirectedMove {

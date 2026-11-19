@@ -1,6 +1,8 @@
 #include <chrono>
 #include <math.h>
 
+#include <cstdio>
+
 #include "format.hpp"
 #include "ClipperUtils.hpp"
 #include "Fill/FillBase.hpp"
@@ -2454,21 +2456,32 @@ void TreeSupport::draw_circles()
                                                scale_(MIN_BRANCH_RADIUS * 0.5), 0, 1);
                     }
 
-                    if (flat_split_here && node.flat_sourced && obj_layer_nr > 0 && node.distance_to_top == 0)
+                    if (flat_split_here && node.flat_sourced && obj_layer_nr > 0 && node.distance_to_top == 0) {
                         // Flat sourced roof directly below the model underside: the top
                         // layer of the contact group (the top Z gap is open space, the
                         // gap areas above are never printed).
+                        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr)
+                            std::fprintf(stderr, "FLATSPLIT node layer=%d -> top dtt=%d below=%d flat=1 type=%d\n",
+                                int(layer_nr), node.distance_to_top, node.support_roof_layers_below, int(node.type));
                         append(flat_roof_top, area);
-                    else if (obj_layer_nr>0 && node.distance_to_top < 0)
+                    } else if (obj_layer_nr>0 && node.distance_to_top < 0) {
                         append(roof_gap_areas, area);
-                    else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
+                    } else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
                              node.distance_to_top >= (int)top_interface_layers)
                     {
+                        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr)
+                            std::fprintf(stderr, "FLATSPLIT node layer=%d -> roof1st dtt=%d below=%d flat=%d\n",
+                                int(layer_nr), node.distance_to_top, node.support_roof_layers_below, int(node.flat_sourced));
                         append(roof_1st_layer, area);
                         max_layers_above_roof1 = std::max(max_layers_above_roof1, node.dist_mm_to_top);
                     }
                     else if (top_interface_layers > 0 && obj_layer_nr > 0 && node.support_roof_layers_below > 0)
                     {
+                        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr)
+                            std::fprintf(stderr, "FLATSPLIT node layer=%d -> %s dtt=%d below=%d flat=%d\n",
+                                int(layer_nr),
+                                (flat_split_here && node.flat_sourced) ? (node.split_first_layer ? "first" : "middle") : "roof",
+                                node.distance_to_top, node.support_roof_layers_below, int(node.flat_sourced));
                         if (flat_split_here && node.flat_sourced)
                             append(node.split_first_layer ? flat_roof_first : flat_roof_middle, area);
                         else
@@ -2573,6 +2586,11 @@ void TreeSupport::draw_circles()
                 }
 
                 ExPolygons roofs; append(roofs, roof_1st_layer); append(roofs, roof_areas);append(roofs, roof_gap_areas);
+                if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && (area(roof_areas) > 0. || area(roof_1st_layer) > 0. || area(roof_gap_areas) > 0.))
+                    std::fprintf(stderr, "FLATSPLIT tree stack layer=%d pz=%.2f roofs=%.2f roof1st=%.2f gap=%.2f base=%.2f flat_top=%.2f flat_mid=%.2f flat_first=%.2f\n",
+                        int(layer_nr), ts_layer->print_z, area(roof_areas) / 1e6, area(roof_1st_layer) / 1e6,
+                        area(roof_gap_areas) / 1e6, area(base_areas) / 1e6,
+                        area(flat_roof_top) / 1e6, area(flat_roof_middle) / 1e6, area(flat_roof_first) / 1e6);
                 base_areas = diff_ex(base_areas, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs, get_extents(base_areas)));
                 base_areas = intersection_ex(base_areas, m_machine_border);
 

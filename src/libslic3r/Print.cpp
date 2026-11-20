@@ -1495,7 +1495,7 @@ double compacted_tower_footprint_padding(const PrintConfig &config, double brim_
     return std::max(0., brim_width) + 2. * config.nozzle_diameter.get_at(0);
 }
 
-CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig &config, const Polygon &tower_footprint)
+CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig& config, const Polygon& tower_footprint)
 {
     CompactedTowerZone zone;
     if (tower_footprint.points.empty())
@@ -1534,8 +1534,8 @@ CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig &config, const Po
     return zone;
 }
 
-CompactedTowerClearance compacted_wipe_tower_clearance(const PrintConfig &config, const CompactedTowerZone &zone,
-                                                       const Polygon &inst_hull, double object_rise)
+CompactedTowerClearance compacted_wipe_tower_clearance(const PrintConfig& config, const CompactedTowerZone& zone,
+    const Polygon& inst_hull, double object_rise)
 {
     CompactedTowerClearance result{};
     if (zone.empty() || inst_hull.points.empty())
@@ -1572,7 +1572,7 @@ CompactedTowerClearance compacted_wipe_tower_clearance(const PrintConfig &config
     return result;
 }
 
-Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_body_tier)
+Polygons compacted_wipe_tower_rings(const CompactedTowerZone& zone, bool any_body_tier)
 {
     Polygons rings = zone.grown_nozzle;
     if (any_body_tier)
@@ -1580,7 +1580,7 @@ Polygons compacted_wipe_tower_rings(const CompactedTowerZone &zone, bool any_bod
     return rings;
 }
 
-Polygon compacted_wipe_tower_offender_outline(const Polygon &inst_hull, double body_clearance)
+Polygon compacted_wipe_tower_offender_outline(const Polygon& inst_hull, double body_clearance)
 {
     const Polygons grown = offset(inst_hull, float(scale_(compacted_tower_half_clearance(body_clearance))), jtRound, scale_(0.1));
     return grown.empty() ? inst_hull : grown.front();
@@ -1588,7 +1588,7 @@ Polygon compacted_wipe_tower_offender_outline(const Polygon &inst_hull, double b
 
 // Convex hull of one print instance in bed coordinates, the same outline both compacted tower checks
 // compare against the tower
-static Polygon print_instance_hull(const PrintObject &object, const PrintInstance &instance)
+static Polygon print_instance_hull(const PrintObject& object, const PrintInstance& instance)
 {
     Points pts;
     for (const ModelVolume *v : object.model_object()->volumes) {
@@ -1604,10 +1604,9 @@ static Polygon print_instance_hull(const PrintObject &object, const PrintInstanc
 
 // X/Y size of the estimated prime tower box the plater shows, mirroring PartPlate::estimate_wipe_tower_size()
 // (the GUI builds the drag-around preview cube from it). Kept here by hand because libslic3r cannot call
-// into the GUI; the two formulas must stay in sync so the pre-slice check judges the very box the user
-// sees. BambuStudio reads the same estimate through WipeTowerData::depth; this port follows the local
-// preview formula instead, which squares rib towers off and sizes them differently.
-static Vec2d estimated_wipe_tower_size(const PrintConfig &config, const Print &print, size_t extruders_cnt, bool need_wipe_tower)
+// into the GUI; the two formulas must stay in sync so the pre-slice check judges the very box the user sees.
+// TODO: use WipeTowerData::depth
+static Vec2d estimated_wipe_tower_size(const PrintConfig& config, const Print& print, size_t extruders_cnt, bool need_wipe_tower)
 {
     // layer_height is an object-level option; any representative value drives the depth estimate.
     double layer_height = 0.2;
@@ -1620,7 +1619,7 @@ static Vec2d estimated_wipe_tower_size(const PrintConfig &config, const Print &p
     if (! config.filament_multitool_ramming_volume.values.empty())
         filament_change_volume = *std::max_element(config.filament_multitool_ramming_volume.values.begin(),
                                                    config.filament_multitool_ramming_volume.values.end());
-    const double volume        = double(config.prime_volume) * double(extruders_cnt) + filament_change_volume * double(extruders_cnt - 1);
+    const double volume = double(config.prime_volume) * double(extruders_cnt) + filament_change_volume * double(extruders_cnt - 1);
     const double extra_spacing = config.wipe_tower_extra_spacing.value / 100.;
 
     if (config.wipe_tower_wall_type.value == WipeTowerWallType::wtwRib) {
@@ -1642,11 +1641,11 @@ static Vec2d estimated_wipe_tower_size(const PrintConfig &config, const Print &p
 // so first_layer_wipe_tower_corners() collapses to a point), so this falls back to the same estimate
 // the plater builds its preview box from; once the tower has been generated, its real box is used.
 // Answering while the user is still arranging the plate is the whole point of the pre-slice check,
-// and an estimate is all that can be had then. Mirrors BambuStudio's estimated_wipe_tower_footprint().
-static Polygon estimated_wipe_tower_footprint(const Print &print)
+// and an estimate is all that can be had then.
+static Polygon estimated_wipe_tower_footprint(const Print& print)
 {
-    const PrintConfig &config        = print.config();
-    const size_t       extruders_cnt = print.extruders().size();
+    const PrintConfig &config = print.config();
+    const size_t extruders_cnt = print.extruders().size();
     if (extruders_cnt == 0)
         return Polygon();
 
@@ -1658,20 +1657,20 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
         // The tower has already been generated once, so use its real box instead of re-estimating.
         // The padding below still applies: the box follows the wall centre line, the deposited
         // material reaches past it by half a line width.
-        width     = wtd.bbx.size().x();
-        depth     = wtd.bbx.size().y();
+        width = wtd.bbx.size().x();
+        depth = wtd.bbx.size().y();
         local_min = wtd.bbx.min + wtd.rib_offset.cast<double>();
-        brim      = 0.;
+        brim = 0.;
     } else {
         const Vec2d size = estimated_wipe_tower_size(config, print, extruders_cnt, print.enable_timelapse_print());
         if (size.x() < EPSILON || size.y() < EPSILON)
             return Polygon();
         // The estimated cube carries no brim, so the brim enters through the padding - the same way
         // the canvas preview pads this very box.
-        width     = size.x();
-        depth     = size.y();
+        width = size.x();
+        depth = size.y();
         local_min = Vec2d::Zero();
-        brim      = double(wtd.brim_width);
+        brim = double(wtd.brim_width);
     }
 
     const double padding = compacted_tower_footprint_padding(config, brim);
@@ -1680,14 +1679,14 @@ static Polygon estimated_wipe_tower_footprint(const Print &print)
     depth += 2. * padding;
 
     const Eigen::Rotation2Dd rot(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
-    const Vec2d              translate(config.wipe_tower_x.get_at(print.get_plate_index()) + print.get_plate_origin()(0),
+    const Vec2d  translate(config.wipe_tower_x.get_at(print.get_plate_index()) + print.get_plate_origin()(0),
                           config.wipe_tower_y.get_at(print.get_plate_index()) + print.get_plate_origin()(1));
 
     Polygon footprint;
     for (const Vec2d &corner : { local_min,
                                  Vec2d(local_min.x() + width, local_min.y()),
                                  Vec2d(local_min.x() + width, local_min.y() + depth),
-                                 Vec2d(local_min.x(),         local_min.y() + depth) }) {
+                                 Vec2d(local_min.x(), local_min.y() + depth) }) {
         const Vec2d p = rot * corner + translate;
         footprint.points.emplace_back(scale_(p.x()), scale_(p.y()));
     }
@@ -1702,16 +1701,8 @@ static std::string compacted_wipe_tower_clearance_error()
              "Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\".");
 }
 
-// same as compacted_wipe_tower_clearance_valid in OrcaSlicer, the pre-slice counterpart of
-// validate_compacted_wipe_tower_clearance(). It applies the same clearance rule to the objects near
-// the toolhead, but to an estimated tower footprint instead of the real tool-change extrusions,
-// which is what lets it run from Print::validate() before anything has been sliced. Only objects
-// whose grown outline reaches into a tower ring are rejected: away from the toolhead only the rod
-// and the lid limit an object, and whether it reaches them depends on how far the compacted tower
-// has grown by each tool change, which only slicing tells - validate_compacted_wipe_tower_
-// clearance() judges those against the real tower. Reporting through polygons / height_polygons
-// rather than by throwing is what puts the collision area and the height limit plane on the plater.
-StringObjectException Print::no_sparse_layers_arrange_valid(const Print &print, Polygons *polygons, std::vector<std::pair<Polygon, float>> *height_polygons)
+StringObjectException Print::no_sparse_layers_arrange_valid(const Print& print, 
+    Polygons* polygons, std::vector<std::pair<Polygon, float>>* height_polygons)
 {
     const PrintConfig &config = print.config();
     if (! config.wipe_tower_no_sparse_layers || config.print_sequence != PrintSequence::ByLayer || ! print.has_wipe_tower())
@@ -1779,9 +1770,7 @@ StringObjectException Print::no_sparse_layers_arrange_valid(const Print &print, 
 // opens a wipe-tower travel also leaves the extrusion outline at a low Z, so the footprint used
 // here is the deposited hull grown by the spiral circle's maximum reach. This mirrors both
 // clearance checks of sequential printing, except that the tower is revisited over and over, so
-// every object is compared against it. Ported from OrcaSlicer's validate_compacted_wipe_tower_
-// clearance(), adapted to this fork's emitters: append_tcr() (BBL) and append_tcr2() both rotate
-// first, but only append_tcr2() re-centres the tower by rib_offset.
+// every object is compared against it.
 void Print::validate_compacted_wipe_tower_clearance() const
 {
     // Nothing to check when the tower is not compacted: it then follows the object as usual and the
@@ -1801,7 +1790,7 @@ void Print::validate_compacted_wipe_tower_clearance() const
         return WipeTowerIntegration::no_sparse_layer_skipped(layer, int(layer_idx), bbl_printer);
     };
     std::vector<float> tower_z(tool_changes.size(), float(m_config.z_offset.value));
-    float              last = float(m_config.z_offset.value);
+    float last = float(m_config.z_offset.value);
     for (size_t i = 0; i < tool_changes.size(); ++i) {
         if (! tool_changes[i].empty() && ! layer_is_sparse(tool_changes[i], i))
             last += tool_changes[i].front().layer_height;
@@ -1815,9 +1804,9 @@ void Print::validate_compacted_wipe_tower_clearance() const
     // extrusion end-points are stored in the wipe-tower local frame, so map them to the bed frame
     // with the same transform the emitter in use applies.
     const Eigen::Rotation2Dd wt_rot(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
-    const Vec2d              wt_translate(m_config.wipe_tower_x.get_at(m_plate_index) + m_origin(0),
-                                          m_config.wipe_tower_y.get_at(m_plate_index) + m_origin(1));
-    const Vec2d              rib_off = bbl_printer ? Vec2d(0., 0.) : Vec2d(m_wipe_tower_data.rib_offset.cast<double>());
+    const Vec2d wt_translate(m_config.wipe_tower_x.get_at(m_plate_index) + m_origin(0),
+                             m_config.wipe_tower_y.get_at(m_plate_index) + m_origin(1));
+    const Vec2d rib_off = bbl_printer ? Vec2d(0., 0.) : Vec2d(m_wipe_tower_data.rib_offset.cast<double>());
     auto to_bed = [&wt_rot, &wt_translate, &rib_off](const Vec2d &pt) {
         return Vec2d(wt_rot * pt + wt_translate + rib_off);
     };

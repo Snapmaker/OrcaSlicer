@@ -142,7 +142,6 @@ public:
     // model's max Y): the lowered toolchange cannot sweep across a model, so the
     // "restore layer Z before toolchange" move in append_tcr2() is skipped.
     void set_tower_ahead_of_models(bool ahead) { m_tower_ahead_of_models = ahead; }
-    bool tower_ahead_of_models() const { return m_tower_ahead_of_models; }
 
 private:
     WipeTowerIntegration& operator=(const WipeTowerIntegration&);

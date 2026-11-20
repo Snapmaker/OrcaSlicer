@@ -21720,5 +21720,5 @@ msgstr "Geschwindigkeit der oberen Interface-Schichten zwischen der tiefsten und
 msgid "Top interface first layer"
 msgstr "Obere Kontaktschicht: unterste Lage"
 
-msgid "Speed of the deepest top interface layer of each horizontal contact group, which connects the interface stack to the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
 msgstr "Geschwindigkeit der tiefsten oberen Interface-Schicht jeder horizontalen Kontaktgruppe, die das Interface mit dem Stützkörper verbindet. Die \"erste Schicht\" ist hier eine Schicht dieses Interface-Stapels, nicht die erste Schicht des Druckauftrags. Erfordert aktiviertes \"Obere Kontaktschicht-Geschwindigkeiten aufteilen\"."

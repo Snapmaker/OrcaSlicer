@@ -1,4 +1,4 @@
-﻿// Support top interface speed split, horizontal (bed-parallel) contact groups only.
+// Support top interface speed split, horizontal (bed-parallel) contact groups only.
 // Verifies, per actual interface layer group of each separate contact area:
 //   top layer -> top speed, deepest layer -> first speed, layers between -> middle
 //   speed, and every sloped / curved / unreliable area -> plain support interface speed.
@@ -812,6 +812,130 @@ TEST_CASE("flat plate: N=6 prints top, five middles and first", FLAT_TAG)
         for (const auto &f : group)
             REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     }
+}
+
+TEST_CASE("flat plate: N=4 prints top, three middles and first", FLAT_TAG)
+{
+    // N=4 includes the contact layer itself: contact (top) + three interface layers
+    // + the bottommost group layer (first), classified per actual print_z order.
+    TriangleMesh mesh = plate_on_pedestal(10.);
+    std::string gcode = Test::slice({mesh}, split_config(4));
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    REQUIRE(total_length(moves) > 100.);
+    REQUIRE(plain_length_in_window(moves, 8.5, 10.05) < total_length(moves) * 0.10);
+    for (const InterfaceMove &m : moves)
+        REQUIRE((m.z <= 10.05 && m.z >= 8.5));
+    REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 10.));
+    auto deepest = cluster_speed_lengths(moves, 9.2);
+    REQUIRE(cluster_total(deepest) > 10.);
+    for (const auto &f : deepest)
+        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    for (const auto &f : cluster_speed_lengths(moves, 10.0))
+        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    for (double z : {9.8, 9.6, 9.4}) {
+        auto group = cluster_speed_lengths(moves, z);
+        CAPTURE(z, cluster_total(group));
+        REQUIRE(cluster_total(group) > 5.);
+        for (const auto &f : group)
+            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    }
+}
+
+TEST_CASE("flat plate: no body below the contact keeps the first layer first", FLAT_TAG)
+{
+    // A plate floating above the build plate with a disjoint model column far to its
+    // side: within the plate's group footprint there is no model body below the
+    // contact at all. Per the classification rule the bottommost actual layer of the
+    // group is the first layer regardless of any body contact. (A single floating
+    // box cannot be used: slicing drops objects onto the build plate.)
+    TriangleMesh mesh = merge_meshes({
+        make_box(-8., -8., 20., 8., 8., 22.),    // plate, horizontal underside at 20
+        make_box(20., -3., 0., 26., 3., 18.),    // disjoint model column, outside the
+        make_box(-26., -3., 0., -20., 3., 18.),  // plate footprint, mirrored so the
+                                                 // arranged object stays symmetric
+    });
+    std::string gcode = Test::slice({mesh}, split_config(3));
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    WARN("floating total=" << total_length(moves));
+    if (! moves.empty()) {
+        double mn_x = 1e9, mx_x = -1e9, mn_y = 1e9, mx_y = -1e9, mn_z = 1e9, mx_z = -1e9;
+        for (const InterfaceMove &m : moves) {
+            mn_x = std::min(mn_x, m.x); mx_x = std::max(mx_x, m.x);
+            mn_y = std::min(mn_y, m.y); mx_y = std::max(mx_y, m.y);
+            mn_z = std::min(mn_z, m.z); mx_z = std::max(mx_z, m.z);
+        }
+        WARN("floating bbox x=" << mn_x << ".." << mx_x << " y=" << mn_y << ".." << mx_y << " z=" << mn_z << ".." << mx_z);
+    }
+    REQUIRE(total_length(moves) > 50.);
+    check_contact_group(moves, -10., 10., -10., 10., 19.3, 22.05, "floating plate");
+}
+
+TEST_CASE("flat plate: first speed change retargets the same bottom layer", FLAT_TAG)
+{
+    // Changing the first layer speed must move the bottommost group layer between
+    // the two configured values while the top and middle layers stay where they are.
+    TriangleMesh mesh = plate_on_pedestal(10.);
+    DynamicPrintConfig cfg_a = split_config(3);
+    DynamicPrintConfig cfg_b = split_config(3);
+    cfg_b.set_deserialize_strict({{"support_top_interface_first_speed", FIRST_SPEED + 8.}});
+    auto moves_a = parse_interface_moves(Test::slice({mesh}, cfg_a), /*include_transition=*/true);
+    auto moves_b = parse_interface_moves(Test::slice({mesh}, cfg_b), /*include_transition=*/true);
+    auto deep_a  = cluster_speed_lengths(moves_a, 9.4);
+    auto deep_b  = cluster_speed_lengths(moves_b, 9.4);
+    CAPTURE(cluster_total(deep_a), cluster_total(deep_b));
+    REQUIRE(deep_a.count(int(FIRST_SPEED)) == 1);
+    REQUIRE(deep_a[int(FIRST_SPEED)] > 10.);
+    REQUIRE(deep_b.count(int(FIRST_SPEED) + 8) == 1);
+    REQUIRE(deep_b[int(FIRST_SPEED) + 8] > 10.);
+    REQUIRE(deep_b.count(int(FIRST_SPEED)) == 0);
+    // Top and middle layers keep their classes.
+    for (const auto &f : cluster_speed_lengths(moves_b, 10.0))
+        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    for (double z : {9.8, 9.6}) {
+        auto middle = cluster_speed_lengths(moves_b, z);
+        REQUIRE(cluster_total(middle) > 5.);
+        for (const auto &f : middle)
+            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    }
+}
+
+TEST_CASE("flat plate: hollow support body keeps the group classified", FLAT_TAG)
+{
+    // With no base pattern the support body below the group is effectively hollow,
+    // so there is no dense body path directly under the first layer. The group's
+    // bottommost actual layer still carries the first speed.
+    TriangleMesh mesh = plate_on_pedestal(10.);
+    DynamicPrintConfig config = split_config(3);
+    config.set_deserialize_strict({{"support_base_pattern", "hollow"}});
+    std::string gcode = Test::slice({mesh}, config);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    WARN("hollow total=" << total_length(moves));
+    if (! moves.empty()) {
+        double mn_x = 1e9, mx_x = -1e9, mn_y = 1e9, mx_y = -1e9;
+        for (const InterfaceMove &m : moves) {
+            mn_x = std::min(mn_x, m.x); mx_x = std::max(mx_x, m.x);
+            mn_y = std::min(mn_y, m.y); mx_y = std::max(mx_y, m.y);
+        }
+        WARN("hollow bbox x=" << mn_x << ".." << mx_x << " y=" << mn_y << ".." << mx_y);
+    }
+    {
+        std::map<int, std::map<int, double>> hist;
+        for (const InterfaceMove &m : moves)
+            hist[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+        for (const auto &z : hist) {
+            std::string s;
+            for (const auto &f : z.second)
+                s += " F" + std::to_string(f.first) + "=" + std::to_string(int(f.second + 0.5));
+            WARN("hollow z=" << (z.first / 100.) << s);
+        }
+    }
+    {
+        std::ofstream dbg("C:/snapmaker/orca/wt_flat_split/probe_hollow.gcode", std::ios::binary);
+        dbg << gcode;
+    }
+    REQUIRE(total_length(moves) > 50.);
+    REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 10.));
+    check_contact_group(moves, -9., 9., -9., 9., 9.3, 10.05, "hollow body plate");
 }
 
 TEST_CASE("flat plate: top z distance keeps the top class on the outermost layer", FLAT_TAG)

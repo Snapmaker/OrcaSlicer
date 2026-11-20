@@ -18293,5 +18293,5 @@ msgstr "水平接觸組中最深層與最靠近模型下表面的介面層之間
 msgid "Top interface first layer"
 msgstr "第一層接觸面速度"
 
-msgid "Speed of the deepest top interface layer of each horizontal contact group, which connects the interface stack to the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
 msgstr "每個水平接觸組最深的頂部介面層速度，該層將介面層組與支撐主體承接。這裡的「第一層」指該介面層組中的層，而非列印工作首層。需開啟「支撐頂部接觸面速度細分」。"

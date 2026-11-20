@@ -5726,9 +5726,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_top_interface_first_speed", coFloats);
     def->label = L("Top interface first layer");
     def->category = L("Speed");
-    def->tooltip = L("Speed of the deepest top interface layer of each horizontal contact group, which "
-                     "connects the interface stack to the support body. The \"first layer\" here is a layer "
-                     "of this interface stack, not the first layer of the print job. "
+    def->tooltip = L("Speed of the bottommost actual printed layer of each horizontal top interface layer "
+                     "group: the lowest layer of the group, whether or not it touches the support body. "
+                     "The \"first layer\" here is a layer of this interface stack, not the first layer of "
+                     "the print job. "
                      "Requires \"Split top interface speeds\" to be enabled.");
     def->sidetext = "mm/s";	// milimeters per second, don't need translation
     def->min = 1;

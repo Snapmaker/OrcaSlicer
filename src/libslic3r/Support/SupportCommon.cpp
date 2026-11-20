@@ -160,7 +160,10 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                 const Polygons *subtract, SupporLayerType type,
                 // Support top interface speed split: flat sourced pieces (per contact patch)
                 // projected down to this layer, to be trimmed to the survivors of the new layer.
-                std::vector<FlatSplitAttribution> &&flat_pieces = {}) -> SupportGeneratorLayer* {
+                std::vector<FlatSplitAttribution> &&flat_pieces = {},
+                // Horizontal group identities of the source contacts (kept even when the
+                // pieces are fully trimmed, so the group membership stays complete).
+                std::vector<size_t> &&group_ids = {}) -> SupportGeneratorLayer* {
             bool has_top_interface = top_interface_layer && ! top_interface_layer->polygons.empty();
             assert(! bottom.empty() || ! top.empty() || has_top_interface);
             // Merge top into bottom, unite them with a safety offset.
@@ -209,6 +212,13 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                                 layer_new.flat_split_areas.emplace_back(piece.patch_id, std::move(survivor));
                         }
                     }
+                    for (size_t id : group_ids) {
+                        bool found = false;
+                        for (size_t dst : layer_new.flat_split_group_ids)
+                            if (dst == id) { found = true; break; }
+                        if (! found)
+                            layer_new.flat_split_group_ids.push_back(id);
+                    }
                     return &layer_new;
                 }
             }
@@ -239,7 +249,15 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     // contact layers projected down to this intermediate layer, per patch.
                     std::vector<FlatSplitAttribution> flat_pieces_top_contact_interface;
                     std::vector<FlatSplitAttribution> flat_pieces_top_contact_base;
-                    auto collect_flat_pieces = [&flat_pieces_top_contact_interface, &flat_pieces_top_contact_base](const SupportGeneratorLayer &top_contact_layer, bool to_base) {
+                    // Group identities of the same contacts, recorded even when the pieces
+                    // may be trimmed away further down: the horizontal group spans every
+                    // actual layer generated from the same contact, and its bottommost
+                    // actual layer is the first layer regardless of body contact.
+                    std::vector<size_t> group_ids_top_contact_interface;
+                    std::vector<size_t> group_ids_top_contact_base;
+                    auto collect_flat_pieces = [&flat_pieces_top_contact_interface, &flat_pieces_top_contact_base,
+                                                &group_ids_top_contact_interface, &group_ids_top_contact_base]
+                                               (const SupportGeneratorLayer &top_contact_layer, bool to_base) {
                         if (top_contact_layer.flat_split_areas.empty())
                             return;
                         // Support top interface speed split: the base interface layers are
@@ -248,6 +266,14 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                         auto &dst = to_base ? flat_pieces_top_contact_base : flat_pieces_top_contact_interface;
                         dst.insert(dst.end(),
                             top_contact_layer.flat_split_areas.begin(), top_contact_layer.flat_split_areas.end());
+                        auto &ids = to_base ? group_ids_top_contact_base : group_ids_top_contact_interface;
+                        for (const FlatSplitAttribution &attr : top_contact_layer.flat_split_areas) {
+                            bool found = false;
+                            for (size_t id : ids)
+                                if (id == attr.patch_id) { found = true; break; }
+                            if (! found)
+                                ids.push_back(attr.patch_id);
+                        }
                     };
                     if (support_params.num_top_interface_layers > 0) {
                         if (istree) {
@@ -354,7 +380,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                         interface_layer = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_interface, std::move(polygons_top_contact_projected_interface), top_interface_layer,
                             nullptr, polygons_top_contact_projected_interface.empty() ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface,
-                            std::move(flat_pieces_top_contact_interface));
+                            std::move(flat_pieces_top_contact_interface), std::move(group_ids_top_contact_interface));
                         interface_layers[idx_intermediate_layer] = interface_layer;
                     }
                     if (! polygons_bottom_contact_projected_base.empty() || ! polygons_top_contact_projected_base.empty() ||
@@ -365,7 +391,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                             // Support top interface speed split: the base interface layers
                             // are the body-side part of the same dense contact group, so
                             // they carry the group's classification metadata too.
-                            std::move(flat_pieces_top_contact_base));
+                            std::move(flat_pieces_top_contact_base), std::move(group_ids_top_contact_base));
                 }
             });
 
@@ -423,6 +449,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         // without flat content keep the plain support interface speed.
         {
             std::map<size_t, std::vector<SupportGeneratorLayer *>> layers_of_patch;
+            // Members carrying flat sourced pieces of the patch.
             for (SupportGeneratorLayer *layer : interface_layers)
                 if (layer != nullptr)
                     for (const FlatSplitAttribution &attr : layer->flat_split_areas)
@@ -431,6 +458,18 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                 if (layer != nullptr)
                     for (const FlatSplitAttribution &attr : layer->flat_split_areas)
                         layers_of_patch[attr.patch_id].emplace_back(layer);
+            // Members generated from the same contact whose own area survived entirely
+            // outside the flat sourced pieces: they are still part of the group. The
+            // group's bottommost actual layer is the first layer regardless of body
+            // contact or piece containment.
+            for (SupportGeneratorLayer *layer : interface_layers)
+                if (layer != nullptr)
+                    for (size_t id : layer->flat_split_group_ids)
+                        layers_of_patch[id].emplace_back(layer);
+            for (SupportGeneratorLayer *layer : base_interface_layers)
+                if (layer != nullptr)
+                    for (size_t id : layer->flat_split_group_ids)
+                        layers_of_patch[id].emplace_back(layer);
             auto flat_attr_of = [](SupportGeneratorLayer *layer, size_t patch_id) -> const Polygons &{
                 static const Polygons empty;
                 for (const FlatSplitAttribution &attr : layer->flat_split_areas)
@@ -444,17 +483,28 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                 std::sort(layers.begin(), layers.end(), [](const SupportGeneratorLayer *l1, const SupportGeneratorLayer *l2){ return l1->print_z > l2->print_z; });
                 layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
                 const size_t n = layers.size();
+                // Union of the patch's flat sourced areas over all members: members
+                // whose own pieces were fully trimmed still label their paths with the
+                // group areas.
+                Polygons group_areas;
+                for (SupportGeneratorLayer *layer : layers) {
+                    const Polygons &piece = flat_attr_of(layer, patch_id);
+                    if (! piece.empty())
+                        group_areas = group_areas.empty() ? piece : union_(group_areas, piece);
+                }
                 for (size_t k = 0; k < n; ++ k) {
                     SupportGeneratorLayer  *layer = layers[k];
-                    const Polygons         &piece = flat_attr_of(layer, patch_id);
+                    const Polygons         &src   = flat_attr_of(layer, patch_id);
+                    const Polygons         &piece = (src.empty() && ! group_areas.empty()) ? group_areas : src;
                     Polygons               &dst   = (k + 1 == n) ? layer->flat_split_first_areas : layer->flat_split_middle_areas;
                     dst = dst.empty() ? piece : union_(std::move(dst), piece);
                 }
                 if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
                     std::fprintf(stderr, "FLATSPLIT classify patch=%zu layers=%zu", patch_id, n);
                     for (size_t k = 0; k < n; ++ k)
-                        std::fprintf(stderr, " [z=%.2f %s]", layers[k]->print_z,
-                            (k + 1 == n) ? "First" : "Middle");
+                        std::fprintf(stderr, " [z=%.2f %s%s]", layers[k]->print_z,
+                            (k + 1 == n) ? "First" : "Middle",
+                            flat_attr_of(layers[k], patch_id).empty() ? " id" : "");
                     std::fprintf(stderr, "\n");
                 }
             }
@@ -1069,6 +1119,14 @@ struct SupportGeneratorLayerExtruded
             merge_split(this->layer->flat_split_top_areas,    other.layer->flat_split_top_areas);
             merge_split(this->layer->flat_split_middle_areas, other.layer->flat_split_middle_areas);
             merge_split(this->layer->flat_split_first_areas,  other.layer->flat_split_first_areas);
+            for (size_t id : other.layer->flat_split_group_ids) {
+                bool found = false;
+                for (size_t dst : this->layer->flat_split_group_ids)
+                    if (dst == id) { found = true; break; }
+                if (! found)
+                    this->layer->flat_split_group_ids.push_back(id);
+            }
+            other.layer->flat_split_group_ids.clear();
         }
     }
 

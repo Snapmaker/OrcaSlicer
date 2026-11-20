@@ -105,6 +105,16 @@ public:
         merge_polygons(this->flat_split_top_areas,    rhs.flat_split_top_areas);
         merge_polygons(this->flat_split_middle_areas, rhs.flat_split_middle_areas);
         merge_polygons(this->flat_split_first_areas,  rhs.flat_split_first_areas);
+        // Support top interface speed split: merge the horizontal group identities as well,
+        // so a layer merged out of several slabs stays a member of every group of its sources.
+        for (size_t id : rhs.flat_split_group_ids) {
+            bool found = false;
+            for (size_t dst : this->flat_split_group_ids)
+                if (dst == id) { found = true; break; }
+            if (! found)
+                this->flat_split_group_ids.push_back(id);
+        }
+        rhs.flat_split_group_ids.clear();
         rhs.reset();
     }
 
@@ -150,6 +160,13 @@ public:
 	// patch. Filled during interface generation, resolved into the category areas
 	// below by the split classification post pass.
 	std::vector<FlatSplitAttribution> flat_split_areas;
+	// Support top interface speed split: ids of the horizontal contact groups
+	// (flat contact patches) this layer was generated from, recorded at collection
+	// time even when none of this layer's area survived as a flat sourced piece.
+	// The split classification uses them to keep the group membership complete:
+	// the group spans every actual layer generated from the same contact, and its
+	// bottommost actual layer is the first layer regardless of body contact.
+	std::vector<size_t> flat_split_group_ids;
 	// Final split classification of this layer (flat sourced areas only, disjoint,
 	// subset of polygons): top / middle / first layers of the horizontal contact
 	// groups. Areas not covered by any of the three keep the plain interface speed.

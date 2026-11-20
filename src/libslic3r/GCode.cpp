@@ -1022,7 +1022,7 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     if (!is_approx(z, return_z)) {
         gcode += gcodegen.writer().retract();
         gcode += gcodegen.writer().travel_to_z(return_z, "Travel back up to the current object layer.");
-        //gcode += gcodegen.writer().unretract();
+        gcode += gcodegen.writer().unretract();
     }
     else {
         // Prepare a future wipe.
@@ -3490,7 +3490,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     // BBS: the last retraction
     //  Write end commands to file.
     file.write(this->retract(false, true));
-    file.write(m_writer.retract(false, 5.0));
 
     // if needed, write the gcode_label_objects_end
     {

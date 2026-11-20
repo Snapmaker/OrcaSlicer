@@ -1163,67 +1163,14 @@ static ExPolygons outer_inner_brim_area(const Print& print,
     const float scaled_flow_width = print.brim_flow().scaled_spacing();
     no_brim_area = offset2_ex(no_brim_area, scaled_flow_width, -scaled_flow_width);
 
-    // A hole of one object must not be filled with brim lines grown from another
-    // object (e.g. a wide outer brim of a neighbour placed closer than brim_width).
-    // Holes hosting no island become no-go areas for every object except their
-    // owner, whose own inner brim (btInnerOnly/btOuterAndInner) is still allowed
-    // inside its holes. Holes with an island inside keep the current behaviour
-    // so brims of objects placed inside other object's hole (#8914) still work.
-    std::map<ObjectID, Polygons> empty_holes_by_owner;
-    {
-        std::vector<std::pair<Polygon, BoundingBox>> islands_world;
-        for (const PrintObject *object : print.objects())
-            for (const ExPolygon &ex_poly : object->layers().front()->lslices)
-                for (const PrintInstance &instance : object->instances()) {
-                    islands_world.emplace_back(ex_poly.contour, BoundingBox());
-                    islands_world.back().first.translate(instance.shift_without_plate_offset());
-                    islands_world.back().second = get_extents(islands_world.back().first);
-                }
-        auto island_inside_hole = [&islands_world](const Polygons &hole_polygons, const BoundingBox &hole_bb) {
-            for (const auto &island : islands_world) {
-                const BoundingBox &island_bb = island.second;
-                if (island_bb.max.x() <= hole_bb.min.x() || island_bb.min.x() >= hole_bb.max.x() ||
-                    island_bb.max.y() <= hole_bb.min.y() || island_bb.min.y() >= hole_bb.max.y())
-                    continue;
-                Polygons island_polygons;
-                island_polygons.emplace_back(island.first);
-                if (diff_ex(island_polygons, hole_polygons).empty())
-                    return true;
-            }
-            return false;
-        };
-        for (const PrintObject *object : print.objects())
-            for (const ExPolygon &ex_poly : object->layers().front()->lslices)
-                for (const PrintInstance &instance : object->instances())
-                    for (const Polygon &hole : ex_poly.holes) {
-                        Polygon hole_world = hole;
-                        hole_world.translate(instance.shift_without_plate_offset());
-                        hole_world.reverse(); // holes are CW, boolean ops expect CCW contours
-                        Polygons hole_polygons;
-                        hole_polygons.emplace_back(hole_world);
-                        const BoundingBox hole_bb = get_extents(hole_world);
-                        if (!island_inside_hole(hole_polygons, hole_bb))
-                            empty_holes_by_owner[object->id()].emplace_back(std::move(hole_world));
-                    }
-    }
-
     for (const PrintObject* object : print.objects()) {
         if (brimAreaMap.find(object->id()) != brimAreaMap.end())
         {
-            Polygons no_brim = to_polygons(no_brim_area);
-            for (const auto &owner_holes : empty_holes_by_owner)
-                if (owner_holes.first != object->id())
-                    polygons_append(no_brim, owner_holes.second);
-            brimAreaMap[object->id()] = diff_ex(brimAreaMap[object->id()], no_brim);
+            brimAreaMap[object->id()] = diff_ex(brimAreaMap[object->id()], no_brim_area);
         }
 
-        if (supportBrimAreaMap.find(object->id()) != supportBrimAreaMap.end()) {
-            Polygons no_brim = to_polygons(no_brim_area);
-            for (const auto &owner_holes : empty_holes_by_owner)
-                if (owner_holes.first != object->id())
-                    polygons_append(no_brim, owner_holes.second);
-            supportBrimAreaMap[object->id()] = diff_ex(supportBrimAreaMap[object->id()], no_brim);
-        }
+        if (supportBrimAreaMap.find(object->id()) != supportBrimAreaMap.end())
+            supportBrimAreaMap[object->id()] = diff_ex(supportBrimAreaMap[object->id()], no_brim_area);
     }
 
     brim_area.clear();

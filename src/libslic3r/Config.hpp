@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <map>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -1780,6 +1781,13 @@ using ConfigOptionEnumsGenericNullable = ConfigOptionEnumsGenericTempl<true>;
 class ConfigOptionDef
 {
 public:
+    enum class SupportPairingEffect : std::uint8_t {
+        Unclassified,
+        Independent,
+        FilamentSlot,
+        ObjectFlush, // Boolean purge-into-model switch evaluated in the effective object configuration.
+    };
+
     enum class GUIType {
         undefined,
         // Open enums, integer value could be one of the enumerated values or something else.
@@ -1804,6 +1812,10 @@ public:
     ConfigOptionType                    type            = coNone;
 	// If a type is nullable, then it accepts a "nil" value (scalar) or "nil" values (vector).
 	bool								nullable		= false;
+    // Unclassified plate, modifier, and layer-range overrides block automatic support recommendations.
+    // Mark an option Independent only if it cannot add a material role, switch its filament,
+    // or shadow a value written by the recommendation.
+    SupportPairingEffect support_pairing_effect = SupportPairingEffect::Unclassified;
     // Default value of this option. The default value object is owned by ConfigDef, it is released in its destructor.
     Slic3r::clonable_ptr<const ConfigOption> default_value;
     void 								set_default_value(const ConfigOption* ptr) { this->default_value = Slic3r::clonable_ptr<const ConfigOption>(ptr); }

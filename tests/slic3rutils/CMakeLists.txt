@@ -8,6 +8,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
     SnapLogClient_test.cpp
+    SupportMaterialRecommendation_test.cpp
     )
 
 find_package(JPEG REQUIRED)
@@ -27,7 +28,10 @@ if(UNIX AND NOT APPLE)
     target_link_options(${_TEST_NAME}_tests PRIVATE "-Wl,--no-as-needed")
 endif()
 if(TARGET libslic3r_gui)
-    target_link_libraries(${_TEST_NAME}_tests PRIVATE libslic3r_gui ${TEST_LINK_LIBS})
+    # The GUI already supplies the nanoSVG implementation.
+    set(_SLIC3RUTILS_LINK_LIBS ${TEST_LINK_LIBS})
+    list(REMOVE_ITEM _SLIC3RUTILS_LINK_LIBS test_nanosvg_impl)
+    target_link_libraries(${_TEST_NAME}_tests PRIVATE libslic3r_gui ${_SLIC3RUTILS_LINK_LIBS})
 else()
     target_link_libraries(${_TEST_NAME}_tests PRIVATE ${TEST_LINK_LIBS})
 endif()

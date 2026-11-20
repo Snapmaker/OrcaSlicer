@@ -143,6 +143,9 @@ struct SupportParameters {
         // Orca: Force solid support interface when using support ironing
         this->interface_spacing = (this->ironing ? 0 : object_config.support_interface_spacing.value) + this->support_material_interface_flow.spacing();
         this->interface_density = std::min(1., this->support_material_interface_flow.spacing() / this->interface_spacing);
+        const coordf_t interface_line_spacing = this->support_material_interface_flow.spacing();
+        this->bottom_interface_density = std::min(1., interface_line_spacing /
+            (interface_line_spacing + object_config.support_bottom_interface_spacing.value));
         // Orca: Force solid support interface when using support ironing
         double raft_interface_spacing = (this->ironing ? 0 : object_config.support_interface_spacing.value) + this->raft_interface_flow.spacing();
         this->raft_interface_density = std::min(1., this->raft_interface_flow.spacing() / raft_interface_spacing);
@@ -270,8 +273,9 @@ struct SupportParameters {
     float    				interface_angle;
     coordf_t 				interface_spacing;
     coordf_t				support_expansion=0;
-    // Density of the top / bottom interface and contact layers.
+    // Density of the top interface and contact layers.
     coordf_t 				interface_density;
+    coordf_t                bottom_interface_density;
     // Density of the raft interface and contact layers.
     coordf_t 				raft_interface_density;
     coordf_t 				support_spacing;

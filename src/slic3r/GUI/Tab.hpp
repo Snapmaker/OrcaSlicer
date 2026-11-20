@@ -49,6 +49,8 @@ namespace Slic3r {
 class ModelConfig;
 class ObjectBase;
 
+class ModelObject;
+
 namespace GUI {
 
 class TabPresetComboBox;
@@ -555,6 +557,9 @@ public:
 	//BBS: GUI refactor
 	TabPrintObject(ParamsPanel* parent);
 	~TabPrintObject() {}
+
+    std::vector<ModelObject*> selected_support_objects() const;
+
 protected:
 	virtual void    notify_changed(ObjectBase * object) override;
 };

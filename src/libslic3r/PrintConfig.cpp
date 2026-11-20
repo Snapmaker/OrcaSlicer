@@ -580,6 +580,7 @@ void PrintConfigDef::init_common_params()
     def->set_default_value(new ConfigOptionInt(1));	
 
     def = this->add("layer_height", coFloat);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Layer height");
     def->category = L("Quality");
     def->tooltip = L("Slicing height for each layer. Smaller layer height means more accurate and more printing time.");
@@ -878,6 +879,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionInts{0});
 
     def = this->add("curr_bed_type", coEnum);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Bed type");
     def->tooltip = L("Bed types supported by the printer.");
     def->mode = comSimple;
@@ -929,22 +931,26 @@ void PrintConfigDef::init_fff_params()
 
     // BBS
     def             = this->add("first_layer_print_sequence", coInts);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label      = L("First layer print sequence");
     def->min        = 0;
     def->max        = 16;
     def->set_default_value(new ConfigOptionInts{0});
 
     def        = this->add("other_layers_print_sequence", coInts);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Other layers print sequence");
     def->min   = 0;
     def->max   = 16;
     def->set_default_value(new ConfigOptionInts{0});
 
     def        = this->add("other_layers_print_sequence_nums", coInt);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("The number of other layers print sequence");
     def->set_default_value(new ConfigOptionInt{0});
 
     def = this->add("first_layer_sequence_choice", coEnum);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->category = L("Quality");
     def->label = L("First layer filament sequence");
     def->enum_keys_map = &ConfigOptionEnum<LayerSeq>::get_enum_values();
@@ -956,6 +962,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionEnum<LayerSeq>(flsAuto));
 
     def = this->add("other_layers_sequence_choice", coEnum);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->category = L("Quality");
     def->label = L("Other layers filament sequence");
     def->enum_keys_map = &ConfigOptionEnum<LayerSeq>::get_enum_values();
@@ -1472,6 +1479,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{10., false} });
 
     def = this->add("bridge_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("External");
     def->category = L("Speed");
     def->tooltip = L("Speed of the externally visible bridge extrusions.\n\n"
@@ -1484,6 +1492,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats { 25. });
 
     def = this->add("internal_bridge_speed", coFloatsOrPercents);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Internal");
     def->category = L("Speed");
     def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.");
@@ -1633,6 +1642,7 @@ void PrintConfigDef::init_fff_params()
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("print_sequence", coEnum);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Print sequence");
     def->tooltip = L("Print sequence, layer by layer or object by object.");
     def->enum_keys_map = &ConfigOptionEnum<PrintSequence>::get_enum_values();
@@ -1644,6 +1654,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
 
     def = this->add("print_order", coEnum);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Intra-layer order");
     def->tooltip = L("Print order within a single layer.");
     def->enum_keys_map = &ConfigOptionEnum<PrintOrder>::get_enum_values();
@@ -1935,6 +1946,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
     def = this->add("outer_wall_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Outer wall");
     def->category = L("Speed");
     def->tooltip = L("Speed of outer wall which is outermost and visible. "
@@ -1945,6 +1957,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats { 60. });
 
     def = this->add("small_perimeter_speed", coFloatsOrPercents);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Small perimeters");
     def->category = L("Speed");
     def->tooltip = L("This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold "
@@ -1957,6 +1970,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercents { FloatOrPercent{50., true} });
 
     def = this->add("small_perimeter_threshold", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
     def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
@@ -2010,6 +2024,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionEnum<WallDirection>(WallDirection::Auto));
 
     def = this->add("extruder", coInt);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::FilamentSlot;
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Extruder");
     def->category = L("Extruders");
@@ -3338,6 +3353,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
     
+    // Keep this unclassified for support pairing: zero speed disables Classic wall gap fill.
     def = this->add("gap_infill_speed", coFloats);
     def->label = L("Gap infill");
     def->category = L("Speed");
@@ -3698,6 +3714,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent(100., true));
 
     def = this->add("sparse_infill_filament", coInt);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::FilamentSlot;
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Sparse infill");
     def->category = L("Extruders");
@@ -3757,6 +3774,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent());
 
     def = this->add("sparse_infill_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Sparse infill");
     def->category = L("Speed");
     def->tooltip = L("Speed of internal sparse infill.");
@@ -4536,6 +4554,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("wall_filament", coInt);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::FilamentSlot;
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Walls");
     def->category = L("Extruders");
@@ -4557,6 +4576,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
     def = this->add("inner_wall_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Inner wall");
     def->category = L("Speed");
     def->tooltip = L("Speed of inner wall.");
@@ -5234,6 +5254,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(2));
 
     def = this->add("skirt_start_angle", coFloat);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Skirt start point");
     def->tooltip = L("Angle from the object center to skirt start point. Zero is the most right position, counter clockwise is positive angle.");
     def->sidetext = "°";	// degrees, don't need translation
@@ -5332,6 +5353,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(15));
 
     def = this->add("solid_infill_filament", coInt);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::FilamentSlot;
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Solid infill");
     def->category = L("Extruders");
@@ -5353,6 +5375,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
     def = this->add("internal_solid_infill_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Internal solid infill");
     def->category = L("Speed");
     def->tooltip = L("Speed of internal solid infill, not the top and bottom surface.");
@@ -5794,8 +5817,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_interface_spacing", coFloat);
     def->label = L("Top interface spacing");
     def->category = L("Support");
-    def->tooltip = L("Spacing of interface lines. Zero means solid interface.\n"
-                     "Force using solid interface when support ironing is enabled.");
+    def->tooltip = L("Spacing of top interface lines. Zero means solid interface.\n"
+                     "Support ironing makes the top and raft interfaces solid. The bottom interface keeps its own spacing.");
     def->sidetext = "mm";	// milimeters, don't need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -5830,6 +5853,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(0.5));
 
     def = this->add("support_interface_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Support interface");
     def->category = L("Speed");
     def->tooltip = L("Speed of support interface.");
@@ -5901,6 +5925,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(0));
 
     def = this->add("support_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Support");
     def->category = L("Speed");
     def->tooltip = L("Speed of support.");
@@ -6154,8 +6179,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_ironing", coBool);
     def->label = L("Ironing Support Interface");
     def->category = L("Support");
-    def->tooltip = L("Ironing is using small flow to print on same height of support interface again to make it more smooth. "
-                     "This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too.");
+    def->tooltip = L("Ironing smooths the support interface with a low-flow pass at the same height. "
+                     "When enabled, the top and raft interfaces are printed solid. The bottom interface keeps its own spacing.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -6292,6 +6317,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
 
     def = this->add("top_surface_speed", coFloats);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::Independent;
     def->label = L("Top surface");
     def->category = L("Speed");
     def->tooltip = L("Speed of top surface infill which is solid.");
@@ -6592,6 +6618,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloats { 70., 70., 70., 70., 70., 70., 70., 70., 70., 70.  });
 
     def = this->add("flush_into_infill", coBool);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::ObjectFlush;
     def->category = L("Flush options");
     def->label = L("Flush into objects' infill");
     def->tooltip = L("Purging after filament change will be done inside objects' infills. "
@@ -6609,6 +6636,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("flush_into_objects", coBool);
+    def->support_pairing_effect = ConfigOptionDef::SupportPairingEffect::ObjectFlush;
     def->category = L("Flush options");
     def->label = L("Flush into this object");
     def->tooltip = L("This object will be used to purge the nozzle after a filament change to save filament and decrease the print time. "

@@ -12180,9 +12180,11 @@ msgid "Top interface spacing"
 msgstr "顶部接触面线距"
 
 msgid ""
-"Spacing of interface lines. Zero means solid interface.\n"
-"Force using solid interface when support ironing is enabled."
+"Spacing of top interface lines. Zero means solid interface.\n"
+"Support ironing makes the top and raft interfaces solid. The bottom interface keeps its own spacing."
 msgstr ""
+"顶部接触面走线的线距。0 表示实心接触面。\n"
+"开启支撑熨烫后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Bottom interface spacing"
 msgstr "底部接触面线距"
@@ -12374,8 +12376,8 @@ msgstr "这个设置决定是否为树状支撑内部的空腔生成填充。"
 msgid "Ironing Support Interface"
 msgstr "支撑界面熨烫"
 
-msgid "Ironing is using small flow to print on same height of support interface again to make it more smooth. This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too."
-msgstr ""
+msgid "Ironing smooths the support interface with a low-flow pass at the same height. When enabled, the top and raft interfaces are printed solid. The bottom interface keeps its own spacing."
+msgstr "熨烫会在同一高度以低流量再铺一遍，使支撑接触面更平滑。开启后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Support Ironing Pattern"
 msgstr "支撑熨烫图案"
@@ -15984,3 +15986,10 @@ msgid ""
 msgstr ""
 "检测到悬空部分未加支撑。\n"
 "模型\"%1%\"有 %2% 处悬空区域未能生成支撑。可尝试调整支撑参数或模型朝向。"
+
+
+msgid "Changes apply to the selected objects (%d total).\n"
+msgstr "更改应用于选中的对象（共 %d 个）。\n"
+
+msgid " (%d of %d objects change)"
+msgstr "（%d / %d 个对象会更改）"

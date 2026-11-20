@@ -465,6 +465,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/TabButton.cpp
     GUI/TabButton.hpp
     GUI/Tab.cpp
+    GUI/SupportMaterialRecommendation.cpp
     GUI/Tab.hpp
     GUI/TaskManager.cpp
     GUI/TaskManager.hpp

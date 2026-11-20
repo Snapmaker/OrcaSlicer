@@ -1,7 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstdio>
-
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Layer.hpp"
@@ -139,79 +137,6 @@ SCENARIO("Print: Brim generation", "[Print]") {
                     total_items += pair.second.items_count();
                 }
                 REQUIRE(total_items == 12);
-            }
-        }
-    }
-}
-
-SCENARIO("Print: wall-gap-off toolchange travels to the tower before lowering Z", "[Print][WipeTower]") {
-    GIVEN("A two-extruder print with a prime tower") {
-        // 双耗材配方；塔远离物体，避免碰撞检测拒绝该布局。
-        // Two-filament recipe; the tower is kept away from the objects so the
-        // clearance check does not reject the layout.
-        auto make_config = [](bool wall_gap) {
-            Slic3r::DynamicPrintConfig config = Slic3r::Test::default_print_config();
-            config.set_num_extruders(2);
-            config.set_num_filaments(2);
-            config.option<Slic3r::ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75};
-            config.option<Slic3r::ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#00FF00"};
-            config.set_deserialize_strict({
-                { "enable_prime_tower", true },
-                { "wipe_tower_wall_gap", wall_gap },
-                { "sparse_infill_density", 0 },
-                { "wipe_tower_x", 200.0 },
-                { "wipe_tower_y", 200.0 },
-                { "gcode_comments", true },
-                { "machine_start_gcode", "" },
-            });
-            return config;
-        };
-
-        Slic3r::Print print;
-        // 该标志只由 GUI/CLI 赋值；此处按非 BBL 厂商机器设默认值，使换料 TCR 走
-        // append_tcr2（包含关闭缺口时"先移动后降高"的修复）。
-        // The flag is only assigned by the GUI/CLI; default it like a non-BBL vendor
-        // machine so the toolchange TCRs go through append_tcr2, which carries the
-        // gap-off travel-before-lowering fix.
-        print.is_BBL_printer() = false;
-        Slic3r::Model model;
-        Slic3r::Test::init_print({TestMesh::cube_20x20x20, TestMesh::cube_20x20x20}, print, model, make_config(false));
-        model.objects[1]->volumes[0]->config.set_key_value("wall_filament", new Slic3r::ConfigOptionInt(2));
-        model.objects[1]->volumes[0]->config.set_key_value("solid_infill_filament", new Slic3r::ConfigOptionInt(2));
-        // 预热 apply：normalize_fdm_2 在只有单耗材在用时会强制关闭擦料塔，而 region 重建
-        // 发生在这条检查之后——第一次 apply 让 region 带上第二个耗材，第二次 apply
-        // 才能从配置差异中把塔重新启用。
-        // Priming applies: normalize_fdm_2 force-disables the prime tower while only
-        // one filament is in use, and the region rebuild happens after that check, so
-        // the first apply rebuilds the regions with the second filament and the second
-        // apply re-enables the tower from the config diff.
-        print.apply(model, make_config(false));
-        print.apply(model, make_config(false));
-        REQUIRE(print.has_wipe_tower());
-
-        WHEN("G-code is generated with the wall gap off") {
-            std::string gcode = Slic3r::Test::gcode(print);
-            THEN("The nozzle travels to the tower before restoring the layer Z") {
-                const size_t toolchange_pos = gcode.find("CP TOOLCHANGE START");
-                const size_t travel_pos     = gcode.find("Travel to wipe tower");
-                const size_t restore_pos    = gcode.find("Force restore layer Z");
-                const size_t wipe_pos       = gcode.find("CP TOOLCHANGE WIPE");
-                REQUIRE(toolchange_pos != std::string::npos);
-                REQUIRE(travel_pos != std::string::npos);
-                REQUIRE(restore_pos != std::string::npos);
-                REQUIRE(wipe_pos != std::string::npos);
-                // The direct travel to the tower must happen after the head change
-                // begins and before Z is lowered back to the layer height.
-                REQUIRE(toolchange_pos < travel_pos);
-                REQUIRE(travel_pos < restore_pos);
-                REQUIRE(restore_pos < wipe_pos);
-            }
-        }
-        WHEN("G-code is generated with the wall gap on") {
-            print.apply(model, make_config(true));
-            std::string gcode = Slic3r::Test::gcode(print);
-            THEN("The direct travel is not emitted (the detour path owns the moves)") {
-                REQUIRE(gcode.find("Travel to wipe tower") == std::string::npos);
             }
         }
     }

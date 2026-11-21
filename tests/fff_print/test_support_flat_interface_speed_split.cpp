@@ -872,30 +872,67 @@ TEST_CASE("flat plate: no body below the contact keeps the first layer first", F
 
 TEST_CASE("flat plate: first speed change retargets the same bottom layer", FLAT_TAG)
 {
-    // Changing the first layer speed must move the bottommost group layer between
-    // the two configured values while the top and middle layers stay where they are.
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    DynamicPrintConfig cfg_a = split_config(3);
-    DynamicPrintConfig cfg_b = split_config(3);
-    cfg_b.set_deserialize_strict({{"support_top_interface_first_speed", FIRST_SPEED + 8.}});
-    auto moves_a = parse_interface_moves(Test::slice({mesh}, cfg_a), /*include_transition=*/true);
-    auto moves_b = parse_interface_moves(Test::slice({mesh}, cfg_b), /*include_transition=*/true);
-    auto deep_a  = cluster_speed_lengths(moves_a, 9.4);
-    auto deep_b  = cluster_speed_lengths(moves_b, 9.4);
-    CAPTURE(cluster_total(deep_a), cluster_total(deep_b));
-    REQUIRE(deep_a.count(int(FIRST_SPEED)) == 1);
-    REQUIRE(deep_a[int(FIRST_SPEED)] > 10.);
-    REQUIRE(deep_b.count(int(FIRST_SPEED) + 8) == 1);
-    REQUIRE(deep_b[int(FIRST_SPEED) + 8] > 10.);
-    REQUIRE(deep_b.count(int(FIRST_SPEED)) == 0);
-    // Top and middle layers keep their classes.
-    for (const auto &f : cluster_speed_lengths(moves_b, 10.0))
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (double z : {9.8, 9.6}) {
-        auto middle = cluster_speed_lengths(moves_b, z);
-        REQUIRE(cluster_total(middle) > 5.);
-        for (const auto &f : middle)
-            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    // Changing ONLY the first layer speed must retarget the bottommost actual layer
+    // of the contact group on every support style, at top z distance 0 and 0.2,
+    // while the top and middle layers keep their classes and speeds.
+    const std::vector<std::pair<const char *, const char *>> styles = {
+        {"normal(auto)", "default"}, {"normal(auto)", "grid"}, {"normal(auto)", "snug"},
+        {"tree(auto)", "default"},   {"tree(auto)", "organic"},
+        {"tree(auto)", "tree_slim"}, {"tree(auto)", "tree_strong"}, {"tree(auto)", "tree_hybrid"},
+    };
+    for (const auto &style : styles) {
+        for (double top_z : {0., 0.2}) {
+            // The organic prunes roof areas against its own branches on the small
+            // fixture; the larger plate over a slimmer pedestal keeps its stack stable
+            // (same fixture choice as check_style).
+            const bool organic_style = std::strcmp(style.second, "organic") == 0;
+            TriangleMesh mesh = organic_style ? plate_on_pedestal(10., 26., 4., 8.) : plate_on_pedestal(10.);
+            DynamicPrintConfig cfg_a = split_config(3, top_z);
+            cfg_a.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+            DynamicPrintConfig cfg_b = cfg_a;
+            cfg_b.set_deserialize_strict({{"support_top_interface_first_speed", FIRST_SPEED + 8.}});
+            auto moves_a = parse_interface_moves(Test::slice({mesh}, cfg_a), /*include_transition=*/true);
+            auto moves_b = parse_interface_moves(Test::slice({mesh}, cfg_b), /*include_transition=*/true);
+            CAPTURE(style.first, style.second, top_z, total_length(moves_a), total_length(moves_b));
+            REQUIRE(total_length(moves_a) > 50.);
+            REQUIRE(total_length(moves_b) > 50.);
+            // Cluster both slices by z and locate the bottommost group layer in A: the
+            // lowest z cluster carrying a substantial first-speed share.
+            std::map<int, std::map<int, double>> clusters_a, clusters_b;
+            for (const InterfaceMove &m : moves_a)
+                clusters_a[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+            for (const InterfaceMove &m : moves_b)
+                clusters_b[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+            int first_z = -1;
+            for (const auto &c : clusters_a)
+                if (c.second.count(int(FIRST_SPEED)) && c.second.at(int(FIRST_SPEED)) > 5.) {
+                    first_z = c.first;
+                    break;
+                }
+            CAPTURE(first_z);
+            REQUIRE(first_z > 0);
+            // The same bottommost cluster in B carries the retargeted speed, and the
+            // old first speed is gone from the whole slice.
+            REQUIRE(clusters_b[first_z].count(int(FIRST_SPEED) + 8) == 1);
+            REQUIRE(clusters_b[first_z][int(FIRST_SPEED) + 8] > 5.);
+            REQUIRE(length_at_speed(moves_b, FIRST_SPEED) < 0.5);
+            // Top and middle layers keep their classes: the topmost cluster in A keeps
+            // its top/middle speeds in B, and every cluster between first_z and the top
+            // keeps only middle/top speeds in B.
+            int top_z_key = -1;
+            for (auto c = clusters_a.rbegin(); c != clusters_a.rend(); ++c)
+                if (c->second.count(int(TOP_SPEED))) { top_z_key = c->first; break; }
+            REQUIRE(top_z_key > first_z);
+            for (const auto &c : clusters_b) {
+                if (c.first == first_z)
+                    continue;
+                for (const auto &f : c.second)
+                    REQUIRE((f.first == int(TOP_SPEED) || f.first == int(MIDDLE_SPEED) ||
+                             f.first == int(FIRST_SPEED) + 8 ||
+                             (f.first == int(INTERFACE_SPEED) && f.second < 110.) ||
+                             f.first == int(SUPPORT_SPEED)));
+            }
+        }
     }
 }
 

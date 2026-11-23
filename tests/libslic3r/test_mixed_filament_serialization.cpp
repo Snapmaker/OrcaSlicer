@@ -187,6 +187,16 @@ TEST_CASE("Mixed JSON validates numbers identities and references before publica
     SECTION("Bad total") { recipe["components"][0]["percent"] = 74; }
     SECTION("Empty pattern group") { recipe["pattern"] = Json::parse("[[]]"); }
     SECTION("Pattern references missing filament") { recipe["pattern"] = Json::parse("[[13]]"); }
+    SECTION("Manual references to physical slots 1 and 2 outside the primary pair")
+    {
+        recipe["components"] = Json::parse(
+            R"([{"filament":3,"percent":25},{"filament":4,"percent":25},{"filament":1,"percent":25},{"filament":2,"percent":25}])");
+        recipe["pattern"]                   = Json::parse("[[3,4]]");
+        auto typed                          = deserialize_mixed_filaments_json(document.dump(), 12).front();
+        typed.recipe.manual_pattern->groups = {{{1}, {3}, {2}, {4}}};
+        REQUIRE_THROWS_AS(mixed_filament_legacy_row_from_definition(typed), std::runtime_error);
+        recipe["pattern"] = Json::parse("[[1,3,2,4]]");
+    }
     SECTION("Bad gradient order") { document["recipes"][1]["gradient"]["order"] = {1, 2, 2}; }
     SECTION("Bad gradient stops") { document["recipes"][1]["gradient"]["stops"] = {0, .8, .5, .2, 1}; }
     SECTION("Bad gradient widths") { document["recipes"][1]["gradient"]["solid_widths"] = {0, .03}; }
@@ -194,6 +204,34 @@ TEST_CASE("Mixed JSON validates numbers identities and references before publica
     SECTION("Unsupported distribution") { recipe["distribution"] = "unknown"; }
     SECTION("Unsupported state") { recipe["state"] = "unknown"; }
     REQUIRE_THROWS_AS(deserialize_mixed_filaments_json(document.dump(), 12), std::runtime_error);
+}
+
+TEST_CASE("Removing an unused slot keeps a manual pattern printable and saveable", "[MixedFilamentJSON][Remediation]")
+{
+    MixedFilamentDefinition recipe;
+    recipe.identity.stable_id      = 100;
+    recipe.source.kind             = MixedFilamentSourceKind::Custom;
+    recipe.recipe.kind             = MixedFilamentRecipeKind::ManualPattern;
+    recipe.recipe.blend.components = {{{4}, 25}, {{5}, 25}, {{3}, 50}};
+    recipe.recipe.manual_pattern   = MixedFilamentManualPattern{{{{3}, {4}, {5}}}};
+    recipe.behavior.distribution   = MixedFilamentDistributionMode::LayerCycle;
+    MixedFilamentManager manager;
+    manager.set_mixed_filament_definitions({recipe}, std::vector<std::string>(5, "#888888"));
+    manager.remove_physical_filament(1);
+
+    MixedFilamentManager reopened;
+    reopened.load_custom_entries(manager.serialize_custom_entries(), std::vector<std::string>(4, "#888888"));
+    const auto entries = reopened.mixed_filament_definitions(4);
+    REQUIRE(entries.size() == 1);
+    CHECK(entries.front().identity.stable_id == 100);
+    REQUIRE(entries.front().recipe.manual_pattern.has_value());
+    const auto& groups = entries.front().recipe.manual_pattern->groups;
+    REQUIRE(groups.size() == 1);
+    REQUIRE(groups.front().size() == 3);
+    for (size_t i = 0; i < groups.front().size(); ++i)
+        CHECK(groups.front()[i].id == i + 2);
+    for (const auto& component : entries.front().recipe.blend.components)
+        CHECK(component.percent == (component.filament.id == 2 ? 50 : 25));
 }
 
 TEST_CASE("Mixed JSON owns recipes across production 3MF loads and saves", "[MixedFilamentJSON][Persistence][3mf]")
@@ -399,7 +437,7 @@ TEST_CASE("Existing CubeLines project migrates to JSON without changing recipes 
     }
 }
 
-TEST_CASE("256 mixed recipes retain high object and painted IDs through 3MF", "[MixedManage][MixedFilamentJSON][3mf]")
+TEST_CASE("Legacy projects with 256 mixed recipes retain high object and painted IDs through 3MF", "[MixedManage][MixedFilamentJSON][3mf]")
 {
     TemporaryDirectory temporary;
     Model              model;

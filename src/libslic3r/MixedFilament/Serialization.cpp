@@ -110,6 +110,8 @@ MixedFilamentDefinition read_recipe(const Json& recipe, size_t physical_count)
         }
         result.recipe.kind           = MixedFilamentRecipeKind::ManualPattern;
         result.recipe.manual_pattern = std::move(pattern);
+        // Every accepted project must also survive a save by a legacy reader.
+        mixed_filament_manual_pattern_string(result);
     }
     if (recipe.contains("gradient")) {
         const auto& gradient     = recipe.at("gradient");

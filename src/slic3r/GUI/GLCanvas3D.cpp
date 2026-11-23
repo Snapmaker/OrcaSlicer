@@ -5611,9 +5611,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 (fff_print()->config().print_sequence == PrintSequence::ByObject)) {
                 if (can_sequential_clearance_show_in_gizmo())
                     update_sequential_clearance();
-            } 
-            else if (current_printer_technology() == ptFFF && can_sequential_clearance_show_in_gizmo()) {
-                update_no_sparse_layers_clearance();
+            }
+            else {
+                if (current_printer_technology() == ptFFF && can_sequential_clearance_show_in_gizmo())
+                    update_no_sparse_layers_clearance();
                 if (c == GLGizmosManager::EType::Move ||
                     c == GLGizmosManager::EType::Scale ||
                     c == GLGizmosManager::EType::Rotate)

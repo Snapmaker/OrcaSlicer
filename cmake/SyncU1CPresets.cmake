@@ -1,6 +1,14 @@
 # Mirror Orca-owned presets into the kernel's independent resource directory.
-# Usage: cmake -DSOURCE=<Orca Snapmaker directory> -DDESTINATION=<snapshot> -P <script>
+# Usage: cmake -P cmake/SyncU1CPresets.cmake
+# Override SOURCE and DESTINATION to sync a different resource tree.
 cmake_minimum_required(VERSION 3.13)
+
+if(NOT DEFINED SOURCE)
+    set(SOURCE "${CMAKE_CURRENT_LIST_DIR}/../resources/profiles/Snapmaker")
+endif()
+if(NOT DEFINED DESTINATION)
+    set(DESTINATION "${CMAKE_CURRENT_LIST_DIR}/../resources/u1c/presets/snapmaker")
+endif()
 
 foreach(_argument SOURCE DESTINATION)
     if("${${_argument}}" STREQUAL "")
@@ -45,3 +53,6 @@ foreach(_category machine process filament)
         endif()
     endforeach()
 endforeach()
+
+# Signal completion to an Orca instance using the bundled presets.
+file(TOUCH "${DESTINATION}/.preset-revision")

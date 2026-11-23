@@ -71,6 +71,43 @@ constexpr const char* MODEL_SETTINGS   = "Metadata/model_settings.config";
 
 thread_local U1EntryConversionContext* current_context = nullptr;
 
+namespace fs = std::filesystem;
+
+bool contains_preset_files(const fs::path& directory)
+{
+    std::error_code error;
+    for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        if (it->path().extension() == ".json" && it->is_regular_file(error)) {
+            return true;
+        }
+        if (error) {
+            return false;
+        }
+    }
+    return false;
+}
+
+fs::path installed_preset_directory()
+{
+    if (data_dir().empty()) {
+        return {};
+    }
+    const auto root = fs::absolute(fs::u8path(data_dir()) / PRESET_SYSTEM_DIR / PresetBundle::SM_BUNDLE);
+    for (const char* category : {PRESET_PRINTER_NAME, PRESET_PRINT_NAME, PRESET_FILAMENT_NAME}) {
+        if (!contains_preset_files(root / category)) {
+            return {};
+        }
+    }
+    return root;
+}
+
+struct PresetGeneration
+{
+    u1c::ThreemfEngine&               engine;
+    fs::path                          installed;
+    std::optional<fs::file_time_type> revision;
+};
+
 struct Library
 {
 #ifdef _WIN32
@@ -78,18 +115,19 @@ struct Library
 #else
     void* module = nullptr;
 #endif
-    u1c::ThreemfEngine* engine = nullptr;
+    u1c::ThreemfEngine*                     engine = nullptr;
+    const fs::path                          assets = fs::u8path(resources_dir()) / "u1c";
+    std::mutex                              preset_mutex;
+    std::shared_ptr<const PresetGeneration> presets;
 
     Library()
     {
-        const auto resources  = std::filesystem::u8path(resources_dir());
-        const auto assets     = resources / "u1c";
-        const auto asset_path = assets.u8string();
 #ifdef _WIN32
         module            = LoadLibraryW((assets / "3mf_engine.dll").c_str());
         const auto symbol = [this](const char* name) { return module ? GetProcAddress(module, name) : nullptr; };
 #else
 #ifdef __APPLE__
+        const auto resources = assets.parent_path();
         if (resources.filename() == "Resources") {
             const auto bundled = resources.parent_path() / "Frameworks" / "lib3mf_engine.dylib";
             module             = dlopen(bundled.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -109,11 +147,44 @@ struct Library
             BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable or incompatible";
             return;
         }
-        if (auto initialized = candidate->init(asset_path); !initialized) {
-            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion initialization failed: " << initialized.error().message();
-            return;
-        }
         engine = candidate;
+    }
+
+    std::shared_ptr<const PresetGeneration> acquire_presets(bool bundled_only = false)
+    {
+        std::lock_guard<std::mutex> lock(preset_mutex);
+        // Keep the kernel's shared preset tables alive through all active entry plans.
+        if (presets.use_count() > 1) {
+            return presets;
+        }
+
+        const auto      bundled   = assets / "presets" / "snapmaker";
+        auto            installed = bundled_only ? fs::path{} : installed_preset_directory();
+        const auto      marker    = installed.empty() ? bundled / ".preset-revision" :
+                                                        installed.parent_path() / (installed.filename().u8string() + ".json");
+        std::error_code error;
+        const auto      time       = fs::last_write_time(marker, error);
+        const auto      revision   = error ? std::nullopt : std::optional{time};
+        const auto      initialize = [this](const fs::path& directory) {
+            if (auto result = engine->init(assets.u8string(), directory.u8string()); !result) {
+                throw std::runtime_error(result.error().message());
+            }
+        };
+
+        if (presets && presets->installed == installed) {
+            if (presets->revision == revision && (revision || installed.empty())) {
+                return presets;
+            }
+            // The kernel invalidates its tables when the init path changes.
+            initialize(installed.empty() ? fs::absolute(bundled) : fs::path{});
+            presets.reset();
+        }
+        auto next = std::make_shared<const PresetGeneration>(PresetGeneration{*engine, std::move(installed), revision});
+        initialize(next->installed);
+        BOOST_LOG_TRIVIAL(info) << "U1 entry conversion is using Snapmaker presets from "
+                                << (next->installed.empty() ? bundled : next->installed).u8string();
+        presets = std::move(next);
+        return presets;
     }
 
     ~Library()
@@ -643,7 +714,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
 
     SourceEntries source{archive, reader.source_entries};
     try {
-        static const Library library;
+        static Library library;
         if (!library.engine) {
             return reader;
         }
@@ -682,14 +753,30 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
                 options["process_config"] = presets->process->values;
             }
         }
-        auto plan = checked(engine->prepare_entry_conversion(input, options.dump()));
+        auto       preset_directory = library.acquire_presets();
+        const auto options_json     = options.dump();
+        auto       prepared         = engine->prepare_entry_conversion(input, options_json);
+        if (!prepared && !preset_directory->installed.empty()) {
+            const auto code = prepared.error().code();
+            if (code == u1c::ErrorCode::RequiredMachinePresetMissing || code == u1c::ErrorCode::RequiredProcessPresetMissing ||
+                code == u1c::ErrorCode::UnknownMachine || code == u1c::ErrorCode::UnknownProcessPreset ||
+                code == u1c::ErrorCode::IncompatibleProcessPreset || code == u1c::ErrorCode::NoCompatibleFilamentPreset) {
+                BOOST_LOG_TRIVIAL(warning) << "Installed Snapmaker presets are incomplete: " << prepared.error().message();
+                preset_directory.reset();
+                preset_directory = library.acquire_presets(true);
+                if (preset_directory->installed.empty()) {
+                    prepared = engine->prepare_entry_conversion(input, options_json);
+                }
+            }
+        }
+        auto plan = checked(std::move(prepared));
 
         auto report    = context ? std::make_shared<U1EntryReportCollector>() : nullptr;
-        reader.convert = [engine, root_path = std::move(root_path), plan = std::move(plan), saved_presets = std::move(presets),
-                          report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat, U1EntryBytes source_bytes,
-                                  U1EntryKind kind) {
+        reader.convert = [preset_directory = std::move(preset_directory), root_path = std::move(root_path), plan = std::move(plan),
+                          saved_presets = std::move(presets), report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat,
+                                                                      U1EntryBytes source_bytes, U1EntryKind kind) {
             try {
-                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind,
+                return read_converted_entry(preset_directory->engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind,
                                             saved_presets.get(), report.get());
             } catch (const std::exception& failure) {
                 throw U1EntryConversionError("U1 conversion failed for " + std::string(stat.m_filename) + ": " + failure.what());

@@ -12,6 +12,25 @@ copies the library into `resources/u1c` or into `Contents/Frameworks` for a
 macOS bundle. Migration rules come from the kernel submodule. Orca ships the
 U1 template and supplies the preset snapshot from its Snapmaker profiles.
 
+Run the preset sync independently from the repository root.
+
+```sh
+cmake -P cmake/SyncU1CPresets.cmake
+```
+
+The command mirrors machine, process, and filament JSON presets from
+`resources/profiles/Snapmaker` into `resources/u1c/presets/snapmaker`.
+Pass `-DSOURCE=<Snapmaker profiles directory>` or `-DDESTINATION=<snapshot>`
+before `-P` to use a different resource tree.
+
+At import time, Orca looks for the installed Snapmaker system presets under
+`<data directory>/system/Snapmaker` first and gives that directory directly
+to the kernel. It uses the bundled snapshot when the installed tree is
+unavailable or cannot resolve the required U1 presets. Orca detects updates
+through the installed `Snapmaker.json` manifest or the bundled sync marker.
+It refreshes the kernel's preset tables once active archive readers finish,
+so the next import can use the updated profiles without restarting Orca.
+
 For U1 entry conversion, Orca uses the ZIP already open in the BBS importer.
 It locates the root model through the package relationships and passes its
 bytes and the project settings to

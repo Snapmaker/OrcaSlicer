@@ -64,6 +64,7 @@ if(SLIC3R_GUI)
             "-DDESTINATION=${_u1c_resources}/presets/snapmaker"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncU1CPresets.cmake"
         DEPENDS 3mf_engine
+        COMMENT "Syncing Snapmaker presets from resources/profiles into resources/u1c"
         VERBATIM)
     cmake_policy(POP)
     add_dependencies(sync_u1c_entry_assets sync_snapmaker_profiles)

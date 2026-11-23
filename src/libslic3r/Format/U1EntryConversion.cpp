@@ -17,6 +17,7 @@
 
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/utils.hpp"
 #include "u1c/threemf_engine.hpp"
@@ -28,6 +29,33 @@
 #endif
 
 namespace Slic3r {
+
+struct U1PresetSnapshot
+{
+    struct Printer
+    {
+        std::string    preset_name;
+        std::string    inherits;
+        nlohmann::json values;
+        std::string    differences;
+        std::string    target_nozzle;
+    };
+
+    struct Process
+    {
+        std::string                             system_preset;
+        std::string                             preset_name;
+        std::string                             inherits;
+        nlohmann::json                          values;
+        nlohmann::json                          parent_values;
+        std::optional<std::string>              compatible_printers_condition;
+        std::optional<std::vector<std::string>> compatible_printers;
+    };
+
+    std::string            machine_id;
+    Printer                printer;
+    std::optional<Process> process;
+};
 
 struct U1EntryReportCollector
 {
@@ -226,39 +254,19 @@ nlohmann::json process_values(const DynamicPrintConfig& config)
 }
 
 /** @brief Restores printer-owned values and differences in the final preset group. */
-void restore_printer(nlohmann::json& config, const U1LocalPresetSnapshot& printer)
+void restore_printer(nlohmann::json& config, const U1PresetSnapshot::Printer& printer)
 {
-    std::vector<std::string> changed;
-    for (const std::string& key : Preset::printer_options()) {
-        if (key == "inherits" || key == "printer_settings_id" || key == "host_type" || key == "bbl_use_printhost" ||
-            boost::algorithm::starts_with(key, "print_host") || boost::algorithm::starts_with(key, "printhost")) {
-            continue;
-        }
-        const auto* option = printer.config.option(key);
-        if (!option) {
-            continue;
-        }
-
-        if (key == "bed_custom_texture" || key == "bed_custom_model") {
-            config[key] = option->serialize();
-        } else {
-            config[key] = preset_value(*option);
-        }
-        const auto* parent = printer.parent_config.option(key);
-        if (!parent || option->serialize() != parent->serialize()) {
-            changed.push_back(key);
-        }
-    }
-    config["different_settings_to_system"].back() = escape_strings_cstyle(changed);
+    config.update(printer.values);
+    config["different_settings_to_system"].back() = printer.differences;
     config["inherits_group"].back()               = printer.inherits;
     config["printer_settings_id"]                 = printer.preset_name;
 }
 
 /** @brief Restores saved process identity and recalculates differences against its parent. */
-void restore_process(nlohmann::json& config, const U1LocalPresetSnapshot& process, const std::vector<std::string>& kernel_keys)
+void restore_process(nlohmann::json& config, const U1PresetSnapshot::Process& process, const std::vector<std::string>& kernel_keys)
 {
-    const auto values = process_values(process.config);
-    const auto parent = process_values(process.parent_config);
+    const auto& values = process.values;
+    const auto& parent = process.parent_values;
     for (auto it = values.begin(); it != values.end(); ++it) {
         if (std::find(kernel_keys.begin(), kernel_keys.end(), it.key()) == kernel_keys.end()) {
             config[it.key()] = it.value();
@@ -283,11 +291,11 @@ void restore_process(nlohmann::json& config, const U1LocalPresetSnapshot& proces
     process_diff                = escape_strings_cstyle(std::vector<std::string>(changed.begin(), changed.end()));
     config["inherits_group"][0] = process.inherits;
     config["print_settings_id"] = process.preset_name;
-    if (const auto* condition = process.config.option<ConfigOptionString>("compatible_printers_condition")) {
-        config["compatible_machine_expression_group"][0] = condition->value;
+    if (process.compatible_printers_condition) {
+        config["compatible_machine_expression_group"][0] = *process.compatible_printers_condition;
     }
-    if (const auto* printers = process.config.option<ConfigOptionStrings>("compatible_printers")) {
-        config["print_compatible_printers"] = printers->values;
+    if (process.compatible_printers) {
+        config["print_compatible_printers"] = *process.compatible_printers;
     }
 }
 
@@ -322,15 +330,15 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
     return config.dump();
 }
 
-U1EntryRead read_converted_entry(u1c::ThreemfEngine&                    engine,
-                                 const u1c::conv::EntryConversionPlan&  plan,
-                                 const std::string&                     root_path,
-                                 mz_zip_archive&                        archive,
-                                 const mz_zip_archive_file_stat&        stat,
-                                 U1EntryBytes                           source,
-                                 U1EntryKind                            kind,
-                                 const std::optional<U1PresetSnapshot>& presets,
-                                 U1EntryReportCollector*                report)
+U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
+                                 const u1c::conv::EntryConversionPlan& plan,
+                                 const std::string&                    root_path,
+                                 mz_zip_archive&                       archive,
+                                 const mz_zip_archive_file_stat&       stat,
+                                 U1EntryBytes                          source,
+                                 U1EntryKind                           kind,
+                                 const U1PresetSnapshot*               presets,
+                                 U1EntryReportCollector*               report)
 {
     auto       path                = entry_name(archive, stat.m_file_index);
     const bool is_metadata         = kind == U1EntryKind::Metadata;
@@ -360,7 +368,7 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                    engine,
                 auto details = nlohmann::json::parse(result.report_json, nullptr, false);
                 if (presets && details.is_object()) {
                     details["machine"]["preserved_preset"] = presets->printer.preset_name;
-                    details["machine"]["target_nozzle"]    = presets->printer.config.opt_serialize("nozzle_diameter");
+                    details["machine"]["target_nozzle"]    = presets->printer.target_nozzle;
                     if (presets->process) {
                         details["process_preset"]["print_settings_id"] = presets->process->preset_name;
                     }
@@ -395,23 +403,68 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                    engine,
     throw std::runtime_error("Unexpected U1 conversion operation for " + path);
 }
 
-/** @return Local preset values and the stored baseline for rebuilding differences. */
-U1LocalPresetSnapshot snapshot_preset(const PresetCollection& collection, const Preset& preset)
+/** @return The stored preset against which project differences are calculated. */
+const Preset* preset_baseline(const PresetCollection& collection, const Preset& preset)
+{ return preset.is_system ? collection.find_preset2(preset.name, false) : collection.get_preset_parent(preset); }
+
+/** @return Serialized printer fields and their differences against the stored baseline. */
+U1PresetSnapshot::Printer snapshot_printer(const PresetCollection& collection, const Preset& preset)
 {
-    U1LocalPresetSnapshot snapshot;
-    snapshot.preset_name = preset.name;
-    snapshot.inherits    = preset.is_system ? std::string() : preset.inherits();
-    snapshot.config      = preset.config;
-    const Preset* parent = preset.is_system ? collection.find_preset2(preset.name, false) : collection.get_preset_parent(preset);
-    if (parent) {
-        snapshot.parent_config = parent->config;
+    U1PresetSnapshot::Printer snapshot;
+    snapshot.preset_name   = preset.name;
+    snapshot.inherits      = preset.is_system ? std::string() : preset.inherits();
+    snapshot.values        = nlohmann::json::object();
+    snapshot.target_nozzle = preset.config.opt_serialize("nozzle_diameter");
+
+    const Preset*            parent = preset_baseline(collection, preset);
+    std::vector<std::string> changed;
+    for (const std::string& key : Preset::printer_options()) {
+        if (key == "inherits" || key == "printer_settings_id" || key == "host_type" || key == "bbl_use_printhost" ||
+            boost::algorithm::starts_with(key, "print_host") || boost::algorithm::starts_with(key, "printhost")) {
+            continue;
+        }
+        const auto* option = preset.config.option(key);
+        if (!option) {
+            continue;
+        }
+
+        if (key == "bed_custom_texture" || key == "bed_custom_model") {
+            snapshot.values[key] = option->serialize();
+        } else {
+            snapshot.values[key] = preset_value(*option);
+        }
+        const auto* baseline = parent ? parent->config.option(key) : nullptr;
+        if (!baseline || option->serialize() != baseline->serialize()) {
+            changed.push_back(key);
+        }
+    }
+    snapshot.differences = escape_strings_cstyle(changed);
+    return snapshot;
+}
+
+/** @return Serialized process fields, compatibility, and baseline values for the final merge. */
+U1PresetSnapshot::Process snapshot_process(const PresetCollection& collection, const Preset& preset, const std::string& system_preset)
+{
+    U1PresetSnapshot::Process snapshot;
+    snapshot.system_preset = system_preset;
+    snapshot.preset_name   = preset.name;
+    snapshot.inherits      = preset.is_system ? std::string() : preset.inherits();
+    snapshot.values        = process_values(preset.config);
+    const Preset* parent   = preset_baseline(collection, preset);
+    snapshot.parent_values = parent ? process_values(parent->config) : nlohmann::json::object();
+
+    if (const auto* condition = preset.config.option<ConfigOptionString>("compatible_printers_condition")) {
+        snapshot.compatible_printers_condition = condition->value;
+    }
+    if (const auto* printers = preset.config.option<ConfigOptionStrings>("compatible_printers")) {
+        snapshot.compatible_printers = printers->values;
     }
     return snapshot;
 }
 
 } // namespace
 
-U1PresetSnapshot capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config)
+std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config)
 {
     const Preset* target = select_u1_printer(bundle.printers);
     if (!target) {
@@ -433,9 +486,9 @@ U1PresetSnapshot capture_u1_presets(const PresetBundle& bundle, const AppConfig&
         return {};
     }
 
-    U1PresetSnapshot snapshot;
-    snapshot.machine_id = system->name;
-    snapshot.printer    = snapshot_preset(bundle.printers, *target);
+    auto snapshot        = std::make_shared<U1PresetSnapshot>();
+    snapshot->machine_id = system->name;
+    snapshot->printer    = snapshot_printer(bundle.printers, *target);
 
     const auto*   default_profile = system->config.option<ConfigOptionString>("default_print_profile");
     const Preset* default_process = default_profile ? bundle.prints.find_preset2(default_profile->value, false) : nullptr;
@@ -458,8 +511,7 @@ U1PresetSnapshot capture_u1_presets(const PresetBundle& bundle, const AppConfig&
         process = default_process;
     }
     if (compatible_process(process)) {
-        snapshot.system_process = default_process->name;
-        snapshot.process        = snapshot_preset(bundle.prints, *process);
+        snapshot->process = snapshot_process(bundle.prints, *process, default_process->name);
     }
     return snapshot;
 }
@@ -488,10 +540,8 @@ bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, co
     return true;
 }
 
-U1EntryConversionContext::U1EntryConversionContext(std::string_view archive_path, const U1PresetSnapshot* presets)
-    : m_archive_path(archive_path)
-    , m_presets(presets && !presets->machine_id.empty() ? std::optional<U1PresetSnapshot>(*presets) : std::nullopt)
-    , m_previous(std::exchange(current_context, this))
+U1EntryConversionContext::U1EntryConversionContext(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets)
+    : m_archive_path(archive_path), m_presets(std::move(presets)), m_previous(std::exchange(current_context, this))
 {}
 
 U1EntryConversionContext::~U1EntryConversionContext() { current_context = m_previous; }
@@ -585,10 +635,7 @@ void U1EntryConversionContext::mark_project_converted(std::string_view archive_p
 U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path)
 {
     auto* context = current_context && std::string_view(current_context->m_archive_path) == archive_path ? current_context : nullptr;
-    std::optional<U1PresetSnapshot> presets;
-    if (context) {
-        presets = std::exchange(context->m_presets, std::nullopt);
-    }
+    auto          presets = context ? std::move(context->m_presets) : nullptr;
     U1EntryReader reader;
     if (mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
         return reader;
@@ -631,8 +678,8 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         if (presets) {
             options["machine_id"] = presets->machine_id;
             if (presets->process) {
-                options["process_preset"] = presets->system_process;
-                options["process_config"] = process_values(presets->process->config);
+                options["process_preset"] = presets->process->system_preset;
+                options["process_config"] = presets->process->values;
             }
         }
         auto plan = checked(engine->prepare_entry_conversion(input, options.dump()));
@@ -642,8 +689,8 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
                           report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat, U1EntryBytes source_bytes,
                                   U1EntryKind kind) {
             try {
-                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind, saved_presets,
-                                            report.get());
+                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind,
+                                            saved_presets.get(), report.get());
             } catch (const std::exception& failure) {
                 throw U1EntryConversionError("U1 conversion failed for " + std::string(stat.m_filename) + ": " + failure.what());
             }

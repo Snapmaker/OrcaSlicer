@@ -12,31 +12,15 @@
 
 #include <miniz.h>
 
-#include "libslic3r/PrintConfig.hpp"
-
 namespace Slic3r {
 
 class AppConfig;
 class PresetBundle;
 
-struct U1LocalPresetSnapshot
-{
-    std::string        preset_name;
-    std::string        inherits;
-    DynamicPrintConfig config;
-    DynamicPrintConfig parent_config;
-};
+struct U1PresetSnapshot;
 
-struct U1PresetSnapshot
-{
-    std::string                          machine_id;
-    U1LocalPresetSnapshot                printer;
-    std::string                          system_process;
-    std::optional<U1LocalPresetSnapshot> process;
-};
-
-// An empty machine ID means no matching local U1 printer was available.
-U1PresetSnapshot capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config);
+/** @return Stored U1 conversion values, or an empty pointer when no local printer matches. */
+std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config);
 
 /** @return Whether the target U1 variant was newly registered. */
 bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, const std::string& machine_id);
@@ -87,7 +71,7 @@ struct U1EntryReportCollector;
 class U1EntryConversionContext
 {
 public:
-    U1EntryConversionContext(std::string_view archive_path, const U1PresetSnapshot* presets);
+    U1EntryConversionContext(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets);
     ~U1EntryConversionContext();
 
     U1EntryConversionContext(const U1EntryConversionContext&)            = delete;
@@ -100,7 +84,7 @@ private:
     friend U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
 
     std::string                            m_archive_path;
-    std::optional<U1PresetSnapshot>         m_presets;
+    std::shared_ptr<const U1PresetSnapshot> m_presets;
     U1EntryConversionContext*              m_previous;
     std::shared_ptr<U1EntryReportCollector> m_report;
     bool                                    m_project_converted = false;

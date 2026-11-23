@@ -19,18 +19,19 @@ bytes and the project settings to
 to prepare one conversion plan in `modified` mode. It caches the model
 settings and any child models read for placement during preparation.
 
-Orca captures stored printer and process presets after handling preset
-changes and before resetting the project. Saving a preset updates the values
-used for the snapshot. Discarding edits keeps the previously saved values.
-For a different active printer, Orca resolves the target
-U1's remembered compatible process or system default without changing the
-active selection. The plan receives the system machine ID and any compatible
-process baseline. When a local printer match is available, the kernel keeps
+When opening a project, Orca handles preset changes, removes the previous
+project's embedded presets, and reloads the active selection. The loader
+then captures the stored printer and process presets from that selection.
+For a different active printer, Orca resolves the target U1's remembered
+compatible process or system default without changing the active selection.
+The plan receives the system machine ID and any compatible process baseline. When a local printer match is available, the kernel keeps
 that target machine while choosing a process automatically if necessary.
 
-Plater binds the snapshot to the synchronous archive import. Preparation
-takes the matching snapshot from the calling thread's import context and
-moves it into the entry reader. Parallel readers use the reader's snapshot.
+Plater binds the snapshot to the synchronous archive import. It contains
+serialized preset fields, printer differences, and the process baseline
+values needed for comparison. Preparation takes the matching snapshot
+from the calling thread's import context. Entry readers share the
+immutable snapshot.
 When the archive call exits, the context restores any enclosing import.
 
 When Orca reads `Metadata/project_settings.config`, the kernel applies source

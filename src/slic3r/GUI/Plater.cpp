@@ -10405,10 +10405,9 @@ struct Plater::priv
 
     // BBS: backup & restore
     std::vector<size_t> load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                                      const U1PresetSnapshot* u1_presets = nullptr,
                                                       std::optional<U1ConversionReport>* u1_report = nullptr);
     std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false,
-                                   const U1PresetSnapshot* u1_presets = nullptr, std::optional<U1ConversionReport>* u1_report = nullptr);
+                                   std::optional<U1ConversionReport>* u1_report = nullptr);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
     fs::path get_export_file_path(GUI::FileType file_type);
@@ -11648,7 +11647,7 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
 
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                             const U1PresetSnapshot* u1_presets, std::optional<U1ConversionReport>* u1_report)
+                                             std::optional<U1ConversionReport>* u1_report)
 {
     std::vector<size_t> empty_result;
     bool dlg_cont = true;
@@ -11679,11 +11678,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
 
-    U1PresetSnapshot saved_presets;
-    if (!u1_presets && load_model && load_config && !(strategy & LoadStrategy::Restore) &&
+    std::shared_ptr<const U1PresetSnapshot> saved_presets;
+    if (load_model && load_config && !(strategy & LoadStrategy::Restore) &&
         std::any_of(input_files.begin(), input_files.end(), [](const fs::path& path) { return boost::algorithm::iends_with(path.string(), ".3mf"); })) {
         saved_presets = capture_u1_presets(*wxGetApp().preset_bundle, *wxGetApp().app_config);
-        u1_presets    = &saved_presets;
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
@@ -11790,7 +11788,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     q->skip_thumbnail_invalid = true;
                     {
                         const std::string archive_path = path.string();
-                        U1EntryConversionContext conversion_context(archive_path, u1_presets);
+                        U1EntryConversionContext conversion_context(archive_path, saved_presets);
                         model = Slic3r::Model::read_from_archive(archive_path, &config_loaded, &config_substitutions, en_3mf_file_type, strategy, &plate_data, &project_presets,
                                                                  &file_version,
                                                                  [this, &dlg, real_filename, &progress_percent, &file_percent, stage_percent, INPUT_FILES_RATIO, total_files, i,
@@ -17930,12 +17928,6 @@ void Plater::load_project(wxString const& filename2,
     }
     bool load_restore = strategy & LoadStrategy::Restore;
 
-    // Capture stored presets after confirmation and before reset changes the selections.
-    U1PresetSnapshot saved_presets;
-    if ((strategy & LoadStrategy::LoadConfig) && !load_restore && boost::algorithm::iends_with(path.string(), ".3mf")) {
-        saved_presets = capture_u1_presets(*wxGetApp().preset_bundle, *wxGetApp().app_config);
-    }
-
     // Take the Undo / Redo snapshot.
     reset();
 
@@ -17947,7 +17939,7 @@ void Plater::load_project(wxString const& filename2,
         input_paths.push_back(into_u8(originfile));
 
     std::optional<U1ConversionReport> u1_report;
-    std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &saved_presets, &u1_report);
+    std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &u1_report);
     const bool u1_imported = !res.empty() && u1_report.has_value();
     if (u1_imported &&
         register_u1_printer_variant(*wxGetApp().preset_bundle, *wxGetApp().app_config, u1_report->machine_id)) {
@@ -19522,14 +19514,13 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
 }
 
 std::vector<size_t> Plater::priv::load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                                               const U1PresetSnapshot* u1_presets,
                                                                std::optional<U1ConversionReport>* u1_report)
 {
     //BBS: wish to reset state when load a new file
     m_slice_all_only_has_gcode = false;
     //BBS: wish to reset all plates stats item selected state when load a new file
     preview->get_canvas3d()->reset_select_plate_toolbar_selection();
-    std::vector<size_t> loaded = load_files(input_files, strategy, ask_multi, u1_presets, u1_report);
+    std::vector<size_t> loaded = load_files(input_files, strategy, ask_multi, u1_report);
     if (!loaded.empty())
     {
         // After loading a project, initialize the filament temp mixing state

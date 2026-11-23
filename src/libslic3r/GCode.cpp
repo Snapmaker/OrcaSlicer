@@ -7844,13 +7844,9 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                                          ((role == erIroning) ? support_ironing_label : support_transition_label));
             // BBS
             // const double speed = (role == erSupportMaterial) ? support_speed : support_interface_speed;
-            // The split class is honored for every support role: the interface-material
-            // layers carry it on erSupportMaterialInterface, the roof_1st_layer /
-            // base interface anchoring strips on erSupportTransition, and the base
-            // interface layers (dense body-side group layers) on erSupportMaterial.
-            // Untagged entities keep the plain role based speed.
-            const int split_class = (role == erSupportMaterialInterface || role == erSupportTransition || role == erSupportMaterial) ?
-                ee->top_speed_split_class() : -1;
+            // The split controls top interfaces only. Transition and body paths
+            // always use their independent role speeds, even if a stale tag exists.
+            const int split_class = role == erSupportMaterialInterface ? ee->top_speed_split_class() : -1;
             const double speed    = (top_speed_split_active && split_class >= 0) ? split_speeds[split_class] : -1.0;
             const ExtrusionPath*             path       = dynamic_cast<const ExtrusionPath*>(ee);
             const ExtrusionMultiPath*        multipath  = dynamic_cast<const ExtrusionMultiPath*>(ee);

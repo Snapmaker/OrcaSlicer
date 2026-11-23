@@ -6,6 +6,7 @@
 // sections, grouped by their actual print Z.
 
 #include <catch2/catch_test_macros.hpp>
+#include <tbb/global_control.h>
 
 #include <algorithm>
 #include <cstring>
@@ -37,6 +38,7 @@ struct InterfaceMove {
     double length = 0.; // xy length of the extruding move (mm)
     double x      = 0.; // end point of the move (mm)
     double y      = 0.;
+    bool transition = false;
 };
 
 static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode, bool include_transition = false)
@@ -44,22 +46,22 @@ static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode
     std::vector<InterfaceMove> out;
     GCodeReader               parser;
     bool        in_group      = false;
+    bool        in_transition = false;
     double      current_f     = 0.;
     double      current_z     = 0.;
     Vec2d       last_pos      = Vec2d::Zero();
-    parser.parse_buffer(gcode, [&out, &in_group, &current_f, &current_z, &last_pos, include_transition](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+    parser.parse_buffer(gcode, [&out, &in_group, &current_f, &current_z, &last_pos, &in_transition, include_transition](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string_view raw = line.raw();
         // Role tags: non BBL printers write ";TYPE:", BBL flavored ones "; FEATURE: ".
-        // The dense contact group spans the interface-material layers ("Support
-        // interface") AND the body-side anchoring strips below them ("Support
-        // transition" - roof_1st_layer / base interface layers: dense interface
-        // pattern, support body filament, transition role). When include_transition
-        // is set, both are collected so the group assertions cover the complete
-        // stack down to the plain support body.
-        if (raw.rfind(";TYPE:", 0) == 0)
-            in_group = raw.substr(6) == "Support interface" || (include_transition && raw.substr(6) == "Support transition");
-        else if (raw.rfind("; FEATURE: ", 0) == 0)
-            in_group = raw.substr(11) == "Support interface" || (include_transition && raw.substr(11) == "Support transition");
+        // Interface assertions exclude transition paths. Tests can explicitly
+        // include transitions to verify their independent speed remains untouched.
+        if (raw.rfind(";TYPE:", 0) == 0) {
+            in_transition = raw.substr(6) == "Support transition";
+            in_group = raw.substr(6) == "Support interface" || (include_transition && in_transition);
+        } else if (raw.rfind("; FEATURE: ", 0) == 0) {
+            in_transition = raw.substr(11) == "Support transition";
+            in_group = raw.substr(11) == "Support interface" || (include_transition && in_transition);
+        }
         else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
@@ -71,6 +73,7 @@ static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode
             const double len = (new_pos - last_pos).norm();
             if (len > 0.001) {
                 InterfaceMove move;
+                move.transition = in_transition;
                 move.z      = current_z;
                 move.f_mm_s = current_f;
                 move.length = len;
@@ -503,8 +506,8 @@ TEST_CASE("flat contacts: user scenario 4 top / 2 bottom / gap 0.2 classifies ev
         DynamicPrintConfig cfg = user_scenario_config(4);
         cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
         std::string gcode = Test::slice({mesh}, cfg);
-        // Group windows: parse the complete dense group (interface + transition).
-        auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+        // Group windows contain only the complete interface, excluding transitions.
+        auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
         // Outside-band fallback checks: interface moves only (the transition strips of
         // non flat contacts keep their baseline transition speed by design).
         auto moves_if = parse_interface_moves(gcode);
@@ -537,19 +540,15 @@ TEST_CASE("flat contacts: user scenario 4 top / 2 bottom / gap 0.2 classifies ev
 
 TEST_CASE("flat contacts: zero gap keeps every contact classified for all styles", FLAT_TAG)
 {
-    // Top z distance 0 runs through the soluble interface branch, and the default
-    // tree style resolves through it as well. The soluble branch also generates the
-    // body-side dense anchoring layers (roof_1st_layer / base interface) below the
-    // interface-material stack; they are part of the same contact group, so the
-    // classification must cover the complete stack: First at the body-side bottom,
-    // Top at the model-side top, Middle between.
+    // Zero gap uses the soluble branch. Its transition foundations must never
+    // affect the independent top interface stack's layer count or First speed.
     TriangleMesh mesh = user_scenario_mesh();
     const auto styles = user_scenario_styles();
     for (const auto &style : styles) {
         DynamicPrintConfig cfg = user_scenario_config(4);
         cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_top_z_distance", 0.0}});
         std::string gcode = Test::slice({mesh}, cfg);
-        auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+        auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
         // Outside-band fallback checks: interface moves only (the transition strips of
         // non flat contacts keep their baseline transition speed by design).
         auto moves_if = parse_interface_moves(gcode);
@@ -569,10 +568,7 @@ TEST_CASE("flat contacts: zero gap keeps every contact classified for all styles
 
 TEST_CASE("flat contacts: zero gap maps actual interface layer counts for N variants", FLAT_TAG)
 {
-    // N=1/2/3/6 at zero gap: the group follows the ACTUAL dense layers generated for
-    // the contact (the soluble branch also generates body-side anchoring layers below
-    // the interface-material stack; they are part of the group). Expectations come
-    // from the generation-side ground truth, not from the classes.
+    // Count actual interface layers for N variants, excluding all transitions.
     TriangleMesh mesh = user_scenario_mesh();
     for (int n : {1, 2, 3, 6}) {
         for (const auto &style : {std::make_pair("normal(auto)", "grid"), std::make_pair("tree(auto)", "default")}) {
@@ -585,7 +581,7 @@ TEST_CASE("flat contacts: zero gap maps actual interface layer counts for N vari
                 std::ofstream out(std::string("C:/snapmaker/orca/wt_flat_split/") + tag, std::ios::binary);
                 out << gcode;
             }
-            auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+            auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
             CAPTURE(n, style.first, style.second, total_length(moves));
             check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
             check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
@@ -636,17 +632,20 @@ TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT
     // ON move sequence must be a refinement of the OFF sequence, where every OFF
     // move is either kept as is or subdivided into collinear pieces that together
     // cover it exactly, in the same order, with no extra moves anywhere.
+    // Keep the model gap-fill scheduler deterministic for the paired slices.
+    tbb::global_control single_thread(tbb::global_control::max_allowed_parallelism, 1);
     TriangleMesh mesh = user_scenario_mesh();
     struct StyleCfg { const char *type; const char *style; };
+    for (double gap : {0., 0.2})
     for (const auto &s : {StyleCfg{"normal(auto)", "default"}, StyleCfg{"normal(auto)", "snug"}, StyleCfg{"tree(auto)", "default"}}) {
         DynamicPrintConfig cfg_off = user_scenario_config(4);
-        cfg_off.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}, {"support_top_interface_speed_split", false}});
+        cfg_off.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}, {"support_top_z_distance", gap}, {"support_top_interface_speed_split", false}});
         DynamicPrintConfig cfg_on = user_scenario_config(4);
-        cfg_on.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}});
+        cfg_on.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}, {"support_top_z_distance", gap}});
         auto off_moves = parse_directed_moves(Test::slice({mesh}, cfg_off));
         auto on_moves  = parse_directed_moves(Test::slice({mesh}, cfg_on));
         WARN("trajectory style " << s.type << "/" << s.style << " off=" << off_moves.size() << " on=" << on_moves.size());
-        CAPTURE(s.type, s.style, off_moves.size(), on_moves.size());
+        CAPTURE(gap, s.type, s.style, off_moves.size(), on_moves.size());
         REQUIRE(off_moves.size() > 1000);
 
         const double eps = 0.02;
@@ -690,7 +689,7 @@ TEST_CASE("flat contacts: number of actual interface layers maps to first/middle
             DynamicPrintConfig cfg = user_scenario_config(n);
             cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
             std::string gcode = Test::slice({mesh}, cfg);
-            auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+            auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
             CAPTURE(n, style.first, style.second, total_length(moves));
             check_contact_group(moves, -18., 18., -18., 18., 18.0, 20.0, "large plate");
             check_contact_group(moves, 17., 35., -9., 9., 42.0, 44.0, "holed plate");
@@ -698,146 +697,27 @@ TEST_CASE("flat contacts: number of actual interface layers maps to first/middle
     }
 }
 
-TEST_CASE("flat plate: N=3 stack uses top/middle/first per actual layer", FLAT_TAG)
+TEST_CASE("independent interface layer counts exclude transition foundations", FLAT_TAG)
 {
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(3));
-    {
-        std::ofstream dbg("C:/snapmaker/orca/wt_flat_split/probe_n3.gcode", std::ios::binary);
-        dbg << gcode;
-    }
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-    WARN("n3 total=" << total_length(moves) << " plain_in_window=" << plain_length_in_window(moves, 9.3, 10.05));
-    REQUIRE(total_length(moves) > 100.);
-
-    // No plain interface speed inside the stack window: the whole contact is a
-    // horizontal one. (The column's bottom interface below keeps the plain speed.)
-    REQUIRE(plain_length_in_window(moves, 9.3, 10.05) < total_length(moves) * 0.10);
-    REQUIRE(length_at_speed(moves, SUPPORT_SPEED) < 0.01); // support speed never prints the interface role
-
-    // The complete dense stack below the plate bottom (10mm): 10.0 top, 9.8 middle,
-    // 9.6 middle, 9.4 first (the base interface anchoring layer - the body-side
-    // bottom of the group; it keeps its transition role and body filament).
-    auto top_group    = cluster_speed_lengths(moves, 10.0);
-    auto middle_a     = cluster_speed_lengths(moves, 9.8);
-    auto middle_b     = cluster_speed_lengths(moves, 9.6);
-    auto first_group  = cluster_speed_lengths(moves, 9.4);
-    CAPTURE(cluster_total(top_group), cluster_total(middle_a), cluster_total(middle_b), cluster_total(first_group));
-    REQUIRE(cluster_total(top_group) > 50.);
-    for (const auto &f : top_group)
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    REQUIRE(cluster_total(middle_a) > 10.);
-    for (const auto &f : middle_a)
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    REQUIRE(cluster_total(middle_b) > 10.);
-    for (const auto &f : middle_b)
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    REQUIRE(cluster_total(first_group) > 10.);
-    for (const auto &f : first_group)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    // No dense group material at any other z inside the stack window.
-    for (const InterfaceMove &m : moves)
-        REQUIRE((m.z <= 10.05 && m.z >= 9.3));
-}
-
-TEST_CASE("flat plate: N=1 prints top over the base anchoring layer", FLAT_TAG)
-{
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(1));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-    REQUIRE(total_length(moves) > 50.);
-    REQUIRE(length_at_speed(moves, MIDDLE_SPEED) < 0.5);
-    REQUIRE(plain_length_in_window(moves, 9.3, 10.05) < total_length(moves) * 0.10);
-    // The complete group is two layers: Top at the contact, First on the base
-    // anchoring layer below it.
-    for (const auto &f : cluster_speed_lengths(moves, 10.0))
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    auto deep = cluster_speed_lengths(moves, 9.8);
-    REQUIRE(cluster_total(deep) > 10.);
-    for (const auto &f : deep)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-}
-
-TEST_CASE("flat plate: N=2 prints first and top only", FLAT_TAG)
-{
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(2));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-    REQUIRE(total_length(moves) > 50.);
-    REQUIRE(plain_length_in_window(moves, 9.3, 10.05) < total_length(moves) * 0.10);
-    REQUIRE(has_move_at_speed(moves, TOP_SPEED, 10.));
-    REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 10.));
-    REQUIRE(cluster_speed_lengths(moves, 10.0).count(int(FIRST_SPEED)) == 0);
-    auto middle = cluster_speed_lengths(moves, 9.8);
-    REQUIRE(cluster_total(middle) > 10.);
-    for (const auto &f : middle)
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    auto deep = cluster_speed_lengths(moves, 9.6);
-    REQUIRE(cluster_total(deep) > 10.);
-    for (const auto &f : deep)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-}
-
-TEST_CASE("flat plate: N=6 prints top, five middles and first", FLAT_TAG)
-{
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(6));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-    {
-        std::map<int, std::map<int, double>> hist;
-        for (const InterfaceMove &m : moves)
-            hist[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
-        for (const auto &z : hist) {
-            std::string s;
-            for (const auto &f : z.second)
-                s += " F" + std::to_string(f.first) + "=" + std::to_string(int(f.second + 0.5));
-            WARN("n6 z=" << (z.first / 100.) << s);
+    for (double gap : {0., 0.2}) {
+        for (int n : {1, 2, 3, 4, 6}) {
+            CAPTURE(gap, n);
+            const auto moves = parse_interface_moves(Test::slice({plate_on_pedestal(10.)}, split_config(n, gap)));
+            std::map<int, std::map<int, double>> layers;
+            for (const auto &m : moves)
+                if (m.z > 8. && m.z <= 10.05)
+                    layers[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+            REQUIRE(layers.size() == size_t(n));
+            size_t i = 0;
+            for (const auto &layer : layers) {
+                const int expected = i + 1 == layers.size() ? int(TOP_SPEED) :
+                    i == 0 ? int(FIRST_SPEED) : int(MIDDLE_SPEED);
+                CAPTURE(layer.first, expected);
+                REQUIRE(layer.second.count(expected) == 1);
+                REQUIRE(layer.second.at(expected) > cluster_total(layer.second) * 0.9);
+                ++i;
+            }
         }
-    }
-    REQUIRE(total_length(moves) > 100.);
-    REQUIRE(plain_length_in_window(moves, 8.3, 10.05) < total_length(moves) * 0.10);
-    for (const InterfaceMove &m : moves)
-        REQUIRE((m.z <= 10.05 && m.z >= 8.3));
-    REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 10.));
-    auto deepest = cluster_speed_lengths(moves, 8.8);
-    REQUIRE(cluster_total(deepest) > 10.);
-    for (const auto &f : deepest)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (const auto &f : cluster_speed_lengths(moves, 10.0))
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (double z : {9.8, 9.6, 9.4, 9.2, 9.0}) {
-        auto group = cluster_speed_lengths(moves, z);
-        CAPTURE(z, cluster_total(group));
-        REQUIRE(cluster_total(group) > 5.);
-        for (const auto &f : group)
-            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    }
-}
-
-TEST_CASE("flat plate: N=4 prints top, three middles and first", FLAT_TAG)
-{
-    // N=4 includes the contact layer itself: contact (top) + three interface layers
-    // + the bottommost group layer (first), classified per actual print_z order.
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(4));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-    REQUIRE(total_length(moves) > 100.);
-    REQUIRE(plain_length_in_window(moves, 8.5, 10.05) < total_length(moves) * 0.10);
-    for (const InterfaceMove &m : moves)
-        REQUIRE((m.z <= 10.05 && m.z >= 8.5));
-    REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 10.));
-    auto deepest = cluster_speed_lengths(moves, 9.2);
-    REQUIRE(cluster_total(deepest) > 10.);
-    for (const auto &f : deepest)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (const auto &f : cluster_speed_lengths(moves, 10.0))
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (double z : {9.8, 9.6, 9.4}) {
-        auto group = cluster_speed_lengths(moves, z);
-        CAPTURE(z, cluster_total(group));
-        REQUIRE(cluster_total(group) > 5.);
-        for (const auto &f : group)
-            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     }
 }
 
@@ -855,7 +735,7 @@ TEST_CASE("flat plate: no body below the contact keeps the first layer first", F
                                                  // arranged object stays symmetric
     });
     std::string gcode = Test::slice({mesh}, split_config(3));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
     WARN("floating total=" << total_length(moves));
     if (! moves.empty()) {
         double mn_x = 1e9, mx_x = -1e9, mn_y = 1e9, mx_y = -1e9, mn_z = 1e9, mx_z = -1e9;
@@ -891,8 +771,8 @@ TEST_CASE("flat plate: first speed change retargets the same bottom layer", FLAT
             cfg_a.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
             DynamicPrintConfig cfg_b = cfg_a;
             cfg_b.set_deserialize_strict({{"support_top_interface_first_speed", FIRST_SPEED + 8.}});
-            auto moves_a = parse_interface_moves(Test::slice({mesh}, cfg_a), /*include_transition=*/true);
-            auto moves_b = parse_interface_moves(Test::slice({mesh}, cfg_b), /*include_transition=*/true);
+            auto moves_a = parse_interface_moves(Test::slice({mesh}, cfg_a), /*include_transition=*/false);
+            auto moves_b = parse_interface_moves(Test::slice({mesh}, cfg_b), /*include_transition=*/false);
             CAPTURE(style.first, style.second, top_z, total_length(moves_a), total_length(moves_b));
             REQUIRE(total_length(moves_a) > 50.);
             REQUIRE(total_length(moves_b) > 50.);
@@ -945,7 +825,7 @@ TEST_CASE("flat plate: hollow support body keeps the group classified", FLAT_TAG
     DynamicPrintConfig config = split_config(3);
     config.set_deserialize_strict({{"support_base_pattern", "hollow"}});
     std::string gcode = Test::slice({mesh}, config);
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
     WARN("hollow total=" << total_length(moves));
     if (! moves.empty()) {
         double mn_x = 1e9, mx_x = -1e9, mn_y = 1e9, mx_y = -1e9;
@@ -975,28 +855,11 @@ TEST_CASE("flat plate: hollow support body keeps the group classified", FLAT_TAG
     check_contact_group(moves, -9., 9., -9., 9., 9.3, 10.05, "hollow body plate");
 }
 
-TEST_CASE("flat plate: top z distance keeps the top class on the outermost layer", FLAT_TAG)
+TEST_CASE("flat plate: top z distance keeps each interface stack independent", FLAT_TAG)
 {
-    TriangleMesh mesh = plate_on_pedestal(10.);
-    std::string gcode = Test::slice({mesh}, split_config(3, 0.2));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    const auto moves = parse_interface_moves(Test::slice({plate_on_pedestal(10.)}, split_config(3, 0.2)));
     REQUIRE(total_length(moves) > 50.);
-    REQUIRE(plain_length_in_window(moves, 9.1, 9.85) < total_length(moves) * 0.10);
-    // With the gap the stack spans 9.8 (top), 9.6 (middle), 9.4 (middle) and the
-    // base anchoring layer at 9.2 (first).
-    for (const auto &f : cluster_speed_lengths(moves, 9.8))
-        REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    REQUIRE(cluster_total(cluster_speed_lengths(moves, 9.8)) > 10.);
-    for (double z : {9.6, 9.4}) {
-        auto middle = cluster_speed_lengths(moves, z);
-        REQUIRE(cluster_total(middle) > 5.);
-        for (const auto &f : middle)
-            REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    }
-    auto first = cluster_speed_lengths(moves, 9.2);
-    REQUIRE(cluster_total(first) > 10.);
-    for (const auto &f : first)
-        REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
+    check_contact_group(moves, -9., 9., -9., 9., 9.1, 9.85, "nonzero gap interface");
 }
 
 TEST_CASE("sloped underside keeps the plain interface speed and identical gcode", FLAT_TAG)
@@ -1043,21 +906,19 @@ TEST_CASE("mixed flat and sloped contacts: flat splits, slope falls back", FLAT_
 {
     TriangleMesh mesh = merge_meshes({plate_on_pedestal(20., 16., 6., 18.), apex_down_pyramid(40.)});
     std::string gcode = Test::slice({mesh}, split_config(3));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
     // Slope fallback check: interface moves only (the base anchoring transition strips
     // of the slope contacts keep their baseline transition speed by design).
     auto moves_if = parse_interface_moves(gcode);
     REQUIRE(total_length(moves) > 100.);
     REQUIRE(has_move_at_speed(moves, INTERFACE_SPEED)); // slope fallback present
 
-    // Plate group at 20/19.8/19.6 plus the base anchoring layer at 19.4 stays clean.
+    // The complete interface at 20/19.8/19.6 excludes its transition foundation.
     for (const auto &f : cluster_speed_lengths(moves, 20.0))
         REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 19.8))
         REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 19.6))
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (const auto &f : cluster_speed_lengths(moves, 19.4))
         REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     // Every dense move strictly below the plate stack window belongs to the
     // sloped pyramid underside and must use the plain interface speed.
@@ -1077,28 +938,24 @@ TEST_CASE("two independent flat contacts classify independently", FLAT_TAG)
         make_box(-4., -4., 20., 4.,  4.,  22.),  // upper plate, underside at 20
     });
     std::string gcode = Test::slice({mesh}, split_config(3));
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
     REQUIRE(total_length(moves) > 100.);
     REQUIRE(plain_length_in_window(moves, 7.2, 8.05) < total_length(moves) * 0.10);
     REQUIRE(plain_length_in_window(moves, 19.2, 20.05) < total_length(moves) * 0.10);
 
-    // Lower group: 8.0 top / 7.8 middle / 7.6 middle / 7.4 first (base anchoring).
+    // Lower interface: 8.0 Top / 7.8 Middle / 7.6 First.
     for (const auto &f : cluster_speed_lengths(moves, 8.0))
         REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 7.8))
         REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 7.6))
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (const auto &f : cluster_speed_lengths(moves, 7.4))
         REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    // Upper group: 20.0 top / 19.8 middle / 19.6 middle / 19.4 first (base anchoring).
+    // Upper interface: 20.0 Top / 19.8 Middle / 19.6 First.
     for (const auto &f : cluster_speed_lengths(moves, 20.0))
         REQUIRE((f.first == int(TOP_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 19.8))
         REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     for (const auto &f : cluster_speed_lengths(moves, 19.6))
-        REQUIRE((f.first == int(MIDDLE_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
-    for (const auto &f : cluster_speed_lengths(moves, 19.4))
         REQUIRE((f.first == int(FIRST_SPEED) || (f.first == int(INTERFACE_SPEED) && f.second < 110.)));
     REQUIRE(has_move_at_speed(moves, FIRST_SPEED, 20.));
     REQUIRE(has_move_at_speed(moves, TOP_SPEED, 20.));
@@ -1129,6 +986,104 @@ TEST_CASE("switch off reproduces the baseline gcode", FLAT_TAG)
     std::string gcode_without = Test::slice({mesh}, without_keys);
     std::string gcode_off     = Test::slice({mesh}, plain_config(3));
     compare_feature_totals(gcode_without, gcode_off, 0.005);
+}
+
+TEST_CASE("zero gap first speed belongs to each independent interface", FLAT_TAG)
+{
+    for (const auto &style : user_scenario_styles()) {
+        CAPTURE(style.first, style.second);
+        TriangleMesh mesh = std::strcmp(style.second, "organic") == 0 ?
+            plate_on_pedestal(10., 26., 4., 8.) : plate_on_pedestal(10.);
+        DynamicPrintConfig cfg = split_config(4, 0.);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second},
+                                   {"support_top_interface_first_speed", 1.}});
+        const std::string gcode = Test::slice({mesh}, cfg);
+        // Select the actual interface geometry before looking at its speed;
+        // transitions belong to a separate speed system.
+        const auto moves = parse_interface_moves(gcode, false);
+        std::map<int, std::map<int, double>> layers;
+        for (const auto &m : moves)
+            if (m.z > 8. && m.z <= 10.05)
+                layers[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+        REQUIRE(layers.size() >= 2);
+        size_t i = 0;
+        for (const auto &layer : layers) {
+            const int expected = i + 1 == layers.size() ? int(TOP_SPEED) : i == 0 ? 1 : int(MIDDLE_SPEED);
+            CAPTURE(layer.first, expected);
+            REQUIRE(layer.second.count(expected) == 1);
+            REQUIRE(layer.second.at(expected) > cluster_total(layer.second) * 0.5);
+            if (i > 0)
+                REQUIRE(layer.second.count(1) == 0);
+            ++i;
+        }
+    }
+}
+
+
+TEST_CASE("zero gap narrow stacked cantilevers keep complete interfaces independent", FLAT_TAG)
+{
+    std::vector<TriangleMesh> parts{make_box(0., -25., 0., 2., 25., 19.)};
+    for (int i = 0; i < 5; ++i)
+        parts.emplace_back(make_box(2., 25. - 10. * (i + 1), 5. + 3. * i, 7., 25., 6. + 3. * i));
+    const TriangleMesh mesh = merge_meshes(std::move(parts));
+    for (const char *style : {"default", "tree_slim", "tree_strong", "tree_hybrid"}) {
+        CAPTURE(style);
+        DynamicPrintConfig cfg = split_config(4, 0.);
+        cfg.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", style},
+                                   {"support_on_build_plate_only", true}, {"support_interface_spacing", 0.5},
+                                   {"support_top_interface_first_speed", 1.}});
+        const auto moves = parse_interface_moves(Test::slice({mesh}, cfg), false);
+        for (int i = 0; i < 5; ++i) {
+            const double plane = 5. + 3. * i;
+            std::map<int, std::map<int, double>> layers;
+            for (const auto &m : moves)
+                if (m.z > plane - 1.5 && m.z < plane + 0.1 && m.x >= 2. && m.x <= 7. &&
+                    m.y >= 25. - 10. * (i + 1) && m.y <= 25.)
+                    layers[int(std::lround(m.z * 100.))][int(std::lround(m.f_mm_s))] += m.length;
+            CAPTURE(plane);
+            REQUIRE(layers.size() >= 2);
+            // Independent complete slabs must not inherit the lower bound of a
+            // smaller, promoted foundation strip beneath only part of their area.
+            const double full_length = cluster_total(layers.rbegin()->second);
+            auto bottom = std::find_if(layers.begin(), layers.end(), [&](const auto &layer) {
+                return cluster_total(layer.second) >= 0.8 * full_length;
+            });
+            REQUIRE(bottom != layers.end());
+            REQUIRE(bottom->second.count(1) == 1);
+            REQUIRE(bottom->second.at(1) > cluster_total(bottom->second) * 0.9);
+            for (auto layer = std::next(bottom); layer != layers.end(); ++layer)
+                REQUIRE(layer->second.count(1) == 0);
+        }
+    }
+}
+
+TEST_CASE("top interface splitting never consumes or overrides transition layers", FLAT_TAG)
+{
+    for (const auto &style : user_scenario_styles()) {
+        for (double gap : {0., 0.2}) {
+            CAPTURE(style.first, style.second, gap);
+            const auto mesh = std::strcmp(style.second, "organic") == 0 ?
+                plate_on_pedestal(10., 26., 4., 8.) : plate_on_pedestal(10.);
+            auto cfg = split_config(4, gap);
+            cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second},
+                                       {"support_transition_speed", 37.}, {"support_top_interface_first_speed", 1.}});
+            const auto all = parse_interface_moves(Test::slice({mesh}, cfg), true);
+            std::map<int, std::map<int, double>> interfaces;
+            for (const auto &move : all) {
+                if (move.transition) {
+                    REQUIRE(std::abs(move.f_mm_s - 37.) < 0.01);
+                } else if (move.z > 8. && move.z <= 10.05) {
+                    interfaces[int(std::lround(move.z * 100.))][int(std::lround(move.f_mm_s))] += move.length;
+                }
+            }
+            REQUIRE(interfaces.size() >= 2);
+            const auto &bottom = interfaces.begin()->second;
+            REQUIRE(bottom.count(1) == 1);
+            REQUIRE(bottom.at(1) > cluster_total(bottom) * 0.9);
+            for (auto layer = std::next(interfaces.begin()); layer != interfaces.end(); ++layer)
+                REQUIRE(layer->second.count(1) == 0);
+        }
+    }
 }
 
 TEST_CASE("default 80/80/80 speeds leave the gcode unchanged", FLAT_TAG)
@@ -1205,7 +1160,7 @@ static void check_style(const char *support_type, const char *support_style)
         std::ofstream dbg(fname, std::ios::binary);
         dbg << gcode;
     }
-    auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+    auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
     CAPTURE(support_type, support_style, total_length(moves));
     if (total_length(moves) <= 20.) {
         // Verify the baseline behaves the same way (no interface extrusions without
@@ -1213,7 +1168,7 @@ static void check_style(const char *support_type, const char *support_style)
         DynamicPrintConfig baseline = config;
         baseline.set_deserialize_strict({{"support_top_interface_speed_split", false}});
         std::string baseline_gcode = Test::slice({mesh}, baseline);
-        auto baseline_moves = parse_interface_moves(baseline_gcode, /*include_transition=*/true);
+        auto baseline_moves = parse_interface_moves(baseline_gcode, /*include_transition=*/false);
         CAPTURE(total_length(baseline_moves));
         WARN("no interface extrusions: " << support_type << " / " << support_style
              << " baseline_total=" << total_length(baseline_moves));

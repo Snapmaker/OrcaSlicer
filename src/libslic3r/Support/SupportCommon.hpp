@@ -66,7 +66,7 @@ void set_top_speed_split_class(ExtrusionEntitiesPtr &entities, size_t first, int
 // trajectory and the entity order.
 void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
     const Polygons &top_areas, const Polygons &middle_areas, const Polygons &first_areas,
-    float margin_scaled);
+    float margin_scaled, bool interface_only = false);
 
 void fill_expolygons_with_sheath_generate_paths(
     ExtrusionEntitiesPtr &dst, const Polygons &polygons, Fill *filler, float density, ExtrusionRole role, const Flow &flow, const SupportParameters& support_params, bool with_sheath, bool no_sort);

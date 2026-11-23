@@ -260,9 +260,9 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                                                (const SupportGeneratorLayer &top_contact_layer, bool to_base) {
                         if (top_contact_layer.flat_split_areas.empty())
                             return;
-                        // Support top interface speed split: the base interface layers are
-                        // the body-side part of the same dense contact group, so their
-                        // classification metadata is collected separately per destination.
+                        // Preserve source provenance separately for each destination.
+                        // Base/transition destinations do not participate in the
+                        // interface layer count and never receive split speeds.
                         auto &dst = to_base ? flat_pieces_top_contact_base : flat_pieces_top_contact_interface;
                         dst.insert(dst.end(),
                             top_contact_layer.flat_split_areas.begin(), top_contact_layer.flat_split_areas.end());
@@ -388,9 +388,9 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                         base_interface_layers[idx_intermediate_layer] = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_base, std::move(polygons_top_contact_projected_base), top_base_interface_layer,
                             interface_layer ? &interface_layer->polygons : nullptr, SupporLayerType::Base,
-                            // Support top interface speed split: the base interface layers
-                            // are the body-side part of the same dense contact group, so
-                            // they carry the group's classification metadata too.
+                            // Keep provenance when constructing the baseline geometry.
+                            // These base/transition layers are excluded from the
+                            // interface stack ranking and retain their own speed.
                             std::move(flat_pieces_top_contact_base), std::move(group_ids_top_contact_base));
                 }
             });
@@ -438,23 +438,12 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         interface_layers      = merge_remove_empty(interface_layers,      top_interface_layers);
         base_interface_layers = merge_remove_empty(base_interface_layers, top_base_interface_layers);
 
-        // Support top interface speed split (horizontal contact groups only): resolve
-        // the category of every patch's flat pieces across the ACTUAL interface layers
-        // of that group, INCLUDING the base interface layers below them (the dense
-        // body-side anchoring strips generated under soluble interfaces: they are part
-        // of the same contact group even though they keep the support body filament).
-        // The contact layer above is always the top of the group; the deepest layer
-        // with flat content - the base interface layer when one was generated - is the
-        // first layer; the layers in between are middle. Interface layers (or patches)
-        // without flat content keep the plain support interface speed.
+        // Each flat top interface is an independent speed stack. Transition
+        // foundations retain their own speed and never participate in this ranking.
         {
             std::map<size_t, std::vector<SupportGeneratorLayer *>> layers_of_patch;
             // Members carrying flat sourced pieces of the patch.
             for (SupportGeneratorLayer *layer : interface_layers)
-                if (layer != nullptr)
-                    for (const FlatSplitAttribution &attr : layer->flat_split_areas)
-                        layers_of_patch[attr.patch_id].emplace_back(layer);
-            for (SupportGeneratorLayer *layer : base_interface_layers)
                 if (layer != nullptr)
                     for (const FlatSplitAttribution &attr : layer->flat_split_areas)
                         layers_of_patch[attr.patch_id].emplace_back(layer);
@@ -463,10 +452,6 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             // group's bottommost actual layer is the first layer regardless of body
             // contact or piece containment.
             for (SupportGeneratorLayer *layer : interface_layers)
-                if (layer != nullptr)
-                    for (size_t id : layer->flat_split_group_ids)
-                        layers_of_patch[id].emplace_back(layer);
-            for (SupportGeneratorLayer *layer : base_interface_layers)
                 if (layer != nullptr)
                     for (size_t id : layer->flat_split_group_ids)
                         layers_of_patch[id].emplace_back(layer);
@@ -1944,7 +1929,7 @@ struct TopSpeedSplitLabeler
 // exactly at the crossings, preserving the original trajectory and order.
 void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
     const Polygons &top_areas, const Polygons &middle_areas, const Polygons &first_areas,
-    float margin_scaled)
+    float margin_scaled, bool interface_only)
 {
     const bool trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
     if (trace)
@@ -1959,6 +1944,8 @@ void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
     }
     for (size_t i = first; i < entities.size(); ++ i) {
         ExtrusionEntity *ee = entities[i];
+        if (interface_only && !ee->is_collection() && ee->role() != erSupportMaterialInterface)
+            continue;
         if (ExtrusionPath *path = dynamic_cast<ExtrusionPath *>(ee)) {
             if (trace)
                 std::fprintf(stderr, "FLATSPLIT label path %zu pts=%zu front=(%.3f,%.3f)\n",
@@ -1981,7 +1968,7 @@ void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
         else if (ExtrusionLoop *loop = dynamic_cast<ExtrusionLoop *>(ee))
             labeler.label_loop(*loop);
         else if (ExtrusionEntityCollection *collection = dynamic_cast<ExtrusionEntityCollection *>(ee))
-            label_top_speed_split(collection->entities, 0, top_areas, middle_areas, first_areas, margin_scaled);
+            label_top_speed_split(collection->entities, 0, top_areas, middle_areas, first_areas, margin_scaled, interface_only);
     }
     if (trace)
         std::fprintf(stderr, "FLATSPLIT label leave entities=%zu\n", entities.size());
@@ -2381,21 +2368,7 @@ void generate_support_toolpaths(
                     filler, float(support_params.interface_density),
                     // Extrusion parameters
                     ExtrusionRole::erSupportTransition, interface_flow);
-                // Support top interface speed split: the base interface layers are the
-                // body-side part of the same dense contact group as the interface layers
-                // above them. Their transition role and support body filament are kept;
-                // only the speed is classified (the deepest base layer is the group
-                // First, the layers between it and the interface stack are middle).
-                static const bool disable_base_label = std::getenv("FLAT_SPLIT_NO_BASE_LABEL") != nullptr;
-                if (! disable_base_label &&
-                    (! base_interface_layer.layer->flat_split_top_areas.empty() ||
-                     ! base_interface_layer.layer->flat_split_middle_areas.empty() ||
-                     ! base_interface_layer.layer->flat_split_first_areas.empty()))
-                    label_top_speed_split(base_interface_layer.extrusions, 0,
-                        base_interface_layer.layer->flat_split_top_areas,
-                        base_interface_layer.layer->flat_split_middle_areas,
-                        base_interface_layer.layer->flat_split_first_areas,
-                        float(scale_(1.0 + config.support_expansion.value)));
+                // Transition paths keep their independent speed and flow.
             }
 
             // Base support or flange.

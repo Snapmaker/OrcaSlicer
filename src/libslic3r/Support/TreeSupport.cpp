@@ -1613,10 +1613,12 @@ void TreeSupport::generate_toolpaths()
         // roof_areas, add them back so the raft footprint matches the baseline. The
         // roof_1st_layer flat areas were never subtracted from anything, so they are
         // not added here (matching the baseline raft footprint).
-        for (const ExPolygon& expoly : ts_layer->flat_split_roof_top_areas)
-            raft_areas.push_back(expoly);
-        for (const ExPolygon& expoly : ts_layer->flat_split_roof_middle_areas)
-            raft_areas.push_back(expoly);
+        if (!m_support_params.soluble_interface) {
+            for (const ExPolygon& expoly : ts_layer->flat_split_roof_top_areas)
+                raft_areas.push_back(expoly);
+            for (const ExPolygon& expoly : ts_layer->flat_split_roof_middle_areas)
+                raft_areas.push_back(expoly);
+        }
         for (const ExPolygon& expoly : ts_layer->base_areas)
             raft_areas.push_back(expoly);
     }
@@ -1773,29 +1775,7 @@ void TreeSupport::generate_toolpaths()
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_flow, erSupportTransition,
                             filler_Roof1stLayer.get(), interface_density, false);
-                        // Support top interface speed split: a flat sourced contact's
-                        // roof_1st_layer strips are the body-side part of the same dense
-                        // group. Their transition role and support body filament are kept;
-                        // only the speed is classified (deepest strip First, shallower
-                        // strips Middle).
-                        const bool disable_roof1st_label = std::getenv("FLAT_SPLIT_NO_ROOF1ST_LABEL") != nullptr;
-                        if (! disable_roof1st_label &&
-                            (! ts_layer->flat_split_roof_1st_first_areas.empty() ||
-                             ! ts_layer->flat_split_roof_1st_middle_areas.empty())) {
-                            Slic3r::label_top_speed_split(temp_support_fills->entities, 0,
-                                Slic3r::Polygons(),
-                                to_polygons(ts_layer->flat_split_roof_1st_middle_areas),
-                                to_polygons(ts_layer->flat_split_roof_1st_first_areas),
-                                float(scale_(object_config.support_expansion.value)));
-                            if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
-                                int n_classed = 0;
-                                for (const ExtrusionEntity *ee : temp_support_fills->entities)
-                                    if (const ExtrusionPath *p = dynamic_cast<const ExtrusionPath *>(ee))
-                                        n_classed += p->top_speed_split_class() >= 0 ? 1 : 0;
-                                std::fprintf(stderr, "FLATSPLIT roof1st label layer=%d groups=%zu entities=%zu classed_paths=%d\n",
-                                    int(layer_id), ts_layer->area_groups.size(), temp_support_fills->entities.size(), n_classed);
-                            }
-                        }
+                        // Transition strips have their own speed; never label them here.
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
                             ts_layer->support_fills.entities.push_back(temp_support_fills);
@@ -1822,9 +1802,7 @@ void TreeSupport::generate_toolpaths()
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_flow, erSupportMaterialInterface,
                             filler_interface.get(), interface_density, false);
-                        if (roof_split_class >= 0)
-                            // Support top interface speed split: tag the whole group with
-                            // the class of its flat contact group.
+                        if (!m_support_params.soluble_interface && roof_split_class >= 0)
                             Slic3r::set_top_speed_split_class(temp_support_fills->entities, 0, roof_split_class);
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
@@ -1947,6 +1925,120 @@ void TreeSupport::generate_toolpaths()
             }
         }
     );
+    if (flat_split_active) {
+        struct DenseLayer {
+            Polygons source, regions, top, middle, first;
+            std::vector<const Polyline *> paths;
+        };
+        std::vector<DenseLayer> dense(m_object->support_layer_count());
+        auto collect_paths = [](auto &&self, const ExtrusionEntity &entity, std::vector<const Polyline *> &paths) -> void {
+            if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+                for (const auto *child : collection->entities)
+                    self(self, *child, paths);
+            } else if (entity.role() == erSupportMaterialInterface) {
+                if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity))
+                    paths.push_back(&path->polyline);
+                else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) {
+                    for (const auto &path : loop->paths)
+                        paths.push_back(&path.polyline);
+                } else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(&entity)) {
+                    for (const auto &path : multi->paths)
+                        paths.push_back(&path.polyline);
+                }
+            }
+        };
+        for (size_t i = m_raft_layers; i < dense.size(); ++i) {
+            const SupportLayer *layer = m_object->get_support_layer(i);
+            Polygons source = to_polygons(layer->flat_split_roof_top_areas);
+            polygons_append(source, to_polygons(layer->flat_split_roof_middle_areas));
+            polygons_append(source, to_polygons(layer->flat_split_roof_1st_first_areas));
+            polygons_append(source, to_polygons(layer->flat_split_roof_1st_middle_areas));
+            dense[i].source = union_(source);
+            for (const auto &group : layer->area_groups)
+                if (group.type == SupportLayer::RoofType || group.type == SupportLayer::RoofFlatTop ||
+                    group.type == SupportLayer::RoofFlatMiddle || group.type == SupportLayer::RoofFlatFirst)
+                    polygons_append(dense[i].regions, to_polygons(*group.area));
+            dense[i].regions = union_(dense[i].regions);
+            collect_paths(collect_paths, layer->support_fills, dense[i].paths);
+        }
+        // Identify complete, independent interface islands from final roof geometry.
+        // A smaller foundation strip below an island cannot move that island's First
+        // downwards. Transition roles are excluded before inspecting any speed tags.
+        const coord_t line_tolerance = m_support_params.support_material_interface_flow.scaled_width();
+        for (const FlatContactPatch &patch : flat_patches.patches()) {
+            const Polygons footprint = offset(patch.footprint, scale_(3.0 + object_config.support_expansion.value));
+            const double target_z = patch.z - top_z_distance;
+            auto regions_at = [&](size_t i) {
+                ExPolygons regions = intersection_ex(dense[i].regions, footprint);
+                regions.erase(std::remove_if(regions.begin(), regions.end(), [&](const ExPolygon &region) {
+                    return intersection(to_polygons(region), dense[i].source).empty();
+                }), regions.end());
+                return regions;
+            };
+            auto is_printed = [&](size_t i, const Polygons &area) {
+                const BoundingBox box = get_extents(area);
+                for (const Polyline *path : dense[i].paths)
+                    if (get_extents(*path).overlap(box) && !intersection_pl(*path, area).empty())
+                        return true;
+                return false;
+            };
+            for (size_t top = dense.size(); top-- > m_raft_layers;) {
+                const SupportLayer *top_layer = m_object->get_support_layer(top);
+                if (top_layer->print_z > target_z + top_layer->height + EPSILON)
+                    continue;
+                if (top_layer->print_z < target_z - 2. * top_layer->height - EPSILON)
+                    break;
+                ExPolygons roots = regions_at(top);
+                bool found = false;
+                for (const ExPolygon &root : roots) {
+                    Polygons reference = intersection(to_polygons(root), patch.footprint);
+                    if (reference.empty() || !is_printed(top, reference))
+                        continue;
+                    found = true;
+                    Polygons core = offset(reference, -line_tolerance);
+                    if (core.empty())
+                        core = reference;
+                    const Polygons ownership = offset(to_polygons(root), line_tolerance);
+                    std::vector<std::pair<size_t, Polygons>> members;
+                    for (size_t i = top + 1; i-- > m_raft_layers;) {
+                        Polygons piece = intersection(to_polygons(regions_at(i)), ownership);
+                        if (piece.empty() || !is_printed(i, piece))
+                            break;
+                        // Tolerate line-width contour changes, but stop before a
+                        // partial strip that does not support the complete island.
+                        const Polygons missing = diff(core, offset(piece, line_tolerance));
+                        if (area(missing) > double(scale_(0.02)) * double(scale_(0.02)))
+                            break;
+                        members.emplace_back(i, std::move(piece));
+                    }
+                    for (size_t k = 0; k < members.size(); ++k) {
+                        DenseLayer &layer = dense[members[k].first];
+                        Polygons &dst = k == 0 ? layer.top : k + 1 == members.size() ? layer.first : layer.middle;
+                        polygons_append(dst, std::move(members[k].second));
+                    }
+                    if (std::getenv("SUPPORT_INTERFACE_ISLAND_TRACE") != nullptr) {
+                        const BoundingBox box = get_extents(reference);
+                        std::fprintf(stderr, "INTERFACE_ISLAND plane=%.3f ref=[%.3f,%.3f,%.3f,%.3f] layers=%zu",
+                            patch.z, unscale_(box.min.x()), unscale_(box.min.y()),
+                            unscale_(box.max.x()), unscale_(box.max.y()), members.size());
+                        for (const auto &member : members)
+                            std::fprintf(stderr, " %.3f", m_object->get_support_layer(member.first)->print_z);
+                        std::fprintf(stderr, "\n");
+                    }
+                }
+                if (found)
+                    break;
+            }
+        }
+        for (size_t i = m_raft_layers; i < dense.size(); ++i) {
+            DenseLayer &layer = dense[i];
+            if (!layer.top.empty() || !layer.middle.empty() || !layer.first.empty())
+                label_top_speed_split(m_object->get_support_layer(i)->support_fills.entities, 0,
+                    layer.top, layer.middle, layer.first,
+                    float(scale_(1.0 + object_config.support_expansion.value)), true);
+        }
+    }
+
 }
 
 void deleteDirectoryContents(const std::filesystem::path& dir)
@@ -2366,9 +2458,7 @@ void TreeSupport::draw_circles()
                 const bool flat_split_here = flat_split_active && top_interface_layers > 0;
                 ExPolygons flat_roof_top;
                 ExPolygons flat_roof_middle;
-                // roof_1st_layer areas of flat sourced branches: the body-side part of
-                // the same dense contact group (kept on transition role / body filament,
-                // only the speed is classified). below == 0 is the deepest group layer.
+                ExPolygons flat_roof_first; // Metadata subset of middle, never separately filled.
                 ExPolygons flat_roof_1st_first;
                 ExPolygons flat_roof_1st_middle;
                 coordf_t         max_layers_above_base = 0;
@@ -2490,6 +2580,8 @@ void TreeSupport::draw_circles()
                             std::fprintf(stderr, "FLATSPLIT node layer=%d -> top dtt=%d below=%d flat=1 type=%d\n",
                                 int(layer_nr), node.distance_to_top, node.support_roof_layers_below, int(node.type));
                         append(flat_roof_top, area);
+                        if (m_support_params.soluble_interface)
+                            append(roof_areas, area);
                     } else if (obj_layer_nr>0 && node.distance_to_top < 0) {
                         append(roof_gap_areas, area);
                     } else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
@@ -2499,13 +2591,10 @@ void TreeSupport::draw_circles()
                             std::fprintf(stderr, "FLATSPLIT node layer=%d -> roof1st dtt=%d below=%d flat=%d\n",
                                 int(layer_nr), node.distance_to_top, node.support_roof_layers_below, int(node.flat_sourced));
                         append(roof_1st_layer, area);
-                        // Support top interface speed split: the roof_1st_layer of a flat
-                        // sourced contact is the body-side part of the same dense group.
-                        // Its transition role and support body filament are kept; only the
-                        // speed is classified: the deepest one (below == 0) becomes the
-                        // group First, a shallower one is a group middle layer.
                         if (flat_split_here && node.flat_sourced) {
-                            append(node.support_roof_layers_below == 0 ? flat_roof_1st_first : flat_roof_1st_middle, area);
+                            const bool first = m_support_params.soluble_interface ? node.split_first_layer :
+                                node.support_roof_layers_below == 0;
+                            append(first ? flat_roof_1st_first : flat_roof_1st_middle, area);
                         }
                         max_layers_above_roof1 = std::max(max_layers_above_roof1, node.dist_mm_to_top);
                     }
@@ -2516,12 +2605,13 @@ void TreeSupport::draw_circles()
                                 int(layer_nr),
                                 (flat_split_here && node.flat_sourced) ? "middle" : "roof",
                                 node.distance_to_top, node.support_roof_layers_below, int(node.flat_sourced));
-                        if (flat_split_here && node.flat_sourced)
-                            // With the roof_1st_layer strips included in the group this
-                            // interface-material layer is never the body-side outermost
-                            // layer, so it is always a group middle layer.
+                        if (flat_split_here && node.flat_sourced) {
                             append(flat_roof_middle, area);
-                        else
+                            if (m_support_params.soluble_interface)
+                                append(roof_areas, area);
+                            if (node.split_first_layer)
+                                append(flat_roof_first, area);
+                        } else
                             append(roof_areas, area);
                         max_layers_above_roof = std::max(max_layers_above_roof, node.dist_mm_to_top);
                         interface_id = node.obj_layer_nr % top_interface_layers;
@@ -2578,7 +2668,14 @@ void TreeSupport::draw_circles()
                 // area is filled exactly once. The buckets are validated against the roof
                 // areas BEFORE the subtraction: when every roof of the layer is flat
                 // sourced, the plain remainder is empty and would otherwise swallow them.
-                if (flat_split_here && (!flat_roof_top.empty() || !flat_roof_middle.empty())) {
+                if (flat_split_here && m_support_params.soluble_interface) {
+                    // Keep the baseline roof geometry and grouping. These masks only
+                    // label the final paths; processing them as separate roof regions
+                    // changes smoothing, small-island handling and the body below.
+                    ts_layer->flat_split_roof_top_areas = flat_roof_top;
+                    ts_layer->flat_split_roof_middle_areas = flat_roof_middle;
+                    ts_layer->flat_split_roof_first_areas = flat_roof_first;
+                } else if (flat_split_here && (!flat_roof_top.empty() || !flat_roof_middle.empty())) {
                     // Validation set: the plain roofs plus the raw flat buckets (before
                     // post processing). When every roof of the layer is flat sourced the
                     // plain remainder is empty, so the buckets themselves must be part of
@@ -2608,6 +2705,7 @@ void TreeSupport::draw_circles()
                     flat_post(flat_roof_middle);
                     flat_roof_top    = intersection_ex(flat_roof_top,    roofs_total);
                     flat_roof_middle = intersection_ex(flat_roof_middle, roofs_total);
+                    ts_layer->flat_split_roof_first_areas = intersection_ex(flat_roof_first, flat_roof_middle);
                     if (!flat_roof_top.empty() || !flat_roof_middle.empty()) {
                         ExPolygons flat_covered = flat_roof_top;
                         append(flat_covered, flat_roof_middle);
@@ -2616,12 +2714,6 @@ void TreeSupport::draw_circles()
                         ts_layer->flat_split_roof_middle_areas = std::move(flat_roof_middle);
                     }
                 }
-                // Support top interface speed split: the roof_1st_layer areas of flat
-                // sourced branches join the contact group (they are its body-side dense
-                // layers). The bucket copies are classification metadata only: the
-                // roof_1st_layer geometry above is untouched and the strips keep their
-                // transition role, body filament and interface density. The toolpath
-                // labeling picks First / Middle from these buckets.
                 if (flat_split_here && (!flat_roof_1st_first.empty() || !flat_roof_1st_middle.empty())) {
                     ts_layer->flat_split_roof_1st_first_areas  = std::move(flat_roof_1st_first);
                     ts_layer->flat_split_roof_1st_middle_areas = std::move(flat_roof_1st_middle);
@@ -2685,7 +2777,7 @@ void TreeSupport::draw_circles()
                     area_groups.emplace_back(&expoly, SupportLayer::RoofType, max_layers_above_roof);
                     area_groups.back().interface_id = interface_id;
                 }
-                if (flat_split_here) {
+                if (flat_split_here && !m_support_params.soluble_interface) {
                     // Support top interface speed split: the flat sourced roof pieces print
                     // as their own area groups with the split class of the group.
                     for (auto &expoly : ts_layer->flat_split_roof_top_areas)

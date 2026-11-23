@@ -1,5 +1,6 @@
 #include "U1EntryConversion.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -150,43 +151,52 @@ template<class T> T checked(u1c::Result<T> result)
     return std::move(result).value();
 }
 
-bool requires_full_migration(const std::string& name)
+U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
+                                 const u1c::conv::EntryConversionPlan& plan,
+                                 const std::string&                    root_path,
+                                 mz_zip_archive&                       archive,
+                                 const mz_zip_archive_file_stat&       stat,
+                                 U1EntryBytes                          source,
+                                 U1EntryKind                           kind)
 {
-    using boost::algorithm::iequals;
-    return iequals(name, "Metadata/layer_config_ranges.xml") || iequals(name, "Metadata/custom_gcode_per_layer.xml") ||
-           boost::algorithm::istarts_with(name, "_xmlsignatures/");
-}
-
-U1EntryBytes read_converted_entry(u1c::ThreemfEngine&                   engine,
-                                  const u1c::conv::EntryConversionPlan& plan,
-                                  const std::string&                    root_path,
-                                  mz_zip_archive&                       archive,
-                                  const mz_zip_archive_file_stat&       stat,
-                                  U1EntryBytes                          source)
-{
-    const auto path                = entry_name(archive, stat.m_file_index);
+    auto       path                = entry_name(archive, stat.m_file_index);
+    const bool is_metadata         = kind == U1EntryKind::Metadata;
     const bool is_project_settings = path == PROJECT_SETTINGS;
     const bool is_model_settings   = path == MODEL_SETTINGS;
-    if (!is_project_settings && !is_model_settings && path != root_path && !boost::algorithm::ends_with(path, ".model")) {
-        return source;
+    if (!is_metadata && !is_project_settings && !is_model_settings && path != root_path && !boost::algorithm::ends_with(path, ".model")) {
+        return {std::move(source)};
     }
 
     if (!source) {
         source = std::make_shared<const std::string>(read_entry(archive, stat, path));
     }
-    auto edit = checked(is_project_settings ? engine.convert_project_settings(*source, plan) :
-                        is_model_settings   ? engine.convert_model_settings(*source, plan) :
-                                              engine.convert_model({path, *source}, plan));
+    auto convert = [&] {
+        if (is_metadata) {
+            std::replace(path.begin(), path.end(), '\\', '/');
+            return engine.convert_project_metadata({path, *source}, plan);
+        }
+        if (is_project_settings) {
+            return engine.convert_project_settings(*source, plan);
+        }
+        if (is_model_settings) {
+            return engine.convert_model_settings(*source, plan);
+        }
+        return engine.convert_model({path, *source}, plan);
+    };
+    auto edit = checked(convert());
     for (const auto& warning : edit.warnings) {
         BOOST_LOG_TRIVIAL(warning) << "U1 conversion " << path << ": " << warning;
     }
-    if (edit.operation == u1c::conv::EntryOperation::Keep) {
-        return source;
+    switch (edit.operation) {
+    case u1c::conv::EntryOperation::Keep: return {std::move(source)};
+    case u1c::conv::EntryOperation::Replace: return {std::make_shared<const std::string>(std::move(edit.bytes))};
+    case u1c::conv::EntryOperation::Remove:
+        if (is_metadata) {
+            return {{}, true};
+        }
+        break;
     }
-    if (edit.operation == u1c::conv::EntryOperation::Replace) {
-        return std::make_shared<const std::string>(std::move(edit.bytes));
-    }
-    throw std::runtime_error("3MF entry conversion cannot remove " + path);
+    throw std::runtime_error("Unexpected U1 conversion operation for " + path);
 }
 
 } // namespace
@@ -211,7 +221,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         const auto count = mz_zip_reader_get_num_files(&archive);
         for (mz_uint index = 0; index < count; ++index) {
             const auto name = entry_name(archive, index);
-            if (requires_full_migration(name)) {
+            if (boost::algorithm::istarts_with(name, "_xmlsignatures/")) {
                 BOOST_LOG_TRIVIAL(info) << "Using standard 3MF import for project with " << name;
                 return reader;
             }
@@ -235,9 +245,9 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
 
         reader.convert = [engine, root_path = std::move(root_path), plan = std::move(plan)](mz_zip_archive&                 source_archive,
                                                                                             const mz_zip_archive_file_stat& stat,
-                                                                                            U1EntryBytes                    source_bytes) {
+                                                                                            U1EntryBytes source_bytes, U1EntryKind kind) {
             try {
-                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes));
+                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind);
             } catch (const std::exception& failure) {
                 throw U1EntryConversionError("U1 conversion failed for " + std::string(stat.m_filename) + ": " + failure.what());
             }

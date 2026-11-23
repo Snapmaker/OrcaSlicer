@@ -19,16 +19,24 @@ bytes and the project settings to
 to prepare one conversion plan in `modified` mode. It caches the model
 settings and any child models read for placement during preparation.
 
-The regular 3MF parser requests conversion when it reads the project settings,
-object settings, root model, or a referenced child model. It uses cached source
-bytes when available and reads the original ZIP on a cache miss. The parser
-consumes the replacement bytes or the same source bytes for a `Keep` result.
-Orca releases the preparation cache after reading the archive entries.
-Converted imports skip source embedded presets and stale slicing data.
+The regular 3MF parser requests conversion when it reads project or object
+settings, a model, or one of these `Metadata/` entries.
 
-Native Snapmaker files, geometry-only loads, and backup restores use standard
-import. External projects with per-layer overrides, custom per-layer G-code,
-or package signatures also use standard import until those entries can be
-migrated. Unavailable or incompatible libraries and failures during probing
-or plan preparation fall back to standard import. If a requested entry fails
-conversion during import, Orca logs the entry error and stops that import.
+- `custom_gcode_per_layer.xml`
+- `layer_config_ranges.xml`
+- `layer_heights_profile.txt`
+- `brim_ear_points.txt`
+- `cut_information.xml`
+
+It uses cached source bytes when available and reads the original ZIP on a
+cache miss. The parser consumes the replacement bytes or the same source
+bytes for a `Keep` result. A `Remove` result skips the metadata entry before
+parsing. Orca releases the preparation cache after reading the archive
+entries. Converted imports skip source embedded presets and stale slicing
+data.
+
+Native Snapmaker files, geometry-only loads, backup restores, and projects
+with package signatures use standard import. Unavailable or incompatible
+libraries and failures during probing or plan preparation fall back to standard
+import. If a requested entry fails conversion during import, Orca logs the
+entry error and stops that import.

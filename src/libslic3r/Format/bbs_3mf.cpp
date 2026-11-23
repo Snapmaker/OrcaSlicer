@@ -39,6 +39,7 @@
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+#include <boost/range/iterator_range.hpp>
 #include <boost/foreach.hpp>
 
 namespace pt = boost::property_tree;
@@ -1182,14 +1183,30 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                        XML_EndElementHandler           end_handler,
                                        const U1EntryReader&            u1_reader = {});
         bool _extract_model_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, const U1EntryReader& u1_reader = {});
-        void _extract_cut_information_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat, ConfigSubstitutionContext &config_substitutions);
-        void _extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
-        void _extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions);
+        U1EntryBytes _read_project_metadata(mz_zip_archive&                 archive,
+                                            const mz_zip_archive_file_stat& stat,
+                                            const U1EntryReader&            u1_reader,
+                                            const char*                     label);
+        void         _extract_cut_information_from_archive(mz_zip_archive&                 archive,
+                                                           const mz_zip_archive_file_stat& stat,
+                                                           ConfigSubstitutionContext&      config_substitutions,
+                                                           const U1EntryReader&            u1_reader);
+        void         _extract_layer_heights_profile_config_from_archive(mz_zip_archive&                 archive,
+                                                                        const mz_zip_archive_file_stat& stat,
+                                                                        const U1EntryReader&            u1_reader);
+        void         _extract_layer_config_ranges_from_archive(mz_zip_archive&                 archive,
+                                                               const mz_zip_archive_file_stat& stat,
+                                                               ConfigSubstitutionContext&      config_substitutions,
+                                                               const U1EntryReader&            u1_reader);
         void _extract_sla_support_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
         void _extract_sla_drain_holes_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
-        void _extract_brim_ear_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
+        void         _extract_brim_ear_points_from_archive(mz_zip_archive&                 archive,
+                                                           const mz_zip_archive_file_stat& stat,
+                                                           const U1EntryReader&            u1_reader);
 
-        void _extract_custom_gcode_per_print_z_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
+        void _extract_custom_gcode_per_print_z_from_archive(mz_zip_archive&                 archive,
+                                                            const mz_zip_archive_file_stat& stat,
+                                                            const U1EntryReader&            u1_reader);
 
         void _extract_print_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& subs_context, const std::string& archive_filename);
         //BBS: add project config file logic
@@ -1892,16 +1909,16 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
                 if (boost::algorithm::iequals(name, BBS_LAYER_HEIGHTS_PROFILE_FILE)) {
                     // extract slic3r layer heights profile file
-                    _extract_layer_heights_profile_config_from_archive(archive, stat);
+                    _extract_layer_heights_profile_config_from_archive(archive, stat, u1_reader);
                 }
                 else
                 if (boost::algorithm::iequals(name, LAYER_CONFIG_RANGES_FILE)) {
                     // extract slic3r layer config ranges file
-                    _extract_layer_config_ranges_from_archive(archive, stat, config_substitutions);
+                    _extract_layer_config_ranges_from_archive(archive, stat, config_substitutions, u1_reader);
                 }
                 else if (boost::algorithm::iequals(name, BRIM_EAR_POINTS_FILE)) {
                     // extract slic3r config file
-                    _extract_brim_ear_points_from_archive(archive, stat);
+                    _extract_brim_ear_points_from_archive(archive, stat, u1_reader);
                 }
                 //BBS: disable SLA related files currently
                 /*else if (boost::algorithm::iequals(name, SLA_SUPPORT_POINTS_FILE)) {
@@ -1923,7 +1940,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
-                    _extract_cut_information_from_archive(archive, stat, config_substitutions);
+                    _extract_cut_information_from_archive(archive, stat, config_substitutions, u1_reader);
                 }
                 //BBS: project embedded presets
                 else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_PRINT_PRESETS_FILE)) {
@@ -1944,7 +1961,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 else if (!dont_load_config && boost::algorithm::iequals(name, CUSTOM_GCODE_PER_PRINT_Z_FILE)) {
                     // extract slic3r layer config ranges file
-                    _extract_custom_gcode_per_print_z_from_archive(archive, stat);
+                    _extract_custom_gcode_per_print_z_from_archive(archive, stat, u1_reader);
                 }
                 else if (boost::algorithm::iequals(name, BBS_MODEL_CONFIG_FILE)) {
                     // extract slic3r model config file
@@ -2445,7 +2462,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                       XML_EndElementHandler           end_handler,
                                                       const U1EntryReader&            u1_reader)
     {
-        const auto      entry_bytes = u1_reader.read(archive, stat);
+        const auto      entry_bytes = u1_reader.read(archive, stat).bytes;
         const mz_uint64 size        = entry_bytes ? entry_bytes->size() : stat.m_uncomp_size;
         if (size == 0 || size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) {
             add_error("Found invalid size");
@@ -2491,7 +2508,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                         const mz_zip_archive_file_stat& stat,
                                                         const U1EntryReader&            u1_reader)
     {
-        const auto      entry_bytes = u1_reader.read(archive, stat);
+        const auto      entry_bytes = u1_reader.read(archive, stat).bytes;
         const mz_uint64 size        = entry_bytes ? entry_bytes->size() : stat.m_uncomp_size;
         if (size == 0) {
             add_error("Found invalid size");
@@ -2557,17 +2574,37 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return true;
     }
 
-    void _BBS_3MF_Importer::_extract_cut_information_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat, ConfigSubstitutionContext &config_substitutions)
+    U1EntryBytes _BBS_3MF_Importer::_read_project_metadata(mz_zip_archive&                 archive,
+                                                           const mz_zip_archive_file_stat& stat,
+                                                           const U1EntryReader&            u1_reader,
+                                                           const char*                     label)
     {
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void *) buffer.data(), (size_t) stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading cut information data to buffer");
-                return;
-            }
+        auto entry = u1_reader.read(archive, stat, U1EntryKind::Metadata);
+        if (entry.removed) {
+            return {};
+        }
+        if (entry.bytes) {
+            return std::move(entry.bytes);
+        }
+        if (stat.m_uncomp_size == 0) {
+            return {};
+        }
 
-            std::istringstream iss(buffer); // wrap returned xml to istringstream
+        auto bytes = std::make_shared<std::string>(static_cast<size_t>(stat.m_uncomp_size), '\0');
+        if (!mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, bytes->data(), bytes->size(), 0)) {
+            add_error("Error while reading " + std::string(label) + " data to buffer");
+            return {};
+        }
+        return bytes;
+    }
+
+    void _BBS_3MF_Importer::_extract_cut_information_from_archive(mz_zip_archive&                 archive,
+                                                                  const mz_zip_archive_file_stat& stat,
+                                                                  ConfigSubstitutionContext&      config_substitutions,
+                                                                  const U1EntryReader&            u1_reader)
+    {
+        if (auto bytes = _read_project_metadata(archive, stat, u1_reader, "cut information"); bytes && !bytes->empty()) {
+            std::istringstream iss(*bytes);
             pt::ptree objects_tree;
             pt::read_xml(iss, objects_tree);
 
@@ -2637,7 +2674,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                                  Model&                          model,
                                                                  const U1EntryReader&            u1_reader)
     {
-        const auto                         entry_bytes = u1_reader.read(archive, stat);
+        const auto                         entry_bytes = u1_reader.read(archive, stat).bytes;
         std::map<std::string, std::string> key_values;
         std::string                        reason;
         int                                ret;
@@ -2823,21 +2860,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return;
     }
 
-    void _BBS_3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
+    void _BBS_3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive&                 archive,
+                                                                               const mz_zip_archive_file_stat& stat,
+                                                                               const U1EntryReader&            u1_reader)
     {
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading layer heights profile data to buffer");
-                return;
-            }
-
-            if (buffer.back() == '\n')
-                buffer.pop_back();
-
+        if (auto bytes = _read_project_metadata(archive, stat, u1_reader, "layer heights profile"); bytes && !bytes->empty()) {
+            const auto               end  = bytes->end() - (bytes->back() == '\n' ? 1 : 0);
+            auto                     text = boost::make_iterator_range(bytes->begin(), end);
             std::vector<std::string> objects;
-            boost::split(objects, buffer, boost::is_any_of("\n"), boost::token_compress_off);
+            boost::split(objects, text, boost::is_any_of("\n"), boost::token_compress_off);
 
             // Newer files carry a format version header line ("layer_heights_profile_format_version=N")
             // telling whether the object_id keys below are 3MF object ids (>= 2) or legacy 1 based
@@ -2897,17 +2928,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     }
     
-    void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions)
+    void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions, const U1EntryReader& u1_reader)
     {
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading layer config ranges data to buffer");
-                return;
-            }
-
-            std::istringstream iss(buffer); // wrap returned xml to istringstream
+        if (auto bytes = _read_project_metadata(archive, stat, u1_reader, "layer config ranges"); bytes && !bytes->empty()) {
+            std::istringstream iss(*bytes);
             pt::ptree objects_tree;
             pt::read_xml(iss, objects_tree);
 
@@ -2955,21 +2979,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     }
 
-    void _BBS_3MF_Importer::_extract_brim_ear_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
+    void _BBS_3MF_Importer::_extract_brim_ear_points_from_archive(mz_zip_archive&                 archive,
+                                                                  const mz_zip_archive_file_stat& stat,
+                                                                  const U1EntryReader&            u1_reader)
     {
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading brim ear points data to buffer");
-                return;
-            }
-
-            if (buffer.back() == '\n')
-                buffer.pop_back();
-
+        if (auto bytes = _read_project_metadata(archive, stat, u1_reader, "brim ear points"); bytes && !bytes->empty()) {
+            const auto               end  = bytes->end() - (bytes->back() == '\n' ? 1 : 0);
+            auto                     text = boost::make_iterator_range(bytes->begin(), end);
             std::vector<std::string> objects;
-            boost::split(objects, buffer, boost::is_any_of("\n"), boost::token_compress_off);
+            boost::split(objects, text, boost::is_any_of("\n"), boost::token_compress_off);
 
             // Info on format versioning - see bbs_3mf.hpp
             int version = 0;
@@ -3219,18 +3237,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     }
 
-    void _BBS_3MF_Importer::_extract_custom_gcode_per_print_z_from_archive(::mz_zip_archive &archive, const mz_zip_archive_file_stat &stat)
+    void _BBS_3MF_Importer::_extract_custom_gcode_per_print_z_from_archive(::mz_zip_archive&               archive,
+                                                                           const mz_zip_archive_file_stat& stat,
+                                                                           const U1EntryReader&            u1_reader)
     {
         //BBS: add plate tree related logic
-        if (stat.m_uncomp_size > 0) {
-            std::string buffer((size_t)stat.m_uncomp_size, 0);
-            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
-            if (res == 0) {
-                add_error("Error while reading custom Gcodes per height data to buffer");
-                return;
-            }
-
-            std::istringstream iss(buffer); // wrap returned xml to istringstream
+        if (auto bytes = _read_project_metadata(archive, stat, u1_reader, "custom Gcodes per height"); bytes && !bytes->empty()) {
+            std::istringstream iss(*bytes);
             pt::ptree main_tree;
             pt::read_xml(iss, main_tree);
 
@@ -5622,7 +5635,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     bool _BBS_3MF_Importer::ObjectImporter::_extract_object_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
-        const auto      entry_bytes = u1_reader.read(archive, stat);
+        const auto      entry_bytes = u1_reader.read(archive, stat).bytes;
         const mz_uint64 size        = entry_bytes ? entry_bytes->size() : stat.m_uncomp_size;
         if (size == 0) {
             top_importer->add_error("Found invalid size for "+object_path);

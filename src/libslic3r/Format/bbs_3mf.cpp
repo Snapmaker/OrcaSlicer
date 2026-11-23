@@ -1210,7 +1210,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         void _extract_print_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& subs_context, const std::string& archive_filename);
         //BBS: add project config file logic
-        void _extract_project_config_from_archive(mz_zip_archive&                 archive,
+        bool _extract_project_config_from_archive(mz_zip_archive&                 archive,
                                                   const mz_zip_archive_file_stat& stat,
                                                   DynamicPrintConfig&             config,
                                                   ConfigSubstitutionContext&      subs_context,
@@ -1875,6 +1875,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Orca: skip version check
         bool dont_load_config = !m_load_config;
         const bool load_source_presets_and_slices = !dont_load_config && !m_u1_conversion_active;
+        [[maybe_unused]] bool project_config_loaded = false;
         // if (m_bambuslicer_generator_version) {
         //     Semver app_version = *(Semver::parse(Snapmaker_VERSION));
         //     Semver file_version = *m_bambuslicer_generator_version;
@@ -1936,7 +1937,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 //} else
                 if (boost::algorithm::iequals(name, BBS_PROJECT_CONFIG_FILE)) {
                     // extract slic3r print config file
-                    _extract_project_config_from_archive(archive, stat, config, config_substitutions, model, u1_reader);
+                    project_config_loaded = _extract_project_config_from_archive(archive, stat, config, config_substitutions, model, u1_reader);
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
@@ -2381,6 +2382,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
         }
 
+#ifdef SLIC3R_U1C_ENTRY_CONVERSION
+        if (m_u1_conversion_active && project_config_loaded) {
+            U1EntryConversionContext::mark_project_converted(filename);
+        }
+#endif
         return true;
     }
 
@@ -2667,7 +2673,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     }
 
     //BBS: extract project config from json files
-    void _BBS_3MF_Importer::_extract_project_config_from_archive(mz_zip_archive&                 archive,
+    bool _BBS_3MF_Importer::_extract_project_config_from_archive(mz_zip_archive&                 archive,
                                                                  const mz_zip_archive_file_stat& stat,
                                                                  DynamicPrintConfig&             config,
                                                                  ConfigSubstitutionContext&      config_substitutions,
@@ -2683,7 +2689,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             ret = config.load_from_json(input, stat.m_filename, config_substitutions, true, key_values, reason);
         } else {
             if (stat.m_uncomp_size == 0) {
-                return;
+                return false;
             }
             const std::string& temp_path = model.get_backup_path();
             const std::string  dest_file     = temp_path + "/_temp_3.config";
@@ -2692,16 +2698,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_file % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract project config file to file");
-                return;
+                return false;
             }
             ret = config.load_from_json(dest_file, config_substitutions, true, key_values, reason);
         }
 
         if (ret) {
             add_error("Error load config from json:" + reason);
-            return;
+            return false;
         }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") % stat.m_filename;
+        return true;
     }
 
     //BBS: extract project embedded presets

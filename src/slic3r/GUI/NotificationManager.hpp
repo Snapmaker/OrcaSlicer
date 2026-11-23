@@ -153,6 +153,7 @@ enum class NotificationType
         FilamentIncompatibleMixed,
     // Nozzle hardness (HRC) too low for the loaded filament, no fade-out
     NozzleHrcWarning,
+    U1ConversionFinished,
 };
 
 class NotificationManager

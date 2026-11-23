@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
@@ -62,7 +63,17 @@ struct U1EntryReader
     }
 };
 
-// Binds the snapshot to one synchronous import on the calling thread.
+struct U1ConversionReport
+{
+    std::string report_json;
+    std::size_t warning_count = 0;
+};
+
+std::string format_u1_conversion_report(const std::string& report);
+
+struct U1EntryReportCollector;
+
+// Binds the snapshot and completed report to one synchronous archive import.
 class U1EntryConversionContext
 {
 public:
@@ -72,12 +83,17 @@ public:
     U1EntryConversionContext(const U1EntryConversionContext&)            = delete;
     U1EntryConversionContext& operator=(const U1EntryConversionContext&) = delete;
 
+    std::optional<U1ConversionReport> completed_report() const;
+    static void                       mark_project_converted(std::string_view archive_path) noexcept;
+
 private:
     friend U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
 
     std::string                      m_archive_path;
     std::optional<U1ProcessSnapshot> m_process;
     U1EntryConversionContext*        m_previous;
+    std::shared_ptr<U1EntryReportCollector> m_report;
+    bool                                    m_project_converted = false;
 };
 
 // The reader shares prepared bytes across callers using separate ZIP handles.

@@ -30,6 +30,11 @@ if(SLIC3R_GUI)
     if(NOT _u1c_process_conversion)
         message(FATAL_ERROR "The U1C submodule must provide ThreemfEngine::convert_project_settings_with_process")
     endif()
+    file(STRINGS "${_u1c_engine_header}" _u1c_report_abi
+        REGEX "threemf_engine_abi_version = ([6-9]|[1-9][0-9]+);" LIMIT_COUNT 1)
+    if(NOT _u1c_report_abi)
+        message(FATAL_ERROR "The U1C submodule must provide project settings conversion reports (engine ABI 6 or newer)")
+    endif()
 
     set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
     set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)

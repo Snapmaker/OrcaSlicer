@@ -16327,3 +16327,41 @@ msgstr ""
 msgid "Rebuild toolpath geometry on the GPU: much faster preview loading and lower memory on capable graphics cards. If the preview moves slower than before (for example on basic integrated graphics), turn this off to use the compatible renderer. Takes effect when the preview is reloaded."
 msgstr ""
 
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr ""

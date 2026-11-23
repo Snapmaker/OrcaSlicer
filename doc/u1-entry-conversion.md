@@ -51,7 +51,12 @@ cache miss. The parser consumes the replacement bytes or the same source
 bytes for a `Keep` result. A `Remove` result skips the metadata entry before
 parsing. Orca releases the preparation cache after reading the archive
 entries. Converted imports skip source embedded presets and stale slicing
-data.
+data. A project successfully opened through U1 conversion is marked unsaved,
+with the source name and an `_U1` suffix. The first Save prompts for the
+destination. After a successful interactive conversion, Orca shows
+a completion notification with a conversion report. The report lists the
+printer, nozzle, filament mappings, and process migration. Debug builds
+include warning counts and details.
 
 Native Snapmaker files, geometry-only loads, backup restores, and projects
 with package signatures use standard import. Unavailable or incompatible

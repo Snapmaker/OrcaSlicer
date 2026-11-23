@@ -15810,3 +15810,42 @@ msgstr "参与冷却降速的悬垂阈值"
 
 msgid "Decide which overhang part join the cooling function to slow down the speed. Expressed as percentage which indicates how much width of the line is without support from the lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree."
 msgstr "决定哪部分悬垂结构参与冷却降速。以线宽无下层支撑的比例表示。100% 表示无论悬垂程度如何，所有外墙都强制参与冷却降速。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr "查看转换报告"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr "U1 转换报告"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr "无法显示转换报告。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr "工艺预设"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr "已迁移工艺参数：%s 项"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr "耗材映射"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr "警告（%d）"

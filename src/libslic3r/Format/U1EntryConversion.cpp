@@ -3,17 +3,21 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 
+#include "libslic3r/I18N.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/format.hpp"
 #include "libslic3r/utils.hpp"
 #include "u1c/threemf_engine.hpp"
 
@@ -24,6 +28,14 @@
 #endif
 
 namespace Slic3r {
+
+struct U1EntryReportCollector
+{
+    std::mutex                                  mutex;
+    nlohmann::json                              project;
+    std::map<mz_uint, std::vector<std::string>> warnings;
+};
+
 namespace {
 
 constexpr const char* PROJECT_SETTINGS = "Metadata/project_settings.config";
@@ -279,7 +291,8 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                     engine,
                                  const mz_zip_archive_file_stat&         stat,
                                  U1EntryBytes                            source,
                                  U1EntryKind                             kind,
-                                 const std::optional<U1ProcessSnapshot>& process)
+                                 const std::optional<U1ProcessSnapshot>& process,
+                                 U1EntryReportCollector*                 report)
 {
     auto       path                = entry_name(archive, stat.m_file_index);
     const bool is_metadata         = kind == U1EntryKind::Metadata;
@@ -298,17 +311,22 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                     engine,
             return checked(engine.convert_project_metadata({path, *source}, plan));
         }
         if (is_project_settings) {
-            if (process) {
-                auto  result = checked(engine.convert_project_settings_with_process(*source, plan));
-                auto& edit   = result.edit;
-                if (edit.operation != u1c::conv::EntryOperation::Remove) {
-                    const auto& bytes = edit.operation == u1c::conv::EntryOperation::Keep ? *source : edit.bytes;
-                    edit.bytes        = restore_process(bytes, *process, result.kernel_process_keys);
-                    edit.operation    = u1c::conv::EntryOperation::Replace;
-                }
-                return std::move(edit);
+            auto  result = checked(engine.convert_project_settings_with_process(*source, plan));
+            auto& edit   = result.edit;
+            if (process && edit.operation != u1c::conv::EntryOperation::Remove) {
+                const auto& bytes = edit.operation == u1c::conv::EntryOperation::Keep ? *source : edit.bytes;
+                edit.bytes        = restore_process(bytes, *process, result.kernel_process_keys);
+                edit.operation    = u1c::conv::EntryOperation::Replace;
             }
-            return checked(engine.convert_project_settings(*source, plan));
+            if (report) {
+                auto details = nlohmann::json::parse(result.report_json, nullptr, false);
+                if (process && details.is_object()) {
+                    details["process_preset"]["print_settings_id"] = process->preset_name;
+                }
+                std::scoped_lock lock(report->mutex);
+                report->project = std::move(details);
+            }
+            return std::move(edit);
         }
         if (is_model_settings) {
             return checked(engine.convert_model_settings(*source, plan));
@@ -318,6 +336,10 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                     engine,
     auto edit = convert();
     for (const auto& warning : edit.warnings) {
         BOOST_LOG_TRIVIAL(warning) << "U1 conversion " << path << ": " << warning;
+    }
+    if (report && !edit.warnings.empty()) {
+        std::scoped_lock lock(report->mutex);
+        report->warnings.try_emplace(stat.m_file_index, std::move(edit.warnings));
     }
     switch (edit.operation) {
     case u1c::conv::EntryOperation::Keep: return {std::move(source)};
@@ -401,11 +423,97 @@ U1EntryConversionContext::U1EntryConversionContext(std::string_view archive_path
 
 U1EntryConversionContext::~U1EntryConversionContext() { current_context = m_previous; }
 
+std::string format_u1_conversion_report(const std::string& report)
+{
+    auto j = nlohmann::json::parse(report, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+#ifndef NDEBUG
+        return report;
+#else
+        return _u8L("Unable to display the conversion report.");
+#endif
+    }
+
+    auto str = [](const nlohmann::json& o, const char* key) -> std::string {
+        if (!o.is_object() || !o.contains(key) || o[key].is_null()) {
+            return "-";
+        }
+        return o[key].is_string() ? o[key].get<std::string>() : o[key].dump();
+    };
+
+    std::string text;
+    if (j.contains("machine")) {
+        const auto& m = j["machine"];
+        text += _u8L("Printer") + ": " + str(m, "source_printer") + " -> " + str(m, "selected") + "\n";
+        // Older reports only contain the nozzle detected in the source project.
+        text += _u8L("Nozzle diameter") + ": " + str(m, m.contains("target_nozzle") ? "target_nozzle" : "detected_nozzle") + "\n";
+    }
+    if (j.contains("filament_slots") && j["filament_slots"].is_array() && !j["filament_slots"].empty()) {
+        text += "\n" + _u8L("Filament mapping") + ":\n";
+        for (const auto& s : j["filament_slots"]) {
+            int slot = s.contains("output_slot") && s["output_slot"].is_number_integer() ? s["output_slot"].get<int>() + 1 : 0;
+            text += "  " + std::to_string(slot) + ". " + str(s, "source_name") + " (" + str(s, "source_type") + ") -> " + str(s, "preset") +
+                    "\n";
+        }
+    }
+
+    if (j.contains("process_preset")) {
+        const auto& p = j["process_preset"];
+        text += "\n" + _u8L("Process preset") + ": " + str(p, "source") + " -> " + str(p, "print_settings_id") + "\n";
+    }
+    if (j.contains("craft") && j["craft"].contains("total")) {
+        text += Slic3r::format(_u8L("Migrated process settings: %s"), str(j["craft"], "total")) + "\n";
+    }
+
+#ifndef NDEBUG
+    const size_t n_warn = j.contains("warnings") && j["warnings"].is_array() ? j["warnings"].size() : 0;
+    text += "\n" + Slic3r::format(_u8L("Warnings (%d)"), n_warn) + ":\n";
+    if (n_warn == 0) {
+        text += "  " + _u8L("None") + "\n";
+    } else {
+        for (const auto& w : j["warnings"]) {
+            text += "  - " + (w.is_string() ? w.get<std::string>() : w.dump()) + "\n";
+        }
+    }
+#endif
+    return text;
+}
+
+std::optional<U1ConversionReport> U1EntryConversionContext::completed_report() const
+{
+    if (!m_project_converted || !m_report) {
+        return std::nullopt;
+    }
+
+    std::scoped_lock lock(m_report->mutex);
+    auto             details = m_report->project;
+    if (!details.is_object()) {
+        return U1ConversionReport{};
+    }
+
+    auto& warnings = details["warnings"];
+    warnings       = nlohmann::json::array();
+    for (const auto& entry : m_report->warnings) {
+        for (const auto& warning : entry.second) {
+            warnings.push_back(warning);
+        }
+    }
+    return U1ConversionReport{details.dump(), warnings.size()};
+}
+
+void U1EntryConversionContext::mark_project_converted(std::string_view archive_path) noexcept
+{
+    if (current_context && std::string_view(current_context->m_archive_path) == archive_path) {
+        current_context->m_project_converted = true;
+    }
+}
+
 U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path)
 {
+    auto* context = current_context && std::string_view(current_context->m_archive_path) == archive_path ? current_context : nullptr;
     std::optional<U1ProcessSnapshot> process;
-    if (current_context && std::string_view(current_context->m_archive_path) == archive_path) {
-        process = std::exchange(current_context->m_process, std::nullopt);
+    if (context) {
+        process = std::exchange(context->m_process, std::nullopt);
     }
     U1EntryReader reader;
     if (mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
@@ -453,15 +561,20 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         }
         auto plan = checked(engine->prepare_entry_conversion(input, options.dump()));
 
-        reader.convert = [engine, root_path = std::move(root_path), plan = std::move(plan),
-                          saved_process = std::move(process)](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat,
-                                                              U1EntryBytes source_bytes, U1EntryKind kind) {
+        auto report    = context ? std::make_shared<U1EntryReportCollector>() : nullptr;
+        reader.convert = [engine, root_path = std::move(root_path), plan = std::move(plan), saved_process = std::move(process),
+                          report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat, U1EntryBytes source_bytes,
+                                  U1EntryKind kind) {
             try {
-                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind, saved_process);
+                return read_converted_entry(*engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind, saved_process,
+                                            report.get());
             } catch (const std::exception& failure) {
                 throw U1EntryConversionError("U1 conversion failed for " + std::string(stat.m_filename) + ": " + failure.what());
             }
         };
+        if (context) {
+            context->m_report = std::move(report);
+        }
     } catch (const std::exception& failure) {
         BOOST_LOG_TRIVIAL(warning) << "Could not prepare U1 entry conversion; using standard 3MF import: " << failure.what();
     }

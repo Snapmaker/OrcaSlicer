@@ -10289,7 +10289,7 @@ struct Plater::priv
     void set_need_update(bool need_update) { m_need_update = need_update; }
 
     void set_plater_dirty(bool is_dirty) { dirty_state.set_plater_dirty(is_dirty); }
-    bool is_project_dirty() const { return dirty_state.is_dirty(); }
+    bool is_project_dirty() const { return m_converted_project_needs_save || dirty_state.is_dirty(); }
     bool is_presets_dirty() const { return dirty_state.is_presets_dirty(); }
     void update_project_dirty_from_presets()
     {
@@ -10299,7 +10299,7 @@ struct Plater::priv
     }
     int save_project_if_dirty(const wxString& reason) {
         int res = wxID_NO;
-        if (dirty_state.is_dirty()) {
+        if (is_project_dirty()) {
             MainFrame* mainframe = wxGetApp().mainframe;
             if (mainframe->can_save_as()) {
                 wxString suggested_project_name;
@@ -10317,7 +10317,17 @@ struct Plater::priv
         }
         return res;
     }
-    void reset_project_dirty_after_save() { m_undo_redo_stack_main.mark_current_as_saved(); dirty_state.reset_after_save(); }
+    void mark_converted_project_unsaved()
+    {
+        m_converted_project_needs_save = true;
+        update_title_dirty_status();
+    }
+    void reset_project_dirty_after_save()
+    {
+        m_converted_project_needs_save = false;
+        m_undo_redo_stack_main.mark_current_as_saved();
+        dirty_state.reset_after_save();
+    }
     void reset_project_dirty_initial_presets() { dirty_state.reset_initial_presets(); }
 
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
@@ -10395,9 +10405,10 @@ struct Plater::priv
 
     // BBS: backup & restore
     std::vector<size_t> load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                                      const U1ProcessSnapshot* u1_process = nullptr);
+                                                      const U1ProcessSnapshot* u1_process = nullptr,
+                                                      std::optional<U1ConversionReport>* u1_report = nullptr);
     std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false,
-                                   const U1ProcessSnapshot* u1_process = nullptr);
+                                   const U1ProcessSnapshot* u1_process = nullptr, std::optional<U1ConversionReport>* u1_report = nullptr);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
     fs::path get_export_file_path(GUI::FileType file_type);
@@ -10688,6 +10699,7 @@ private:
 
     /* display project name */
     wxString                    m_project_name;
+    bool                        m_converted_project_needs_save = false;
 
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_main;
     Slic3r::UndoRedo::Stack 	m_undo_redo_stack_gizmos;
@@ -11636,7 +11648,7 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
 
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                             const U1ProcessSnapshot* u1_process)
+                                             const U1ProcessSnapshot* u1_process, std::optional<U1ConversionReport>* u1_report)
 {
     std::vector<size_t> empty_result;
     bool dlg_cont = true;
@@ -11765,6 +11777,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             if (type_3mf) {
                 DynamicPrintConfig config;
                 Semver             file_version;
+                std::optional<U1ConversionReport> conversion_report;
                 {
                     DynamicPrintConfig config_loaded;
 
@@ -11792,6 +11805,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                                      if (cancel)
                                                                          is_user_cancel = cancel;
                                                                  });
+                        if (u1_report) {
+                            conversion_report = conversion_context.completed_report();
+                        }
                     }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
@@ -12197,6 +12213,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 file_wipe_tower_y = *wipe_tower_y_opt;
 
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version);
+                            if (u1_report && conversion_report) {
+                                *u1_report = std::move(conversion_report);
+                            }
 
                             ConfigOption* bed_type_opt = preset_bundle->project_config.option("curr_bed_type");
                             if (bed_type_opt != nullptr) {
@@ -13236,8 +13255,10 @@ void Plater::priv::reset(bool apply_presets_change)
     // The nozzle-HRC toast manages its own lifecycle (its type is not part of
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
+    notification_manager->close_notification_of_type(NotificationType::U1ConversionFinished);
     first_enter_assemble = true;
 
+    m_converted_project_needs_save = false;
     set_project_filename("");
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: empty";
 
@@ -17402,7 +17423,7 @@ bool Plater::priv::up_to_date(bool saved, bool backup)
         return true;
     }
     else {
-        return !undo_redo_stack_main().has_real_change_from(last_time);
+        return (backup || !m_converted_project_needs_save) && !undo_redo_stack_main().has_real_change_from(last_time);
     }
 }
 
@@ -17823,6 +17844,29 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
 
+static void notify_u1_conversion_finished(NotificationManager& notifications, U1ConversionReport report)
+{
+#ifdef NDEBUG
+    constexpr size_t warning_count = 0;
+#else
+    const size_t warning_count = report.warning_count;
+#endif
+    const auto level = warning_count == 0 ? NotificationManager::NotificationLevel::ImportantNotificationLevel :
+                                            NotificationManager::NotificationLevel::WarningNotificationLevel;
+    const auto message = warning_count == 0 ?
+        _u8L("This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1.") :
+        Slic3r::format(_u8L("This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. "
+                           "There are %1% warning(s)."),
+                       warning_count);
+    notifications.push_notification(NotificationType::U1ConversionFinished, level, message, _u8L("View conversion report"),
+                                    [report_json = std::move(report.report_json)](wxEvtHandler*) {
+                                        InfoDialog dlg(wxGetApp().mainframe, _L("U1 conversion report"),
+                                                       from_u8(format_u1_conversion_report(report_json)));
+                                        dlg.ShowModal();
+                                        return false;
+                                    });
+}
+
 // BBS: FIXME, missing resotre logic
 void Plater::load_project(wxString const& filename2,
     wxString const& originfile)
@@ -17902,14 +17946,19 @@ void Plater::load_project(wxString const& filename2,
     if (strategy & LoadStrategy::Restore)
         input_paths.push_back(into_u8(originfile));
 
-    std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &saved_process);
+    std::optional<U1ConversionReport> u1_report;
+    std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &saved_process, &u1_report);
+    const bool u1_imported = !res.empty() && u1_report.has_value();
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
     // if res is empty no data has been loaded
-    if (!res.empty() && (load_restore || !(strategy & LoadStrategy::Silence))) {
+    if (u1_imported) {
+        p->set_project_filename("");
+        p->set_project_name(from_path(path.stem()) + "_U1");
+    } else if (!res.empty() && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
         if (load_restore && originfile.IsEmpty()) {
@@ -17949,7 +17998,15 @@ void Plater::load_project(wxString const& filename2,
         p->dirty_state.update_from_undo_redo_stack(true);
     up_to_date(true, true);
 
+    if (u1_imported) {
+        p->mark_converted_project_unsaved();
+    }
+
     wxGetApp().params_panel()->switch_to_object_if_has_object_configs();
+
+    if (u1_imported && !(strategy & LoadStrategy::Silence)) {
+        notify_u1_conversion_finished(*get_notification_manager(), std::move(*u1_report));
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
     m_loading_project = false;
@@ -19461,13 +19518,14 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
 }
 
 std::vector<size_t> Plater::priv::load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
-                                                               const U1ProcessSnapshot* u1_process)
+                                                               const U1ProcessSnapshot* u1_process,
+                                                               std::optional<U1ConversionReport>* u1_report)
 {
     //BBS: wish to reset state when load a new file
     m_slice_all_only_has_gcode = false;
     //BBS: wish to reset all plates stats item selected state when load a new file
     preview->get_canvas3d()->reset_select_plate_toolbar_selection();
-    std::vector<size_t> loaded = load_files(input_files, strategy, ask_multi, u1_process);
+    std::vector<size_t> loaded = load_files(input_files, strategy, ask_multi, u1_process, u1_report);
     if (!loaded.empty())
     {
         // After loading a project, initialize the filament temp mixing state

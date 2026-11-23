@@ -167,7 +167,7 @@ struct Library
         const auto      revision   = error ? std::nullopt : std::optional{time};
         const auto      initialize = [this](const fs::path& directory) {
             if (auto result = engine->init(assets.u8string(), directory.u8string()); !result) {
-                throw std::runtime_error(result.error().message());
+                throw U1EntryConversionError(result.error().message(), result.error().code());
             }
         };
 
@@ -203,24 +203,24 @@ std::string entry_name(mz_zip_archive& archive, mz_uint index)
 {
     const auto length = mz_zip_reader_get_filename(&archive, index, nullptr, 0);
     if (length == 0)
-        throw std::runtime_error("could not read source 3MF entry name");
+        throw U1EntryConversionError("could not read source 3MF entry name", u1c::ErrorCode::Invalid3mfArchive);
     std::string name(length, '\0');
     if (mz_zip_reader_get_filename(&archive, index, name.data(), length) != length)
-        throw std::runtime_error("could not read source 3MF entry name");
+        throw U1EntryConversionError("could not read source 3MF entry name", u1c::ErrorCode::Invalid3mfArchive);
     name.pop_back();
     if (name.find('\0') != std::string::npos)
-        throw std::runtime_error("3MF entry name contains a null character");
+        throw U1EntryConversionError("3MF entry name contains a null character", u1c::ErrorCode::Invalid3mfArchive);
     return name;
 }
 
 std::string read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, std::string_view path)
 {
     if (stat.m_uncomp_size > std::string{}.max_size()) {
-        throw std::runtime_error("3MF entry is too large: " + std::string(path));
+        throw U1EntryConversionError("3MF entry is too large: " + std::string(path), u1c::ErrorCode::UnsupportedInputFeature);
     }
     std::string bytes(static_cast<size_t>(stat.m_uncomp_size), '\0');
     if (!mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, bytes.data(), bytes.size(), 0)) {
-        throw std::runtime_error("could not read 3MF entry " + std::string(path));
+        throw U1EntryConversionError("could not read 3MF entry " + std::string(path), u1c::ErrorCode::InputReadFailed);
     }
     return bytes;
 }
@@ -235,7 +235,7 @@ struct SourceEntries
         const std::string name(path);
         const int         index = mz_zip_reader_locate_file(&archive, name.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
         if (index < 0) {
-            throw std::runtime_error("could not locate 3MF entry " + name);
+            throw U1EntryConversionError("could not locate 3MF entry " + name, u1c::ErrorCode::Required3mfEntryMissing);
         }
         if (const auto found = cache.find(index); found != cache.end()) {
             return *found->second;
@@ -243,7 +243,7 @@ struct SourceEntries
 
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&archive, index, &stat)) {
-            throw std::runtime_error("could not locate 3MF entry " + name);
+            throw U1EntryConversionError("could not read 3MF entry information for " + name, u1c::ErrorCode::InputReadFailed);
         }
         auto bytes = std::make_shared<const std::string>(read_entry(archive, stat, path));
         return *cache.emplace(stat.m_file_index, std::move(bytes)).first->second;
@@ -253,8 +253,8 @@ struct SourceEntries
     {
         try {
             return std::string_view(read(path));
-        } catch (const std::runtime_error& failure) {
-            return u1c::fail(u1c::ErrorCode::InputReadFailed, failure.what());
+        } catch (const U1EntryConversionError& failure) {
+            return u1c::fail(failure.code().value_or(u1c::ErrorCode::InputReadFailed), failure.what());
         }
     }
 };
@@ -262,7 +262,7 @@ struct SourceEntries
 template<class T> T checked(u1c::Result<T> result)
 {
     if (!result) {
-        throw std::runtime_error(result.error().message());
+        throw U1EntryConversionError(result.error().message(), result.error().code());
     }
     return std::move(result).value();
 }
@@ -404,6 +404,7 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
 U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
                                  const u1c::conv::EntryConversionPlan& plan,
                                  const std::string&                    root_path,
+                                 std::string&                          path,
                                  mz_zip_archive&                       archive,
                                  const mz_zip_archive_file_stat&       stat,
                                  U1EntryBytes                          source,
@@ -411,7 +412,6 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
                                  const U1PresetSnapshot*               presets,
                                  U1EntryReportCollector*               report)
 {
-    auto       path                = entry_name(archive, stat.m_file_index);
     const bool is_metadata         = kind == U1EntryKind::Metadata;
     const bool is_project_settings = path == PROJECT_SETTINGS;
     const bool is_model_settings   = path == MODEL_SETTINGS;
@@ -534,6 +534,52 @@ U1PresetSnapshot::Process snapshot_process(const PresetCollection& collection, c
 }
 
 } // namespace
+
+U1EntryConversionError::U1EntryConversionError(std::string message, u1c::ErrorCode code)
+    : std::runtime_error(message), m_code(code)
+{}
+
+U1EntryConversionError::U1EntryConversionError(std::string prefix, const std::exception& failure)
+    : std::runtime_error(std::move(prefix) + failure.what())
+{
+    if (const auto* conversion_error = dynamic_cast<const U1EntryConversionError*>(&failure)) {
+        m_code = conversion_error->m_code;
+    }
+}
+
+std::string U1EntryConversionError::user_message() const
+{
+    using u1c::ErrorCode;
+    switch (m_code.value_or(ErrorCode::UnexpectedException)) {
+    case ErrorCode::InvalidInputPath: return _u8L("The source file path is invalid.");
+    case ErrorCode::InputFileNotFound: return _u8L("The source file was not found.");
+    case ErrorCode::InputReadFailed: return _u8L("The source file could not be read.");
+    case ErrorCode::Invalid3mfArchive: return _u8L("The 3MF file is damaged or invalid.");
+    case ErrorCode::Duplicate3mfEntry: return _u8L("The 3MF file contains duplicate entries.");
+    case ErrorCode::Required3mfEntryMissing: return _u8L("The 3MF file is missing required content.");
+    case ErrorCode::Invalid3mfReference: return _u8L("The 3MF file contains invalid model references.");
+    case ErrorCode::Cyclic3mfReference: return _u8L("The 3MF file contains circular model references.");
+    case ErrorCode::MalformedInput: return _u8L("The source file contains invalid data.");
+    case ErrorCode::UnsupportedInputVersion: return _u8L("This file format version is not supported.");
+    case ErrorCode::UnsupportedInputFeature: return _u8L("The source file contains unsupported data or features.");
+    case ErrorCode::InvalidGeometry: return _u8L("The model contains invalid geometry.");
+    case ErrorCode::InvalidTransform: return _u8L("The model contains invalid position, rotation, or scale data.");
+    case ErrorCode::EmptyModel: return _u8L("The file contains no valid model geometry.");
+    case ErrorCode::InvalidSceneStructure: return _u8L("The model hierarchy is invalid.");
+    case ErrorCode::SceneLimitExceeded: return _u8L("The model nesting depth or instance count exceeds the supported limit.");
+    case ErrorCode::UnrecognizedFilamentConfiguration: return _u8L("The project filament configuration could not be recognized.");
+    default: return _u8L("Internal error.");
+    }
+}
+
+std::string U1EntryConversionError::diagnostic() const
+{
+    std::string details = what();
+    if (m_code) {
+        details += "\nkernel_error_code=" + std::to_string(static_cast<int>(*m_code));
+    }
+    return details;
+}
 
 std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config)
 {
@@ -696,16 +742,19 @@ std::optional<U1ConversionReport> U1EntryConversionContext::completed_report() c
     return U1ConversionReport{details.dump(), machine_id, warnings.size()};
 }
 
+bool U1EntryConversionContext::is_bound_to(std::string_view archive_path) noexcept
+{ return current_context && std::string_view(current_context->m_archive_path) == archive_path; }
+
 void U1EntryConversionContext::mark_project_converted(std::string_view archive_path) noexcept
 {
-    if (current_context && std::string_view(current_context->m_archive_path) == archive_path) {
+    if (is_bound_to(archive_path)) {
         current_context->m_project_converted = true;
     }
 }
 
 U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path)
 {
-    auto* context = current_context && std::string_view(current_context->m_archive_path) == archive_path ? current_context : nullptr;
+    auto*         context = U1EntryConversionContext::is_bound_to(archive_path) ? current_context : nullptr;
     auto          presets = context ? std::move(context->m_presets) : nullptr;
     U1EntryReader reader;
     if (mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
@@ -713,6 +762,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
     }
 
     SourceEntries source{archive, reader.source_entries};
+    const char*   failure_prefix = "Could not probe 3MF for U1 conversion: ";
     try {
         static Library library;
         if (!library.engine) {
@@ -738,6 +788,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
             return reader;
         }
 
+        failure_prefix = "Could not prepare U1 entry conversion: ";
         std::optional<std::string_view> model_settings;
         if (mz_zip_reader_locate_file(&archive, MODEL_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) >= 0) {
             model_settings = source.read(MODEL_SETTINGS);
@@ -775,18 +826,26 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         reader.convert = [preset_directory = std::move(preset_directory), root_path = std::move(root_path), plan = std::move(plan),
                           saved_presets = std::move(presets), report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat,
                                                                       U1EntryBytes source_bytes, U1EntryKind kind) {
+            std::string path;
             try {
-                return read_converted_entry(preset_directory->engine, plan, root_path, source_archive, stat, std::move(source_bytes), kind,
-                                            saved_presets.get(), report.get());
+                path = entry_name(source_archive, stat.m_file_index);
+                return read_converted_entry(preset_directory->engine, plan, root_path, path, source_archive, stat, std::move(source_bytes),
+                                            kind, saved_presets.get(), report.get());
             } catch (const std::exception& failure) {
-                throw U1EntryConversionError("U1 conversion failed for " + std::string(stat.m_filename) + ": " + failure.what());
+                if (path.empty()) {
+                    path = stat.m_filename;
+                }
+                throw U1EntryConversionError("U1 conversion failed for " + path + ": ", failure);
             }
         };
         if (context) {
             context->m_report = std::move(report);
         }
     } catch (const std::exception& failure) {
-        BOOST_LOG_TRIVIAL(warning) << "Could not prepare U1 entry conversion; using standard 3MF import: " << failure.what();
+        if (context) {
+            throw U1EntryConversionError(failure_prefix, failure);
+        }
+        BOOST_LOG_TRIVIAL(warning) << failure_prefix << failure.what() << "; using standard 3MF import";
     }
     return reader;
 }

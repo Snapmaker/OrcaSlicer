@@ -12427,6 +12427,18 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     project_presets.clear();
                 }
             }
+        } catch (const U1EntryConversionError& error) {
+            if (!is_user_cancel) {
+                const auto diagnostic = error.diagnostic();
+                auto       details    = from_u8(diagnostic);
+                if (details.empty() && !diagnostic.empty()) {
+                    details = wxString::From8BitData(diagnostic.data(), diagnostic.size());
+                }
+                details = "source=" + from_path(path) + "\n" + details;
+                U1ConversionErrorDialog dialog(wxGetApp().mainframe, from_u8(error.user_message()), details);
+                dialog.ShowModal();
+            }
+            continue;
         } catch (const ConfigurationError &e) {
             std::string message = GUI::format(_L("Failed loading file \"%1%\". An invalid configuration was found."), filename.string()) + "\n\n" + e.what();
             GUI::show_error(q, message);

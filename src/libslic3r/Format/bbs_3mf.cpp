@@ -995,6 +995,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     top_importer->add_error("Unable to open the zipfile "+ zip_path);
                     return false;
                 }
+                const std::unique_ptr<mz_zip_archive, decltype(&close_zip_reader)> archive_guard(&archive, close_zip_reader);
 
                 if (!top_importer->_extract_from_archive(archive, object_path, [this] (mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
                     return _extract_object_from_archive(archive, stat);
@@ -1002,11 +1003,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     std::string error_msg = std::string("Archive does not contain a valid model for ") + object_path;
                     top_importer->add_error(error_msg);
 
-                    close_zip_reader(&archive);
                     return false;
                 }
-
-                close_zip_reader(&archive);
 
                 if (obj_parse_error) {
                     //already add_error inside
@@ -1443,6 +1441,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             result = _load_model_from_file(filename, model, plate_data_list, project_presets, config, config_substitutions, proFn, project,
                                            plate_id);
         } catch (const U1EntryConversionError& error) {
+#ifdef SLIC3R_U1C_ENTRY_CONVERSION
+            if (U1EntryConversionContext::is_bound_to(filename)) {
+                add_error("source=" + filename + "\n" + error.diagnostic());
+                log_errors();
+                throw;
+            }
+#endif
             add_error(error.what());
         }
         is_bbl_3mf = m_is_bbl_3mf;

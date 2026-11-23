@@ -12,6 +12,10 @@
 
 #include <miniz.h>
 
+namespace u1c {
+enum class ErrorCode;
+}
+
 namespace Slic3r {
 
 class AppConfig;
@@ -28,7 +32,15 @@ bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, co
 class U1EntryConversionError : public std::runtime_error
 {
 public:
-    using std::runtime_error::runtime_error;
+    U1EntryConversionError(std::string message, u1c::ErrorCode code);
+    U1EntryConversionError(std::string prefix, const std::exception& failure);
+
+    std::optional<u1c::ErrorCode> code() const noexcept { return m_code; }
+    std::string                   user_message() const;
+    std::string                   diagnostic() const;
+
+private:
+    std::optional<u1c::ErrorCode> m_code;
 };
 
 using U1EntryBytes = std::shared_ptr<const std::string>;
@@ -78,6 +90,7 @@ public:
     U1EntryConversionContext& operator=(const U1EntryConversionContext&) = delete;
 
     std::optional<U1ConversionReport> completed_report() const;
+    static bool                       is_bound_to(std::string_view archive_path) noexcept;
     static void                       mark_project_converted(std::string_view archive_path) noexcept;
 
 private:

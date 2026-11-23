@@ -1,5 +1,7 @@
 #include "MsgDialog.hpp"
 
+#include <algorithm>
+
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -7,6 +9,7 @@
 #include <wx/statbmp.h>
 #include <wx/scrolwin.h>
 #include <wx/clipbrd.h>
+#include <wx/collpane.h>
 #include <wx/checkbox.h>
 #include <wx/html/htmlwin.h>
 
@@ -27,7 +30,7 @@
 namespace Slic3r {
 namespace GUI {
 
-MsgDialog::MsgDialog(wxWindow *parent, const wxString &title, const wxString &headline, long style, wxBitmap bitmap)
+MsgDialog::MsgDialog(wxWindow *parent, const wxString &title, const wxString &headline, long style, wxBitmap bitmap, bool compact)
 	: DPIDialog(parent ? parent : dynamic_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, title, wxDefaultPosition, wxSize(360, -1),wxDEFAULT_DIALOG_STYLE)
 	, boldfont(wxGetApp().normal_font())
 	, content_sizer(new wxBoxSizer(wxVERTICAL))
@@ -51,18 +54,29 @@ MsgDialog::MsgDialog(wxWindow *parent, const wxString &title, const wxString &he
 	rightsizer->Add(content_sizer, 1, wxEXPAND);
 
 	logo = new wxStaticBitmap(this, wxID_ANY, bitmap.IsOk() ? bitmap : wxNullBitmap);
-    topsizer->Add(LOGO_SPACING, 0, 0, wxEXPAND, 0);
-	topsizer->Add(logo, 0, wxTOP, BORDER);
-    topsizer->Add(LOGO_GAP, 0, 0, wxEXPAND, 0);
-	topsizer->Add(rightsizer, 1, wxTOP | wxEXPAND, BORDER);
+    topsizer->Add(compact ? FromDIP(35) : LOGO_SPACING, 0, 0, wxEXPAND, 0);
+	topsizer->Add(logo, 0, wxTOP, compact ? FromDIP(24) : BORDER);
+    topsizer->Add(compact ? FromDIP(24) : LOGO_GAP, 0, 0, wxEXPAND, 0);
+	topsizer->Add(rightsizer, 1, wxTOP | wxEXPAND, compact ? FromDIP(24) : BORDER);
+    if (compact) {
+        topsizer->AddSpacer(FromDIP(24));
+    }
 
     main_sizer->Add(topsizer, 1, wxEXPAND);
+    if (compact) {
+        main_sizer->AddSpacer(FromDIP(20));
+    }
 
     m_dsa_sizer = new wxBoxSizer(wxHORIZONTAL);
-    btn_sizer->Add(0, 0, 0, wxLEFT, FromDIP(120));
+    btn_sizer->Add(0, 0, 0, wxLEFT, compact ? FromDIP(24) : FromDIP(120));
     btn_sizer->Add(m_dsa_sizer, 0, wxEXPAND,0);
     btn_sizer->Add(0, 0, 1, wxEXPAND, 5);
-    main_sizer->Add(btn_sizer, 0, wxBOTTOM | wxRIGHT | wxEXPAND, BORDER);
+    if (compact) {
+        main_sizer->Add(btn_sizer, 0, wxRIGHT | wxEXPAND, FromDIP(24 - ButtonProps::ChoiceButtonGap()));
+        main_sizer->AddSpacer(FromDIP(20));
+    } else {
+        main_sizer->Add(btn_sizer, 0, wxBOTTOM | wxRIGHT | wxEXPAND, BORDER);
+    }
 
     apply_style(style);
 	SetSizerAndFit(main_sizer);
@@ -312,6 +326,41 @@ ErrorDialog::ErrorDialog(wxWindow *parent, const wxString &msg, bool monospaced_
 
     SetMaxSize(wxSize(-1, CONTENT_MAX_HEIGHT*wxGetApp().em_unit()));
 
+    finalize();
+}
+
+U1ConversionErrorDialog::U1ConversionErrorDialog(wxWindow* parent, const wxString& message, const wxString& details)
+    : MsgDialog(parent, _L("Unable to import file"), wxEmptyString, wxOK, wxNullBitmap, true)
+{
+    auto* guidance = new wxStaticText(this, wxID_ANY, message);
+    guidance->Wrap(FromDIP(280));
+    guidance->SetMinSize(wxSize(std::max(FromDIP(140), guidance->GetBestSize().x), -1));
+    content_sizer->Add(guidance, 0, wxEXPAND);
+    content_sizer->AddSpacer(FromDIP(16));
+
+    auto* pane          = new wxCollapsiblePane(this, wxID_ANY, _L("Error details"), wxDefaultPosition, wxDefaultSize,
+                                                wxCP_DEFAULT_STYLE | wxCP_NO_TLW_RESIZE);
+    auto* details_sizer = new wxBoxSizer(wxVERTICAL);
+    auto* text          = new wxTextCtrl(pane->GetPane(), wxID_ANY, details, wxDefaultPosition, FromDIP(wxSize(360, 180)),
+                                         wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
+    details_sizer->Add(text, 1, wxEXPAND);
+    pane->GetPane()->SetSizer(details_sizer);
+    content_sizer->Add(pane, 0, wxEXPAND | wxBOTTOM, FromDIP(12));
+
+    auto* copy = new Button(this, _L("Copy error details"));
+    copy->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    content_sizer->Add(copy, 0, wxALIGN_LEFT);
+    const wxString clipboard_text = message + "\n\n" + details;
+    copy->Bind(wxEVT_BUTTON, [this, copy, clipboard_text](wxCommandEvent&) {
+        bool copied = false;
+        if (wxTheClipboard->Open()) {
+            copied = wxTheClipboard->SetData(new wxTextDataObject(clipboard_text));
+            wxTheClipboard->Close();
+        }
+        copy->SetLabel(copied ? _L("Copied") : _L("Copy failed. Try again."));
+        Fit();
+    });
+    pane->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [this](wxCollapsiblePaneEvent&) { Fit(); });
     finalize();
 }
 

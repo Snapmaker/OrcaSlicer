@@ -89,6 +89,10 @@ include warning counts and details.
 
 Native Snapmaker files, geometry-only loads, backup restores, and projects
 with package signatures use standard import. Unavailable or incompatible
-libraries and failures during probing or plan preparation fall back to standard
-import. If a requested entry fails conversion during import, Orca logs the
-entry error and stops that import.
+libraries also fall back to standard import. In the GUI, a U1 probe, plan
+preparation, or entry conversion failure stops the import and opens the
+legacy import error dialog. Error details can be expanded and copied. They
+include the source file, the failed entry when applicable, and the original
+diagnostic. The importer also logs the failure. Without a GUI import context,
+probe and preparation failures fall back to standard import, and entry
+conversion failures are reported through the regular importer error path.

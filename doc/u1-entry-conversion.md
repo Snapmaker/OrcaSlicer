@@ -9,7 +9,9 @@ Initialize the repository's submodules with `git submodule update --init --recur
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
 kernel from the same build so they share the C++ runtime and ABI. The build
 copies the library into `resources/u1c` or into `Contents/Frameworks` for a
-macOS bundle. Migration rules come from the kernel submodule. Orca ships the
+macOS bundle. The macOS release scripts merge the `arm64` and `x86_64` copies
+of `lib3mf_engine.dylib`, verify both architectures, and ad hoc sign the merged
+library. Migration rules come from the kernel submodule. Orca ships the
 U1 template and supplies the preset snapshot from its Snapmaker profiles.
 
 Run the preset sync independently from the repository root.

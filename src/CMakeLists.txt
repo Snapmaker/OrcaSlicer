@@ -24,11 +24,11 @@ if(SLIC3R_GUI)
     endif()
     set(_u1c_engine_header "${_u1c_kernel}/include/u1c/threemf_engine.hpp")
     if(EXISTS "${_u1c_engine_header}")
-        file(STRINGS "${_u1c_engine_header}" _u1c_metadata_conversion
-            REGEX "virtual .*convert_project_metadata" LIMIT_COUNT 1)
+        file(STRINGS "${_u1c_engine_header}" _u1c_process_conversion
+            REGEX "virtual .*convert_project_settings_with_process" LIMIT_COUNT 1)
     endif()
-    if(NOT _u1c_metadata_conversion)
-        message(FATAL_ERROR "The U1C submodule must provide ThreemfEngine::convert_project_metadata")
+    if(NOT _u1c_process_conversion)
+        message(FATAL_ERROR "The U1C submodule must provide ThreemfEngine::convert_project_settings_with_process")
     endif()
 
     set(U1C_MONOLITH ON CACHE BOOL "" FORCE)

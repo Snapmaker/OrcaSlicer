@@ -3,13 +3,33 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <miniz.h>
 
+#include "libslic3r/PrintConfig.hpp"
+
 namespace Slic3r {
+
+class AppConfig;
+class PresetBundle;
+
+struct U1ProcessSnapshot
+{
+    std::string        machine_id;
+    std::string        system_preset;
+    std::string        preset_name;
+    std::string        inherits;
+    DynamicPrintConfig config;
+    DynamicPrintConfig parent_config;
+};
+
+// An empty system preset means no compatible saved process was available.
+U1ProcessSnapshot capture_u1_process(const PresetBundle& bundle, const AppConfig& app_config);
 
 class U1EntryConversionError : public std::runtime_error
 {
@@ -42,7 +62,25 @@ struct U1EntryReader
     }
 };
 
+// Binds the snapshot to one synchronous import on the calling thread.
+class U1EntryConversionContext
+{
+public:
+    U1EntryConversionContext(std::string_view archive_path, const U1ProcessSnapshot* process);
+    ~U1EntryConversionContext();
+
+    U1EntryConversionContext(const U1EntryConversionContext&)            = delete;
+    U1EntryConversionContext& operator=(const U1EntryConversionContext&) = delete;
+
+private:
+    friend U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
+
+    std::string                      m_archive_path;
+    std::optional<U1ProcessSnapshot> m_process;
+    U1EntryConversionContext*        m_previous;
+};
+
 // The reader shares prepared bytes across callers using separate ZIP handles.
-U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path);
+U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
 
 } // namespace Slic3r

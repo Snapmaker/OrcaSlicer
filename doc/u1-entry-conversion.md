@@ -19,6 +19,24 @@ bytes and the project settings to
 to prepare one conversion plan in `modified` mode. It caches the model
 settings and any child models read for placement during preparation.
 
+Orca captures the selected saved process before resetting the project. For a
+different printer, it resolves the target U1's remembered compatible process
+or system default without changing the active selection. The plan receives
+the target machine, system process, and saved process values. If no compatible
+saved process is available, the kernel uses its automatic preset selection.
+
+Plater binds the snapshot to the synchronous archive import. Preparation
+takes the matching snapshot from the calling thread's import context and
+moves it into the entry reader. Parallel readers use the reader's snapshot.
+When the archive call exits, the context restores any enclosing import.
+
+When Orca reads `Metadata/project_settings.config`, the kernel applies source
+changes marked as modified and allowed by the migration rules over the saved
+process values. Orca keeps those results, restores local options outside the
+kernel schema, and writes the saved process name, inheritance and compatibility
+metadata. It recalculates the process differences against the saved local
+parent (or the stored process itself for a system preset).
+
 The regular 3MF parser requests conversion when it reads project or object
 settings, a model, or one of these `Metadata/` entries.
 

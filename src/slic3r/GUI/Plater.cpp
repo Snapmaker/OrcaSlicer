@@ -86,6 +86,7 @@
 #include "libslic3r/Format/STEP.hpp"
 #include "libslic3r/Format/AMF.hpp"
 //#include "libslic3r/Format/3mf.hpp"
+#include "libslic3r/Format/U1EntryConversion.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
@@ -10393,7 +10394,10 @@ struct Plater::priv
     BoundingBox scaled_bed_shape_bb() const;
 
     // BBS: backup & restore
-    std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false);
+    std::vector<size_t> load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
+                                                      const U1ProcessSnapshot* u1_process = nullptr);
+    std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false,
+                                   const U1ProcessSnapshot* u1_process = nullptr);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
     fs::path get_export_file_path(GUI::FileType file_type);
@@ -11631,7 +11635,8 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
 }
 
 // BBS: backup & restore
-std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi)
+std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
+                                             const U1ProcessSnapshot* u1_process)
 {
     std::vector<size_t> empty_result;
     bool dlg_cont = true;
@@ -11661,6 +11666,13 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool load_config = strategy & LoadStrategy::LoadConfig;
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
+
+    U1ProcessSnapshot saved_process;
+    if (!u1_process && load_model && load_config && !(strategy & LoadStrategy::Restore) &&
+        std::any_of(input_files.begin(), input_files.end(), [](const fs::path& path) { return boost::algorithm::iends_with(path.string(), ".3mf"); })) {
+        saved_process = capture_u1_process(*wxGetApp().preset_bundle, *wxGetApp().app_config);
+        u1_process   = &saved_process;
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
 
@@ -11763,20 +11775,24 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     std::vector<Preset *>     project_presets;
                     // BBS: backup & restore
                     q->skip_thumbnail_invalid = true;
-                    model = Slic3r::Model::read_from_archive(path.string(), &config_loaded, &config_substitutions, en_3mf_file_type, strategy, &plate_data, &project_presets,
-                                                             &file_version,
-                                                             [this, &dlg, real_filename, &progress_percent, &file_percent, stage_percent, INPUT_FILES_RATIO, total_files, i,
-                                                              &is_user_cancel](int import_stage, int current, int total, bool &cancel) {
-                                                                 bool     cont = true;
-                                                                 float percent_float = (100.0f * (float)i / (float)total_files) + INPUT_FILES_RATIO * ((float)stage_percent[import_stage] + (float)current * (float)(stage_percent[import_stage + 1] - stage_percent[import_stage]) /(float) total) / (float)total_files;
-                                                                 BOOST_LOG_TRIVIAL(trace) << "load_3mf_file: percent(float)=" << percent_float << ", stage = " << import_stage << ", curr = " << current << ", total = " << total;
-                                                                 progress_percent = (int)percent_float;
-                                                                 wxString msg  = wxString::Format(_L("Loading file: %s"), from_path(real_filename));
-                                                                 cont          = dlg.Update(progress_percent, msg);
-                                                                 cancel        = !cont;
-                                                                 if (cancel)
-                                                                     is_user_cancel = cancel;
-                                                             });
+                    {
+                        const std::string archive_path = path.string();
+                        U1EntryConversionContext conversion_context(archive_path, u1_process);
+                        model = Slic3r::Model::read_from_archive(archive_path, &config_loaded, &config_substitutions, en_3mf_file_type, strategy, &plate_data, &project_presets,
+                                                                 &file_version,
+                                                                 [this, &dlg, real_filename, &progress_percent, &file_percent, stage_percent, INPUT_FILES_RATIO, total_files, i,
+                                                                  &is_user_cancel](int import_stage, int current, int total, bool &cancel) {
+                                                                     bool     cont = true;
+                                                                     float percent_float = (100.0f * (float)i / (float)total_files) + INPUT_FILES_RATIO * ((float)stage_percent[import_stage] + (float)current * (float)(stage_percent[import_stage + 1] - stage_percent[import_stage]) /(float) total) / (float)total_files;
+                                                                     BOOST_LOG_TRIVIAL(trace) << "load_3mf_file: percent(float)=" << percent_float << ", stage = " << import_stage << ", curr = " << current << ", total = " << total;
+                                                                     progress_percent = (int)percent_float;
+                                                                     wxString msg  = wxString::Format(_L("Loading file: %s"), from_path(real_filename));
+                                                                     cont          = dlg.Update(progress_percent, msg);
+                                                                     cancel        = !cont;
+                                                                     if (cancel)
+                                                                         is_user_cancel = cancel;
+                                                                 });
+                    }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
@@ -17870,6 +17886,12 @@ void Plater::load_project(wxString const& filename2,
     }
     bool load_restore = strategy & LoadStrategy::Restore;
 
+    // Reset can reload the active presets, so capture the saved process first.
+    U1ProcessSnapshot saved_process;
+    if ((strategy & LoadStrategy::LoadConfig) && !load_restore && boost::algorithm::iends_with(path.string(), ".3mf")) {
+        saved_process = capture_u1_process(*wxGetApp().preset_bundle, *wxGetApp().app_config);
+    }
+
     // Take the Undo / Redo snapshot.
     reset();
 
@@ -17880,7 +17902,7 @@ void Plater::load_project(wxString const& filename2,
     if (strategy & LoadStrategy::Restore)
         input_paths.push_back(into_u8(originfile));
 
-    std::vector<size_t> res = load_files(input_paths, strategy);
+    std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &saved_process);
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -19435,11 +19457,17 @@ void Plater::force_update_all_plate_thumbnails()
 
 // BBS: backup
 std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi) {
+    return p->load_files_with_notifications(input_files, strategy, ask_multi);
+}
+
+std::vector<size_t> Plater::priv::load_files_with_notifications(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi,
+                                                               const U1ProcessSnapshot* u1_process)
+{
     //BBS: wish to reset state when load a new file
-    p->m_slice_all_only_has_gcode = false;
+    m_slice_all_only_has_gcode = false;
     //BBS: wish to reset all plates stats item selected state when load a new file
-    p->preview->get_canvas3d()->reset_select_plate_toolbar_selection();
-    std::vector<size_t> loaded = p->load_files(input_files, strategy, ask_multi);
+    preview->get_canvas3d()->reset_select_plate_toolbar_selection();
+    std::vector<size_t> loaded = load_files(input_files, strategy, ask_multi, u1_process);
     if (!loaded.empty())
     {
         // After loading a project, initialize the filament temp mixing state
@@ -19449,10 +19477,10 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
         // filament temp mixing state. The blocking itself is enforced via
         // is_plate_blocked_by_filament_temp_mixing() independently of
         // m_apply_invalid; no per-plate flag initialization is needed.
-        notify_filament_usage_changed();
-        sync_filament_temp_mixing_notification();
-        sync_flow_ratio_zero_notification();
-        sync_cold_plate_notification();
+        q->notify_filament_usage_changed();
+        q->sync_filament_temp_mixing_notification();
+        q->sync_flow_ratio_zero_notification();
+        q->sync_cold_plate_notification();
     }
     return loaded;
 }

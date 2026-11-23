@@ -1756,7 +1756,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
 #ifdef SLIC3R_U1C_ENTRY_CONVERSION
         if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
-            u1_reader              = prepare_u1_entry_reader(archive, m_start_part_path);
+            u1_reader              = prepare_u1_entry_reader(archive, m_start_part_path, filename);
             m_u1_conversion_active = static_cast<bool>(u1_reader.convert);
         }
 #endif

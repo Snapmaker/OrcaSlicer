@@ -554,8 +554,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     gcodegen.m_writer.add_object_end_labels(gcode);
 
     double current_z = gcodegen.writer().get_position().z();
-    if (z == -1.) // in case no specific z was provided, print at the logical layer Z;
-        z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z; // defer to the writer's physical Z while priming, before change_layer() has run
+    if (z == -1.) // in case no specific z was provided, print at current_z pos
+        z = current_z;
     if (!is_approx(z, current_z)) {
         gcode += gcodegen.writer().retract();
         gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
@@ -799,7 +799,7 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     Vec2f wipe_tower_offset = (tcr.priming ? Vec2f::Zero() : m_wipe_tower_pos) + m_rib_offset;
     float wipe_tower_rotation = tcr.priming ? 0.f : alpha;
 
-	// For Snapmaker Artision
+    // For Snapmaker Artision
     gcodegen.m_next_wipe_x = 0;
     gcodegen.m_next_wipe_y = 0;
     auto transformed_pos = Eigen::Rotation2Df(wipe_tower_rotation) * tcr.start_pos + wipe_tower_offset;
@@ -811,8 +811,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     Vec2f plate_origin_2d(m_plate_origin(0), m_plate_origin(1));
 
     double current_z = gcodegen.writer().get_position().z();
-    if (z == -1.) // in case no specific z was provided, print at the logical layer Z;
-        z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z; // defer to the writer's physical Z while priming, before change_layer() has run
+    if (z == -1.) // in case no specific z was provided, print at current_z pos
+        z = current_z;
 
     const bool will_go_down = !is_approx(z, current_z);
     if (!tcr.priming && (tcr.is_finish_first || will_go_down)) {
@@ -871,15 +871,32 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         check_add_eol(start_pos_str);
         nozzle_change_gcode_trans += start_pos_str;
         nozzle_change_gcode_trans += gcodegen.unretract();
-        nozzle_change_gcode_trans += transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
+        std::string nozzle_change_gcode = transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
         gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
         gcodegen.m_wipe.reset_path();
         for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
             gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
-        nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false);
+        std::string nozzle_change_retract_str = gcodegen.retract(tcr.is_tool_change, false);
+        check_add_eol(nozzle_change_retract_str);
+        size_t ramming_travel_pos = nozzle_change_gcode.find(WipeTower2::ramming_travel_tag());
+        if (ramming_travel_pos != std::string::npos) {
+            nozzle_change_gcode_trans += nozzle_change_gcode.substr(0, ramming_travel_pos);
+            nozzle_change_gcode_trans += nozzle_change_retract_str;
+            nozzle_change_gcode_trans += nozzle_change_gcode.substr(ramming_travel_pos);
+        } else {
+            nozzle_change_gcode_trans += nozzle_change_gcode;
+            nozzle_change_gcode_trans += nozzle_change_retract_str;
+        }
         end_filament_gcode_str = nozzle_change_gcode_trans + end_filament_gcode_str;
     }
     end_filament_gcode_str = toolchange_retract_str + end_filament_gcode_str;
+
+    if (!tcr.priming && needs_toolchange && will_go_down && !m_tower_ahead_of_models) {
+        std::string restore_layer_z_str = gcodegen.writer().travel_to_z(current_z, 
+            "Restore layer Z before toolchange to avoid collision with printed parts", true);
+        check_add_eol(restore_layer_z_str);
+        end_filament_gcode_str += restore_layer_z_str;
+    }
 
     std::string toolchange_gcode_str = end_filament_gcode_str;
     std::string deretraction_str;
@@ -926,6 +943,13 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         toolchange_gcode_str += gcodegen.set_extruder(new_extruder_id, tcr.print_z, false);
     }
 
+    if (!gcodegen.config().wipe_tower_wall_gap.value && !tcr.priming && needs_toolchange) {
+        Point target_obj = wipe_tower_point_to_object_point(
+            gcodegen, tool_change_start_pos + plate_origin_2d);
+        toolchange_gcode_str += gcodegen.writer().travel_to_xy(gcodegen.point_to_gcode(target_obj), "Travel to wipe tower");
+        gcodegen.set_last_pos(target_obj);
+    }
+
     // Return detour: route back from the safe position to the wipe tower, avoiding the tower body
     if (has_detour_bbox && needs_toolchange) {
         Point start_obj = gcodegen.last_pos();
@@ -951,6 +975,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
                 toolchange_gcode_str += gcodegen.writer().travel_to_xy(
                     gcodegen.point_to_gcode(detour.points[i]), "Return to wipe tower");
             }
+        } else {
+            gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+            toolchange_gcode_str += gcodegen.writer().travel_to_xy(
+                gcodegen.point_to_gcode(target_obj), "Return to wipe tower");
         }
         gcodegen.set_last_pos(target_obj);
     }
@@ -988,14 +1016,9 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // A phony move to the end position at the wipe tower.
     gcodegen.writer().travel_to_xy((end_pos + plate_origin_2d).cast<double>());
     gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, end_pos + plate_origin_2d));
-    // Return to the logical layer the model printing resumes at. current_z is only
-    // the writer's physical Z on entry, which may still be the previous layer while
-    // the layer change is deferred - returning there would dip below the new layer
-    // and cross back over the model.
-    const double return_z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z;
-    if (!is_approx(z, return_z)) {
+    if (!is_approx(z, current_z)) {
         gcode += gcodegen.writer().retract();
-        gcode += gcodegen.writer().travel_to_z(return_z, "Travel back up to the current object layer.");
+        gcode += gcodegen.writer().travel_to_z(current_z, "Travel back up to the topmost object layer.");
         gcode += gcodegen.writer().unretract();
     }
     else {
@@ -1383,8 +1406,13 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
     auto emit_local_z_unplanned_toolchange = [&]() -> std::string {
         if (extruder_id < 0 || !gcodegen.writer().need_toolchange(extruder_id))
             return "";
-        const double current_z          = gcodegen.writer().get_position().z();
-        const double tower_z            = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        const double current_z = gcodegen.writer().get_position().z();
+        double tower_z = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        if (gcodegen.config().wipe_tower_no_sparse_layers.value && m_layer_idx >= 0 &&
+            size_t(m_layer_idx) < m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
+            const float tower_layer_height = m_tool_changes[m_layer_idx].front().layer_height;
+            tower_z = (m_last_wipe_tower_print_z > EPSILON) ? m_last_wipe_tower_print_z : tower_layer_height;
+        }
         const double toolchange_print_z = tower_z - gcodegen.config().z_offset.value;
 
         if (m_layer_idx >= 0 && size_t(m_layer_idx) < m_local_z_tool_changes.size() &&
@@ -1625,9 +1653,7 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
                 bool   ignore_sparse = false;
                 if (gcodegen.config().wipe_tower_no_sparse_layers.value && !m_tool_changes[m_layer_idx].empty()) {
                     wipe_tower_z  = m_last_wipe_tower_print_z;
-                    ignore_sparse = (m_tool_changes[m_layer_idx].size() == 1 &&
-                                     m_tool_changes[m_layer_idx].front().initial_tool == m_tool_changes[m_layer_idx].front().new_tool &&
-                                     m_layer_idx != 0);
+                    ignore_sparse = no_sparse_layer_skipped(m_tool_changes[m_layer_idx], m_layer_idx, false);
                     if (m_tool_change_idx == 0 && !ignore_sparse)
                         wipe_tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
                 }
@@ -1654,8 +1680,7 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
         bool   ignore_sparse = false;
         if (gcodegen.config().wipe_tower_no_sparse_layers.value && !m_tool_changes[m_layer_idx].empty()) {
             wipe_tower_z  = m_last_wipe_tower_print_z;
-            ignore_sparse = (m_tool_changes[m_layer_idx].size() == 1 &&
-                             m_tool_changes[m_layer_idx].front().initial_tool == m_tool_changes[m_layer_idx].front().new_tool);
+            ignore_sparse = no_sparse_layer_skipped(m_tool_changes[m_layer_idx], m_layer_idx, true);
             if (m_tool_change_idx == 0 && !ignore_sparse)
                 wipe_tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
         }
@@ -3428,6 +3453,23 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                             print.wipe_tower_data().bbx));
                 m_wipe_tower->set_wipe_tower_bbx(print.get_wipe_tower_bbx());
                 m_wipe_tower->set_rib_offset(print.get_rib_offset());
+                {
+                    // Same world frame as the no-sparse-layers Y-overlap check in Print::export_gcode():
+                    // both extents include the plate origin and the instance shifts.
+                    bool tower_ahead = false;
+                    if (!print.wipe_tower_data().tool_changes.empty()) {
+                        const BoundingBoxf tower_bbx = get_wipe_tower_extrusions_extents(
+                            print, print.wipe_tower_data().tool_ordering.back().print_z);
+                        tower_ahead = tower_bbx.defined;
+                        for (const PrintObject *print_object : print.objects()) {
+                            const BoundingBoxf object_bbx = get_print_object_extrusions_extents(
+                                *print_object, std::numeric_limits<coordf_t>::max());
+                            if (tower_ahead && object_bbx.defined && object_bbx.max.y() >= tower_bbx.min.y())
+                                tower_ahead = false;
+                        }
+                    }
+                    m_wipe_tower->set_tower_ahead_of_models(tower_ahead);
+                }
                 // BBS
                 file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
 
@@ -5854,9 +5896,9 @@ LayerResult GCode::process_layer(const Print& print,
             const SupportLayer& support_layer = *layer_to_print.support_layer;
             const PrintObject&  object        = *layer_to_print.original_object;
             if (!support_layer.support_fills.entities.empty()) {
-                ExtrusionRole role          = support_layer.support_fills.role();
-                bool          has_support   = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
-                bool          has_interface = role == erMixed || role == erSupportMaterialInterface;
+                ExtrusionRole role = support_layer.support_fills.role();
+                bool has_support = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
+                bool has_interface = role == erMixed || role == erSupportMaterialInterface || role == erIroning;
                 // Extruder ID of the support base. -1 if "don't care".
                 unsigned int support_extruder = object.config().support_filament.value - 1;
                 // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?

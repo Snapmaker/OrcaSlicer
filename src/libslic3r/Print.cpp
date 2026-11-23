@@ -18,6 +18,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/WipeTowerHelper.hpp"
+#include "GCode/PrintExtents.hpp"
 #include "Utils.hpp"
 #include "PrintConfig.hpp"
 #include "FilamentHotBedNozzleRules.hpp"
@@ -506,6 +507,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "filament_multitool_ramming"
             || opt_key == "filament_multitool_ramming_volume"
             || opt_key == "filament_multitool_ramming_flow"
+            || opt_key == "filament_ramming_travel_time"
+            || opt_key == "filament_pre_cooling_temperature"
             || opt_key == "filament_max_volumetric_speed"
             || opt_key == "gcode_flavor"
             || opt_key == "single_extruder_multi_material"
@@ -1204,6 +1207,388 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
     return single_object_exception;
 }
 
+double compacted_tower_footprint_padding(const PrintConfig &config, double brim_width)
+{
+    // The brim is deposited material like any other and reaches past the wall on the first layer, so
+    // the sweeping rod has to clear it too. On top of it, two effects make a nominal outline fall
+    // short of the printed tower on its low corner even though it overshoots by millimetres on the
+    // high one: WipeTower re-centres the tower by rib_offset once its first-layer wall is known, and
+    // the precise check hulls extrusion centre lines, so the deposited material reaches half a line
+    // width further still. Allowing a line width per side covers both, which is what keeps an
+    // estimated footprint enclosing the real one and the pre-slice check stricter than the precise one.
+    return std::max(0., brim_width) + 2. * config.nozzle_diameter.get_at(0);
+}
+
+CompactedTowerZone compacted_wipe_tower_zone(const PrintConfig& config, const Polygon& tower_footprint)
+{
+    CompactedTowerZone zone;
+    if (tower_footprint.points.empty())
+        return zone;
+    zone.hull = tower_footprint;
+
+    // Spiral Z-hop at wipe-tower entry (the G3 Z I J a SpiralLift emits) starts on the tower
+    // outline at a low Z. The spiral centre sits one radius away from the start point, so the
+    // circle reaches 2 * radius beyond the outline. radius = lift / (2*pi*atan(slope)) is the
+    // same formula GCodeWriter uses; both are per filament here (OrcaSlicer adaptation:
+    // z_hop capped at 5 mm, slope from travel_slope), so take the widest any filament can make.
+    double spiral_reach = 0.;
+    for (size_t i = 0; i < config.z_hop.size(); ++i) {
+        const double lift = std::min(double(config.z_hop.get_at(i)), 5.);
+        if (lift < EPSILON)
+            continue;
+        const double slope = i < config.travel_slope.size() ? double(config.travel_slope.get_at(i)) : 0.;
+        if (slope < EPSILON)
+            continue;
+        spiral_reach = std::max(spiral_reach, 2. * lift / (2. * PI * std::atan(slope)));
+    }
+    if (spiral_reach > EPSILON) {
+        const Polygons grown = offset(zone.hull, float(scale_(spiral_reach)), jtRound, scale_(0.1));
+        if (! grown.empty())
+            zone.hull = Geometry::convex_hull(grown);
+    }
+
+    // The rod sweeps the whole X axis, so its keep-out band is the tower's Y span widened by half
+    // the nozzle-to-rod offset per side (the instance carries the other half).
+    zone.bbox_rod = zone.hull.bounding_box();
+    zone.bbox_rod.offset(scale_(config.extruder_clearance_dist_to_rod.value * 0.5));
+
+    zone.body_radius = config.extruder_clearance_radius.value;
+    zone.grown_body = offset(zone.hull, float(scale_(compacted_tower_half_clearance(zone.body_radius))), jtRound, scale_(0.1));
+    zone.grown_nozzle = offset(zone.hull, float(scale_(compacted_tower_half_clearance(double(MAX_OUTER_NOZZLE_DIAMETER)))), jtRound, scale_(0.1));
+    return zone;
+}
+
+CompactedTowerClearance compacted_wipe_tower_clearance(const PrintConfig& config, const CompactedTowerZone& zone,
+    const Polygon& inst_hull, double object_rise)
+{
+    CompactedTowerClearance result{};
+    if (zone.empty() || inst_hull.points.empty())
+        return result;
+
+    // Only the Y span matters for the rod: it spans the whole X axis, so an object sharing the tower's
+    // Y band passes under it however far apart the two are in X. The instance carries the other half
+    // of the nozzle-to-rod offset, the zone band already holds the first half.
+    BoundingBox inst_bbox = inst_hull.bounding_box();
+    inst_bbox.offset(scale_(config.extruder_clearance_dist_to_rod.value * 0.5));
+    const bool overlaps_in_y = std::min(inst_bbox.max.y(), zone.bbox_rod.max.y()) - std::max(inst_bbox.min.y(), zone.bbox_rod.min.y()) > 0;
+
+    result.far_clearance = overlaps_in_y ? config.extruder_clearance_height_to_rod.value : config.extruder_clearance_height_to_lid.value;
+
+    // Which tier applies is a property of this object alone: the head body sits above the nozzle cone,
+    // so it cannot reach an object that stays below nozzle_height however close it stands, and however
+    // tall the rest of the plate is.
+    const bool object_is_short = object_rise <= double(config.nozzle_height.value) + EPSILON;
+    result.body_clearance = object_is_short ? double(MAX_OUTER_NOZZLE_DIAMETER) : zone.body_radius;
+
+    const Polygons inst_near_nozzle = offset(inst_hull, float(scale_(compacted_tower_half_clearance(double(MAX_OUTER_NOZZLE_DIAMETER)))), jtRound, scale_(0.1));
+    result.near_nozzle = !intersection(zone.grown_nozzle, inst_near_nozzle).empty();
+    result.near_body = false;
+    if (!object_is_short) {
+        const Polygons inst_near_body = offset(inst_hull, float(scale_(compacted_tower_half_clearance(zone.body_radius))), jtRound, scale_(0.1));
+        result.near_body = !intersection(zone.grown_body, inst_near_body).empty();
+    }
+
+    result.allowed_rise = result.far_clearance;
+    if (result.near_nozzle)
+        result.allowed_rise = 0.;
+    else if (result.near_body)
+        result.allowed_rise = std::min(result.far_clearance, double(config.nozzle_height.value));
+    return result;
+}
+
+Polygons compacted_wipe_tower_rings(const CompactedTowerZone& zone, bool any_body_tier)
+{
+    Polygons rings = zone.grown_nozzle;
+    if (any_body_tier)
+        append(rings, zone.grown_body);
+    return rings;
+}
+
+Polygon compacted_wipe_tower_offender_outline(const Polygon& inst_hull, double body_clearance)
+{
+    const Polygons grown = offset(inst_hull, float(scale_(compacted_tower_half_clearance(body_clearance))), jtRound, scale_(0.1));
+    return grown.empty() ? inst_hull : grown.front();
+}
+
+// Convex hull of one print instance in bed coordinates, the same outline both compacted tower checks
+// compare against the tower
+static Polygon print_instance_hull(const PrintObject& object, const PrintInstance& instance)
+{
+    Points pts;
+    for (const ModelVolume *v : object.model_object()->volumes) {
+        if (!v->is_model_part())
+            continue;
+        Polygon hull = v->get_convex_hull_2d(Geometry::assemble_transform(Vec3d::Zero(), instance.model_instance->get_rotation(),
+            instance.model_instance->get_scaling_factor(), instance.model_instance->get_mirror()));
+        hull.translate(instance.shift - object.center_offset());
+        append(pts, hull.points);
+    }
+    return pts.empty() ? Polygon() : Geometry::convex_hull(pts);
+}
+
+// X/Y size of the estimated prime tower box the plater shows, mirroring PartPlate::estimate_wipe_tower_size()
+// (the GUI builds the drag-around preview cube from it). Kept here by hand because libslic3r cannot call
+// into the GUI; the two formulas must stay in sync so the pre-slice check judges the very box the user sees.
+// TODO: use WipeTowerData::depth
+static Vec2d estimated_wipe_tower_size(const PrintConfig& config, const Print& print, size_t extruders_cnt, bool need_wipe_tower)
+{
+    // layer_height is an object-level option; any representative value drives the depth estimate.
+    double layer_height = 0.2;
+    for (const PrintObject *object : print.objects())
+        if (object->config().layer_height > EPSILON) {
+            layer_height = double(object->config().layer_height);
+            break;
+        }
+    double filament_change_volume = 0.5;
+    if (! config.filament_multitool_ramming_volume.values.empty())
+        filament_change_volume = *std::max_element(config.filament_multitool_ramming_volume.values.begin(),
+                                                   config.filament_multitool_ramming_volume.values.end());
+    const double volume = double(config.prime_volume) * double(extruders_cnt) + filament_change_volume * double(extruders_cnt - 1);
+    const double extra_spacing = config.wipe_tower_extra_spacing.value / 100.;
+
+    if (config.wipe_tower_wall_type.value == WipeTowerWallType::wtwRib) {
+        double depth = std::sqrt(volume / layer_height * extra_spacing);
+        if (need_wipe_tower || extruders_cnt > 1) {
+            // Rib towers are squared off to depth x depth, the rib width capped at half the depth.
+            const double rib_width = std::min(double(config.wipe_tower_rib_width), depth / 2.);
+            depth = rib_width + std::max(depth + double(config.wipe_tower_extra_rib_length), depth);
+            return { depth, depth };
+        }
+        // Single extruder without timelapse: the plater shows no tower box at all.
+        return { double(config.prime_volume), 0. };
+    }
+    return { double(config.prime_tower_width), volume / (layer_height * double(config.prime_volume)) * extra_spacing };
+}
+
+// Footprint the compacted prime tower is expected to occupy on the plate, in bed coordinates.
+// Before psWipeTower has run there is no tower geometry at all (WipeTowerData::bbx stays a zero box,
+// so first_layer_wipe_tower_corners() collapses to a point), so this falls back to the same estimate
+// the plater builds its preview box from; once the tower has been generated, its real box is used.
+// Answering while the user is still arranging the plate is the whole point of the pre-slice check,
+// and an estimate is all that can be had then.
+static Polygon estimated_wipe_tower_footprint(const Print& print)
+{
+    const PrintConfig &config = print.config();
+    const size_t extruders_cnt = print.extruders().size();
+    if (extruders_cnt == 0)
+        return Polygon();
+
+    const WipeTowerData &wtd = print.wipe_tower_data(extruders_cnt);
+
+    double width, depth, brim;
+    Vec2d  local_min;
+    if (wtd.bbx.size().x() > EPSILON && wtd.bbx.size().y() > EPSILON) {
+        // The tower has already been generated once, so use its real box instead of re-estimating.
+        // The padding below still applies: the box follows the wall centre line, the deposited
+        // material reaches past it by half a line width.
+        width = wtd.bbx.size().x();
+        depth = wtd.bbx.size().y();
+        local_min = wtd.bbx.min + wtd.rib_offset.cast<double>();
+        brim = 0.;
+    } else {
+        const Vec2d size = estimated_wipe_tower_size(config, print, extruders_cnt, print.enable_timelapse_print());
+        if (size.x() < EPSILON || size.y() < EPSILON)
+            return Polygon();
+        // The estimated cube carries no brim, so the brim enters through the padding - the same way
+        // the canvas preview pads this very box.
+        width = size.x();
+        depth = size.y();
+        local_min = Vec2d::Zero();
+        brim = double(wtd.brim_width);
+    }
+
+    const double padding = compacted_tower_footprint_padding(config, brim);
+    local_min -= Vec2d(padding, padding);
+    width += 2. * padding;
+    depth += 2. * padding;
+
+    const Eigen::Rotation2Dd rot(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
+    const Vec2d  translate(config.wipe_tower_x.get_at(print.get_plate_index()) + print.get_plate_origin()(0),
+                          config.wipe_tower_y.get_at(print.get_plate_index()) + print.get_plate_origin()(1));
+
+    Polygon footprint;
+    for (const Vec2d &corner : { local_min,
+                                 Vec2d(local_min.x() + width, local_min.y()),
+                                 Vec2d(local_min.x() + width, local_min.y() + depth),
+                                 Vec2d(local_min.x(), local_min.y() + depth) }) {
+        const Vec2d p = rot * corner + translate;
+        footprint.points.emplace_back(scale_(p.x()), scale_(p.y()));
+    }
+    return footprint;
+}
+
+// Shared user-facing message for every compacted-tower clearance failure. Height-limit and too-close
+// are the same class of layout violation under "No sparse layers", so they share one wording.
+static std::string compacted_wipe_tower_clearance_error()
+{
+    return L("The relative position of the model and the prime tower does not meet the requirements of the \"No sparse layers\" feature. "
+             "Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\".");
+}
+
+StringObjectException Print::no_sparse_layers_arrange_valid(const Print& print, 
+    Polygons* polygons, std::vector<std::pair<Polygon, float>>* height_polygons)
+{
+    const PrintConfig &config = print.config();
+    if (! config.wipe_tower_no_sparse_layers || config.print_sequence != PrintSequence::ByLayer || ! print.has_wipe_tower())
+        return {};
+
+    const CompactedTowerZone zone = compacted_wipe_tower_zone(config, estimated_wipe_tower_footprint(print));
+    if (zone.empty())
+        return {};
+
+    StringObjectException exception;
+    Polygons offenders;
+    bool body_tier_used = false;
+    for (const PrintObject *object : print.objects()) {
+        const double object_height = unscaled<double>(object->max_z());
+        for (const PrintInstance &instance : object->instances()) {
+            const Polygon inst_hull = print_instance_hull(*object, instance);
+            if (inst_hull.points.empty())
+                continue;
+
+            const CompactedTowerClearance clearance = compacted_wipe_tower_clearance(config, zone, inst_hull, object_height);
+            // Reject only when the two preview boxes meet: the object's grown outline reaching into
+            // the tower ring of the tier it is measured against. Closer than the rings the rise is
+            // measured from the plate (the tower base being unknown before slicing), which errs
+            // strict: next to the nozzle an object may not rise at all, and within the toolhead
+            // radius it is taller than nozzle_height, the most it may rise there.
+            if (! clearance.near_nozzle && ! clearance.near_body)
+                continue;
+            body_tier_used = body_tier_used || compacted_tower_body_tier(clearance);
+
+            if (exception.string.empty()) {
+                exception.string = compacted_wipe_tower_clearance_error();
+                exception.object = instance.model_instance;
+            }
+            else
+                exception.object = nullptr;
+
+            // Draw what was tested: the object outlined by the very half-clearance ring it is
+            // judged on, so an outline touching a tower ring is exactly a violation.
+            const Polygon outline = compacted_wipe_tower_offender_outline(inst_hull, clearance.body_clearance);
+            offenders.emplace_back(outline);
+            if (height_polygons)
+                height_polygons->emplace_back(outline, float(clearance.allowed_rise));
+        }
+    }
+
+    if (polygons) {
+        if (! offenders.empty()) {
+            // Only the rings some object is actually measured against, so a ring and an object
+            // outline touching always marks that object as over its limit.
+            append(*polygons, compacted_wipe_tower_rings(zone, body_tier_used));
+            append(*polygons, offenders);
+        }
+        else
+            polygons->clear();
+    }
+    return exception;
+}
+
+// With wipe_tower_no_sparse_layers the tower only grows on layers that carry a real toolchange,
+// so it ends up far below the object and the nozzle has to descend to it. While the nozzle sits
+// down on the compacted tower the rod is at tower_z + extruder_clearance_height_to_rod, and it
+// sweeps the tower's Y band across the whole X axis. Anything already printed above that line and
+// sharing the band gets hit. Nearer than the toolhead radius the head body hits the object well
+// before the rod does, which is the horizontal half of the same problem. The spiral Z-hop that
+// opens a wipe-tower travel also leaves the extrusion outline at a low Z, so the footprint used
+// here is the deposited hull grown by the spiral circle's maximum reach. This mirrors both
+// clearance checks of sequential printing, except that the tower is revisited over and over, so
+// every object is compared against it.
+void Print::validate_compacted_wipe_tower_clearance() const
+{
+    // Nothing to check when the tower is not compacted: it then follows the object as usual and the
+    // regular by-layer clearance check already covers it.
+    if (! m_config.wipe_tower_no_sparse_layers || m_config.print_sequence != PrintSequence::ByLayer)
+        return;
+
+    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = m_wipe_tower_data.tool_changes;
+    if (tool_changes.empty() || m_objects.empty())
+        return;
+
+    // Same accumulation the G-code emitter runs, so validation and output cannot disagree. A layer
+    // that only finishes the tower with the already loaded tool is skipped, so the compacted tower
+    // Z does not advance there (non-BBL printers always print the first tower layer).
+    const bool bbl_printer = is_BBL_printer();
+    auto layer_is_sparse = [&bbl_printer](const std::vector<WipeTower::ToolChangeResult> &layer, size_t layer_idx) {
+        return WipeTowerIntegration::no_sparse_layer_skipped(layer, int(layer_idx), bbl_printer);
+    };
+    std::vector<float> tower_z(tool_changes.size(), float(m_config.z_offset.value));
+    float last = float(m_config.z_offset.value);
+    for (size_t i = 0; i < tool_changes.size(); ++i) {
+        if (! tool_changes[i].empty() && ! layer_is_sparse(tool_changes[i], i))
+            last += tool_changes[i].front().layer_height;
+        tower_z[i] = last;
+    }
+
+    // Wipe tower footprint: built from the ACTUAL tool-change extrusions rather than the nominal
+    // width x depth rectangle. The rib wall bulges past the nominal box and the first-layer brim
+    // reaches even further; the nominal box undercounts that outermost extent, which is exactly
+    // the extent that decides how close the sweeping rod comes to a neighbouring object. The
+    // extrusion end-points are stored in the wipe-tower local frame, so map them to the bed frame
+    // with the same transform the emitter in use applies.
+    const Eigen::Rotation2Dd wt_rot(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
+    const Vec2d wt_translate(m_config.wipe_tower_x.get_at(m_plate_index) + m_origin(0),
+                             m_config.wipe_tower_y.get_at(m_plate_index) + m_origin(1));
+    const Vec2d rib_off = bbl_printer ? Vec2d(0., 0.) : Vec2d(m_wipe_tower_data.rib_offset.cast<double>());
+    auto to_bed = [&wt_rot, &wt_translate, &rib_off](const Vec2d &pt) {
+        return Vec2d(wt_rot * pt + wt_translate + rib_off);
+    };
+
+    Points tower_pts;
+    for (size_t i = 0; i < tool_changes.size(); ++i) {
+        const std::vector<WipeTower::ToolChangeResult> &layer = tool_changes[i];
+        if (layer.empty() || layer_is_sparse(layer, i))
+            continue;
+        for (const WipeTower::ToolChangeResult &tcr : layer)
+            for (size_t j = 0; j < tcr.extrusions.size(); ++j) {
+                // A zero width marks a travel end-point. Keep it only when it opens a real
+                // extrusion, so the hull covers the deposited material and nothing else; travels
+                // reach a bit further out than the walls do.
+                const WipeTower::Extrusion &e = tcr.extrusions[j];
+                if (e.width == 0.f && (j + 1 == tcr.extrusions.size() || tcr.extrusions[j + 1].width == 0.f))
+                    continue;
+                const Vec2d p = to_bed(Vec2d(e.pos.x(), e.pos.y()));
+                tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
+            }
+    }
+    if (tower_pts.empty())
+        return;
+
+    const CompactedTowerZone zone = compacted_wipe_tower_zone(m_config, Geometry::convex_hull(tower_pts));
+    if (zone.empty())
+        return;
+
+    for (const PrintObject *object : m_objects) {
+        const double object_top = unscaled<double>(object->max_z());
+        for (const PrintInstance &instance : object->instances()) {
+            const Polygon inst_hull = print_instance_hull(*object, instance);
+            if (inst_hull.points.empty())
+                continue;
+
+            // Report the worst layer rather than the first offending one, it is the one that
+            // explains the collision best. The rise has to be known before the clearance: it is
+            // what selects the horizontal tier, the nozzle cone being out of the head body's reach.
+            double max_rise = 0.;
+            for (size_t i = 0; i < tool_changes.size(); ++i) {
+                if (tool_changes[i].empty() || layer_is_sparse(tool_changes[i], i))
+                    continue;
+                // Nothing above the current layer exists yet, so a tall object only counts up to it.
+                const double rise = std::min(object_top, double(tool_changes[i].front().print_z)) - tower_z[i];
+                if (rise > max_rise)
+                    max_rise = rise;
+            }
+
+            const CompactedTowerClearance clearance = compacted_wipe_tower_clearance(m_config, zone, inst_hull, max_rise);
+            if (max_rise <= clearance.allowed_rise + EPSILON)
+                continue;
+            // Same wording as no_sparse_layers_arrange_valid(): height-limit and too-close share
+            // one message, since both are layout violations of "No sparse layers".
+            throw Slic3r::SlicingError(compacted_wipe_tower_clearance_error());
+        }
+    }
+}
+
 //BBS
 static StringObjectException layered_print_cleareance_valid(const Print &print, StringObjectException *warning)
 {
@@ -1389,6 +1774,24 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
 
+    if (m_config.ooze_prevention.value && !m_config.single_extruder_multi_material.value &&
+        m_config.standby_temperature_delta.value != 0) {
+        const int standby_delta = m_config.standby_temperature_delta.value;
+        for (const unsigned int extruder_id : extruders) {
+            if (m_config.idle_temperature.get_at(extruder_id) != 0)
+                continue;
+            const int nozzle_temp = m_config.nozzle_temperature.get_at(extruder_id);
+            const int first_layer_nozzle_temp = m_config.nozzle_temperature_initial_layer.get_at(extruder_id);
+            if (nozzle_temp + standby_delta < 0 || first_layer_nozzle_temp + standby_delta < 0)
+                return StringObjectException{
+                    Slic3r::format(_u8L("Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle "
+                                        "temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) "
+                                        "below zero. Please reduce the absolute value of the temperature variation or raise the nozzle "
+                                        "temperature."), standby_delta, extruder_id + 1, nozzle_temp, first_layer_nozzle_temp),
+                                        nullptr, "standby_temperature_delta"};
+        }
+    }
+
     if (m_config.print_sequence == PrintSequence::ByObject) {
         if (m_config.timelapse_type == TimelapseType::tlSmooth)
             return {L("Smooth mode of timelapse is not supported when \"by object\" sequence is enabled.")};
@@ -1403,6 +1806,14 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
     else {
         //BBS
         auto ret = layered_print_cleareance_valid(*this, warning);
+        if (!ret.string.empty()) {
+            ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
+            return ret;
+        }
+        // Arranging-stage clearance preview of the no-sparse-layers tower clearance, with BBS
+        // semantics: any tier violation rejects the layout, the keep-out rings / height limits
+        // are drawn, and the error notification pops in the plater.
+        ret = no_sparse_layers_arrange_valid(*this, collison_polygons, height_polygons);
         if (!ret.string.empty()) {
             ret.type = STRING_EXCEPT_OBJECT_COLLISION_IN_LAYER_PRINT;
             return ret;
@@ -2417,6 +2828,12 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     }
     if (this->has_wipe_tower()) {
         m_fake_wipe_tower.set_pos({ m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index) });
+        // Validated on every process() run rather than only when the wipe tower step is (re)generated.
+        // Moving the tower changes only wipe_tower_x/y, which does not regenerate the tower, so a
+        // validate call living inside _make_wipe_tower would keep using the stale position and miss
+        // a fresh collision. The tower geometry (tool_changes) is stored in the local frame and is
+        // position independent, so re-checking here with the current position is correct.
+        this->validate_compacted_wipe_tower_clearance();
     }
     if (this->set_started(psSkirtBrim)) {
         this->set_status(70, L("Generating skirt & brim"));
@@ -3154,7 +3571,8 @@ void Print::_make_wipe_tower()
         m_fake_wipe_tower.set_fake_extrusion_data(wipe_tower.position(), wipe_tower.width(), wipe_tower.get_height(),
                                                   wipe_tower.get_layer_height(), m_wipe_tower_data.depth, m_wipe_tower_data.brim_width,
                                                   {scale_(origin.x()), scale_(origin.y())});
-    } else {
+    } 
+    else {
         // Initialize the wipe tower.
         WipeTower2 wipe_tower(m_config, m_default_region_config, m_plate_index, m_origin, wipe_volumes,
                               m_wipe_tower_data.tool_ordering.first_extruder());

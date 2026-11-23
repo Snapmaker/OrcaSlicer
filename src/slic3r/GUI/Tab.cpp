@@ -4497,6 +4497,8 @@ void TabFilament::build()
         optgroup->append_single_option_line("filament_multitool_ramming");
         optgroup->append_single_option_line("filament_multitool_ramming_volume");
         optgroup->append_single_option_line("filament_multitool_ramming_flow");
+        optgroup->append_single_option_line("filament_ramming_travel_time");
+        optgroup->append_single_option_line("filament_pre_cooling_temperature");
 
     page = add_options_page(L("Dependencies"), "advanced");
         optgroup = page->new_optgroup(L("Compatible printers"), "param_dependencies_printers");
@@ -4715,6 +4717,8 @@ void TabFilament::toggle_options()
                                      ->get_at(flow_variant_view_index());
         toggle_option("filament_multitool_ramming_volume", multitool_ramming);
         toggle_option("filament_multitool_ramming_flow", multitool_ramming);
+        toggle_option("filament_ramming_travel_time", multitool_ramming);
+        toggle_option("filament_pre_cooling_temperature", multitool_ramming);
     }
 }
 

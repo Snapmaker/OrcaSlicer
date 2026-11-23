@@ -8829,6 +8829,9 @@ msgstr "当前仅支持使用相对挤出器寻址（use_relative_e_distances=1�
 msgid "Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off."
 msgstr "只有当'single_extruder_multi_material'关闭时，擦拭塔才支持防渗。"
 
+msgid "Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) below zero. Please reduce the absolute value of the temperature variation or raise the nozzle temperature."
+msgstr "已启用 Ooze 预防：待机温差（%1%°C）会使耗材 %2% 的喷嘴温度降至零度以下（喷嘴温度 %3%°C，首层喷嘴温度 %4%°C）。请减小温度变化的绝对值或提高喷嘴温度。"
+
 msgid "The prime tower is currently only supported for the Marlin, RepRap/Sprinter, RepRapFirmware and Repetier G-code flavors."
 msgstr "擦拭塔目前仅支持Marlin、RepRap/Sprinter、RepRapFirmware和Repetier G-code风格。"
 
@@ -9915,6 +9918,12 @@ msgstr "顺时针"
 msgid "Height to rod"
 msgstr "到横杆高度"
 
+msgid "Distance to rod"
+msgstr "到横杆的距离"
+
+msgid "Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing."
+msgstr "喷嘴尖端到横杆较远一侧边缘的水平距离。用于逐件打印时的避障。"
+
 msgid "Distance of the nozzle tip to the lower rod. Used for collision avoidance in by-object printing."
 msgstr "喷嘴尖端到下方滑杆的距离。用于在逐件打印中避免碰撞。"
 
@@ -10231,6 +10240,18 @@ msgstr "多色尖端成型流量"
 
 msgid "Flow used for ramming the filament before the tool change."
 msgstr "换色前耗材尖端成型的流量"
+
+msgid "Travel time after ramming"
+msgstr "尖端成型后的空驶时间"
+
+msgid "To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. This setting defines the travel time. Set to 0 to disable. Valid range is 0-5 seconds."
+msgstr "为了防止溢料，尖端成型完成后，喷嘴会进行一段时间的反向空驶，该设置用于定义空驶时间，0表示禁用。有效范围为 0-5 秒。"
+
+msgid "Pre-cooling target temperature"
+msgstr "预降温目标温度"
+
+msgid "To prevent oozing, the nozzle temperature is lowered when printing the ramming line. Therefore, the ramming line time must be longer than the cooling time. Set to 0 to disable."
+msgstr "为了防止溢料，打印尖端成型线时会降低喷嘴温度。因此，尖端成型线时间必须大于冷却时间。0表示禁用。"
 
 msgid "Density"
 msgstr "密度"
@@ -12031,6 +12052,9 @@ msgstr "无稀疏层 （实验）"
 
 msgid "If enabled, the wipe tower will not be printed on layers with no tool changes. On layers with a tool change, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print."
 msgstr "如果启用，将不会在没有换色的层打印擦拭塔。存在换色的层时，挤出机将降低高度打印擦拭塔。用户应该确保不会与打印内容发生冲突。"
+
+msgid "The relative position of the model and the prime tower does not meet the requirements of the \"No sparse layers\" feature. Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\"."
+msgstr "模型与擦料塔的相对位置不满足“无稀疏层”功能的要求。请调整它们的相对位置、降低模型高度，或关闭“无稀疏层”。"
 
 msgid "Prime all printing extruders"
 msgstr "所有挤出机画线"

@@ -19,11 +19,14 @@ bytes and the project settings to
 to prepare one conversion plan in `modified` mode. It caches the model
 settings and any child models read for placement during preparation.
 
-Orca captures the selected saved process before resetting the project. For a
-different printer, it resolves the target U1's remembered compatible process
-or system default without changing the active selection. The plan receives
-the target machine, system process, and saved process values. If no compatible
-saved process is available, the kernel uses its automatic preset selection.
+Orca captures stored printer and process presets after handling preset
+changes and before resetting the project. Saving a preset updates the values
+used for the snapshot. Discarding edits keeps the previously saved values.
+For a different active printer, Orca resolves the target
+U1's remembered compatible process or system default without changing the
+active selection. The plan receives the system machine ID and any compatible
+process baseline. When a local printer match is available, the kernel keeps
+that target machine while choosing a process automatically if necessary.
 
 Plater binds the snapshot to the synchronous archive import. Preparation
 takes the matching snapshot from the calling thread's import context and
@@ -35,7 +38,11 @@ changes marked as modified and allowed by the migration rules over the saved
 process values. Orca keeps those results, restores local options outside the
 kernel schema, and writes the saved process name, inheritance and compatibility
 metadata. It recalculates the process differences against the saved local
-parent (or the stored process itself for a system preset).
+parent (or the stored process itself for a system preset). Orca also restores
+the local printer name, inheritance, and printer-owned values, then
+recalculates the printer differences against its stored baseline. Print host
+settings stay in the local preset. After a successful project import, Orca
+registers the system U1 nozzle variant and refreshes the printer list.
 
 The regular 3MF parser requests conversion when it reads project or object
 settings, a model, or one of these `Metadata/` entries.

@@ -8,46 +8,7 @@ namespace Slic3r { namespace GUI {
 
 wxColour blend_multi_filament_mixer(const std::vector<wxColour>& colors, const std::vector<double>& weights)
 {
-    if (colors.empty() || weights.empty())
-        return wxColour("#26A69A");
-
-    unsigned char out_r              = 0;
-    unsigned char out_g              = 0;
-    unsigned char out_b              = 0;
-    double        accumulated_weight = 0.0;
-    bool          has_color          = false;
-
-    for (size_t i = 0; i < colors.size() && i < weights.size(); ++i) {
-        const double weight = std::max(0.0, weights[i]);
-        if (weight <= 0.0)
-            continue;
-
-        const wxColour      safe = colors[i].IsOk() ? colors[i] : wxColour("#26A69A");
-        const unsigned char r    = static_cast<unsigned char>(safe.Red());
-        const unsigned char g    = static_cast<unsigned char>(safe.Green());
-        const unsigned char b    = static_cast<unsigned char>(safe.Blue());
-
-        if (!has_color) {
-            out_r              = r;
-            out_g              = g;
-            out_b              = b;
-            accumulated_weight = weight;
-            has_color          = true;
-            continue;
-        }
-
-        const double new_total = accumulated_weight + weight;
-        if (new_total <= 0.0)
-            continue;
-        const float t = float(weight / new_total);
-        ::Slic3r::filament_mixer_lerp(out_r, out_g, out_b, r, g, b, t, &out_r, &out_g, &out_b);
-        accumulated_weight = new_total;
-    }
-
-    if (!has_color)
-        return wxColour("#26A69A");
-
-    return wxColour(out_r, out_g, out_b);
+    return blend_preview_colors(colors, weights);
 }
 
 // --- MixedFilamentColorMapPanel ---
@@ -116,6 +77,17 @@ void MixedFilamentColorMapPanel::set_min_component_percent(int min_component_per
     if (m_min_component_percent == clamped)
         return;
     m_min_component_percent = clamped;
+
+    // A drag is constrained to the selected minimum. Keep an already-selected
+    // ratio constrained as well when the minimum is raised; otherwise the old
+    // out-of-range cursor could remain selected in the shaded forbidden area.
+    const GeometryMode mode = geometry_mode();
+    if (mode == GeometryMode::Line || mode == GeometryMode::Triangle) {
+        const std::vector<int> constrained = clamp_color_match_weights_to_minimum(m_weights, m_min_component_percent);
+        if (constrained != m_weights)
+            set_normalized_weights(constrained, false);
+    }
+
     invalidate_cached_bitmap();
     Refresh();
 }
@@ -407,6 +379,10 @@ std::vector<int> MixedFilamentColorMapPanel::normalized_weights_from_pos(double 
     raw_weights.reserve(raw.size());
     for (const double value : raw)
         raw_weights.emplace_back(std::max(0, int(std::lround(value * 100.0))));
+
+    const GeometryMode mode = geometry_mode();
+    if (mode == GeometryMode::Line || mode == GeometryMode::Triangle)
+        return clamp_color_match_weights_to_minimum(raw_weights, m_min_component_percent);
     return normalize_color_match_weights(raw_weights, raw.size());
 }
 
@@ -456,6 +432,14 @@ void MixedFilamentColorMapPanel::update_from_mouse(const wxMouseEvent& evt, bool
     m_cursor_x       = point.x;
     m_cursor_y       = point.y;
     m_weights        = normalized_weights_from_pos(m_cursor_x, m_cursor_y);
+
+    // For line/triangle geometries the constrained ratio may map back to a
+    // different normalized point. Move the cursor with the ratio so it cannot
+    // remain visually parked in the forbidden (shaded) region.
+    const GeometryMode mode = geometry_mode();
+    if (mode == GeometryMode::Line || mode == GeometryMode::Triangle)
+        initialize_cursor_from_weights();
+
     Refresh();
     if (notify)
         emit_changed();

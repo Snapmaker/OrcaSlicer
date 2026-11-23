@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Thread.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_data.hpp"
@@ -633,6 +634,10 @@ TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT
     // move is either kept as is or subdivided into collinear pieces that together
     // cover it exactly, in the same order, with no extra moves anywhere.
     // Keep the model gap-fill scheduler deterministic for the paired slices.
+    // Print::process() initializes the pool with an arena-width barrier. Complete
+    // that one-time initialization before limiting workers, including when CTest
+    // starts this test alone in a fresh process.
+    name_tbb_thread_pool_threads_set_locale();
     tbb::global_control single_thread(tbb::global_control::max_allowed_parallelism, 1);
     TriangleMesh mesh = user_scenario_mesh();
     struct StyleCfg { const char *type; const char *style; };

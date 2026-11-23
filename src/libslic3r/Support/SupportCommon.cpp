@@ -154,8 +154,13 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         const auto smoothing_distance    = support_params.support_material_interface_flow.scaled_spacing() * 1.5;
         const auto minimum_island_radius = support_params.support_material_interface_flow.scaled_spacing() / support_params.interface_density;
         const auto closing_distance      = smoothing_distance; // scaled<float>(config.support_material_closing_radius.value);
+        const auto shape_interface = [smooth_supports, closing_distance, smoothing_distance, minimum_island_radius](Polygons projected, const Polygons& base) {
+            return intersection(smooth_supports ?
+                smooth_outward(closing(std::move(projected), closing_distance + minimum_island_radius, closing_distance, SUPPORT_SURFACES_OFFSET_PARAMETERS), smoothing_distance) :
+                union_safety_offset(std::move(projected)), base);
+        };
         // Insert a new layer into base_interface_layers, if intersection with base exists.
-        auto insert_layer = [&layer_storage, smooth_supports, closing_distance, smoothing_distance, minimum_island_radius](
+        auto insert_layer = [&layer_storage, &shape_interface](
                 SupportGeneratorLayer &intermediate_layer, Polygons &bottom, Polygons &&top, SupportGeneratorLayer *top_interface_layer,
                 const Polygons *subtract, SupporLayerType type,
                 // Support top interface speed split: flat sourced pieces (per contact patch)
@@ -169,11 +174,7 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             // Merge top into bottom, unite them with a safety offset.
             append(bottom, std::move(top));
             // Merge top / bottom interfaces. For snug supports, merge using closing distance and regularize (close concave corners).
-            bottom = intersection(
-                smooth_supports ?
-                    smooth_outward(closing(std::move(bottom), closing_distance + minimum_island_radius, closing_distance, SUPPORT_SURFACES_OFFSET_PARAMETERS), smoothing_distance) :
-                    union_safety_offset(std::move(bottom)),
-                intermediate_layer.polygons);
+            bottom = shape_interface(std::move(bottom), intermediate_layer.polygons);
             if (has_top_interface) {
                 // Don't trim the precomputed Organic supports top interface with base layer
                 // as the precomputed top interface likely expands over multiple tree tips.
@@ -225,9 +226,10 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
             return nullptr;
         };
         const bool istree = is_tree(config.support_type);
+        const bool separate_bottom_interface = !istree && support_params.bottom_interface_density != support_params.interface_density;
         tbb::parallel_for(tbb::blocked_range<int>(0, int(intermediate_layers.size())),
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer, &support_params,
-             snug_supports, &interface_layers, &base_interface_layers, &istree](const tbb::blocked_range<int>& range) {
+             snug_supports, &interface_layers, &base_interface_layers, &shape_interface, istree, separate_bottom_interface](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
                 // Index of the first top contact layer intersecting the current intermediate layer.
@@ -377,10 +379,20 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     SupportGeneratorLayer *interface_layer          = nullptr;
                     if (! polygons_bottom_contact_projected_interface.empty() || ! polygons_top_contact_projected_interface.empty() ||
                         (top_interface_layer && ! top_interface_layer->polygons.empty())) {
+                        const bool bottom_only = polygons_top_contact_projected_interface.empty();
+                        std::unique_ptr<Polygons> bottom_coverage;
+                        if (separate_bottom_interface && !bottom_only && !polygons_bottom_contact_projected_interface.empty()) {
+                            // Keep the combined interface outline, but use top density where the contacts overlap.
+                            bottom_coverage = std::make_unique<Polygons>(diff(
+                                shape_interface(polygons_bottom_contact_projected_interface, intermediate_layer.polygons),
+                                shape_interface(polygons_top_contact_projected_interface, intermediate_layer.polygons)));
+                        }
                         interface_layer = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_interface, std::move(polygons_top_contact_projected_interface), top_interface_layer,
-                            nullptr, polygons_top_contact_projected_interface.empty() ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface,
+                            nullptr, bottom_only ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface,
                             std::move(flat_pieces_top_contact_interface), std::move(group_ids_top_contact_interface));
+                        if (interface_layer && bottom_coverage)
+                            interface_layer->bottom_interface_polygons = std::move(bottom_coverage);
                         interface_layers[idx_intermediate_layer] = interface_layer;
                     }
                     if (! polygons_bottom_contact_projected_base.empty() || ! polygons_top_contact_projected_base.empty() ||
@@ -2117,10 +2129,14 @@ void generate_support_toolpaths(
         }
     };
     std::vector<LayerCache>             layer_caches(support_layers.size());
+    const bool top_interfaces = config.support_interface_top_layers.value != 0;
+    const bool bottom_interfaces = top_interfaces && config.support_interface_bottom_layers.value != 0;
+    const bool separate_bottom_interface = bottom_interfaces && !is_tree(config.support_type) &&
+        support_params.bottom_interface_density != support_params.interface_density;
 
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),
         [&config, &slicing_params, &support_params, &support_layers, &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers, &layer_caches, &loop_interface_processor,
-            &bbox_object, &angles, &interface_angles, n_raft_layers, link_max_length_factor]
+            &bbox_object, &angles, &interface_angles, n_raft_layers, link_max_length_factor, top_interfaces, bottom_interfaces, separate_bottom_interface]
             (const tbb::blocked_range<size_t>& range) {
         // Indices of the 1st layer in their respective container at the support layer height.
         size_t idx_layer_bottom_contact   = size_t(-1);
@@ -2207,14 +2223,26 @@ void generate_support_toolpaths(
                 // If no loops are allowed, we treat the contact layer exactly as a generic interface layer.
                 // Merge interface_layer into top_contact_layer, as the top_contact_layer is not synchronized and therefore it will be used
                 // to trim other layers.
-                if (top_contact_layer.could_merge(interface_layer) && ! raft_layer)
-                    top_contact_layer.merge(std::move(interface_layer));
+                if (top_contact_layer.could_merge(interface_layer) && !raft_layer) {
+                    const auto& layer = *interface_layer.layer;
+                    if (!separate_bottom_interface || (layer.layer_type != SupporLayerType::BottomInterface && !layer.bottom_interface_polygons))
+                        top_contact_layer.merge(std::move(interface_layer));
+                }
             }
             if ((config.support_interface_top_layers == 0 || config.support_interface_bottom_layers == 0) && support_params.can_merge_support_regions) {
                 if (base_layer.could_merge(bottom_contact_layer))
                     base_layer.merge(std::move(bottom_contact_layer));
                 else if (base_layer.empty() && ! bottom_contact_layer.empty() && ! bottom_contact_layer.layer->bridging)
                     base_layer = std::move(bottom_contact_layer);
+            } else if (separate_bottom_interface) {
+                // Do not merge coplanar areas with different line spacing. Assign overlapping
+                // paths to the contact layer first so each area is filled only once.
+                if (!raft_layer && top_contact_layer.could_merge(bottom_contact_layer))
+                    bottom_contact_layer.set_polygons_to_extrude(diff(bottom_contact_layer.polygons_to_extrude(), top_contact_layer.layer->polygons));
+                if (!raft_layer && top_contact_layer.could_merge(interface_layer))
+                    interface_layer.set_polygons_to_extrude(diff(interface_layer.polygons_to_extrude(), top_contact_layer.layer->polygons));
+                if (bottom_contact_layer.could_merge(interface_layer))
+                    interface_layer.set_polygons_to_extrude(diff(interface_layer.polygons_to_extrude(), bottom_contact_layer.polygons_to_extrude()));
             } else if (bottom_contact_layer.could_merge(top_contact_layer) && ! raft_layer)
                 top_contact_layer.merge(std::move(bottom_contact_layer));
             else if (bottom_contact_layer.could_merge(interface_layer))
@@ -2241,13 +2269,7 @@ void generate_support_toolpaths(
             constexpr int TopSpeedClassFirst  = 2;
             auto extrude_interface = [&](SupportGeneratorLayerExtruded &layer_ex, InterfaceLayerType interface_layer_type) {
                 if (! layer_ex.empty() && ! layer_ex.polygons_to_extrude().empty()) {
-                    if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr)
-                        std::fprintf(stderr, "FLATSPLIT extrude-layer type=%d pz=%.3f layer_pz=%.3f area=%.2f first=%.2f mid=%.2f top=%.2f\n",
-                            int(interface_layer_type), support_layer.print_z, layer_ex.layer->print_z,
-                            area(layer_ex.polygons_to_extrude()) / 1e6,
-                            area(layer_ex.layer->flat_split_first_areas) / 1e6,
-                            area(layer_ex.layer->flat_split_middle_areas) / 1e6,
-                            area(layer_ex.layer->flat_split_top_areas) / 1e6);
+                    const size_t first_entity = layer_ex.extrusions.size();
                     bool interface_as_base = interface_layer_type == InterfaceLayerType::InterfaceAsBase;
                     bool raft_contact      = interface_layer_type == InterfaceLayerType::RaftContact;
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
@@ -2265,84 +2287,69 @@ void generate_support_toolpaths(
                             raft_contact ?
                                 support_params.raft_interface_angle(support_layer.interface_id()) :
                                 interface_angles[support_layer_id % interface_angles.size()]; // Use interface angle for the interface layers.
-                    double density = raft_contact ? support_params.raft_interface_density : interface_as_base ? support_params.support_density : support_params.interface_density;
-                    filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
+                    const bool bottom_interface = separate_bottom_interface && !interface_as_base &&
+                        (interface_layer_type == InterfaceLayerType::BottomContact || layer_ex.layer->layer_type == SupporLayerType::BottomInterface);
+                    const double density = raft_contact ? support_params.raft_interface_density : interface_as_base ? support_params.support_density :
+                        bottom_interface ? support_params.bottom_interface_density : support_params.interface_density;
+                    const auto line_spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
                         interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
-                    filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
+                    ExPolygons interface_areas = union_safety_offset_ex(layer_ex.polygons_to_extrude());
 
-                    // Fill one area set of this interface layer, and tag the produced
-                    // entities with the split class (negative = plain role based speed).
-                    // perimeter_done: the Snapmaker support_transition_perimeter loop of
-                    // the full region was already emitted before splitting, so the split
-                    // fills use the already inset areas.
-                    auto fill_interface_area_set = [&](Polygons &&areas_set, int split_class, bool with_perimeter) {
-                        if (areas_set.empty())
-                            return;
-                        ExPolygons interface_areas = union_safety_offset_ex(std::move(areas_set));
-
-                        // Snapmaker: Generate perimeter loop before interface infill for better surface connection.
-                        // Applies to true interface layers (not InterfaceAsBase or raft contact).
-                        if (with_perimeter && !interface_as_base && !raft_contact && config.support_transition_perimeter.value) {
-                            ExPolygons perimeter_area = offset_ex(interface_areas, -0.5f * float(interface_flow.scaled_spacing()), jtSquare);
-                            Polygons   perimeter_loops;
-                            for (const ExPolygon &expoly : perimeter_area)
-                                polygons_append(perimeter_loops, to_polygons(expoly));
-                            if (!perimeter_loops.empty()) {
-                                extrusion_entities_append_loops(
-                                    layer_ex.extrusions,
-                                    std::move(perimeter_loops),
-                                    ExtrusionRole::erSupportMaterialInterface,
-                                    float(interface_flow.mm3_per_mm()),
-                                    float(interface_flow.width()),
-                                    float(interface_flow.height()));
-                            }
-                            // Inset the fill area by one line width to leave room for the perimeter.
-                            interface_areas = offset_ex(interface_areas, -float(interface_flow.scaled_width()), jtSquare);
-                        }
-
-                        if (!interface_areas.empty()) {
-                            size_t first_new_entity = layer_ex.extrusions.size();
-                            fill_expolygons_generate_paths(
-                                // Destination
+                    // Snapmaker: Generate perimeter loop before interface infill for better surface connection.
+                    // Applies to true interface layers (not InterfaceAsBase or raft contact).
+                    if (!interface_as_base && !raft_contact && config.support_transition_perimeter.value) {
+                        ExPolygons perimeter_area = offset_ex(interface_areas, -0.5f * float(interface_flow.scaled_spacing()), jtSquare);
+                        Polygons   perimeter_loops;
+                        for (const ExPolygon &expoly : perimeter_area)
+                            polygons_append(perimeter_loops, to_polygons(expoly));
+                        if (!perimeter_loops.empty()) {
+                            extrusion_entities_append_loops(
                                 layer_ex.extrusions,
-                                // Regions to fill
-                                std::move(interface_areas),
-                                // Filler and its parameters
-                                filler, float(density),
-                                // Extrusion parameters
-                                interface_as_base ? ExtrusionRole::erSupportMaterial :
-                                    ExtrusionRole::erSupportMaterialInterface, interface_flow);
-                            if (split_class >= 0)
-                                set_top_speed_split_class(layer_ex.extrusions, first_new_entity, split_class);
+                                std::move(perimeter_loops),
+                                ExtrusionRole::erSupportMaterialInterface,
+                                float(interface_flow.mm3_per_mm()),
+                                float(interface_flow.width()),
+                                float(interface_flow.height()));
                         }
-                    };
+                        // Inset the fill area by one line width to leave room for the perimeter.
+                        interface_areas = offset_ex(interface_areas, -float(interface_flow.scaled_width()), jtSquare);
+                    }
 
-                    // Support top interface speed split (horizontal contact groups only):
-                    // the interface paths are generated EXACTLY like the plain branch (one
-                    // perimeter loop batch over the full region, the baseline inset, one
-                    // fill over the inset region), so the extrusion geometry, the entity
-                    // order and the connection policy are untouched. The split only labels
-                    // the freshly created entities afterwards; an original path that
-                    // really crosses classes is segmented at the crossing, keeping the
-                    // original directed trajectory and emitting every interval once.
-                    const bool has_top_speed_split = ! interface_as_base && ! raft_contact &&
-                        (! layer_ex.layer->flat_split_top_areas.empty() ||
-                         ! layer_ex.layer->flat_split_middle_areas.empty() ||
-                         ! layer_ex.layer->flat_split_first_areas.empty());
-                    if (has_top_speed_split) {
-                        const size_t first_entity = layer_ex.extrusions.size();
-                        fill_interface_area_set(Polygons(layer_ex.polygons_to_extrude()), -1, true);
+                    auto fill_interface = [&](ExPolygons areas, double fill_density) {
+                        if (areas.empty())
+                            return;
+                        filler->spacing = line_spacing;
+                        filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / fill_density));
+                        fill_expolygons_generate_paths(
+                            // Destination
+                            layer_ex.extrusions,
+                            // Regions to fill
+                            std::move(areas),
+                            // Filler and its parameters
+                            filler, float(fill_density),
+                            // Extrusion parameters
+                            interface_as_base ? ExtrusionRole::erSupportMaterial :
+                                ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    };
+                    if (const auto& bottom = layer_ex.layer->bottom_interface_polygons; separate_bottom_interface && bottom && !interface_as_base) {
+                        fill_interface(intersection_ex(interface_areas, *bottom), support_params.bottom_interface_density);
+                        interface_areas = diff_ex(interface_areas, *bottom);
+                    }
+                    fill_interface(std::move(interface_areas), density);
+                    // Preserve main's complete interface generation, including its
+                    // independent bottom density. Speed classification only labels
+                    // the resulting top-interface paths afterwards.
+                    if (!interface_as_base && !raft_contact &&
+                        (!layer_ex.layer->flat_split_top_areas.empty() ||
+                         !layer_ex.layer->flat_split_middle_areas.empty() ||
+                         !layer_ex.layer->flat_split_first_areas.empty()))
                         label_top_speed_split(layer_ex.extrusions, first_entity,
                             layer_ex.layer->flat_split_top_areas,
                             layer_ex.layer->flat_split_middle_areas,
                             layer_ex.layer->flat_split_first_areas,
-                            float(scale_(1.0 + config.support_expansion.value)));
-                    } else
-                        fill_interface_area_set(Polygons(layer_ex.polygons_to_extrude()), -1, true);
+                            float(scale_(1.0 + config.support_expansion.value)), true);
                 }
             };
-            const bool top_interfaces = config.support_interface_top_layers.value != 0;
-            const bool bottom_interfaces = top_interfaces && config.support_interface_bottom_layers != 0;
             extrude_interface(top_contact_layer,    raft_layer ? InterfaceLayerType::RaftContact : top_interfaces ? InterfaceLayerType::TopContact : InterfaceLayerType::InterfaceAsBase);
             extrude_interface(bottom_contact_layer, bottom_interfaces ? InterfaceLayerType::BottomContact : InterfaceLayerType::InterfaceAsBase);
             extrude_interface(interface_layer,      top_interfaces ? InterfaceLayerType::Interface : InterfaceLayerType::InterfaceAsBase);

@@ -216,6 +216,9 @@ void AppConfig::set_defaults()
     if (get("gcode_preview_gpu_accel").empty())
         set_bool("gcode_preview_gpu_accel", true);
 
+    if (get("enable_soft_shadows").empty())
+        set_bool("enable_soft_shadows", false);
+
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())
         set_bool("show_hints", true);
@@ -399,6 +402,10 @@ void AppConfig::set_defaults()
     // if (get("staff_pick_switch").empty()) {
     //     set_bool("staff_pick_switch", false);
     // }
+
+    if (get("enable_model_station").empty()) {
+        set_bool("enable_model_station", true);
+    }
 
     if (get("sync_system_preset").empty()) {
         set_bool("sync_system_preset", true);

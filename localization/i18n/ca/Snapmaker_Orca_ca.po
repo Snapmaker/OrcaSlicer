@@ -4510,6 +4510,12 @@ msgstr "Opcions d'ordenació"
 msgid "Spacing"
 msgstr "Espaiat"
 
+msgid "Count"
+msgstr "Quantitat"
+
+msgid "Gap"
+msgstr "Espai"
+
 msgid "0 means auto spacing."
 msgstr "0 significa espaiat automàtic."
 
@@ -6255,10 +6261,7 @@ msgstr ""
 "obstruir en imprimir aquest filament en un recinte tancat. Obriu la porta "
 "principal i/o traieu el vidre superior."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "La duresa del broquet que requereix el filament és superior a la duresa del "
 "broquet predeterminat de la impressora. Substituïu per un broquet endurit o "
@@ -20175,3 +20178,23 @@ msgstr ""
 
 #~ msgid "End end: "
 #~ msgstr "Final: "
+msgid "Jump to: Support on build plate only"
+msgstr "Jump to: Support on build plate only"
+
+msgid "Jump to: Support"
+msgstr "Jump to: Support"
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+

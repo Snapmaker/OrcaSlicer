@@ -45,9 +45,6 @@
 #define _L(s) Slic3r::I18N::translate(s)
 
 namespace Slic3r {
-const std::vector<std::string> CONST_FILAMENTS = {
-    "", "4", "8", "0C", "1C", "2C", "3C", "4C", "5C", "6C", "7C", "8C", "9C", "AC", "BC", "CC", "DC",
-}; // 5                           10                            15    16
     // BBS initialization of static variables
     std::map<size_t, ExtruderParams> Model::extruderParamsMap = { {0,{"",0,0}}};
     GlobalSpeedMap Model::printSpeedMap{};
@@ -270,9 +267,9 @@ Model Model::read_from_file(const std::string&                                  
         ObjInfo                 obj_info;
         result = load_obj(input_file.c_str(), &model, obj_info, message);
         if (result){
-            unsigned char first_extruder_id;
+            unsigned int first_extruder_id;
             if (obj_info.vertex_colors.size() > 0) {
-                std::vector<unsigned char> vertex_filament_ids;
+                std::vector<unsigned int> vertex_filament_ids;
                 if (objFn) { // 1.result is ok and pop up a dialog
                     objFn(obj_info.vertex_colors, false, vertex_filament_ids, first_extruder_id);
                     if (vertex_filament_ids.size() > 0) {
@@ -280,7 +277,7 @@ Model Model::read_from_file(const std::string&                                  
                     }
                 }
             } else if (obj_info.face_colors.size() > 0 && obj_info.has_uv_png == false) { // mtl file
-                std::vector<unsigned char> face_filament_ids;
+                std::vector<unsigned int> face_filament_ids;
                 if (objFn) { // 1.result is ok and pop up a dialog
                     objFn(obj_info.face_colors, obj_info.is_single_mtl, face_filament_ids, first_extruder_id);
                     if (face_filament_ids.size() > 0) {
@@ -458,7 +455,7 @@ ModelObject* Model::add_object(const char *name, const char *path, const Triangl
     new_volume->source.volume_idx = (int)new_object->volumes.size() - 1;
     // BBS: set extruder id to 1
     if (!new_object->config.has("extruder") || new_object->config.extruder() == 0)
-        new_object->config.set_key_value("extruder", new ConfigOptionInt(0));
+        new_object->config.set_key_value("extruder", new ConfigOptionInt(1));
     new_object->invalidate_bounding_box();
     return new_object;
 }
@@ -476,7 +473,7 @@ ModelObject* Model::add_object(const char *name, const char *path, TriangleMesh 
     new_volume->source.volume_idx = (int)new_object->volumes.size() - 1;
     // BBS: set default extruder id to 1
     if (!new_object->config.has("extruder") || new_object->config.extruder() == 0)
-        new_object->config.set_key_value("extruder", new ConfigOptionInt(0));
+        new_object->config.set_key_value("extruder", new ConfigOptionInt(1));
     new_object->invalidate_bounding_box();
     return new_object;
 }
@@ -487,7 +484,7 @@ ModelObject* Model::add_object(const ModelObject &other)
     new_object->set_model(this);
     // BBS: set default extruder id to 1
     if (!new_object->config.has("extruder") || new_object->config.extruder() == 0)
-        new_object->config.set_key_value("extruder", new ConfigOptionInt(0));
+        new_object->config.set_key_value("extruder", new ConfigOptionInt(1));
     this->objects.push_back(new_object);
     // BBS: backup
     if (need_backup) {
@@ -502,6 +499,22 @@ ModelObject* Model::add_object(const ModelObject &other)
         Slic3r::save_object_mesh(*new_object);
     }
     return new_object;
+}
+
+bool assemble_transform_is_sane(const Transform3d& transform)
+{
+    if (!transform.matrix().allFinite())
+        return false;
+    if (transform.translation().cwiseAbs().maxCoeff() > ASSEMBLY_TRANSFORM_SANITY_LIMIT)
+        return false;
+    // Bound the overall scale before decomposition, then reject collapsed axes
+    // and linearly dependent columns. The norm alone cannot detect either.
+    const double linear_norm = transform.linear().norm();
+    if (linear_norm <= 1e-6 || linear_norm >= 1e6)
+        return false;
+    // Singular values are non-negative, so valid mirrored transforms remain valid.
+    const Eigen::JacobiSVD<Eigen::Matrix3d> svd(transform.linear());
+    return svd.singularValues().minCoeff() > 1e-6;
 }
 
 void Model::InitializeAssemblyPositions(const ModelObjectPtrs& modelObjects)
@@ -531,6 +544,35 @@ void Model::InitializeAssemblyPositions(const ModelObjectPtrs& modelObjects)
         }
 
         validatedObjects.push_back(modelObject);
+    }
+
+    // BBS: sanitize corrupted assemble transforms before they are used as layout
+    // input. sceneBox below is computed from the *existing* (not laid-out here)
+    // objects too, so any insane value would be amplified into the offsets of
+    // every newly loaded object (feedback loop of this very algorithm).
+    for (ModelObject* modelObject : objects) {
+        if (modelObject == nullptr)
+            continue;
+        for (ModelInstance* instance : modelObject->instances) {
+            if (instance == nullptr)
+                continue;
+            if (instance->is_assemble_initialized() &&
+                !assemble_transform_is_sane(instance->get_assemble_transformation().get_matrix())) {
+                BOOST_LOG_TRIVIAL(warning)
+                    << "InitializeAssemblyPositions: reset insane assemble transform for object '"
+                    << modelObject->name << "'";
+                instance->set_assemble_transformation(instance->get_transformation());
+            }
+            // The explosion-slider offset is nullified at ratio 1 but would fling
+            // parts to astronomic distances once the slider moves; sanitize it too.
+            const Vec3d ofs2ass = instance->get_offset_to_assembly();
+            if (!ofs2ass.allFinite() || ofs2ass.cwiseAbs().maxCoeff() > ASSEMBLY_TRANSFORM_SANITY_LIMIT) {
+                BOOST_LOG_TRIVIAL(warning)
+                    << "InitializeAssemblyPositions: reset insane offset_to_assembly for object '"
+                    << modelObject->name << "'";
+                instance->set_offset_to_assembly(Vec3d::Zero());
+            }
+        }
     }
 
     BoundingBoxf3 sceneBox = CalculateAssemblyBoundingBox(validatedObjects);
@@ -593,7 +635,17 @@ void Model::InitializeAssemblyPositions(const ModelObjectPtrs& modelObjects)
                                            previousInstanceMaxY + ASSEMBLY_OBJECT_GAP + instanceBox.size().y() * 0.5;
             const Vec3d assemblyOffset(objectCenterX - instanceBox.center().x(),
                                        instanceCenterY - instanceBox.center().y(), -instanceBox.min.z());
-            instance->set_assemble_offset(assemblyOffset);
+            // BBS: refuse to write an insane offset out of the layout; fall back
+            // to the plate transformation instead of feeding the amplifier further.
+            if (assemblyOffset.allFinite() && assemblyOffset.cwiseAbs().maxCoeff() <= ASSEMBLY_TRANSFORM_SANITY_LIMIT) {
+                instance->set_assemble_offset(assemblyOffset);
+            }
+            else {
+                BOOST_LOG_TRIVIAL(error)
+                    << "InitializeAssemblyPositions: refused insane assembly offset for object '"
+                    << modelObject->name << "', x=" << assemblyOffset.x();
+                instance->set_assemble_transformation(instance->get_transformation());
+            }
             previousInstanceMaxY = instanceCenterY + instanceBox.size().y() * 0.5;
             firstValidInstance = false;
         }
@@ -2108,6 +2160,14 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
     std::vector<Transform3d> all_transfos;
     std::vector<std::pair<int, int>> volume_mesh_counts;
     all_meshes.reserve(this->volumes.size() * 5);
+    // new-face -> source-face mapping per entry of all_meshes.
+    std::vector<std::unordered_map<int, int>> all_ships;
+    // Per source volume, the serialized per-face facet annotations of the four paintable
+    // types, captured before the mesh split re-indexes the faces.
+    struct VolumePaintStrings {
+        std::vector<std::string> mmu, sup, seam, fuzzy;
+    };
+    std::vector<VolumePaintStrings> volume_paints(this->volumes.size());
 
     // Only count model parts when deciding whether this is a "multi volume" object.
     // Non-solid volumes (negative volumes, modifiers, support blockers/enforcers) must not
@@ -2156,13 +2216,31 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
 
         if (!is_multi_volume_object) {
             //BBS: not multi volume object, then split mesh.
-            std::vector<TriangleMesh> volume_meshes = volume->mesh().split();
+            // Serialize the per-face facet annotations before the split re-indexes the
+            // faces, then split with the new-face -> source-face mapping recorded.
+            {
+                VolumePaintStrings &paint = volume_paints[volume_idx];
+                const size_t face_count = volume->mesh().its.indices.size();
+                paint.mmu.reserve(face_count);
+                paint.sup.reserve(face_count);
+                paint.seam.reserve(face_count);
+                paint.fuzzy.reserve(face_count);
+                for (size_t i = 0; i < face_count; ++i) {
+                    paint.mmu.emplace_back(volume->mmu_segmentation_facets.get_triangle_as_string(int(i)));
+                    paint.sup.emplace_back(volume->supported_facets.get_triangle_as_string(int(i)));
+                    paint.seam.emplace_back(volume->seam_facets.get_triangle_as_string(int(i)));
+                    paint.fuzzy.emplace_back(volume->fuzzy_skin_facets.get_triangle_as_string(int(i)));
+                }
+            }
+            std::vector<std::unordered_map<int, int>> volume_ships;
+            std::vector<TriangleMesh> volume_meshes = volume->mesh().split_and_save_relationship(volume_ships);
             int mesh_count = 0;
-            for (TriangleMesh& mesh : volume_meshes) {
-                if (mesh.facets_count() < 3)
+            for (int m = 0; m < int(volume_meshes.size()); m++) {
+                if (volume_meshes[m].facets_count() < 3)
                     continue;
 
-                all_meshes.emplace_back(std::move(mesh));
+                all_meshes.emplace_back(std::move(volume_meshes[m]));
+                all_ships.emplace_back(std::move(volume_ships[m]));
                 all_transfos.emplace_back(volume->get_matrix());
                 mesh_count++;
             }
@@ -2171,6 +2249,7 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
             //BBS: multi volume object, then only split to volume
             if (volume->mesh().facets_count() >= 3) {
                 all_meshes.emplace_back(std::move(volume->mesh()));
+                all_ships.emplace_back();
                 all_transfos.emplace_back(volume->get_matrix());
                 volume_mesh_counts.push_back({ volume_idx, 1 });
             }
@@ -2186,16 +2265,22 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
         ModelVolume* volume = this->volumes[mesh_info.first];
 
         std::vector<TriangleMesh> meshes;
+        std::vector<const std::unordered_map<int, int>*> mesh_ships;
         for (int mesh_idx = volume_mesh_begin; mesh_idx < volume_mesh_begin + mesh_info.second; mesh_idx++) {
             meshes.emplace_back(std::move(all_meshes[mesh_idx]));
+            mesh_ships.emplace_back(&all_ships[mesh_idx]);
         }
         volume_mesh_begin += mesh_info.second;
-
         size_t counter = 1;
+        size_t mesh_entry = 0;
         for (TriangleMesh& mesh : meshes) {
             // FIXME: crashes if not satisfied
-            if (mesh.facets_count() < 3)
+            if (mesh.facets_count() < 3) {
+                ++ mesh_entry;
                 continue;
+            }
+            const std::unordered_map<int, int>& ship = *mesh_ships[mesh_entry];
+            ++ mesh_entry;
 
             // Bounding box of this part in the object coordinate system, needed to decide
             // which non-solid volumes shall be re-attached to the new object. Computed before the
@@ -2231,6 +2316,25 @@ void ModelObject::split(ModelObjectPtrs* new_objects)
                 if (new_vol->mmu_segmentation_facets.timestamp() == volume->mmu_segmentation_facets.timestamp())
                     new_vol->mmu_segmentation_facets.reset(); // BBS: let next assign take effect
                 new_vol->mmu_segmentation_facets.assign(volume->mmu_segmentation_facets);
+            }
+            else if (! ship.empty()) {
+                // the mesh was split, so carry the facet annotations over from the
+                // source faces through the new-face -> source-face mapping
+                const VolumePaintStrings &paint = volume_paints[mesh_info.first];
+                for (int i = 0; i < int(new_vol->mesh().its.indices.size()); ++i) {
+                    auto it = ship.find(i);
+                    if (it == ship.end())
+                        continue;
+                    const int old_face = it->second;
+                    if (! paint.mmu[old_face].empty())
+                        new_vol->mmu_segmentation_facets.set_triangle_from_string(i, paint.mmu[old_face]);
+                    if (! paint.sup[old_face].empty())
+                        new_vol->supported_facets.set_triangle_from_string(i, paint.sup[old_face]);
+                    if (! paint.seam[old_face].empty())
+                        new_vol->seam_facets.set_triangle_from_string(i, paint.seam[old_face]);
+                    if (! paint.fuzzy[old_face].empty())
+                        new_vol->fuzzy_skin_facets.set_triangle_from_string(i, paint.fuzzy[old_face]);
+                }
             }
 
             // BBS: clear volume's config, as we already set them into object
@@ -2705,24 +2809,22 @@ std::vector<int> ModelVolume::get_extruders() const
         return std::vector<int>();
 
     if (mmu_segmentation_facets.timestamp() != mmuseg_ts) {
-        std::vector<indexed_triangle_set> its_per_type;
-        mmuseg_extruders.clear();
-        mmuseg_ts = mmu_segmentation_facets.timestamp();
-        mmu_segmentation_facets.get_facets(*this, its_per_type);
-        for (int idx = 1; idx < its_per_type.size(); idx++) {
-            indexed_triangle_set& its = its_per_type[idx];
-            if (its.indices.empty())
-                continue;
-
-            mmuseg_extruders.push_back(idx);
+        // Read painted-extruder presence from the encoded used_states flags.
+        // Materializing facets geometry here would build a full temporary selector.
+        const auto&               usedStates = mmu_segmentation_facets.get_data().used_states;
+        const auto                annotationTimestamp = mmu_segmentation_facets.timestamp();
+        std::vector<int>          paintedExtruders;
+        paintedExtruders.reserve(usedStates.size());
+        for (size_t idx = 1; idx < usedStates.size(); idx++) {
+            if (usedStates[idx])
+                paintedExtruders.push_back(static_cast<int>(idx));
         }
-
-        if (its_per_type.size() > 0 && its_per_type[0].indices.size() == 0) {
-            m_mmuseg_extruders_has_0_extruder = false;
-        }
-        else {
-            m_mmuseg_extruders_has_0_extruder = true;
-        }
+        mmuseg_extruders = std::move(paintedExtruders);
+        mmuseg_ts = annotationTimestamp;
+        // Roots that were never painted or split are not serialized and keep the default state 0.
+        const size_t serializedRootCount = mmu_segmentation_facets.get_data().triangles_to_split.size();
+        m_mmuseg_extruders_has_0_extruder = (!usedStates.empty() && usedStates[0]) ||
+            serializedRootCount < this->mesh().its.indices.size();
     }
 
     std::vector<int> volume_extruders = mmuseg_extruders;
@@ -2947,8 +3049,42 @@ std::string ModelVolume::type_to_string(const ModelVolumeType t)
 // This is useful to assign different materials to different volumes of an object.
 size_t ModelVolume::split(unsigned int max_extruders)
 {
-    std::vector<TriangleMesh> meshes = this->mesh().split();
-    if (meshes.size() <= 1)
+    const size_t face_count = this->mesh().its.indices.size();
+    std::vector<std::string> tris_mmu_strs, tris_sup_strs, tris_seam_strs, tris_fuzzy_strs;
+    tris_mmu_strs.reserve(face_count);
+    tris_sup_strs.reserve(face_count);
+    tris_seam_strs.reserve(face_count);
+    tris_fuzzy_strs.reserve(face_count);
+    for (size_t i = 0; i < face_count; ++i) {
+        tris_mmu_strs.emplace_back(mmu_segmentation_facets.get_triangle_as_string(int(i)));
+        tris_sup_strs.emplace_back(supported_facets.get_triangle_as_string(int(i)));
+        tris_seam_strs.emplace_back(seam_facets.get_triangle_as_string(int(i)));
+        tris_fuzzy_strs.emplace_back(fuzzy_skin_facets.get_triangle_as_string(int(i)));
+    }
+    // set_triangle_from_string() requires strictly increasing triangle ids, so walk
+    // the new faces in ascending order and look each one up in the ship.
+    auto restore_facets = [&tris_mmu_strs, &tris_sup_strs, &tris_seam_strs, &tris_fuzzy_strs]
+        (FacetsAnnotation &mmu, FacetsAnnotation &sup, FacetsAnnotation &seam, FacetsAnnotation &fuzzy,
+         size_t new_face_count, const std::unordered_map<int, int> &ship) {
+        for (int i = 0; i < int(new_face_count); ++i) {
+            auto it = ship.find(i);
+            if (it == ship.end())
+                continue;
+            const int old_face = it->second;
+            if (! tris_mmu_strs[old_face].empty())
+                mmu.set_triangle_from_string(i, tris_mmu_strs[old_face]);
+            if (! tris_sup_strs[old_face].empty())
+                sup.set_triangle_from_string(i, tris_sup_strs[old_face]);
+            if (! tris_seam_strs[old_face].empty())
+                seam.set_triangle_from_string(i, tris_seam_strs[old_face]);
+            if (! tris_fuzzy_strs[old_face].empty())
+                fuzzy.set_triangle_from_string(i, tris_fuzzy_strs[old_face]);
+        }
+    };
+
+    std::vector<std::unordered_map<int, int>> ships;
+    std::vector<TriangleMesh> meshes = this->mesh().split_and_save_relationship(ships);
+    if (meshes.size() <= 1 || meshes.size() != ships.size())
         return 1;
 
     // splited volume should not be text object
@@ -2962,7 +3098,8 @@ size_t ModelVolume::split(unsigned int max_extruders)
     unsigned int extruder_counter = 0;
     const Vec3d offset = this->get_offset();
 
-    for (TriangleMesh &mesh : meshes) {
+    for (size_t part = 0; part < meshes.size(); ++part) {
+        TriangleMesh& mesh = meshes[part];
         if (mesh.empty())
             // Repair may have removed unconnected triangles, thus emptying the mesh.
             continue;
@@ -2976,15 +3113,23 @@ size_t ModelVolume::split(unsigned int max_extruders)
             // reset the source to disable reload from disk
             this->source = ModelVolume::Source();
 
-            // BBS: reset facet annotations
+            // BBS: reset facet annotations, then carry the painting over from the
+            // source faces (exterior facets have no carry-over support).
             this->mmu_segmentation_facets.reset();
             this->exterior_facets.reset();
             this->supported_facets.reset();
             this->seam_facets.reset();
             this->fuzzy_skin_facets.reset();
+            restore_facets(this->mmu_segmentation_facets, this->supported_facets, this->seam_facets, this->fuzzy_skin_facets,
+                           this->mesh().its.indices.size(), ships[part]);
         }
-        else
-            this->object->volumes.insert(this->object->volumes.begin() + (++ivolume), new ModelVolume(object, *this, std::move(mesh)));
+        else {
+            ModelVolume* new_mv = new ModelVolume(object, *this, std::move(mesh));
+            this->object->volumes.insert(this->object->volumes.begin() + (++ivolume), new_mv);
+            // BBS: carry the painting over from the source faces.
+            restore_facets(new_mv->mmu_segmentation_facets, new_mv->supported_facets, new_mv->seam_facets, new_mv->fuzzy_skin_facets,
+                           new_mv->mesh().its.indices.size(), ships[part]);
+        }
 
         this->object->volumes[ivolume]->set_offset(Vec3d::Zero());
         this->object->volumes[ivolume]->center_geometry_after_creation();
@@ -3251,15 +3396,21 @@ void Model::setExtruderParams(const DynamicPrintConfig& config, int extruders_co
     }
 }
 
-static void get_real_filament_id(const unsigned char &id, std::string &result) {
-    if (id < CONST_FILAMENTS.size()) {
-        result = CONST_FILAMENTS[id];
-    } else {
-        result = "";//error
-    }
+static void get_real_filament_id(const unsigned int& id, std::string& result)
+{
+    static constexpr char HEX[] = "0123456789ABCDEF";
+    if (id == 0 || id > MAXIMUM_FILAMENT_NUMBER)
+        result.clear();
+    else if (id < 3)
+        result.assign(1, HEX[id * 4]);
+    else
+        // Same extension-nibble encoding as TriangleSelector::serialize().
+        result = std::string(1, HEX[(id - 3) % 15]) + std::string((id - 3) / 15, 'F') + "C";
 };
 
-bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &vertex_filament_ids, const unsigned char &first_extruder_id, Model *model)
+bool Model::obj_import_vertex_color_deal(const std::vector<unsigned int>& vertex_filament_ids,
+                                         const unsigned int&              first_extruder_id,
+                                         Model*                           model)
 {
     if (vertex_filament_ids.size() == 0) {
         return false;
@@ -3267,15 +3418,15 @@ bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &verte
     // 2.generate mmu_segmentation_facets
     if (model->objects.size() == 1 ) {
         auto obj = model->objects[0];
-        obj->config.set("extruder", first_extruder_id);
+        obj->config.set("extruder", int(first_extruder_id));
         if (obj->volumes.size() == 1) {
             enum VertexColorCase {
                 _3_SAME_COLOR,
                 _3_DIFF_COLOR,
                 _2_SAME_1_DIFF_COLOR,
             };
-            auto calc_vertex_color_case = [](const unsigned char &c0, const unsigned char &c1, const unsigned char &c2, VertexColorCase &vertex_color_case,
-                                             unsigned char &iso_index) {
+            auto calc_vertex_color_case = [](const unsigned int& c0, const unsigned int& c1, const unsigned int& c2,
+                                             VertexColorCase& vertex_color_case, unsigned char& iso_index) {
                 if (c0 == c1 && c1 == c2) {
                     vertex_color_case = VertexColorCase::_3_SAME_COLOR;
                 } else if (c0 != c1 && c1 != c2 && c0 != c2) {
@@ -3297,8 +3448,9 @@ bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &verte
                 return std::abs((v0 - v1).cross(v0 - v2).norm()) / 2;
             };
             auto volume = obj->volumes[0];
-            volume->config.set("extruder", first_extruder_id);
+            volume->config.set("extruder", int(first_extruder_id));
             auto face_count = volume->mesh().its.indices.size();
+            volume->mmu_segmentation_facets.reset();
             volume->mmu_segmentation_facets.reserve(face_count);
             if (volume->mesh().its.vertices.size() != vertex_filament_ids.size()) {
                 return false;
@@ -3308,7 +3460,7 @@ bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &verte
                 auto filament_id0 = vertex_filament_ids[face[0]];
                 auto filament_id1 = vertex_filament_ids[face[1]];
                 auto filament_id2 = vertex_filament_ids[face[2]];
-                if (filament_id0 <= 1 && filament_id1 <= 1 && filament_id2 <= 2) {
+                if (filament_id0 == first_extruder_id && filament_id1 == first_extruder_id && filament_id2 == first_extruder_id) {
                     continue;
                 }
                 if (i == 0) {
@@ -3381,23 +3533,26 @@ bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &verte
     return false;
 }
 
-bool Model::obj_import_face_color_deal(const std::vector<unsigned char> &face_filament_ids, const unsigned char &first_extruder_id, Model *model)
+bool Model::obj_import_face_color_deal(const std::vector<unsigned int>& face_filament_ids,
+                                       const unsigned int&              first_extruder_id,
+                                       Model*                           model)
 {
     if (face_filament_ids.size() == 0) { return false; }
     // 2.generate mmu_segmentation_facets
     if (model->objects.size() == 1) {
         auto obj = model->objects[0];
-        obj->config.set("extruder", first_extruder_id);
+        obj->config.set("extruder", int(first_extruder_id));
         if (obj->volumes.size() == 1) {
             auto volume        = obj->volumes[0];
-            volume->config.set("extruder", first_extruder_id);
+            volume->config.set("extruder", int(first_extruder_id));
             auto face_count    = volume->mesh().its.indices.size();
+            volume->mmu_segmentation_facets.reset();
             volume->mmu_segmentation_facets.reserve(face_count);
             if (volume->mesh().its.indices.size() != face_filament_ids.size()) { return false; }
             for (size_t i = 0; i < volume->mesh().its.indices.size(); i++) {
                 auto face         = volume->mesh().its.indices[i];
                 auto filament_id = face_filament_ids[i];
-                if (filament_id <= 1) { continue; }
+                if (filament_id == first_extruder_id) { continue; }
                 std::string result;
                 get_real_filament_id(filament_id, result);
                 volume->mmu_segmentation_facets.set_triangle_from_string(i, result);
@@ -3723,6 +3878,17 @@ bool FacetsAnnotation::has_facets(const ModelVolume& mv, EnforcerBlockerType typ
     return TriangleSelector::has_facets(m_data, type);
 }
 
+bool FacetsAnnotation::has_facets_including_implicit_none(const ModelVolume& mv) const
+{
+    // Serialization omits untouched NONE roots. Avoid rebuilding the full mesh selector
+    // when at least one root was omitted; that root is implicitly NONE.
+    if (m_data.triangles_to_split.empty() ||
+        m_data.triangles_to_split.size() < mv.mesh().its.indices.size())
+        return true;
+
+    return TriangleSelector::has_facets(m_data, EnforcerBlockerType::NONE);
+}
+
 bool FacetsAnnotation::set(const TriangleSelector& selector)
 {
     TriangleSelector::TriangleSplittingData sel_map = selector.serialize();
@@ -3738,6 +3904,7 @@ void FacetsAnnotation::reset()
 {
     m_data.triangles_to_split.clear();
     m_data.bitstream.clear();
+    m_data.reset_used_states();
     this->touch();
 }
 

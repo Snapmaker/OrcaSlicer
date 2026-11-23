@@ -65,6 +65,17 @@ class BBLProject;
 
 class KeyStore;
 
+// BBS: sanity limit for assemble-view transforms (1e6 mm = 1 km, far beyond any
+// printer scene). Assemble data beyond this limit is treated as corrupted
+// (feedback-amplification defect of Model::InitializeAssemblyPositions) and is
+// reset on layout, or dropped on 3MF load/save.
+constexpr double ASSEMBLY_TRANSFORM_SANITY_LIMIT = 1e6;
+
+// BBS: returns true when an assemble transform is usable for layout and safe to
+// persist: finite entries, translation within ASSEMBLY_TRANSFORM_SANITY_LIMIT
+// and a non-degenerate linear part.
+bool assemble_transform_is_sane(const Transform3d& transform);
+
 namespace UndoRedo {
 	class StackImpl;
 }
@@ -748,6 +759,8 @@ public:
                                                     const EnforcerBlockerStateMap &state_map);
     indexed_triangle_set get_facets_strict(const ModelVolume& mv, EnforcerBlockerType type) const;
     bool has_facets(const ModelVolume& mv, EnforcerBlockerType type) const;
+    // Includes the implicit NONE roots that serialization omits from m_data.
+    bool has_facets_including_implicit_none(const ModelVolume& mv) const;
     bool empty() const { return m_data.triangles_to_split.empty(); }
 
     // Following method clears the config and increases its timestamp, so the deleted
@@ -1619,8 +1632,12 @@ public:
                                 ObjImportColorFn           objFn                = nullptr
                                 );
     // BBS
-    static bool    obj_import_vertex_color_deal(const std::vector<unsigned char> &vertex_filament_ids, const unsigned char &first_extruder_id, Model *model);
-    static bool    obj_import_face_color_deal(const std::vector<unsigned char> &face_filament_ids, const unsigned char &first_extruder_id, Model *model);
+    static bool    obj_import_vertex_color_deal(const std::vector<unsigned int>& vertex_filament_ids,
+                                                const unsigned int&              first_extruder_id,
+                                                Model*                           model);
+    static bool    obj_import_face_color_deal(const std::vector<unsigned int>& face_filament_ids,
+                                              const unsigned int&              first_extruder_id,
+                                              Model*                           model);
     static double findMaxSpeed(const ModelObject* object);
     static double getThermalLength(const ModelVolume* modelVolumePtr);
     static double getThermalLength(const std::vector<ModelVolume*> modelVolumePtrs);

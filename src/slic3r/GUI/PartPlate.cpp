@@ -80,11 +80,20 @@ class Bed3D;
 
 namespace {
 
-template <typename ConfigLike>
-int resolve_sparse_infill_filament(const ConfigLike &config, int inherited_sparse_infill_filament)
+// Effective filament for a feature key (wall/sparse/solid) on an object, under the
+// "Default" semantics: an object override (>= 1) wins; otherwise the global value
+// (>= 1) flows in; a global "Default" (0) resolves to the object's own extruder,
+// then to filament 1 — mirroring region_config_from_model_volume().
+template <typename ConfigLike, typename GlobalConfigLike>
+int effective_feature_filament(const ConfigLike &config, const GlobalConfigLike &global_config, const char *key)
 {
-    const ConfigOption *sparse_opt = config.option("sparse_infill_filament");
-    return sparse_opt != nullptr && sparse_opt->getInt() > 0 ? sparse_opt->getInt() : inherited_sparse_infill_filament;
+    if (const ConfigOption *opt = config.option(key); opt != nullptr && opt->getInt() > 0)
+        return opt->getInt();
+    if (const ConfigOption *opt = global_config.option(key); opt != nullptr && opt->getInt() > 0)
+        return opt->getInt();
+    if (const ConfigOption *opt = config.option("extruder"); opt != nullptr && opt->getInt() > 0)
+        return opt->getInt();
+    return 1;
 }
 
 struct RasterizedTile
@@ -1224,12 +1233,16 @@ void PartPlate::render_grid(bool bottom) {
 		else
             color = m_partplate_list->m_is_dark ? LINE_TOP_DARK_COLOR : LINE_TOP_COLOR;
 	}
+    // Fix: like the plate background, grid lines do not write depth; at low view angles their line depth
+    // came closer than the soft shadow receiver drawn over the plate and cut holes into the shadow
+    glsafe(::glDepthMask(GL_FALSE));
     m_gridlines.set_color(color);
     m_gridlines.render();
 
 	glsafe(::glLineWidth(2.0f * m_scale_factor));
     m_gridlines_bolder.set_color(color);
     m_gridlines_bolder.render();
+    glsafe(::glDepthMask(GL_TRUE));
 }
 
 void PartPlate::render_height_limit(PartPlate::HeightLimitMode mode)
@@ -1406,7 +1419,8 @@ void PartPlate::ShowRightIconTooltip(int hoverId)
         show_tooltip(is_locked() ? _u8L("Unlock current plate") : _u8L("Lock current plate"));
         break;
     case 5:
-        show_tooltip(_u8L("Customize current plate"));
+        if (m_partplate_list != nullptr && m_partplate_list->render_plate_settings)
+            show_tooltip(_u8L("Customize current plate"));
         break;
     case 6:
         show_tooltip(_u8L("Edit current plate name"));
@@ -1470,29 +1484,23 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
             if (useIconAtlas) {
                 const RightIconBatchKey key = BuildRightIconBatchKey(hover_id, hasPlateSettings);
                 rightIconsRendered = RenderRightIconBatch(key);
-                if (rightIconsRendered) {
-                    ShowRightIconTooltip(hover_id);
-                }
             }
 
             if (!rightIconsRendered) {
                 if (hover_id == 1) {
                     render_icon_texture(m_del_icon.model, m_partplate_list->m_del_hovered_texture);
-                    show_tooltip(_u8L("Remove current plate (if not last one)"));
                 }
                 else
                     render_icon_texture(m_del_icon.model, m_partplate_list->m_del_texture);
 
                 if (hover_id == 2) {
                     render_icon_texture(m_orient_icon.model, m_partplate_list->m_orient_hovered_texture);
-                    show_tooltip(_u8L("Auto orient objects on current plate"));
                 }
                 else
                     render_icon_texture(m_orient_icon.model, m_partplate_list->m_orient_texture);
 
                 if (hover_id == 3) {
                     render_icon_texture(m_arrange_icon.model, m_partplate_list->m_arrange_hovered_texture);
-                    show_tooltip(_u8L("Arrange objects on current plate"));
                 }
                 else
                     render_icon_texture(m_arrange_icon.model, m_partplate_list->m_arrange_texture);
@@ -1500,11 +1508,9 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                 if (hover_id == 4) {
                     if (this->is_locked()) {
                         render_icon_texture(m_lock_icon.model, m_partplate_list->m_locked_hovered_texture);
-                        show_tooltip(_u8L("Unlock current plate"));
                     }
                     else {
                         render_icon_texture(m_lock_icon.model, m_partplate_list->m_lockopen_hovered_texture);
-                        show_tooltip(_u8L("Lock current plate"));
                     }
                 } else {
                     if (this->is_locked())
@@ -1516,14 +1522,12 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                 if (hover_id == 6) {
                     render_icon_texture(m_plate_name_edit_icon.model,
                                         m_partplate_list->m_plate_name_edit_hovered_texture);
-                    show_tooltip(_u8L("Edit current plate name"));
                 }
                 else
                     render_icon_texture(m_plate_name_edit_icon.model, m_partplate_list->m_plate_name_edit_texture);
 
                 if (hover_id == 7) {
                     render_icon_texture(m_move_front_icon.model, m_partplate_list->m_move_front_hovered_texture);
-                    show_tooltip(_u8L("Move plate to the front"));
                 } else
                     render_icon_texture(m_move_front_icon.model, m_partplate_list->m_move_front_texture);
 
@@ -1535,8 +1539,6 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                         else
                             render_icon_texture(m_plate_settings_icon.model,
                                                 m_partplate_list->m_plate_settings_changed_hovered_texture);
-
-                        show_tooltip(_u8L("Customize current plate"));
                     } else {
                         if (!hasPlateSettings)
                             render_icon_texture(m_plate_settings_icon.model,
@@ -1845,59 +1847,67 @@ static void expand_plate_extruders(std::vector<int>& ids)
 		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 	}
 }
+
+static void get_object_filament(const ModelConfigObject& model_config, 
+    const DynamicPrintConfig& glb_config, std::vector<int>& plate_extruders)
+{
+    for(const char* key : { "wall_filament", "sparse_infill_filament", "solid_infill_filament" }){
+        const int obj_filament = effective_feature_filament(model_config, glb_config, key);
+        if (obj_filament > 0)
+            plate_extruders.push_back(obj_filament);
+    }
+}
+
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode) const
 {
-	std::vector<int> plate_extruders;
-	// if gcode.3mf file
-	if (m_model->objects.empty()) {
-		for (int i = 0; i < slice_filaments_info.size(); i++) {
-			plate_extruders.push_back(slice_filaments_info[i].id + 1);
-		}
-		return plate_extruders;
-	}
+    std::vector<int> plate_extruders;
+    // if gcode.3mf file
+    if (m_model->objects.empty()) {
+        for (int i = 0; i < slice_filaments_info.size(); i++) {
+            plate_extruders.push_back(slice_filaments_info[i].id + 1);
+        }
+        return plate_extruders;
+    }
 
-	// if 3mf file
-	const DynamicPrintConfig& glb_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-	int glb_support_intf_extr = glb_config.opt_int("support_interface_filament");
-	int glb_support_extr = glb_config.opt_int("support_filament");
-	int glb_wall_extr = glb_config.opt_int("wall_filament");
-	int glb_sparse_infill_extr = glb_config.opt_int("sparse_infill_filament");
-	int glb_solid_infill_extr = glb_config.opt_int("solid_infill_filament");
-	bool glb_support = glb_config.opt_bool("enable_support");
+    // if 3mf file
+    const DynamicPrintConfig& glb_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    int glb_support_intf_extr = glb_config.opt_int("support_interface_filament");
+    int glb_support_extr = glb_config.opt_int("support_filament");
+    bool glb_support = glb_config.opt_bool("enable_support");
     glb_support |= glb_config.opt_int("raft_layers") > 0;
 
-	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++) {
-		if (!contain_instance_totally(obj_idx, 0))
-			continue;
+    for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++) {
+        if (!contain_instance_totally(obj_idx, 0))
+            continue;
 
-		ModelObject* mo = m_model->objects[obj_idx];
-		for (ModelVolume* mv : mo->volumes) {
-			std::vector<int> volume_extruders = mv->get_extruders();
-			plate_extruders.insert(plate_extruders.end(), volume_extruders.begin(), volume_extruders.end());
-		}
+        ModelObject* mo = m_model->objects[obj_idx];
+        for (ModelVolume* mv : mo->volumes) {
+            std::vector<int> volume_extruders = mv->get_extruders();
+            plate_extruders.insert(plate_extruders.end(), volume_extruders.begin(), volume_extruders.end());
+        }
 
-		// layer range
+        // layer range
         for (auto layer_range : mo->layer_config_ranges) {
             if (layer_range.second.has("extruder")) {
                 if (auto id = layer_range.second.option("extruder")->getInt(); id > 0)
-					plate_extruders.push_back(id);
-			}
-		}
-
-		bool obj_support = false;
-		const ConfigOption* obj_support_opt = mo->config.option("enable_support");
-        const ConfigOption *obj_raft_opt    = mo->config.option("raft_layers");
-		if (obj_support_opt != nullptr || obj_raft_opt != nullptr) {
-            if (obj_support_opt != nullptr)
-				obj_support = obj_support_opt->getBool();
-            if (obj_raft_opt != nullptr)
-				obj_support |= obj_raft_opt->getInt() > 0;
+                    plate_extruders.push_back(id);
+            }
         }
-		else
-			obj_support = glb_support;
+
+        bool obj_support = false;
+        const ConfigOption* obj_support_opt = mo->config.option("enable_support");
+        const ConfigOption *obj_raft_opt = mo->config.option("raft_layers");
+        if (obj_support_opt != nullptr || obj_raft_opt != nullptr) {
+            if (obj_support_opt != nullptr)
+                obj_support = obj_support_opt->getBool();
+            if (obj_raft_opt != nullptr)
+                obj_support |= obj_raft_opt->getInt() > 0;
+        }
+        else
+            obj_support = glb_support;
 
         if (obj_support) {
-            int                 obj_support_intf_extr = 0;
+            int obj_support_intf_extr = 0;
             const ConfigOption* support_intf_extr_opt = mo->config.option("support_interface_filament");
             if (support_intf_extr_opt != nullptr)
                 obj_support_intf_extr = support_intf_extr_opt->getInt();
@@ -1906,7 +1916,7 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode) const
             else if (glb_support_intf_extr != 0)
                 plate_extruders.push_back(glb_support_intf_extr);
 
-            int                 obj_support_extr = 0;
+            int obj_support_extr = 0;
             const ConfigOption* support_extr_opt = mo->config.option("support_filament");
             if (support_extr_opt != nullptr)
                 obj_support_extr = support_extr_opt->getInt();
@@ -1916,51 +1926,30 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode) const
                 plate_extruders.push_back(glb_support_extr);
         }
 
-        int obj_wall_extr = glb_wall_extr;
-		const ConfigOption* wall_opt = mo->config.option("wall_filament");
-		if (wall_opt != nullptr)
-			obj_wall_extr = wall_opt->getInt();
-		if (obj_wall_extr != 1)
-			plate_extruders.push_back(obj_wall_extr);
+        get_object_filament(mo->config, glb_config, plate_extruders);
+    }
 
-		const int object_sparse_infill_extr = resolve_sparse_infill_filament(mo->config, glb_sparse_infill_extr);
-		if (object_sparse_infill_extr != 1)
-			plate_extruders.push_back(object_sparse_infill_extr);
-
-		int obj_solid_infill_extr = 1;
-		const ConfigOption* solid_infill_opt = mo->config.option("solid_infill_filament");
-		if (solid_infill_opt != nullptr)
-			obj_solid_infill_extr = solid_infill_opt->getInt();
-		if (obj_solid_infill_extr != 1)
-			plate_extruders.push_back(obj_solid_infill_extr);
-		else if (glb_solid_infill_extr != 1)
-			plate_extruders.push_back(glb_solid_infill_extr);
-
-	}
-
-	if (conside_custom_gcode) {
-		//BBS
+    if (conside_custom_gcode) {
+        //BBS
         int nums_extruders = 0;
         if (const ConfigOptionStrings *color_option = dynamic_cast<const ConfigOptionStrings *>(wxGetApp().preset_bundle->project_config.option("filament_colour"))) {
             nums_extruders = color_option->values.size();
             const size_t total_filaments = wxGetApp().preset_bundle->mixed_filaments.total_filaments(size_t(nums_extruders));
-			if (m_model->plates_custom_gcodes.find(m_plate_index) != m_model->plates_custom_gcodes.end()) {
-				for (auto item : m_model->plates_custom_gcodes.at(m_plate_index).gcodes) {
-					if (item.type == CustomGCode::Type::ToolChange && item.extruder <= int(total_filaments))
-						plate_extruders.push_back(item.extruder);
-				}
-			}
-		}
-	}
+            if (m_model->plates_custom_gcodes.find(m_plate_index) != m_model->plates_custom_gcodes.end()) {
+                for (auto item : m_model->plates_custom_gcodes.at(m_plate_index).gcodes) {
+                    if (item.type == CustomGCode::Type::ToolChange && item.extruder <= int(total_filaments))
+                        plate_extruders.push_back(item.extruder);
+                }
+            }
+        }
+    }
 
-	std::sort(plate_extruders.begin(), plate_extruders.end());
-	auto it_end = std::unique(plate_extruders.begin(), plate_extruders.end());
-	plate_extruders.resize(std::distance(plate_extruders.begin(), it_end));
+    std::sort(plate_extruders.begin(), plate_extruders.end());
+    auto it_end = std::unique(plate_extruders.begin(), plate_extruders.end());
+    plate_extruders.resize(std::distance(plate_extruders.begin(), it_end));
 
-		expand_plate_extruders(plate_extruders);
-
-
-	return plate_extruders;
+    expand_plate_extruders(plate_extruders);
+    return plate_extruders;
 }
 
 std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config) const
@@ -1974,9 +1963,6 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
     // if 3mf file
     int glb_support_intf_extr = full_config.opt_int("support_interface_filament");
 	int glb_support_extr = full_config.opt_int("support_filament");
-	int glb_wall_extr = full_config.opt_int("wall_filament");
-	int glb_sparse_infill_extr = full_config.opt_int("sparse_infill_filament");
-	int glb_solid_infill_extr = full_config.opt_int("solid_infill_filament");
 
     bool glb_support = full_config.opt_bool("enable_support");
     glb_support |= full_config.opt_int("raft_layers") > 0;
@@ -2060,25 +2046,7 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
             else if (glb_support_extr != 0)
                 plate_extruders.push_back(glb_support_extr);
 
-			int obj_wall_extr = glb_wall_extr;
-			const ConfigOption* wall_opt = object->config.option("wall_filament");
-			if (wall_opt != nullptr)
-				obj_wall_extr = wall_opt->getInt();
-			if (obj_wall_extr != 1)
-				plate_extruders.push_back(obj_wall_extr);
-
-			const int object_sparse_infill_extr = resolve_sparse_infill_filament(object->config, glb_sparse_infill_extr);
-			if (object_sparse_infill_extr != 1)
-				plate_extruders.push_back(object_sparse_infill_extr);
-
-			int obj_solid_infill_extr = 1;
-			const ConfigOption* solid_infill_opt = object->config.option("solid_infill_filament");
-			if (solid_infill_opt != nullptr)
-				obj_solid_infill_extr = solid_infill_opt->getInt();
-			if (obj_solid_infill_extr != 1)
-				plate_extruders.push_back(obj_solid_infill_extr);
-			else if (glb_solid_infill_extr != 1)
-				plate_extruders.push_back(glb_solid_infill_extr);
+            get_object_filament(object->config, full_config, plate_extruders);
         }
     }
 
@@ -2889,9 +2857,12 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 	std::set<std::pair<int, int>> temp_set;
 	std::set<std::pair<int, int>>::iterator it;
 	//update the obj_to_instance_set
+	//the caller must have removed every instance of obj_idx_removed beforehand, so only
+	//objects AFTER it shift back (a leftover == entry would be mis-attributed to the
+	//previous object and corrupted into a negative index when obj_idx_removed is 0)
 	for (it = obj_to_instance_set.begin(); it != obj_to_instance_set.end(); ++it)
 	{
-		if (it->first >= obj_idx_removed)
+		if (it->first > obj_idx_removed)
 			temp_set.insert(std::pair(it->first-1, it->second));
 		else
 			temp_set.insert(std::pair(it->first, it->second));
@@ -2903,7 +2874,7 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 	temp_set.clear();
 	for (it = instance_outside_set.begin(); it != instance_outside_set.end(); ++it)
 	{
-		if (it->first >= obj_idx_removed)
+		if (it->first > obj_idx_removed)
 			temp_set.insert(std::pair(it->first - 1, it->second));
 		else
 			temp_set.insert(std::pair(it->first, it->second));
@@ -2911,6 +2882,26 @@ void PartPlate::update_object_index(int obj_idx_removed, int obj_idx_max)
 	instance_outside_set.clear();
 	instance_outside_set = temp_set;
 
+}
+
+void PartPlate::remove_object(int obj_id)
+{
+	//remove every instance registration of obj_id from this plate: an object may
+	//have several instances spread over this plate (and over different plates)
+	for (auto it = obj_to_instance_set.begin(); it != obj_to_instance_set.end(); )
+	{
+		if (it->first == obj_id)
+			it = obj_to_instance_set.erase(it);
+		else
+			++it;
+	}
+	for (auto it = instance_outside_set.begin(); it != instance_outside_set.end(); )
+	{
+		if (it->first == obj_id)
+			it = instance_outside_set.erase(it);
+		else
+			++it;
+	}
 }
 
 void PartPlate::set_vase_mode_related_object_config(int obj_id) {
@@ -3781,7 +3772,8 @@ void PartPlateList::init()
 	assert(first_plate != NULL);
 	m_plate_list.push_back(first_plate);
 
-	m_print_index = 0;
+    // reset(false) keeps old prints (undo path), so never restart from an occupied index
+    m_print_index = NextFreePrintIndex();
 	if (printer_technology == ptFFF)
 	{
 		Print* print = new Print();
@@ -3806,6 +3798,21 @@ void PartPlateList::init()
 	unprintable_plate.set_index(1);
 
 	m_intialized = true;
+}
+
+int PartPlateList::NextFreePrintIndex() const
+{
+    int freeIndex = 0;
+    // std::map keys are sorted, rbegin() is the largest used index
+    if (!m_print_list.empty())
+    {
+        freeIndex = std::max(freeIndex, m_print_list.rbegin()->first + 1);
+    }
+    if (!m_gcode_result_list.empty())
+    {
+        freeIndex = std::max(freeIndex, m_gcode_result_list.rbegin()->first + 1);
+    }
+    return freeIndex;
 }
 
 //compute the origin for printable plate with index i
@@ -4183,7 +4190,6 @@ void PartPlateList::reset(bool do_init)
         init();
         m_plate_list[0]->set_filament_count(m_filament_count);
 	}
-		init();
 
 	return;
 }
@@ -4239,6 +4245,12 @@ int PartPlateList::create_plate(bool adjust_position)
 	{
 		Print* print = new Print();
 		GCodeResult* gcode = new GCodeResult();
+        // An occupied index would bind a print not owned by m_print_list
+        if (m_print_list.count(m_print_index) > 0 || m_gcode_result_list.count(m_print_index) > 0)
+        {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": print index %1% already in use") % m_print_index;
+            m_print_index = NextFreePrintIndex();
+        }
 		m_print_list.emplace(m_print_index, print);
 		m_gcode_result_list.emplace(m_print_index, gcode);
 		plate->set_print(print, gcode, m_print_index);
@@ -5005,6 +5017,24 @@ int PartPlateList::notify_instance_removed(int obj_id, int instance_id)
 	}
 
 	if (instance_id == -1) {
+		//the whole object is gone: drop every instance registration of obj_id (an
+		//object may have instances registered on different plates, and instance_id
+		//-1 only removed the (obj_id, 0) pair above), invalidate the plates, then
+		//shift back the registration indices of all objects after obj_id
+		for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
+		{
+			PartPlate* plate = m_plate_list[i];
+			assert(plate != NULL);
+
+			plate->remove_object(obj_id);
+			plate->update_slice_result_valid_state();
+			plate->thumbnail_data.reset();
+			plate->no_light_thumbnail_data.reset();
+			plate->top_thumbnail_data.reset();
+			plate->pick_thumbnail_data.reset();
+		}
+		unprintable_plate.remove_object(obj_id);
+
 		//update all the obj_ids which is bigger
 		for (unsigned int i = 0; i < (unsigned int)m_plate_list.size(); ++i)
 		{
@@ -5491,6 +5521,31 @@ void PartPlateList::render(const Transform3d& view_matrix, const Transform3d& pr
                 (*it)->render(view_matrix, projection_matrix, bottom, only_body, false, PartPlate::HEIGHT_LIMIT_NONE, -1, render_cali, show_grid);
 		}
 	}
+}
+
+void PartPlateList::RenderShadowReceivers()
+{
+    const std::lock_guard<std::mutex> localLock(m_plates_mutex);
+    for (PartPlate* plate : m_plate_list)
+    {
+        if (plate == nullptr || !plate->m_triangles.model.is_initialized())
+            continue;
+        plate->m_triangles.model.render();
+    }
+}
+
+void PartPlateList::RenderHoverTooltip(int hoverId)
+{
+    if (hoverId < 0)
+        return;
+
+    const std::lock_guard<std::mutex> localLock(m_plates_mutex);
+    const int plateIndex = hoverId / static_cast<int>(PartPlate::GRABBER_COUNT);
+    const int hoverAction = hoverId % static_cast<int>(PartPlate::GRABBER_COUNT);
+    if (plateIndex >= static_cast<int>(m_plate_list.size()) || m_plate_list[plateIndex] == nullptr)
+        return;
+
+    m_plate_list[plateIndex]->ShowRightIconTooltip(hoverAction);
 }
 
 /*int PartPlateList::select_plate_by_hover_id(int hover_id)

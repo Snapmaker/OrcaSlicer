@@ -4356,6 +4356,12 @@ msgstr "Arrangera val"
 msgid "Spacing"
 msgstr "Mellanrum"
 
+msgid "Count"
+msgstr "Antal"
+
+msgid "Gap"
+msgstr "Glapp"
+
 msgid "0 means auto spacing."
 msgstr ""
 
@@ -6035,10 +6041,7 @@ msgstr ""
 "printing this filament in a closed environment. Please open the front door "
 "and/or remove the upper glass."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Nozzelns hårdhet som filamentet kräver är högre än skrivarens standard för "
 "nozzeln. Byt ut den härdade nozzeln eller filamentet, annars kommer nozzeln "
@@ -18253,3 +18256,26 @@ msgstr ""
 
 #~ msgid "Orient the model"
 #~ msgstr "Orientera modellen"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Hoppa till: Stöd endast på byggplattan"
+
+msgid "Jump to: Support"
+msgstr "Hoppa till: Stöd"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Det har upptäckts överhäng utan stöd.\n"
+"Modellen \"%1%\" har %2% överhängsregion(er). Eftersom \"Stöd endast på byggplattan\" är aktiverat kan stöd inte sträcka sig ner till byggplattan. Försök att stänga av detta alternativ."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Det har upptäckts överhäng utan stöd.\n"
+"Modellen \"%1%\" har %2% överhängsregion(er) som inte kunde få stöd. Försök att justera stödinställningarna eller orientera om objektet."
+

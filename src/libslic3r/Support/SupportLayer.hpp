@@ -146,6 +146,8 @@ public:
 
 	// Polygons to be filled by the support pattern.
 	Polygons polygons;
+	// Bottom-only coverage when a normal support interface layer also has top coverage.
+	std::unique_ptr<Polygons> bottom_interface_polygons;
 	// Currently for the contact layers only.
 	std::unique_ptr<Polygons> contact_polygons;
 	std::unique_ptr<Polygons> overhang_polygons;

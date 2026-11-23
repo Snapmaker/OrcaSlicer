@@ -4500,6 +4500,12 @@ msgstr "Параметри впорядкування"
 msgid "Spacing"
 msgstr "Відстань"
 
+msgid "Count"
+msgstr "Кількість"
+
+msgid "Gap"
+msgstr "Зазор"
+
 msgid "0 means auto spacing."
 msgstr "0 означає автоматичний інтервал."
 
@@ -6258,10 +6264,7 @@ msgstr ""
 "закритому приміщенні може статися забивання сопла. Будь ласка, відкрийте "
 "передню дверцю та/або видаліть верхнє скло."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Твердість сопла, необхідна для нитки напруження, вища, ніж за "
 "замовчуванням.\n"
@@ -19336,3 +19339,22 @@ msgstr ""
 
 #~ msgid "Set the brim type to \"painted\""
 #~ msgstr "Встановіть тип кайми на \"Мальована\""
+
+msgid "Jump to: Support on build plate only"
+msgstr ""
+
+msgid "Jump to: Support"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+

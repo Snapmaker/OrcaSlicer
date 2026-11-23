@@ -4541,6 +4541,12 @@ msgstr "Options d'agencement"
 msgid "Spacing"
 msgstr "Espacement"
 
+msgid "Count"
+msgstr "Nombre"
+
+msgid "Gap"
+msgstr "Espace"
+
 msgid "0 means auto spacing."
 msgstr "0 signifie espacement automatique."
 
@@ -6297,10 +6303,7 @@ msgstr ""
 "boucher lors de l’impression de ce filament dans une enceinte fermée. "
 "Veuillez ouvrir la porte avant et/ou retirer la vitre supérieure."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "La dureté de la buse requise par le filament est supérieure à la dureté par "
 "défaut de la buse de l'imprimante. Veuillez remplacer la buse ou le "
@@ -21595,3 +21598,26 @@ msgstr ""
 #~ "Veuillez saisir des valeurs valides :\n"
 #~ "Début > 10 intervalles >= 0\n"
 #~ "Fin > Début + Intervalle"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Aller à : Support uniquement sur la plaque d'impression"
+
+msgid "Jump to: Support"
+msgstr "Aller à : Support"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Des surplombs non supportés ont été détectés.\n"
+"Le modèle \"%1%\" possède %2% région(s) de surplomb. Comme l'option \" Support uniquement sur la plaque d'impression \" est activée, les supports ne peuvent pas descendre jusqu'à la plaque d'impression. Essayez de désactiver cette option."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Des surplombs non supportés ont été détectés.\n"
+"Le modèle \"%1%\" possède %2% région(s) de surplomb qui n'ont pas pu être supportées. Essayez d'ajuster les paramètres de support ou de réorienter l'objet."
+

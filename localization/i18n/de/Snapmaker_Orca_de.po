@@ -4564,6 +4564,12 @@ msgstr "Anordnungsoptionen"
 msgid "Spacing"
 msgstr "Abstand"
 
+msgid "Count"
+msgstr "Anzahl"
+
+msgid "Gap"
+msgstr "Lücke"
+
 msgid "0 means auto spacing."
 msgstr "0 bedeutet automatischer Abstand."
 
@@ -6324,10 +6330,7 @@ msgstr ""
 "verstopft sein, wenn dieses Filament in einem geschlossenen Gehäuse gedruckt "
 "wird. Bitte öffnen Sie die Vordertür und/oder entfernen Sie das obere Glas."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Die für das Filament erforderliche Düsenhärte ist höher als die Standard-"
 "Düsenhärte des Druckers. Bitte wechseln Sie zu einer gehärteten Düse oder "
@@ -21722,3 +21725,26 @@ msgstr "Obere Kontaktschicht: unterste Lage"
 
 msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
 msgstr "Geschwindigkeit der tiefsten oberen Interface-Schicht jeder horizontalen Kontaktgruppe, die das Interface mit dem Stützkörper verbindet. Die \"erste Schicht\" ist hier eine Schicht dieses Interface-Stapels, nicht die erste Schicht des Druckauftrags. Erfordert aktiviertes \"Obere Kontaktschicht-Geschwindigkeiten aufteilen\"."
+
+msgid "Jump to: Support on build plate only"
+msgstr "Springen zu: Stützstruktur nur auf Druckplatte"
+
+msgid "Jump to: Support"
+msgstr "Springen zu: Stützstruktur"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Nicht unterstützte Überhänge erkannt.\n"
+"Modell „%1%“ weist %2% Überhangbereich(e) auf. Da „Stützstruktur nur auf Druckplatte“ aktiviert ist, können Stützstrukturen nicht bis zur Druckplatte wachsen. Versuchen Sie, diese Option zu deaktivieren."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Nicht unterstützte Überhänge erkannt.\n"
+"Modell „%1%“ weist %2% Überhangbereich(e) auf, die nicht gestützt werden konnten. Versuchen Sie, die Einstellungen für Stützstrukturen anzupassen oder das Objekt neu auszurichten."
+

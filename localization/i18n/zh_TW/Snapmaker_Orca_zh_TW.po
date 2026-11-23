@@ -4323,6 +4323,12 @@ msgstr "自動擺放選項"
 msgid "Spacing"
 msgstr "間距"
 
+msgid "Count"
+msgstr "數量"
+
+msgid "Gap"
+msgstr "間隙"
+
 msgid "0 means auto spacing."
 msgstr "0 表示自動間距。"
 
@@ -5985,10 +5991,7 @@ msgstr ""
 "目前熱床溫度比較高。在封閉的列印設備中列印該線材時，噴嘴可能會堵塞。請打開前"
 "門和/或拆下上部玻璃。"
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "線材所要求的噴嘴硬度高於列印設備預設的噴嘴硬度。請更換硬化噴嘴或線材，否則噴"
 "嘴可能被磨損或損壞。"
@@ -18295,3 +18298,26 @@ msgstr "第一層接觸面速度"
 
 msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
 msgstr "每個水平接觸組最深的頂部介面層速度，該層將介面層組與支撐主體承接。這裡的「第一層」指該介面層組中的層，而非列印工作首層。需開啟「支撐頂部接觸面速度細分」。"
+
+msgid "Jump to: Support on build plate only"
+msgstr "跳至：僅限列印板上支撐"
+
+msgid "Jump to: Support"
+msgstr "跳至：支撐"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"偵測到未受支撐的懸空結構。\n"
+"模型「%1%」有 %2% 個懸空區域。由於已啟用「僅限列印板上支撐」，支撐無法向下延伸到列印板。嘗試關閉此選項。"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"偵測到未受支撐的懸空結構。\n"
+"模型「%1%」有 %2% 個無法獲得支撐的懸空區域。嘗試調整支撐設定或重新擺放物件。"
+

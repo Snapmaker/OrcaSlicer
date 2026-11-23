@@ -4486,6 +4486,12 @@ msgstr "Išdėstymo parinktys"
 msgid "Spacing"
 msgstr "Tarpai"
 
+msgid "Count"
+msgstr "Skaičius"
+
+msgid "Gap"
+msgstr "Tarpas"
+
 msgid "0 means auto spacing."
 msgstr "0 reiškia automatinius tarpus."
 
@@ -6220,10 +6226,7 @@ msgstr ""
 "uždaroje kameroje, antgalis gali užsikimšti. Prašome atidaryti priekines "
 "duris ir (arba) nuimti viršutinį stiklą."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Gijai reikalingas kietesnis negu standartinis šio spausdintuvo antgalis. "
 "Norint išvengti antgalio dilimo ar pažeidimo, rekomenduojama pakeisti esamą "
@@ -19739,3 +19742,23 @@ msgstr ""
 #, c-format, boost-format
 #~ msgid "Support: propagate branches at layer %d"
 #~ msgstr "Atramos: skleisti šakas sluoksnyje %d"
+msgid "Jump to: Support on build plate only"
+msgstr "Jump to: Support on build plate only"
+
+msgid "Jump to: Support"
+msgstr "Jump to: Support"
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+

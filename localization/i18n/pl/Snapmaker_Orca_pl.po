@@ -4496,6 +4496,12 @@ msgstr "Opcje rozmieszczania"
 msgid "Spacing"
 msgstr "Rozstaw"
 
+msgid "Count"
+msgstr "Liczba"
+
+msgid "Gap"
+msgstr "Odstęp"
+
 msgid "0 means auto spacing."
 msgstr "Wartość 0 oznacza automatyczny odstęp."
 
@@ -6239,10 +6245,7 @@ msgstr ""
 "się zatkać podczas drukowania tym filamentu w zamkniętej obudowie. Proszę "
 "otworzyć drzwi przednie i/lub zdjąć górny panel."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Twardość dyszy wymagana przez filament jest wyższa niż domyślna twardość "
 "dyszy drukarki. Proszę wymienić dyszę na hartowaną lub zmienić filament, w "
@@ -22084,3 +22087,26 @@ msgstr ""
 #~ "Proszę podać poprawne wartości:\n"
 #~ "start > 10 kroków >= 0\n"
 #~ "koniec > start + krok)"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Przejdź do: podpory tylko na stole roboczym"
+
+msgid "Jump to: Support"
+msgstr "Przejdź do: podpory"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Wykryto niepodparte nawisy.\n"
+"Model „%1%” ma %2% obszarów nawisu. Ponieważ włączono opcję „Podpory tylko na stole roboczym”, podpory nie mogą sięgać do stołu roboczego. Spróbuj wyłączyć tę opcję."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Wykryto niepodparte nawisy.\n"
+"Model „%1%” ma %2% obszarów nawisu, dla których nie można wygenerować podpór. Spróbuj dostosować ustawienia podpór lub zmienić orientację obiektu."
+

@@ -4455,7 +4455,6 @@ int WipeTower2::get_wall_filament_for_all_layer()
 int WipeTower2::get_max_used_category_for_all_layer()
 {
     std::map<int, int> category_counts;
-    std::map<int, int> filament_counts;
     int current_tool = m_current_tool;
     for (const auto& layer : m_plan) {
         if (layer.tool_changes.empty()) {
@@ -4463,19 +4462,13 @@ int WipeTower2::get_max_used_category_for_all_layer()
             continue;
         }
         std::unordered_set<int> used_category;
-        std::unordered_set<int> used_tools;
         for (size_t i = 0; i < layer.tool_changes.size(); ++i) {
             if (i == 0) {
-                filament_counts[layer.tool_changes[i].old_tool]++;
                 category_counts[get_filament_category(layer.tool_changes[i].old_tool)]++;
-                used_tools.insert(layer.tool_changes[i].old_tool);
                 used_category.insert(get_filament_category(layer.tool_changes[i].old_tool));
             }
             if (!used_category.count(get_filament_category(layer.tool_changes[i].new_tool)))
                 category_counts[get_filament_category(layer.tool_changes[i].new_tool)]++;
-            if (!used_tools.count(layer.tool_changes[i].new_tool))
-                filament_counts[layer.tool_changes[i].new_tool]++;
-            used_tools.insert(layer.tool_changes[i].new_tool);
             used_category.insert(get_filament_category(layer.tool_changes[i].new_tool));
         }
         current_tool = layer.tool_changes.empty() ? current_tool : layer.tool_changes.back().new_tool;

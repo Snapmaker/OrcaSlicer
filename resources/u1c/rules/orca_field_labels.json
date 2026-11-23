@@ -1,0 +1,2762 @@
+{
+ "accel_to_decel_enable": {
+  "en": "Enable accel_to_decel",
+  "zh": "启用制动速度"
+ },
+ "accel_to_decel_factor": {
+  "en": "accel_to_decel",
+  "zh": "制动速度"
+ },
+ "activate_air_filtration": {
+  "en": "Activate air filtration",
+  "zh": "启用空气过滤/排气"
+ },
+ "activate_chamber_temp_control": {
+  "en": "Activate temperature control",
+  "zh": "激活温度控制"
+ },
+ "adaptive_bed_mesh_margin": {
+  "en": "Mesh margin",
+  "zh": "网床边缘外扩"
+ },
+ "adaptive_layer_height": {
+  "en": "Adaptive layer height",
+  "zh": "自适应层高"
+ },
+ "adaptive_pressure_advance": {
+  "en": "Enable adaptive pressure advance (beta)",
+  "zh": "启用自适应压力提前（试验）"
+ },
+ "adaptive_pressure_advance_bridges": {
+  "en": "Pressure advance for bridges",
+  "zh": "为搭桥启用压力提前"
+ },
+ "adaptive_pressure_advance_model": {
+  "en": "Adaptive pressure advance measurements (beta)",
+  "zh": "自适应压力提前参数（试验）"
+ },
+ "adaptive_pressure_advance_overhangs": {
+  "en": "Enable adaptive pressure advance for overhangs (beta)",
+  "zh": "为悬垂启用自适应压力提前（试验）"
+ },
+ "additional_cooling_fan_speed": {
+  "en": "Fan speed",
+  "zh": "风扇速度"
+ },
+ "align_infill_direction_to_model": {
+  "en": "Align infill direction to model",
+  "zh": "对齐填充方向到模型"
+ },
+ "align_xy": {
+  "en": "Align XY",
+  "zh": "Align XY"
+ },
+ "allow_multicolor_oneplate": {
+  "en": "Allow multiple colors on one plate",
+  "zh": "允许在一个打印板上使用多种颜色"
+ },
+ "allow_newer_file": {
+  "en": "Allow 3mf with newer version to be sliced",
+  "zh": "允许较新版本的3mf进行切片"
+ },
+ "allow_rotations": {
+  "en": "Allow rotation when arranging",
+  "zh": "排列时允许旋转"
+ },
+ "alternate_extra_wall": {
+  "en": "Alternate extra wall",
+  "zh": "交替添加额外内墙"
+ },
+ "arrange": {
+  "en": "Arrange Options",
+  "zh": "摆放选项"
+ },
+ "assemble": {
+  "en": "Assemble",
+  "zh": "组合"
+ },
+ "autosave": {
+  "en": "Autosave",
+  "zh": "Autosave"
+ },
+ "auxiliary_fan": {
+  "en": "Auxiliary part cooling fan",
+  "zh": "辅助部件冷却风扇"
+ },
+ "avoid_extrusion_cali_region": {
+  "en": "Avoid extrusion calibrate region when arranging",
+  "zh": "排列时避开挤出校准区域"
+ },
+ "bbl_calib_mark_logo": {
+  "en": "Show auto-calibration marks",
+  "zh": "显示雷达标定线"
+ },
+ "bbl_use_printhost": {
+  "en": "Use 3rd-party print host",
+  "zh": "启用第三方网络连接"
+ },
+ "bed_custom_model": {
+  "en": "Bed custom model",
+  "zh": "自定义热床模型"
+ },
+ "bed_custom_texture": {
+  "en": "Bed custom texture",
+  "zh": "自定义热床纹理"
+ },
+ "bed_exclude_area": {
+  "en": "Bed exclude area",
+  "zh": "不可打印区域"
+ },
+ "bed_mesh_max": {
+  "en": "Bed mesh max",
+  "zh": "网床最大点"
+ },
+ "bed_mesh_min": {
+  "en": "Bed mesh min",
+  "zh": "网床最小点"
+ },
+ "bed_mesh_probe_distance": {
+  "en": "Probe point distance",
+  "zh": "网格点间距离"
+ },
+ "before_layer_change_gcode": {
+  "en": "Before layer change G-code",
+  "zh": "换层前G-code"
+ },
+ "best_object_pos": {
+  "en": "Best object position",
+  "zh": "最佳对象位置"
+ },
+ "bottom_shell_layers": {
+  "en": "Bottom shell layers",
+  "zh": "底部壳体层数"
+ },
+ "bottom_shell_thickness": {
+  "en": "Bottom shell thickness",
+  "zh": "底部壳体厚度"
+ },
+ "bottom_solid_infill_flow_ratio": {
+  "en": "Bottom surface flow ratio",
+  "zh": "底部表面流量比例"
+ },
+ "bottom_surface_density": {
+  "en": "Bottom surface density",
+  "zh": "底面密度"
+ },
+ "bottom_surface_pattern": {
+  "en": "Bottom surface pattern",
+  "zh": "底面图案"
+ },
+ "bridge_acceleration": {
+  "en": "Bridge acceleration",
+  "zh": "桥接加速度"
+ },
+ "bridge_angle": {
+  "en": "External bridge infill direction",
+  "zh": "外部桥接填充方向"
+ },
+ "bridge_density": {
+  "en": "External bridge density",
+  "zh": "外部桥接密度"
+ },
+ "bridge_flow": {
+  "en": "Bridge flow ratio",
+  "zh": "桥接流量"
+ },
+ "bridge_no_support": {
+  "en": "Don't support bridges",
+  "zh": "不支撑桥接"
+ },
+ "bridge_speed": {
+  "en": "Bridge·External speed",
+  "zh": "桥接·外部速度"
+ },
+ "brim_ears": {
+  "en": "Brim ears",
+  "zh": "圆盘"
+ },
+ "brim_ears_detection_length": {
+  "en": "Brim ear detection radius",
+  "zh": "圆盘检测半径"
+ },
+ "brim_ears_max_angle": {
+  "en": "Brim ear max angle",
+  "zh": "圆盘最大角度"
+ },
+ "brim_object_gap": {
+  "en": "Brim-object gap",
+  "zh": "Brim与模型的间隙"
+ },
+ "brim_type": {
+  "en": "Brim type",
+  "zh": "Brim类型"
+ },
+ "brim_width": {
+  "en": "Brim width",
+  "zh": "Brim宽度"
+ },
+ "center": {
+  "en": "Center",
+  "zh": "居中"
+ },
+ "chamber_temperature": {
+  "en": "Chamber temperature",
+  "zh": "机箱温度"
+ },
+ "change_extrusion_role_gcode": {
+  "en": "Change extrusion role G-code",
+  "zh": "挤出类型更换G-code"
+ },
+ "change_filament_gcode": {
+  "en": "Change filament G-code",
+  "zh": "耗材丝更换G-code"
+ },
+ "clone_objects": {
+  "en": "Clone Objects",
+  "zh": "克隆对象"
+ },
+ "close_fan_the_first_x_layers": {
+  "en": "No cooling for the first",
+  "zh": "关闭冷却对前"
+ },
+ "compatible_printers": {
+  "en": "Select printers",
+  "zh": "选择打印机"
+ },
+ "compatible_printers_condition": {
+  "en": "Condition",
+  "zh": "条件"
+ },
+ "compatible_prints": {
+  "en": "Select profiles",
+  "zh": "选择配置文件"
+ },
+ "compatible_prints_condition": {
+  "en": "Condition",
+  "zh": "条件"
+ },
+ "complete_print_exhaust_fan_speed": {
+  "en": "Complete print·Fan speed",
+  "zh": "完成打印·风扇速度"
+ },
+ "config_compatibility": {
+  "en": "Forward-compatibility rule when loading configurations from config files and project files (3MF, AMF).",
+  "zh": "Forward-compatibility rule when loading configurations from config files and project files (3MF, AMF)."
+ },
+ "convert_unit": {
+  "en": "Convert Unit",
+  "zh": "转换单位"
+ },
+ "cool_plate_temp": {
+  "en": "Cool Plate·Other layers",
+  "zh": "低温打印热床·其它层"
+ },
+ "cool_plate_temp_initial_layer": {
+  "en": "Cool Plate·Initial layer",
+  "zh": "低温打印热床·首层"
+ },
+ "cooling_tube_length": {
+  "en": "Cooling tube length",
+  "zh": "喉管长度"
+ },
+ "cooling_tube_retraction": {
+  "en": "Cooling tube position",
+  "zh": "喉管位置"
+ },
+ "copy": {
+  "en": "Copy",
+  "zh": "复制"
+ },
+ "counterbore_hole_bridging": {
+  "en": "Bridge counterbore holes",
+  "zh": "沉孔搭桥"
+ },
+ "curr_bed_type": {
+  "en": "Bed type",
+  "zh": "热床类型"
+ },
+ "current_extruder": {
+  "en": "Current extruder",
+  "zh": "当前挤出机"
+ },
+ "current_object_idx": {
+  "en": "Current object index",
+  "zh": "当前对象索引"
+ },
+ "cut": {
+  "en": "Cut",
+  "zh": "剪切"
+ },
+ "cut_grid": {
+  "en": "Cut",
+  "zh": "剪切"
+ },
+ "cut_x": {
+  "en": "Cut",
+  "zh": "剪切"
+ },
+ "cut_y": {
+  "en": "Cut",
+  "zh": "剪切"
+ },
+ "datadir": {
+  "en": "Data directory",
+  "zh": "数据目录"
+ },
+ "day": {
+  "en": "Day",
+  "zh": "日"
+ },
+ "debug": {
+  "en": "Debug level",
+  "zh": "调试等级"
+ },
+ "default_acceleration": {
+  "en": "Normal printing acceleration",
+  "zh": "普通打印加速度"
+ },
+ "default_bed_type": {
+  "en": "Default bed type",
+  "zh": "默认热床类型"
+ },
+ "default_filament_colour": {
+  "en": "Default color",
+  "zh": "缺省颜色"
+ },
+ "default_filament_profile": {
+  "en": "Default filament profile",
+  "zh": "默认耗材配置"
+ },
+ "default_jerk": {
+  "en": "Default jerk",
+  "zh": "缺省抖动值"
+ },
+ "default_junction_deviation": {
+  "en": "Junction Deviation",
+  "zh": "结点偏差"
+ },
+ "default_print_profile": {
+  "en": "Default process profile",
+  "zh": "默认切片配置"
+ },
+ "delta_temperature": {
+  "en": "Preheat delta temperature",
+  "zh": "Preheat delta temperature"
+ },
+ "deretraction_speed": {
+  "en": "De-retraction Speed",
+  "zh": "装填速度"
+ },
+ "detect_narrow_internal_solid_infill": {
+  "en": "Detect narrow internal solid infill",
+  "zh": "识别狭窄内部实心填充"
+ },
+ "detect_overhang_wall": {
+  "en": "Detect overhang wall",
+  "zh": "识别悬空外墙"
+ },
+ "detect_thin_wall": {
+  "en": "Detect thin wall",
+  "zh": "检查薄壁"
+ },
+ "disable_m73": {
+  "en": "Disable set remaining print time",
+  "zh": "禁用M73剩余打印时间"
+ },
+ "dithering_local_z_direct_multicolor": {
+  "en": "Use direct multicolor Local-Z solver",
+  "zh": "Use direct multicolor Local-Z solver"
+ },
+ "dithering_local_z_infill": {
+  "en": "Apply subdivision to infill",
+  "zh": "应用到填充"
+ },
+ "dithering_local_z_mode": {
+  "en": "Subdivide Mix Layer",
+  "zh": "混色细分层高"
+ },
+ "dithering_local_z_whole_objects": {
+  "en": "Full domain",
+  "zh": "全域生效"
+ },
+ "dithering_step_painted_zones_only": {
+  "en": "Use step size in painted zones only",
+  "zh": "Use step size in painted zones only"
+ },
+ "dithering_z_step_size": {
+  "en": "Dithering Z step size",
+  "zh": "Dithering Z step size"
+ },
+ "dont_filter_internal_bridges": {
+  "en": "Filter out small internal bridges",
+  "zh": "过滤掉小的内部桥接"
+ },
+ "dont_slow_down_outer_wall": {
+  "en": "Don't slow down outer walls",
+  "zh": "不减速外墙"
+ },
+ "downward_check": {
+  "en": "Downward machines check",
+  "zh": "向下机器检查"
+ },
+ "downward_settings": {
+  "en": "downward machines settings",
+  "zh": "向下机器设置"
+ },
+ "draft_shield": {
+  "en": "Draft shield",
+  "zh": "风挡"
+ },
+ "duplicate_grid": {
+  "en": "Duplicate by grid",
+  "zh": "Duplicate by grid"
+ },
+ "during_print_exhaust_fan_speed": {
+  "en": "During print·Fan speed",
+  "zh": "打印中·风扇速度"
+ },
+ "e_position": {
+  "en": "Absolute E position",
+  "zh": "绝对E位置"
+ },
+ "e_restart_extra": {
+  "en": "Extra de-retraction",
+  "zh": "额外装填"
+ },
+ "e_retracted": {
+  "en": "Retraction",
+  "zh": "回抽"
+ },
+ "elefant_foot_compensation": {
+  "en": "Elephant foot compensation",
+  "zh": "象脚补偿"
+ },
+ "elefant_foot_compensation_layers": {
+  "en": "Elephant foot compensation layers",
+  "zh": "象脚补偿层数"
+ },
+ "emit_machine_limits_to_gcode": {
+  "en": "Emit limits to G-code",
+  "zh": "写入限制到G-code"
+ },
+ "enable_arc_fitting": {
+  "en": "Arc fitting",
+  "zh": "圆弧拟合"
+ },
+ "enable_change_pressure_when_wiping": {
+  "en": "Enable change pressure advance when wiping",
+  "zh": "擦拭时压力提前启用"
+ },
+ "enable_extra_bridge_layer": {
+  "en": "Extra bridge layers (beta)",
+  "zh": "额外桥层（测试版）"
+ },
+ "enable_filament_ramming": {
+  "en": "Enable filament ramming",
+  "zh": "启用耗材尖端成型"
+ },
+ "enable_overhang_bridge_fan": {
+  "en": "Force cooling for overhangs and bridges",
+  "zh": "悬垂/桥接强制冷却"
+ },
+ "enable_overhang_speed": {
+  "en": "Slow down for overhang",
+  "zh": "悬垂降速"
+ },
+ "enable_pressure_advance": {
+  "en": "Enable pressure advance",
+  "zh": "启用压力提前"
+ },
+ "enable_prime_tower": {
+  "en": "Enable",
+  "zh": "开启"
+ },
+ "enable_support": {
+  "en": "Enable support",
+  "zh": "开启支撑"
+ },
+ "enable_timelapse": {
+  "en": "Enable timelapse for print",
+  "zh": "为打印启用延时摄影"
+ },
+ "enforce_support_layers": {
+  "en": "Enforce support for the first",
+  "zh": "Enforce support for the first"
+ },
+ "eng_plate_temp": {
+  "en": "Engineering Plate·Other layers",
+  "zh": "工程材料热床·其它层"
+ },
+ "eng_plate_temp_initial_layer": {
+  "en": "Engineering Plate·Initial layer",
+  "zh": "工程材料热床·首层"
+ },
+ "ensure_on_bed": {
+  "en": "Ensure on bed",
+  "zh": "确保在热床上"
+ },
+ "ensure_vertical_shell_thickness": {
+  "en": "Ensure vertical shell thickness",
+  "zh": "确保垂直外壳厚度"
+ },
+ "exclude_object": {
+  "en": "Exclude objects",
+  "zh": "对象排除"
+ },
+ "export_3mf": {
+  "en": "Export 3MF",
+  "zh": "导出3MF"
+ },
+ "export_amf": {
+  "en": "Export AMF",
+  "zh": "Export AMF"
+ },
+ "export_gcode": {
+  "en": "Export G-code",
+  "zh": "导出 G-code"
+ },
+ "export_obj": {
+  "en": "Export OBJ",
+  "zh": "Export OBJ"
+ },
+ "export_settings": {
+  "en": "Export Settings",
+  "zh": "导出配置"
+ },
+ "export_sla": {
+  "en": "Export SLA",
+  "zh": "Export SLA"
+ },
+ "export_slicedata": {
+  "en": "Export slicing data",
+  "zh": "导出切片数据"
+ },
+ "export_stl": {
+  "en": "Export STL",
+  "zh": "导出STL文件"
+ },
+ "export_stls": {
+  "en": "Export multiple STLs",
+  "zh": "导出多个STL"
+ },
+ "export_svg": {
+  "en": "Export SVG",
+  "zh": "Export SVG"
+ },
+ "extra_loading_move": {
+  "en": "Extra loading distance",
+  "zh": "额外加载距离"
+ },
+ "extra_perimeters_on_overhangs": {
+  "en": "Extra perimeters on overhangs",
+  "zh": "悬垂上的额外周长"
+ },
+ "extra_solid_infills": {
+  "en": "Insert solid layers",
+  "zh": "插入实心层"
+ },
+ "extruded_volume": {
+  "en": "Volume per extruder",
+  "zh": "每个挤出机的体积"
+ },
+ "extruded_volume_total": {
+  "en": "Total volume",
+  "zh": "总体积"
+ },
+ "extruded_weight": {
+  "en": "Weight per extruder",
+  "zh": "每个挤出机的重量"
+ },
+ "extruded_weight_total": {
+  "en": "Total weight",
+  "zh": "总重量"
+ },
+ "extruder": {
+  "en": "Extruder",
+  "zh": "挤出机"
+ },
+ "extruder_clearance_height_to_lid": {
+  "en": "Height to lid",
+  "zh": "到顶盖高度"
+ },
+ "extruder_clearance_height_to_rod": {
+  "en": "Height to rod",
+  "zh": "到横杆高度"
+ },
+ "extruder_clearance_radius": {
+  "en": "Radius",
+  "zh": "半径"
+ },
+ "extruder_colour": {
+  "en": "Extruder Color",
+  "zh": "挤出机颜色"
+ },
+ "extruder_offset": {
+  "en": "Extruder offset",
+  "zh": "挤出机偏移"
+ },
+ "extrusion_rate_smoothing_external_perimeter_only": {
+  "en": "Apply only on external features",
+  "zh": "仅应用于外部特征"
+ },
+ "fan_cooling_layer_time": {
+  "en": "Min fan speed threshold·Layer time",
+  "zh": "最小风扇速度阈值·层时间"
+ },
+ "fan_kickstart": {
+  "en": "Fan kick-start time",
+  "zh": "风扇"
+ },
+ "fan_max_speed": {
+  "en": "Max fan speed threshold·Fan speed",
+  "zh": "最大风扇速度阈值·风扇速度"
+ },
+ "fan_min_speed": {
+  "en": "Min fan speed threshold·Fan speed",
+  "zh": "最小风扇速度阈值·风扇速度"
+ },
+ "fan_speedup_overhangs": {
+  "en": "Fan speed-up time·Only overhangs",
+  "zh": "风扇响应时间·仅悬垂"
+ },
+ "fan_speedup_time": {
+  "en": "Fan speed-up time·Fan speed-up time",
+  "zh": "风扇响应时间·风扇响应时间"
+ },
+ "filament_colour": {
+  "en": "Color",
+  "zh": "颜色"
+ },
+ "filament_colour_mode": {
+  "en": "Filament color display mode",
+  "zh": "Filament color display mode"
+ },
+ "filament_cooling_final_speed": {
+  "en": "Speed of the last cooling move",
+  "zh": "最后一次冷却移动的速度"
+ },
+ "filament_cooling_initial_speed": {
+  "en": "Speed of the first cooling move",
+  "zh": "第一次冷却移动的速度"
+ },
+ "filament_cooling_moves": {
+  "en": "Number of cooling moves",
+  "zh": "冷却移动次数"
+ },
+ "filament_cost": {
+  "en": "Price",
+  "zh": "价格"
+ },
+ "filament_density": {
+  "en": "Density",
+  "zh": "密度"
+ },
+ "filament_diameter": {
+  "en": "Diameter",
+  "zh": "直径"
+ },
+ "filament_end_gcode": {
+  "en": "End G-code",
+  "zh": "结尾G-code"
+ },
+ "filament_extruder_id": {
+  "en": "Filament extruder ID",
+  "zh": "耗材挤出机ID"
+ },
+ "filament_flow_ratio": {
+  "en": "Flow ratio",
+  "zh": "流量比例"
+ },
+ "filament_flow_step_size": {
+  "en": "Filament flow step size",
+  "zh": "Filament flow step size"
+ },
+ "filament_flow_support": {
+  "en": "Filament flow support",
+  "zh": "Filament flow support"
+ },
+ "filament_grouping_mode": {
+  "en": "Filament grouping mode",
+  "zh": "Filament grouping mode"
+ },
+ "filament_is_high_temperature": {
+  "en": "Is high-temperature filament",
+  "zh": "是否为高温耗材"
+ },
+ "filament_is_support": {
+  "en": "Support material",
+  "zh": "支撑材料"
+ },
+ "filament_loading_speed": {
+  "en": "Loading speed",
+  "zh": "加载速度"
+ },
+ "filament_loading_speed_start": {
+  "en": "Loading speed at the start",
+  "zh": "加载初始速度"
+ },
+ "filament_max_volumetric_speed": {
+  "en": "Max volumetric speed",
+  "zh": "最大体积速度"
+ },
+ "filament_minimal_purge_on_wipe_tower": {
+  "en": "Minimal purge on wipe tower",
+  "zh": "擦拭塔上的最小清理量"
+ },
+ "filament_multi_colors": {
+  "en": "Filament multi colors",
+  "zh": "Filament multi colors"
+ },
+ "filament_multitool_ramming": {
+  "en": "Enable ramming for multi-tool setups",
+  "zh": "启用多色尖端成型设置"
+ },
+ "filament_multitool_ramming_flow": {
+  "en": "Multi-tool ramming flow",
+  "zh": "多色尖端成型流量"
+ },
+ "filament_multitool_ramming_volume": {
+  "en": "Multi-tool ramming volume",
+  "zh": "多色尖端成型体积"
+ },
+ "filament_notes": {
+  "en": "Filament notes",
+  "zh": "耗材注释"
+ },
+ "filament_preset": {
+  "en": "Filament preset name",
+  "zh": "打印材料预设名称"
+ },
+ "filament_ramming_parameters": {
+  "en": "Ramming parameters",
+  "zh": "尖端成型参数"
+ },
+ "filament_shrink": {
+  "en": "Shrinkage (XY)",
+  "zh": "收缩率（XY）"
+ },
+ "filament_shrinkage_compensation_z": {
+  "en": "Shrinkage (Z)",
+  "zh": "收缩率（Z）"
+ },
+ "filament_soluble": {
+  "en": "Soluble material",
+  "zh": "可溶性材料"
+ },
+ "filament_stamping_distance": {
+  "en": "Stamping distance measured from the center of the cooling tube",
+  "zh": "从冷却管中心测量的尖端成型距离"
+ },
+ "filament_stamping_loading_speed": {
+  "en": "Stamping loading speed",
+  "zh": "尖端成型加载速度"
+ },
+ "filament_start_gcode": {
+  "en": "Start G-code",
+  "zh": "起始G-code"
+ },
+ "filament_toolchange_delay": {
+  "en": "Delay after unloading",
+  "zh": "卸载后延迟"
+ },
+ "filament_tower_ironing_area": {
+  "en": "Tower ironing area",
+  "zh": "擦拭塔熨烫面积"
+ },
+ "filament_type": {
+  "en": "Type",
+  "zh": "类型"
+ },
+ "filament_unloading_speed": {
+  "en": "Unloading speed",
+  "zh": "卸载速度"
+ },
+ "filament_unloading_speed_start": {
+  "en": "Unloading speed at the start",
+  "zh": "卸载初始速度"
+ },
+ "filament_vendor": {
+  "en": "Vendor",
+  "zh": "供应商"
+ },
+ "filament_volume_type": {
+  "en": "Filament volume type",
+  "zh": "Filament volume type"
+ },
+ "filename_format": {
+  "en": "Filename format",
+  "zh": "文件名格式"
+ },
+ "fill_multiline": {
+  "en": "Fill Multiline",
+  "zh": "填充多线"
+ },
+ "filter_out_gap_fill": {
+  "en": "Filter out tiny gaps",
+  "zh": "忽略微小间隙"
+ },
+ "first_layer_print_convex_hull": {
+  "en": "First layer convex hull",
+  "zh": "首层凸包"
+ },
+ "first_layer_print_max": {
+  "en": "Top-right corner of first layer bounding box",
+  "zh": "第一层边界框的右上角"
+ },
+ "first_layer_print_min": {
+  "en": "Bottom-left corner of first layer bounding box",
+  "zh": "第一层边界框的左下角"
+ },
+ "first_layer_print_sequence": {
+  "en": "First layer print sequence",
+  "zh": "第一层打印顺序"
+ },
+ "first_layer_print_size": {
+  "en": "Size of the first layer bounding box",
+  "zh": "第一层边界框"
+ },
+ "first_layer_sequence_choice": {
+  "en": "First layer filament sequence",
+  "zh": "首层耗材打印顺序"
+ },
+ "flush_into_infill": {
+  "en": "Flush into objects' infill",
+  "zh": "冲刷到对象的填充"
+ },
+ "flush_into_objects": {
+  "en": "Flush into this object",
+  "zh": "冲刷到这个对象"
+ },
+ "flush_into_support": {
+  "en": "Flush into objects' support",
+  "zh": "冲刷到对象的支撑"
+ },
+ "flush_multiplier": {
+  "en": "Flush multiplier",
+  "zh": "冲刷量乘数"
+ },
+ "flush_volumes_matrix": {
+  "en": "Purging volumes",
+  "zh": "冲刷体积"
+ },
+ "full_fan_speed_layer": {
+  "en": "Full fan speed at layer",
+  "zh": "满速风扇在"
+ },
+ "fuzzy_skin": {
+  "en": "Fuzzy Skin",
+  "zh": "绒毛表面"
+ },
+ "fuzzy_skin_first_layer": {
+  "en": "Apply fuzzy skin to first layer",
+  "zh": "绒毛表面应用至首层"
+ },
+ "fuzzy_skin_mode": {
+  "en": "Fuzzy skin generator mode",
+  "zh": "绒毛表面生成器模式"
+ },
+ "fuzzy_skin_noise_type": {
+  "en": "Fuzzy skin noise type",
+  "zh": "绒毛噪声类型"
+ },
+ "fuzzy_skin_octaves": {
+  "en": "Fuzzy Skin Noise Octaves",
+  "zh": "绒毛噪声倍频"
+ },
+ "fuzzy_skin_persistence": {
+  "en": "Fuzzy skin noise persistence",
+  "zh": "绒毛噪声持续性"
+ },
+ "fuzzy_skin_point_distance": {
+  "en": "Fuzzy skin point distance",
+  "zh": "绒毛表面点间距"
+ },
+ "fuzzy_skin_scale": {
+  "en": "Fuzzy skin feature size",
+  "zh": "绒毛表面特征尺寸"
+ },
+ "fuzzy_skin_thickness": {
+  "en": "Fuzzy skin thickness",
+  "zh": "绒毛表面厚度"
+ },
+ "gap_fill_target": {
+  "en": "Apply gap fill",
+  "zh": "启用间隙填充"
+ },
+ "gap_infill_speed": {
+  "en": "Gap infill speed",
+  "zh": "填缝速度"
+ },
+ "gcode_add_line_number": {
+  "en": "Add line number",
+  "zh": "标注行号"
+ },
+ "gcode_comments": {
+  "en": "Verbose G-code",
+  "zh": "注释G-code"
+ },
+ "gcode_flavor": {
+  "en": "G-code flavor",
+  "zh": "G-code风格"
+ },
+ "gcode_label_objects": {
+  "en": "Label objects",
+  "zh": "标注模型"
+ },
+ "gcodeviewer": {
+  "en": "G-code viewer",
+  "zh": "G-code viewer"
+ },
+ "graphic_effect_plate_temp": {
+  "en": "Graphic Effect Plate·Other layers",
+  "zh": "特效纹理热床·其它层"
+ },
+ "graphic_effect_plate_temp_initial_layer": {
+  "en": "Graphic Effect Plate·Initial layer",
+  "zh": "特效纹理热床·首层"
+ },
+ "has_single_extruder_multi_material_priming": {
+  "en": "Has single extruder MM priming",
+  "zh": "单挤出机多材料预挤出"
+ },
+ "has_wipe_tower": {
+  "en": "Has wipe tower",
+  "zh": "有擦料塔"
+ },
+ "head_wrap_detect_zone": {
+  "en": "Head wrap detect zone",
+  "zh": "Head wrap detect zone"
+ },
+ "help": {
+  "en": "Help",
+  "zh": "帮助"
+ },
+ "help_fff": {
+  "en": "Help (FFF options)",
+  "zh": "Help (FFF options)"
+ },
+ "help_sla": {
+  "en": "Help (SLA options)",
+  "zh": "Help (SLA options)"
+ },
+ "high_current_on_filament_swap": {
+  "en": "High extruder current on filament swap",
+  "zh": "更换耗材挤出机大电流"
+ },
+ "hole_to_polyhole": {
+  "en": "Convert holes to polyholes",
+  "zh": "将圆孔转换为多边型孔"
+ },
+ "hole_to_polyhole_threshold": {
+  "en": "Polyhole detection margin",
+  "zh": "多边型孔检测边缘"
+ },
+ "hole_to_polyhole_twisted": {
+  "en": "Polyhole twist",
+  "zh": "扭曲多边型孔"
+ },
+ "host_type": {
+  "en": "Host Type",
+  "zh": "主机类型"
+ },
+ "hot_plate_temp": {
+  "en": "Smooth PEI Plate / High Temp Plate·Other layers",
+  "zh": "光滑PEI板/高温板·其它层"
+ },
+ "hot_plate_temp_initial_layer": {
+  "en": "Smooth PEI Plate / High Temp Plate·Initial layer",
+  "zh": "光滑PEI板/高温板·首层"
+ },
+ "hour": {
+  "en": "Hour",
+  "zh": "时"
+ },
+ "idle_temperature": {
+  "en": "Idle temperature",
+  "zh": "待机温度"
+ },
+ "ignore_nonexistent_config": {
+  "en": "Ignore non-existent config files",
+  "zh": "Ignore non-existent config files"
+ },
+ "independent_support_layer_height": {
+  "en": "Independent support layer height",
+  "zh": "支撑独立层高"
+ },
+ "infill_anchor": {
+  "en": "Sparse infill anchor length",
+  "zh": "稀疏填充锚线长度"
+ },
+ "infill_anchor_max": {
+  "en": "Maximum length of the infill anchor",
+  "zh": "填充锚线的最大长度"
+ },
+ "infill_combination": {
+  "en": "Infill combination",
+  "zh": "合并填充"
+ },
+ "infill_combination_max_layer_height": {
+  "en": "Infill combination - Max layer height",
+  "zh": "填充组合 - 最大层高"
+ },
+ "infill_direction": {
+  "en": "Sparse infill direction",
+  "zh": "稀疏填充方向"
+ },
+ "infill_jerk": {
+  "en": "Infill jerk",
+  "zh": "填充抖动值"
+ },
+ "infill_lock_depth": {
+  "en": "Infill lock depth",
+  "zh": "填充锁定深度"
+ },
+ "infill_overhang_angle": {
+  "en": "Infill overhang angle",
+  "zh": "填充悬空角度"
+ },
+ "infill_shift_step": {
+  "en": "Infill shift step",
+  "zh": "填充偏移步长"
+ },
+ "infill_wall_overlap": {
+  "en": "Infill/Wall overlap",
+  "zh": "填充/墙 重叠"
+ },
+ "info": {
+  "en": "Output Model Info",
+  "zh": "输出模型信息"
+ },
+ "inherits": {
+  "en": "Inherits profile",
+  "zh": "继承配置文件"
+ },
+ "initial_extruder": {
+  "en": "Initial extruder",
+  "zh": "初始挤出机"
+ },
+ "initial_filament_type": {
+  "en": "Initial filament type",
+  "zh": "Initial filament type"
+ },
+ "initial_layer_acceleration": {
+  "en": "Initial layer acceleration",
+  "zh": "首层加速度"
+ },
+ "initial_layer_infill_speed": {
+  "en": "Initial layer infill speed",
+  "zh": "首层填充速度"
+ },
+ "initial_layer_jerk": {
+  "en": "Initial layer jerk",
+  "zh": "首层抖动值"
+ },
+ "initial_layer_line_width": {
+  "en": "Initial layer line width",
+  "zh": "首层线宽"
+ },
+ "initial_layer_min_bead_width": {
+  "en": "First layer minimum wall width",
+  "zh": "首层墙最小线宽"
+ },
+ "initial_layer_print_height": {
+  "en": "Initial layer height",
+  "zh": "首层层高"
+ },
+ "initial_layer_speed": {
+  "en": "Initial layer speed",
+  "zh": "首层速度"
+ },
+ "initial_layer_travel_speed": {
+  "en": "Initial layer travel speed",
+  "zh": "首层空驶速度"
+ },
+ "initial_tool": {
+  "en": "Initial tool",
+  "zh": "初始工具"
+ },
+ "inner_wall_acceleration": {
+  "en": "Inner wall acceleration",
+  "zh": "内墙加速度"
+ },
+ "inner_wall_jerk": {
+  "en": "Inner wall jerk",
+  "zh": "内墙抖动值"
+ },
+ "inner_wall_line_width": {
+  "en": "Inner wall line width",
+  "zh": "内墙线宽"
+ },
+ "inner_wall_speed": {
+  "en": "Inner wall speed",
+  "zh": "内墙速度"
+ },
+ "input_filename_base": {
+  "en": "Input filename without extension",
+  "zh": "输入文件名（无扩展名）"
+ },
+ "interface_shells": {
+  "en": "Interface shells",
+  "zh": "接触面外壳"
+ },
+ "interlocking_beam": {
+  "en": "Use beam interlocking",
+  "zh": "启用互锁梁"
+ },
+ "interlocking_beam_layer_count": {
+  "en": "Interlocking beam layers",
+  "zh": "互锁梁层数"
+ },
+ "interlocking_beam_width": {
+  "en": "Interlocking beam width",
+  "zh": "互锁梁宽度"
+ },
+ "interlocking_boundary_avoidance": {
+  "en": "Interlocking boundary avoidance",
+  "zh": "互锁与边界的留白量"
+ },
+ "interlocking_depth": {
+  "en": "Interlocking depth",
+  "zh": "互锁深度"
+ },
+ "interlocking_orientation": {
+  "en": "Interlocking direction",
+  "zh": "互锁方向"
+ },
+ "internal_bridge_angle": {
+  "en": "Internal bridge infill direction",
+  "zh": "内部桥接填充方向"
+ },
+ "internal_bridge_density": {
+  "en": "Internal bridge density",
+  "zh": "内部桥接密度"
+ },
+ "internal_bridge_fan_speed": {
+  "en": "Internal bridges fan speed",
+  "zh": "内部桥接风扇速度"
+ },
+ "internal_bridge_flow": {
+  "en": "Internal bridge flow ratio",
+  "zh": "内部搭桥流量比例"
+ },
+ "internal_bridge_speed": {
+  "en": "Bridge·Internal speed",
+  "zh": "桥接·内部速度"
+ },
+ "internal_solid_infill_acceleration": {
+  "en": "Internal solid infill acceleration",
+  "zh": "内部实心填充加速度"
+ },
+ "internal_solid_infill_line_width": {
+  "en": "Internal solid infill line width",
+  "zh": "内部实心填充线宽"
+ },
+ "internal_solid_infill_pattern": {
+  "en": "Internal solid infill pattern",
+  "zh": "内部实心填充图案"
+ },
+ "internal_solid_infill_speed": {
+  "en": "Internal solid infill speed",
+  "zh": "内部实心填充速度"
+ },
+ "ironing_angle": {
+  "en": "Ironing angle",
+  "zh": "熨烫角度"
+ },
+ "ironing_fan_speed": {
+  "en": "Ironing fan speed",
+  "zh": "熨烫风扇速度"
+ },
+ "ironing_flow": {
+  "en": "Ironing flow",
+  "zh": "熨烫流量"
+ },
+ "ironing_inset": {
+  "en": "Ironing inset",
+  "zh": "熨烫内缩"
+ },
+ "ironing_pattern": {
+  "en": "Ironing Pattern",
+  "zh": "熨烫模式"
+ },
+ "ironing_spacing": {
+  "en": "Ironing line spacing",
+  "zh": "熨烫间距"
+ },
+ "ironing_speed": {
+  "en": "Ironing speed",
+  "zh": "熨烫速度"
+ },
+ "ironing_type": {
+  "en": "Ironing Type",
+  "zh": "熨烫类型"
+ },
+ "is_extruder_used": {
+  "en": "Is extruder used?",
+  "zh": "挤出机是否启用？"
+ },
+ "is_infill_first": {
+  "en": "Print infill first",
+  "zh": "首先打印填充"
+ },
+ "lateral_lattice_angle_1": {
+  "en": "Lateral lattice angle 1",
+  "zh": "侧向晶格角度1"
+ },
+ "lateral_lattice_angle_2": {
+  "en": "Lateral lattice angle 2",
+  "zh": "侧向晶格角度2"
+ },
+ "layer_change_gcode": {
+  "en": "Layer change G-code",
+  "zh": "换层G-code"
+ },
+ "layer_height": {
+  "en": "Layer height",
+  "zh": "层高"
+ },
+ "layer_num": {
+  "en": "Layer number",
+  "zh": "层编号"
+ },
+ "layer_z": {
+  "en": "Layer Z",
+  "zh": "层Z坐标"
+ },
+ "line_width": {
+  "en": "Default line width",
+  "zh": "缺省线宽"
+ },
+ "load": {
+  "en": "Load config file",
+  "zh": "Load config file"
+ },
+ "load_assemble_list": {
+  "en": "Load assemble list",
+  "zh": "加载组合列表"
+ },
+ "load_custom_gcodes": {
+  "en": "Load custom G-code",
+  "zh": "加载自定义G-code"
+ },
+ "load_defaultfila": {
+  "en": "Load default filaments",
+  "zh": "加载默认打印材料"
+ },
+ "load_filament_ids": {
+  "en": "Load filament IDs",
+  "zh": "加载耗材丝ID"
+ },
+ "load_filaments": {
+  "en": "Load Filament Settings",
+  "zh": "加载耗材丝设置"
+ },
+ "load_settings": {
+  "en": "Load General Settings",
+  "zh": "加载通用设置"
+ },
+ "load_slicedata": {
+  "en": "Load slicing data",
+  "zh": "导入切片数据"
+ },
+ "local_z_wipe_tower_purge_lines": {
+  "en": "Local-Z mini wipe lines",
+  "zh": "Local-Z mini wipe lines"
+ },
+ "long_retractions_when_cut": {
+  "en": "Long retraction when cut (beta)",
+  "zh": "切料时回抽（实验）"
+ },
+ "machine_end_gcode": {
+  "en": "End G-code",
+  "zh": "结尾G-code"
+ },
+ "machine_load_filament_time": {
+  "en": "Filament load time",
+  "zh": "加载耗材丝的时间"
+ },
+ "machine_pause_gcode": {
+  "en": "Pause G-code",
+  "zh": "暂停 G-code"
+ },
+ "machine_start_gcode": {
+  "en": "Start G-code",
+  "zh": "起始G-code"
+ },
+ "machine_tool_change_time": {
+  "en": "Tool change time",
+  "zh": "换工具头所需时间"
+ },
+ "machine_unload_filament_time": {
+  "en": "Filament unload time",
+  "zh": "卸载耗材丝的时间"
+ },
+ "make_overhang_printable": {
+  "en": "Make overhangs printable",
+  "zh": "悬垂可打印化"
+ },
+ "make_overhang_printable_angle": {
+  "en": "Make overhangs printable - Maximum angle",
+  "zh": "悬垂可打印化的最大角度"
+ },
+ "make_overhang_printable_hole_size": {
+  "en": "Make overhangs printable - Hole area",
+  "zh": "最大孔洞面积"
+ },
+ "makerlab_name": {
+  "en": "MakerLab name",
+  "zh": "MakerLab名称"
+ },
+ "makerlab_version": {
+  "en": "MakerLab version",
+  "zh": "MakerLab版本"
+ },
+ "manual_filament_change": {
+  "en": "Manual Filament Change",
+  "zh": "手动更换丝材"
+ },
+ "max_bridge_length": {
+  "en": "Max bridge length",
+  "zh": "最大桥接长度"
+ },
+ "max_layer_height": {
+  "en": "Max",
+  "zh": "最大"
+ },
+ "max_layer_z": {
+  "en": "Maximal layer Z",
+  "zh": "最大层Z坐标"
+ },
+ "max_resonance_avoidance_speed": {
+  "en": "Max speed",
+  "zh": "最大速度"
+ },
+ "max_travel_detour_distance": {
+  "en": "Avoid crossing walls - Max detour length",
+  "zh": "避免跨越外墙-最大绕行长度"
+ },
+ "max_volumetric_extrusion_rate_slope": {
+  "en": "Extrusion rate smoothing",
+  "zh": "平滑挤出率"
+ },
+ "max_volumetric_extrusion_rate_slope_segment_length": {
+  "en": "Smoothing segment length",
+  "zh": "平滑段长度"
+ },
+ "metadata_name": {
+  "en": "metadata name list",
+  "zh": "元数据名称列表"
+ },
+ "metadata_value": {
+  "en": "metadata value list",
+  "zh": "元数据值列表"
+ },
+ "min_bead_width": {
+  "en": "Minimum wall width",
+  "zh": "墙最小线宽"
+ },
+ "min_feature_size": {
+  "en": "Minimum feature size",
+  "zh": "最小特征尺寸"
+ },
+ "min_layer_height": {
+  "en": "Min",
+  "zh": "最小"
+ },
+ "min_length_factor": {
+  "en": "Minimum wall length",
+  "zh": "最小允许的墙长度"
+ },
+ "min_resonance_avoidance_speed": {
+  "en": "Min speed",
+  "zh": "最小速度"
+ },
+ "min_save": {
+  "en": "Minimum save",
+  "zh": "最小保存"
+ },
+ "min_skirt_length": {
+  "en": "Skirt minimum extrusion length",
+  "zh": "Skirt最小挤出长度"
+ },
+ "min_width_top_surface": {
+  "en": "One wall threshold",
+  "zh": "单层墙阈值"
+ },
+ "minimum_sparse_infill_area": {
+  "en": "Minimum sparse infill threshold",
+  "zh": "稀疏填充最小阈值"
+ },
+ "minute": {
+  "en": "Minute",
+  "zh": "分"
+ },
+ "mixed_color_layer_height_a": {
+  "en": "Dithering cadence height A",
+  "zh": "Dithering cadence height A"
+ },
+ "mixed_color_layer_height_b": {
+  "en": "Dithering cadence height B",
+  "zh": "Dithering cadence height B"
+ },
+ "mixed_filament_advanced_dithering": {
+  "en": "Advanced dithering",
+  "zh": "Advanced dithering"
+ },
+ "mixed_filament_component_bias_enabled": {
+  "en": "Enable mixed filament bias",
+  "zh": "Enable mixed filament bias"
+ },
+ "mixed_filament_definitions": {
+  "en": "Mixed filament custom definitions",
+  "zh": "Mixed filament custom definitions"
+ },
+ "mixed_filament_gradient_mode": {
+  "en": "Height-weighted cadence",
+  "zh": "Height-weighted cadence"
+ },
+ "mixed_filament_height_lower_bound": {
+  "en": "Local-Z lower height bound",
+  "zh": "Local-Z lower height bound"
+ },
+ "mixed_filament_height_upper_bound": {
+  "en": "Local-Z upper height bound",
+  "zh": "Local-Z upper height bound"
+ },
+ "mixed_filament_pointillism_line_gap": {
+  "en": "Pointillisme line gap",
+  "zh": "Pointillisme line gap"
+ },
+ "mixed_filament_pointillism_pixel_size": {
+  "en": "Pointillisme pixel size",
+  "zh": "Pointillisme pixel size"
+ },
+ "mixed_filament_region_collapse": {
+  "en": "Collapse same-color mixed regions",
+  "zh": "Collapse same-color mixed regions"
+ },
+ "mixed_filament_surface_indentation": {
+  "en": "Selective Expansion contraction",
+  "zh": "Selective Expansion contraction"
+ },
+ "mmu_segmented_region_interlocking_depth": {
+  "en": "Interlocking depth of a segmented region",
+  "zh": "分割区域的交错深度"
+ },
+ "mmu_segmented_region_max_width": {
+  "en": "Maximum width of a segmented region",
+  "zh": "分段区域的最大宽度"
+ },
+ "month": {
+  "en": "Month",
+  "zh": "月"
+ },
+ "mstpp": {
+  "en": "mstpp",
+  "zh": "材料温度暂停"
+ },
+ "mtcpp": {
+  "en": "mtcpp",
+  "zh": "材料温度补偿"
+ },
+ "no_check": {
+  "en": "No check",
+  "zh": "不要检查"
+ },
+ "normal_print_time": {
+  "en": "Print time (normal mode)",
+  "zh": "Print time (normal mode)"
+ },
+ "normative_check": {
+  "en": "Normative check",
+  "zh": "规范性检查"
+ },
+ "notes": {
+  "en": "Configuration notes",
+  "zh": "配置注释"
+ },
+ "nozzle_diameter": {
+  "en": "Nozzle diameter",
+  "zh": "喷嘴直径"
+ },
+ "nozzle_height": {
+  "en": "Nozzle height",
+  "zh": "喷嘴高度"
+ },
+ "nozzle_hrc": {
+  "en": "Nozzle HRC",
+  "zh": "喷嘴洛氏硬度"
+ },
+ "nozzle_temperature": {
+  "en": "Nozzle·Other layers",
+  "zh": "喷嘴·其它层"
+ },
+ "nozzle_temperature_initial_layer": {
+  "en": "Nozzle·Initial layer",
+  "zh": "喷嘴·首层"
+ },
+ "nozzle_temperature_range_high": {
+  "en": "Recommended nozzle temperature·Max",
+  "zh": "建议喷嘴温度·最大"
+ },
+ "nozzle_temperature_range_low": {
+  "en": "Recommended nozzle temperature·Min",
+  "zh": "建议喷嘴温度·最小"
+ },
+ "nozzle_type": {
+  "en": "Nozzle type",
+  "zh": "喷嘴类型"
+ },
+ "nozzle_volume": {
+  "en": "Nozzle volume",
+  "zh": "喷嘴内腔体积"
+ },
+ "nozzle_volume_type": {
+  "en": "Nozzle volume type",
+  "zh": "Nozzle volume type"
+ },
+ "num_extruders": {
+  "en": "Number of extruders",
+  "zh": "挤出机数量"
+ },
+ "num_instances": {
+  "en": "Number of instances",
+  "zh": "实例数量"
+ },
+ "num_objects": {
+  "en": "Number of objects",
+  "zh": "对象数量"
+ },
+ "num_printing_extruders": {
+  "en": "Number of printing extruders",
+  "zh": "Number of printing extruders"
+ },
+ "only_one_wall_first_layer": {
+  "en": "Only one wall on first layer",
+  "zh": "首层仅单层墙"
+ },
+ "only_one_wall_top": {
+  "en": "Only one wall on top surfaces",
+  "zh": "顶面单层墙"
+ },
+ "ooze_prevention": {
+  "en": "Enable",
+  "zh": "开启"
+ },
+ "orient": {
+  "en": "Orient Options",
+  "zh": "方向选项"
+ },
+ "other_layers_print_sequence": {
+  "en": "Other layers print sequence",
+  "zh": "其他层打印顺序"
+ },
+ "other_layers_print_sequence_nums": {
+  "en": "The number of other layers print sequence",
+  "zh": "其他层的打印顺序数量"
+ },
+ "other_layers_sequence_choice": {
+  "en": "Other layers filament sequence",
+  "zh": "其他层的耗材打印顺序"
+ },
+ "outer_wall_acceleration": {
+  "en": "Outer wall acceleration",
+  "zh": "外墙加速度"
+ },
+ "outer_wall_jerk": {
+  "en": "Outer wall jerk",
+  "zh": "外墙抖动值"
+ },
+ "outer_wall_line_width": {
+  "en": "Outer wall line width",
+  "zh": "外墙线宽"
+ },
+ "outer_wall_speed": {
+  "en": "Outer wall speed",
+  "zh": "外墙速度"
+ },
+ "output": {
+  "en": "Output File",
+  "zh": "Output File"
+ },
+ "outputdir": {
+  "en": "Output directory",
+  "zh": "输出路径"
+ },
+ "overhang_1_4_speed": {
+  "en": "Overhang speed (10%, 25%)",
+  "zh": "悬垂速度 (10%, 25%)"
+ },
+ "overhang_2_4_speed": {
+  "en": "Overhang speed [25%, 50%)",
+  "zh": "悬垂速度 [25%, 50%)"
+ },
+ "overhang_3_4_speed": {
+  "en": "Overhang speed [50%, 75%)",
+  "zh": "悬垂速度 [50%, 75%)"
+ },
+ "overhang_4_4_speed": {
+  "en": "Overhang speed [75%, 100%)",
+  "zh": "悬垂速度 [75%, 100%)"
+ },
+ "overhang_fan_speed": {
+  "en": "Overhangs and external bridges fan speed",
+  "zh": "悬垂和外部桥接风扇速度"
+ },
+ "overhang_fan_threshold": {
+  "en": "Overhang cooling activation threshold",
+  "zh": "悬垂冷却激活阈值"
+ },
+ "overhang_reverse": {
+  "en": "Reverse on even",
+  "zh": "反转偶数层悬垂方向"
+ },
+ "overhang_reverse_internal_only": {
+  "en": "Reverse only internal perimeters",
+  "zh": "仅反转内部墙壁"
+ },
+ "overhang_reverse_threshold": {
+  "en": "Reverse threshold",
+  "zh": "反转阈值"
+ },
+ "parking_pos_retraction": {
+  "en": "Filament parking position",
+  "zh": "耗材停靠位置"
+ },
+ "pellet_flow_coefficient": {
+  "en": "Pellet flow coefficient",
+  "zh": "颗粒流动系数"
+ },
+ "pellet_modded_printer": {
+  "en": "Pellet Modded Printer",
+  "zh": "颗粒改装打印机"
+ },
+ "physical_printer_preset": {
+  "en": "Physical printer name",
+  "zh": "物理打印机名称"
+ },
+ "pipe": {
+  "en": "Send progress to pipe",
+  "zh": "将进度发送到管道"
+ },
+ "position": {
+  "en": "Position",
+  "zh": "位置"
+ },
+ "post_process": {
+  "en": "Post-processing Scripts",
+  "zh": "后处理脚本"
+ },
+ "precise_outer_wall": {
+  "en": "Precise wall",
+  "zh": "精准外墙尺寸"
+ },
+ "precise_z_height": {
+  "en": "Precise Z height",
+  "zh": "精准Z高度"
+ },
+ "preferred_orientation": {
+  "en": "Preferred orientation",
+  "zh": "零件朝向偏好"
+ },
+ "preheat_steps": {
+  "en": "Preheat steps",
+  "zh": "预热步骤"
+ },
+ "preheat_time": {
+  "en": "Preheat time",
+  "zh": "预热时间"
+ },
+ "preset_names": {
+  "en": "Printer preset names",
+  "zh": "打印机预设名"
+ },
+ "pressure_advance": {
+  "en": "Pressure advance",
+  "zh": "压力提前"
+ },
+ "prime_tower_brim_chamfer": {
+  "en": "Brim chamfer",
+  "zh": "Brim chamfer"
+ },
+ "prime_tower_brim_chamfer_max_width": {
+  "en": "Max chamfer width",
+  "zh": "Max chamfer width"
+ },
+ "prime_tower_brim_width": {
+  "en": "Brim width",
+  "zh": "Brim宽度"
+ },
+ "prime_tower_width": {
+  "en": "Width",
+  "zh": "宽度"
+ },
+ "prime_volume": {
+  "en": "Prime volume",
+  "zh": "清理量"
+ },
+ "print_bed_max": {
+  "en": "Top-right corner of print bed bounding box",
+  "zh": "热床边界框的右上角"
+ },
+ "print_bed_min": {
+  "en": "Bottom-left corner of print bed bounding box",
+  "zh": "热床边界框的左下角"
+ },
+ "print_bed_size": {
+  "en": "Size of the print bed bounding box",
+  "zh": "热床边界框"
+ },
+ "print_flow_ratio": {
+  "en": "Flow ratio",
+  "zh": "流量比例"
+ },
+ "print_host": {
+  "en": "Hostname, IP or URL",
+  "zh": "主机名，IP或者URL"
+ },
+ "print_host_webui": {
+  "en": "Device UI",
+  "zh": "设备用户界面"
+ },
+ "print_order": {
+  "en": "Intra-layer order",
+  "zh": "层内打印顺序"
+ },
+ "print_preset": {
+  "en": "Print preset name",
+  "zh": "打印预设名称"
+ },
+ "print_sequence": {
+  "en": "Print sequence",
+  "zh": "打印顺序"
+ },
+ "print_time": {
+  "en": "Print time (normal mode)",
+  "zh": "Print time (normal mode)"
+ },
+ "printable_area": {
+  "en": "Printable area",
+  "zh": "可打印区域"
+ },
+ "printable_height": {
+  "en": "Printable height",
+  "zh": "可打印高度"
+ },
+ "printer_flow_support": {
+  "en": "Printer flow support",
+  "zh": "Printer flow support"
+ },
+ "printer_model": {
+  "en": "Printer type",
+  "zh": "打印机类型"
+ },
+ "printer_notes": {
+  "en": "Printer notes",
+  "zh": "打印机注释"
+ },
+ "printer_preset": {
+  "en": "Printer preset name",
+  "zh": "打印机预设名称"
+ },
+ "printer_structure": {
+  "en": "Printer structure",
+  "zh": "打印机结构"
+ },
+ "printer_technology": {
+  "en": "Printer technology",
+  "zh": "打印机类型"
+ },
+ "printer_variant": {
+  "en": "Printer variant",
+  "zh": "打印机变种"
+ },
+ "printhost_apikey": {
+  "en": "API Key / Password",
+  "zh": "API秘钥/密码"
+ },
+ "printhost_authorization_type": {
+  "en": "Authorization Type",
+  "zh": "授权类型"
+ },
+ "printhost_cafile": {
+  "en": "HTTPS CA File",
+  "zh": "HTTPS CA文件"
+ },
+ "printhost_password": {
+  "en": "Password",
+  "zh": "密码"
+ },
+ "printhost_port": {
+  "en": "Printer",
+  "zh": "打印机"
+ },
+ "printhost_ssl_ignore_revoke": {
+  "en": "Ignore HTTPS certificate revocation checks",
+  "zh": "忽略HTTPS证书吊销检查"
+ },
+ "printhost_user": {
+  "en": "User",
+  "zh": "用户名"
+ },
+ "printing_by_object_gcode": {
+  "en": "Between Object G-code",
+  "zh": "对象之间Gcode"
+ },
+ "printing_filament_types": {
+  "en": "Used filament types",
+  "zh": "Used filament types"
+ },
+ "process_flow_support": {
+  "en": "Process flow support",
+  "zh": "Process flow support"
+ },
+ "purge_in_prime_tower": {
+  "en": "Purge in prime tower",
+  "zh": "冲刷进擦拭塔"
+ },
+ "raft_contact_distance": {
+  "en": "Raft contact Z distance",
+  "zh": "筏层Z间距"
+ },
+ "raft_expansion": {
+  "en": "Raft expansion",
+  "zh": "筏层扩展"
+ },
+ "raft_first_layer_density": {
+  "en": "Initial layer density",
+  "zh": "首层密度"
+ },
+ "raft_first_layer_expansion": {
+  "en": "Initial layer expansion",
+  "zh": "首层扩展"
+ },
+ "raft_layers": {
+  "en": "Raft layers",
+  "zh": "筏层"
+ },
+ "ramming_line_width_ratio": {
+  "en": "Ramming line width ratio",
+  "zh": "冲刷线宽比"
+ },
+ "ramming_pressure_advance_value": {
+  "en": "Pressure advance value when ramming",
+  "zh": "冲刷时压力提前值"
+ },
+ "reduce_crossing_wall": {
+  "en": "Avoid crossing walls",
+  "zh": "避免跨越外墙"
+ },
+ "reduce_fan_stop_start_freq": {
+  "en": "Keep fan always on",
+  "zh": "保持风扇常开"
+ },
+ "reduce_infill_retraction": {
+  "en": "Reduce infill retraction",
+  "zh": "减小填充回抽"
+ },
+ "repair": {
+  "en": "Repair",
+  "zh": "Repair"
+ },
+ "repetitions": {
+  "en": "Repetition count",
+  "zh": "重复次数"
+ },
+ "required_nozzle_HRC": {
+  "en": "Required nozzle HRC",
+  "zh": "喷嘴硬度要求"
+ },
+ "resolution": {
+  "en": "Resolution",
+  "zh": "分辨率"
+ },
+ "resonance_avoidance": {
+  "en": "Resonance avoidance",
+  "zh": "共振规避"
+ },
+ "retract_before_wipe": {
+  "en": "Retract amount before wipe",
+  "zh": "擦拭前的回抽量"
+ },
+ "retract_length_toolchange": {
+  "en": "Retraction Length (Toolchange)",
+  "zh": "Retraction Length (Toolchange)"
+ },
+ "retract_lift_above": {
+  "en": "Only lift Z above",
+  "zh": "仅在高度以上抬Z"
+ },
+ "retract_lift_below": {
+  "en": "Only lift Z below",
+  "zh": "仅在高度以下抬Z"
+ },
+ "retract_lift_enforce": {
+  "en": "On surfaces",
+  "zh": "仅表面抬Z"
+ },
+ "retract_restart_extra": {
+  "en": "Extra length on restart",
+  "zh": "额外回填长度"
+ },
+ "retract_restart_extra_toolchange": {
+  "en": "Extra length on restart",
+  "zh": "额外回填长度"
+ },
+ "retract_when_changing_layer": {
+  "en": "Retract when change layer",
+  "zh": "换层时回抽"
+ },
+ "retraction_distances_when_cut": {
+  "en": "Retraction distance when cut",
+  "zh": "切料回抽距离"
+ },
+ "retraction_length": {
+  "en": "Length",
+  "zh": "长度"
+ },
+ "retraction_minimum_travel": {
+  "en": "Travel distance threshold",
+  "zh": "空驶距离阈值"
+ },
+ "retraction_speed": {
+  "en": "Retraction Speed",
+  "zh": "回抽速度"
+ },
+ "role_based_wipe_speed": {
+  "en": "Role base wipe speed",
+  "zh": "自动擦拭速度"
+ },
+ "rotate": {
+  "en": "Rotate",
+  "zh": "旋转"
+ },
+ "rotate_x": {
+  "en": "Rotate around X",
+  "zh": "绕X旋转"
+ },
+ "rotate_y": {
+  "en": "Rotate around Y",
+  "zh": "绕Y旋转"
+ },
+ "scale": {
+  "en": "Scale per object",
+  "zh": "每个对象的缩放"
+ },
+ "scale_to_fit": {
+  "en": "Scale to Fit",
+  "zh": "Scale to Fit"
+ },
+ "scan_first_layer": {
+  "en": "Scan first layer",
+  "zh": "首层扫描"
+ },
+ "scarf_angle_threshold": {
+  "en": "Conditional angle threshold",
+  "zh": "角度阈值"
+ },
+ "scarf_joint_flow_ratio": {
+  "en": "Scarf joint flow ratio",
+  "zh": "斜拼接缝流量"
+ },
+ "scarf_joint_speed": {
+  "en": "Scarf joint speed",
+  "zh": "斜拼接缝速度"
+ },
+ "scarf_overhang_threshold": {
+  "en": "Conditional overhang threshold",
+  "zh": "悬垂阈值"
+ },
+ "seam_gap": {
+  "en": "Seam gap",
+  "zh": "接缝间隔"
+ },
+ "seam_position": {
+  "en": "Seam position",
+  "zh": "接缝位置"
+ },
+ "seam_slope_conditional": {
+  "en": "Conditional scarf joint",
+  "zh": "选择性应用斜拼接缝"
+ },
+ "seam_slope_entire_loop": {
+  "en": "Scarf around entire wall",
+  "zh": "围绕整个围墙"
+ },
+ "seam_slope_inner_walls": {
+  "en": "Scarf joint for inner walls",
+  "zh": "应用斜拼于内墙"
+ },
+ "seam_slope_min_length": {
+  "en": "Scarf length",
+  "zh": "斜拼接缝长度"
+ },
+ "seam_slope_start_height": {
+  "en": "Scarf start height",
+  "zh": "斜拼接缝起始高度"
+ },
+ "seam_slope_steps": {
+  "en": "Scarf steps",
+  "zh": "斜拼段数"
+ },
+ "seam_slope_type": {
+  "en": "Scarf joint seam (beta)",
+  "zh": "斜拼接缝（试验）"
+ },
+ "second": {
+  "en": "Second",
+  "zh": "秒"
+ },
+ "silent_mode": {
+  "en": "Supports silent mode",
+  "zh": "支持静音模式"
+ },
+ "silent_print_time": {
+  "en": "Print time (silent mode)",
+  "zh": "Print time (silent mode)"
+ },
+ "single_extruder_multi_material": {
+  "en": "Single Extruder Multi Material",
+  "zh": "单挤出机多材料"
+ },
+ "single_extruder_multi_material_priming": {
+  "en": "Prime all printing extruders",
+  "zh": "所有挤出机画线"
+ },
+ "single_instance": {
+  "en": "Single instance mode",
+  "zh": "Single instance mode"
+ },
+ "single_loop_draft_shield": {
+  "en": "Single loop after first layer",
+  "zh": "首层后单圈"
+ },
+ "skeleton_infill_density": {
+  "en": "Skeleton infill density",
+  "zh": "骨架填充密度"
+ },
+ "skeleton_infill_line_width": {
+  "en": "Skeleton line width",
+  "zh": "骨架线宽"
+ },
+ "skin_infill_density": {
+  "en": "Skin infill density",
+  "zh": "外壳填充密度"
+ },
+ "skin_infill_depth": {
+  "en": "Skin infill depth",
+  "zh": "外壳填充深度"
+ },
+ "skin_infill_line_width": {
+  "en": "Skin line width",
+  "zh": "外壳线宽"
+ },
+ "skip_modified_gcodes": {
+  "en": "Skip modified G-code in 3mf",
+  "zh": "跳过3mf中修改过的G代码"
+ },
+ "skip_objects": {
+  "en": "Skip Objects",
+  "zh": "零件跳过"
+ },
+ "skirt_distance": {
+  "en": "Skirt distance",
+  "zh": "Skirt距离"
+ },
+ "skirt_height": {
+  "en": "Skirt height",
+  "zh": "Skirt高度"
+ },
+ "skirt_loops": {
+  "en": "Skirt loops",
+  "zh": "Skirt圈数"
+ },
+ "skirt_speed": {
+  "en": "Skirt speed",
+  "zh": "Skirt速度"
+ },
+ "skirt_start_angle": {
+  "en": "Skirt start point",
+  "zh": "Skirt起始点"
+ },
+ "skirt_type": {
+  "en": "Skirt type",
+  "zh": "Skirt类型"
+ },
+ "slice": {
+  "en": "Slice",
+  "zh": "切片"
+ },
+ "slice_closing_radius": {
+  "en": "Slice gap closing radius",
+  "zh": "切片间隙闭合半径"
+ },
+ "slicing_mode": {
+  "en": "Slicing Mode",
+  "zh": "切片模式"
+ },
+ "slow_down_for_layer_cooling": {
+  "en": "Slow printing down for better layer cooling",
+  "zh": "降低打印速度 以得到更好的冷却"
+ },
+ "slow_down_layer_time": {
+  "en": "Max fan speed threshold·Layer time",
+  "zh": "最大风扇速度阈值·层时间"
+ },
+ "slow_down_layers": {
+  "en": "Number of slow layers",
+  "zh": "慢速打印层数"
+ },
+ "slow_down_min_speed": {
+  "en": "Min print speed",
+  "zh": "最小打印速度"
+ },
+ "slowdown_for_curled_perimeters": {
+  "en": "Slow down for curled perimeters",
+  "zh": "翘边降速"
+ },
+ "small_area_infill_flow_compensation": {
+  "en": "Small area flow compensation (beta)",
+  "zh": "小区域填充流量补偿（试验）"
+ },
+ "small_area_infill_flow_compensation_model": {
+  "en": "Flow Compensation Model",
+  "zh": "流量补偿模型"
+ },
+ "small_perimeter_speed": {
+  "en": "Small perimeters speed",
+  "zh": "微小部位速度"
+ },
+ "small_perimeter_threshold": {
+  "en": "Small perimeters threshold",
+  "zh": "微小部位周长阈值"
+ },
+ "solid_infill_direction": {
+  "en": "Solid infill direction",
+  "zh": "实心填充方向"
+ },
+ "solid_infill_filament": {
+  "en": "Solid infill",
+  "zh": "实心填充"
+ },
+ "solid_infill_rotate_template": {
+  "en": "Solid infill rotation template",
+  "zh": "实心填充旋转模板"
+ },
+ "spaghetti_detector": {
+  "en": "Enable spaghetti detector",
+  "zh": "Enable spaghetti detector"
+ },
+ "sparse_infill_acceleration": {
+  "en": "Sparse infill acceleration",
+  "zh": "稀疏填充加速度"
+ },
+ "sparse_infill_density": {
+  "en": "Sparse infill density",
+  "zh": "稀疏填充密度"
+ },
+ "sparse_infill_filament": {
+  "en": "Infill",
+  "zh": "填充"
+ },
+ "sparse_infill_line_width": {
+  "en": "Sparse infill line width",
+  "zh": "稀疏填充线宽"
+ },
+ "sparse_infill_pattern": {
+  "en": "Sparse infill pattern",
+  "zh": "稀疏填充图案"
+ },
+ "sparse_infill_rotate_template": {
+  "en": "Sparse infill rotation template",
+  "zh": "稀疏填充旋转模板"
+ },
+ "sparse_infill_speed": {
+  "en": "Sparse infill speed",
+  "zh": "稀疏填充速度"
+ },
+ "spiral_finishing_flow_ratio": {
+  "en": "Spiral finishing flow ratio",
+  "zh": "螺旋结束流量比"
+ },
+ "spiral_mode": {
+  "en": "Spiral vase",
+  "zh": "旋转花瓶"
+ },
+ "spiral_mode_max_xy_smoothing": {
+  "en": "Max XY Smoothing",
+  "zh": "最大XY平滑阈值"
+ },
+ "spiral_mode_smooth": {
+  "en": "Smooth Spiral",
+  "zh": "光滑螺旋模式"
+ },
+ "spiral_starting_flow_ratio": {
+  "en": "Spiral starting flow ratio",
+  "zh": "螺旋开始流量比"
+ },
+ "split": {
+  "en": "Split",
+  "zh": "拆分"
+ },
+ "staggered_inner_seams": {
+  "en": "Staggered inner seams",
+  "zh": "交错的内墙接缝"
+ },
+ "standby_temperature_delta": {
+  "en": "Temperature variation",
+  "zh": "软化温度"
+ },
+ "start_end_points": {
+  "en": "Start end points",
+  "zh": "起始终止点"
+ },
+ "supertack_plate_temp": {
+  "en": "Other layers",
+  "zh": "其它层"
+ },
+ "supertack_plate_temp_initial_layer": {
+  "en": "Initial layer",
+  "zh": "首层"
+ },
+ "support_air_filtration": {
+  "en": "Support air filtration",
+  "zh": "支持空气过滤"
+ },
+ "support_angle": {
+  "en": "Pattern angle",
+  "zh": "模式角度"
+ },
+ "support_base_pattern": {
+  "en": "Base pattern",
+  "zh": "支撑主体图案"
+ },
+ "support_base_pattern_spacing": {
+  "en": "Base pattern spacing",
+  "zh": "主体图案线距"
+ },
+ "support_bottom_interface_spacing": {
+  "en": "Bottom interface spacing",
+  "zh": "底部接触面线距"
+ },
+ "support_bottom_z_distance": {
+  "en": "Bottom Z distance",
+  "zh": "底部Z距离"
+ },
+ "support_chamber_temp_control": {
+  "en": "Support control chamber temperature",
+  "zh": "支持仓温控制"
+ },
+ "support_critical_regions_only": {
+  "en": "Support critical regions only",
+  "zh": "仅支撑关键区域"
+ },
+ "support_expansion": {
+  "en": "Normal Support expansion",
+  "zh": "普通支撑拓展"
+ },
+ "support_filament": {
+  "en": "Support/raft base",
+  "zh": "支撑/筏层主体"
+ },
+ "support_interface_bottom_layers": {
+  "en": "Bottom interface layers",
+  "zh": "底部接触面层数"
+ },
+ "support_interface_filament": {
+  "en": "Support/raft interface",
+  "zh": "支撑/筏层界面"
+ },
+ "support_interface_loop_pattern": {
+  "en": "Interface use loop pattern",
+  "zh": "接触面采用圈形走线。"
+ },
+ "support_interface_not_for_body": {
+  "en": "Avoid interface filament for base",
+  "zh": "界面材料不用于主体"
+ },
+ "support_interface_pattern": {
+  "en": "Interface pattern",
+  "zh": "支撑面图案"
+ },
+ "support_interface_spacing": {
+  "en": "Top interface spacing",
+  "zh": "顶部接触面线距"
+ },
+ "support_interface_speed": {
+  "en": "Support interface speed",
+  "zh": "支撑面速度"
+ },
+ "support_interface_top_layers": {
+  "en": "Top interface layers",
+  "zh": "顶部接触面层数"
+ },
+ "support_ironing": {
+  "en": "Ironing Support Interface",
+  "zh": "支撑界面熨烫"
+ },
+ "support_ironing_flow": {
+  "en": "Support Ironing flow",
+  "zh": "支撑熨烫流量"
+ },
+ "support_ironing_pattern": {
+  "en": "Support Ironing Pattern",
+  "zh": "支撑熨烫图案"
+ },
+ "support_ironing_spacing": {
+  "en": "Support Ironing line spacing",
+  "zh": "支撑熨烫线间距"
+ },
+ "support_line_width": {
+  "en": "Support line width",
+  "zh": "支撑线宽"
+ },
+ "support_material_interface_fan_speed": {
+  "en": "Support interface fan speed",
+  "zh": "支撐接触面风扇"
+ },
+ "support_multi_bed_types": {
+  "en": "Support multi bed types",
+  "zh": "支持多种打印床类型"
+ },
+ "support_object_first_layer_gap": {
+  "en": "Support/object first layer gap",
+  "zh": "支撑/对象首层间距"
+ },
+ "support_object_xy_distance": {
+  "en": "Support/object xy distance",
+  "zh": "支撑/模型xy间距"
+ },
+ "support_on_build_plate_only": {
+  "en": "On build plate only",
+  "zh": "仅在构建板生成"
+ },
+ "support_remove_small_overhang": {
+  "en": "Remove small overhangs",
+  "zh": "移除小悬空"
+ },
+ "support_speed": {
+  "en": "Support speed",
+  "zh": "支撑速度"
+ },
+ "support_style": {
+  "en": "Style",
+  "zh": "样式"
+ },
+ "support_threshold_angle": {
+  "en": "Threshold angle",
+  "zh": "阈值角度"
+ },
+ "support_threshold_overlap": {
+  "en": "Threshold overlap",
+  "zh": "阈值支撑比例"
+ },
+ "support_top_z_distance": {
+  "en": "Top Z distance",
+  "zh": "顶部Z距离"
+ },
+ "support_type": {
+  "en": "Type",
+  "zh": "类型"
+ },
+ "sw_renderer": {
+  "en": "Render with a software renderer",
+  "zh": "Render with a software renderer"
+ },
+ "symmetric_infill_y_axis": {
+  "en": "Symmetric infill Y axis",
+  "zh": "对称填充Y轴"
+ },
+ "temperature_vitrification": {
+  "en": "Softening temperature",
+  "zh": "软化温度"
+ },
+ "template_custom_gcode": {
+  "en": "Custom G-code",
+  "zh": "自定义 G-code"
+ },
+ "textured_cool_plate_temp": {
+  "en": "Textured Cool Plate·Other layers",
+  "zh": "纹理的低温打印床·其它层"
+ },
+ "textured_cool_plate_temp_initial_layer": {
+  "en": "Textured Cool Plate·Initial layer",
+  "zh": "纹理的低温打印床·首层"
+ },
+ "textured_plate_temp": {
+  "en": "Textured PEI Plate·Other layers",
+  "zh": "纹理PEI热床·其它层"
+ },
+ "textured_plate_temp_initial_layer": {
+  "en": "Textured PEI Plate·Initial layer",
+  "zh": "纹理PEI热床·首层"
+ },
+ "thick_bridges": {
+  "en": "Thick external bridges",
+  "zh": "外部搭桥用厚桥"
+ },
+ "thick_internal_bridges": {
+  "en": "Thick internal bridges",
+  "zh": "内部搭桥用厚桥"
+ },
+ "thumb0": {
+  "en": "small thumb",
+  "zh": "small thumb"
+ },
+ "thumb1": {
+  "en": "big thumb",
+  "zh": "big thumb"
+ },
+ "thumbnails": {
+  "en": "G-code thumbnails",
+  "zh": "G-code缩略图尺寸"
+ },
+ "thumbnails_format": {
+  "en": "Format of G-code thumbnails",
+  "zh": "G-code缩略图的格式"
+ },
+ "time_cost": {
+  "en": "Time cost",
+  "zh": "时间花费"
+ },
+ "time_lapse_gcode": {
+  "en": "Timelapse G-code",
+  "zh": "延时摄影G-code"
+ },
+ "timelapse_type": {
+  "en": "Timelapse",
+  "zh": "延时摄影"
+ },
+ "timestamp": {
+  "en": "Timestamp",
+  "zh": "时间戳"
+ },
+ "tool_change_temprature_wait": {
+  "en": "Wait for the temperature when changing tools",
+  "zh": "换头时等待温度达标"
+ },
+ "top_bottom_infill_wall_overlap": {
+  "en": "Top/Bottom solid infill/wall overlap",
+  "zh": "顶/底部实心填充/墙重叠率"
+ },
+ "top_shell_layers": {
+  "en": "Top shell layers",
+  "zh": "顶部壳体层数"
+ },
+ "top_shell_thickness": {
+  "en": "Top shell thickness",
+  "zh": "顶部壳体厚度"
+ },
+ "top_solid_infill_flow_ratio": {
+  "en": "Top surface flow ratio",
+  "zh": "顶部表面流量比例"
+ },
+ "top_surface_acceleration": {
+  "en": "Top surface acceleration",
+  "zh": "顶面加速度"
+ },
+ "top_surface_density": {
+  "en": "Top surface density",
+  "zh": "顶面密度"
+ },
+ "top_surface_jerk": {
+  "en": "Top surface jerk",
+  "zh": "顶面抖动值"
+ },
+ "top_surface_line_width": {
+  "en": "Top surface line width",
+  "zh": "顶面线宽"
+ },
+ "top_surface_pattern": {
+  "en": "Top surface pattern",
+  "zh": "顶面图案"
+ },
+ "top_surface_speed": {
+  "en": "Top surface speed",
+  "zh": "顶面速度"
+ },
+ "total_cost": {
+  "en": "Total cost",
+  "zh": "总成本"
+ },
+ "total_layer_count": {
+  "en": "Total layer count",
+  "zh": "总层数"
+ },
+ "total_toolchanges": {
+  "en": "Total tool changes",
+  "zh": "总工具更换次数"
+ },
+ "total_weight": {
+  "en": "Total weight",
+  "zh": "总重量"
+ },
+ "total_wipe_tower_cost": {
+  "en": "Total wipe tower cost",
+  "zh": "Total wipe tower cost"
+ },
+ "total_wipe_tower_filament": {
+  "en": "Wipe tower volume",
+  "zh": "Wipe tower volume"
+ },
+ "travel_acceleration": {
+  "en": "Travel acceleration",
+  "zh": "空驶加速度"
+ },
+ "travel_jerk": {
+  "en": "Travel jerk",
+  "zh": "空驶抖动值"
+ },
+ "travel_slope": {
+  "en": "Traveling angle",
+  "zh": "空驶抬高角度"
+ },
+ "travel_speed": {
+  "en": "Travel speed",
+  "zh": "空驶速度"
+ },
+ "travel_speed_z": {
+  "en": "Z travel",
+  "zh": "Z travel"
+ },
+ "tree_support_adaptive_layer_height": {
+  "en": "Adaptive layer height",
+  "zh": "自适应层高"
+ },
+ "tree_support_angle_slow": {
+  "en": "Preferred Branch Angle",
+  "zh": "首选分支角度"
+ },
+ "tree_support_auto_brim": {
+  "en": "Auto brim width",
+  "zh": "自动裙边宽度"
+ },
+ "tree_support_branch_angle": {
+  "en": "Tree support branch angle",
+  "zh": "树状支撑分支角度"
+ },
+ "tree_support_branch_angle_organic": {
+  "en": "Tree support branch angle",
+  "zh": "树状支撑分支角度"
+ },
+ "tree_support_branch_diameter": {
+  "en": "Tree support branch diameter",
+  "zh": "树状支撑分支直径"
+ },
+ "tree_support_branch_diameter_angle": {
+  "en": "Branch Diameter Angle",
+  "zh": "Branch Diameter Angle"
+ },
+ "tree_support_branch_diameter_organic": {
+  "en": "Tree support branch diameter",
+  "zh": "树状支撑分支直径"
+ },
+ "tree_support_branch_distance": {
+  "en": "Tree support branch distance",
+  "zh": "树状支撑分支距离"
+ },
+ "tree_support_branch_distance_organic": {
+  "en": "Tree support branch distance",
+  "zh": "树状支撑分支距离"
+ },
+ "tree_support_brim_width": {
+  "en": "Tree support brim width",
+  "zh": "树状支撑裙边宽度"
+ },
+ "tree_support_tip_diameter": {
+  "en": "Tip Diameter",
+  "zh": "尖端直径"
+ },
+ "tree_support_top_rate": {
+  "en": "Branch Density",
+  "zh": "分支密度"
+ },
+ "tree_support_wall_count": {
+  "en": "Support wall loops",
+  "zh": "支撑外墙层数"
+ },
+ "tree_support_with_infill": {
+  "en": "Tree support with infill",
+  "zh": "树状支撑生成填充"
+ },
+ "uptodate": {
+  "en": "UpToDate",
+  "zh": "最新"
+ },
+ "uptodate_filaments": {
+  "en": "Load uptodate filament settings when using uptodate",
+  "zh": "使用最新加载最新耗材丝设置"
+ },
+ "uptodate_settings": {
+  "en": "Load uptodate process/machine settings when using uptodate",
+  "zh": "使用最新的加载最新工艺/机器设置"
+ },
+ "upward_compatible_machine": {
+  "en": "upward compatible machine",
+  "zh": "向上兼容的机器"
+ },
+ "use_firmware_retraction": {
+  "en": "Use firmware retraction",
+  "zh": "使用固件回抽"
+ },
+ "use_relative_e_distances": {
+  "en": "Use relative E distances",
+  "zh": "使用相对E距离"
+ },
+ "used_filament": {
+  "en": "Used filament",
+  "zh": "Used filament"
+ },
+ "wall_direction": {
+  "en": "Wall loop direction",
+  "zh": "围墙打印方向"
+ },
+ "wall_distribution_count": {
+  "en": "Wall distribution count",
+  "zh": "墙分布计数"
+ },
+ "wall_filament": {
+  "en": "Walls",
+  "zh": "墙"
+ },
+ "wall_generator": {
+  "en": "Wall generator",
+  "zh": "墙生成器"
+ },
+ "wall_loops": {
+  "en": "Wall loops",
+  "zh": "墙层数"
+ },
+ "wall_sequence": {
+  "en": "Walls printing order",
+  "zh": "墙顺序"
+ },
+ "wall_transition_angle": {
+  "en": "Wall transitioning threshold angle",
+  "zh": "墙过渡阈值角度"
+ },
+ "wall_transition_filter_deviation": {
+  "en": "Wall transitioning filter margin",
+  "zh": "墙过渡过滤间距"
+ },
+ "wall_transition_length": {
+  "en": "Wall transition length",
+  "zh": "墙过渡长度"
+ },
+ "wipe": {
+  "en": "Wipe while retracting",
+  "zh": "回抽时擦拭"
+ },
+ "wipe_before_external_loop": {
+  "en": "Wipe before external loop",
+  "zh": "额外的外墙打印前擦拭"
+ },
+ "wipe_distance": {
+  "en": "Wipe Distance",
+  "zh": "擦拭距离"
+ },
+ "wipe_on_loops": {
+  "en": "Wipe on loops",
+  "zh": "闭环擦拭"
+ },
+ "wipe_speed": {
+  "en": "Wipe speed",
+  "zh": "擦拭速度"
+ },
+ "wipe_tower_bridging": {
+  "en": "Maximal bridging distance",
+  "zh": "最大桥接距离"
+ },
+ "wipe_tower_cone_angle": {
+  "en": "Stabilization cone apex angle",
+  "zh": "稳定锥体顶角"
+ },
+ "wipe_tower_extra_flow": {
+  "en": "Extra flow for purging",
+  "zh": "额外冲刷量"
+ },
+ "wipe_tower_extra_rib_length": {
+  "en": "Extra rib length",
+  "zh": "额外加强筋长度"
+ },
+ "wipe_tower_extra_spacing": {
+  "en": "Wipe tower purge lines spacing",
+  "zh": "擦拭塔冲刷线间距"
+ },
+ "wipe_tower_filament": {
+  "en": "Wipe tower",
+  "zh": "色塔"
+ },
+ "wipe_tower_fillet_wall": {
+  "en": "Fillet wall",
+  "zh": "墙体加圆角"
+ },
+ "wipe_tower_max_purge_speed": {
+  "en": "Maximum wipe tower print speed of out wall",
+  "zh": "擦拭塔外墙最大打印速度"
+ },
+ "wipe_tower_no_sparse_layers": {
+  "en": "No sparse layers (beta)",
+  "zh": "无稀疏层 （实验）"
+ },
+ "wipe_tower_rib_width": {
+  "en": "Rib width",
+  "zh": "加强筋宽度"
+ },
+ "wipe_tower_rotation_angle": {
+  "en": "Wipe tower rotation angle",
+  "zh": "擦拭塔旋转角度"
+ },
+ "wipe_tower_wall_gap": {
+  "en": "Wall gap",
+  "zh": "外墙缺口"
+ },
+ "wipe_tower_wall_type": {
+  "en": "Wall type",
+  "zh": "墙体类型"
+ },
+ "wipe_tower_x": {
+  "en": "Position X",
+  "zh": "Position X"
+ },
+ "wipe_tower_y": {
+  "en": "Position Y",
+  "zh": "Position Y"
+ },
+ "wiping_volumes_extruders": {
+  "en": "Purging volumes - load/unload volumes",
+  "zh": "清理量 - 加载/卸载量"
+ },
+ "xy_contour_compensation": {
+  "en": "X-Y contour compensation",
+  "zh": "X-Y 外轮廓尺寸补偿"
+ },
+ "xy_hole_compensation": {
+  "en": "X-Y hole compensation",
+  "zh": "X-Y 孔洞尺寸补偿"
+ },
+ "year": {
+  "en": "Year",
+  "zh": "年"
+ },
+ "z_hop": {
+  "en": "Z-hop height",
+  "zh": "Z抬升高度"
+ },
+ "z_hop_types": {
+  "en": "Z-hop type",
+  "zh": "Z抬升类型"
+ },
+ "z_hop_when_prime": {
+  "en": "Z hop when moving to tower",
+  "zh": "移动到擦拭塔时Z抬升"
+ },
+ "z_offset": {
+  "en": "Z offset",
+  "zh": "Z偏移"
+ },
+ "zhop": {
+  "en": "Current Z-hop",
+  "zh": "当前Z轴抬升"
+ }
+}

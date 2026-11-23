@@ -2,3 +2,7 @@
 	path = submodules/Profiles
 	url = https://github.com/Snapmaker/snapmaker-profiles.git
 	branch = main
+[submodule "src/projectcore/3mf_engine"]
+	path = src/projectcore/3mf_engine
+	url = http://gitlab.s.com/snapmaker_orca/orca_project/u1c-kernal.git
+	branch = glb_multicolor-for-orca

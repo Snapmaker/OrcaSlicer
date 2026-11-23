@@ -16,7 +16,62 @@ add_subdirectory(mqtt)
 set(PAHO_MQTT_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt" CACHE PATH "Paho MQTT C++ path")
 set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CACHE PATH "Paho MQTT C path")
 
+# The GUI imports projects through the U1C kernel submodule.
+if(SLIC3R_GUI)
+    set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
+    if(NOT EXISTS "${_u1c_kernel}/CMakeLists.txt")
+        message(FATAL_ERROR "Initialize the U1C submodule with: git submodule update --init --recursive")
+    endif()
+    set(_u1c_engine_header "${_u1c_kernel}/include/u1c/threemf_engine.hpp")
+    if(EXISTS "${_u1c_engine_header}")
+        file(STRINGS "${_u1c_engine_header}" _u1c_project_probe
+            REGEX "virtual .*probe_project" LIMIT_COUNT 1)
+    endif()
+    if(NOT _u1c_project_probe)
+        message(FATAL_ERROR "The U1C submodule must provide ThreemfEngine::probe_project and the entry conversion methods")
+    endif()
+
+    set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_STL OFF CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_MESH OFF CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_GLB OFF CACHE BOOL "" FORCE)
+    add_subdirectory(projectcore/3mf_engine EXCLUDE_FROM_ALL)
+
+    set(_u1c_resources "${SLIC3R_RESOURCES_DIR}/u1c")
+    set(_u1c_library_dir "${_u1c_resources}")
+    if(APPLE AND CMAKE_MACOSX_BUNDLE)
+        set(_u1c_library_dir "$<TARGET_BUNDLE_CONTENT_DIR:Snapmaker_Orca>/Frameworks")
+    endif()
+
+    cmake_policy(PUSH)
+    # Querying the bundle directory must not introduce a dependency on the app.
+    cmake_policy(SET CMP0112 NEW)
+    add_custom_target(sync_u1c_entry_assets
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_u1c_library_dir}" "${_u1c_resources}/rules"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:3mf_engine>" "${_u1c_library_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_u1c_kernel}/rules/u1_craft_migration.yaml"
+            "${_u1c_kernel}/rules/orca_override_fields.json"
+            "${_u1c_resources}/rules"
+        COMMAND ${CMAKE_COMMAND}
+            "-DSOURCE=${SLIC3R_RESOURCES_DIR}/profiles/Snapmaker"
+            "-DDESTINATION=${_u1c_resources}/presets/snapmaker"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncU1CPresets.cmake"
+        DEPENDS 3mf_engine
+        VERBATIM)
+    cmake_policy(POP)
+    add_dependencies(sync_u1c_entry_assets sync_snapmaker_profiles)
+endif()
+
 add_subdirectory(libslic3r)
+if(TARGET sync_u1c_entry_assets)
+    target_sources(libslic3r PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.hpp")
+    target_compile_definitions(libslic3r PRIVATE SLIC3R_U1C_ENTRY_CONVERSION)
+    target_include_directories(libslic3r PRIVATE "${_u1c_kernel}/include")
+endif()
 
 if (SLIC3R_GUI)
     # imgui, imguizmo, and hidapi are now included from deps_src
@@ -419,6 +474,9 @@ target_link_libraries(Snapmaker_Orca libslic3r_gui)
 # Building this target directly (as IDEs do) must still mirror the Snapmaker
 # profiles into the source resources tree before the app runs.
 add_dependencies(Snapmaker_Orca sync_snapmaker_profiles)
+if(TARGET sync_u1c_entry_assets)
+    add_dependencies(Snapmaker_Orca sync_u1c_entry_assets)
+endif()
     if (MSVC)
         # Generate debug symbols even in release mode.
         target_link_options(Snapmaker_Orca PUBLIC "$<$<CONFIG:RELEASE>:/DEBUG>")

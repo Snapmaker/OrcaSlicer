@@ -90,3 +90,5 @@ Speed at which [support](support_settings_support) material is printed. Slower s
 ## Support interface
 
 Speed for the support interface layers, which are the layers directly contacting the model. This is usually set even slower than the main [support speed](#support) to maximize surface quality where the support meets the model and to make support removal easier.
+
+For horizontal model undersides, [Split top interface speeds](speed_settings_support_top_interface_speed_split.md) provides independent top, middle and first interface layer speeds. Each separate flat interface stack is classified independently; transition layers keep their own speed.

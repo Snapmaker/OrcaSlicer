@@ -1,9 +1,8 @@
 # U1 entry conversion
 
 The U1 entry converter opens external editable 3MF projects through the regular
-Orca import flow. Orca resolves `u1c_make_threemf_engine` and checks
-`u1c_threemf_engine_abi_version` before calling the entry conversion methods on
-the shared `ThreemfEngine` interface.
+Orca import flow. Orca resolves `u1c_make_threemf_engine` and calls the entry
+conversion methods on the returned `ThreemfEngine` interface.
 
 Initialize the repository's submodules with `git submodule update --init --recursive`.
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and

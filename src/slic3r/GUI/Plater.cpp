@@ -11678,6 +11678,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
 
+    // Capture the local U1 baseline before the imported project config changes the active presets.
     std::shared_ptr<const U1PresetSnapshot> saved_presets;
     if (load_model && load_config && !(strategy & LoadStrategy::Restore) &&
         std::any_of(input_files.begin(), input_files.end(), [](const fs::path& path) { return boost::algorithm::iends_with(path.string(), ".3mf"); })) {
@@ -11788,6 +11789,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     q->skip_thumbnail_invalid = true;
                     {
                         const std::string archive_path = path.string();
+                        // Bind the preset snapshot and report to this synchronous archive read.
                         U1EntryConversionContext conversion_context(archive_path, saved_presets);
                         model = Slic3r::Model::read_from_archive(archive_path, &config_loaded, &config_substitutions, en_3mf_file_type, strategy, &plate_data, &project_presets,
                                                                  &file_version,
@@ -12211,6 +12213,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 file_wipe_tower_y = *wipe_tower_y_opt;
 
                             preset_bundle->load_config_model(filename.string(), std::move(config), file_version);
+                            // Hand the report to the project opener after applying the imported config.
                             if (u1_report && conversion_report) {
                                 *u1_report = std::move(conversion_report);
                             }
@@ -17953,6 +17956,7 @@ void Plater::load_project(wxString const& filename2,
     std::optional<U1ConversionReport> u1_report;
     std::vector<size_t> res = p->load_files_with_notifications(input_paths, strategy, false, &u1_report);
     const bool u1_imported = !res.empty() && u1_report.has_value();
+    // Make the selected U1 variant available in the preset list after a successful conversion.
     if (u1_imported &&
         register_u1_printer_variant(*wxGetApp().preset_bundle, *wxGetApp().app_config, u1_report->machine_id)) {
         sidebar().update_all_preset_comboboxes(true);
@@ -17964,6 +17968,7 @@ void Plater::load_project(wxString const& filename2,
 
     // if res is empty no data has been loaded
     if (u1_imported) {
+        // Make the first save prompt for a new path so it preserves the source 3MF.
         p->set_project_filename("");
         p->set_project_name(from_path(path.stem()) + "_U1");
     } else if (!res.empty() && (load_restore || !(strategy & LoadStrategy::Silence))) {

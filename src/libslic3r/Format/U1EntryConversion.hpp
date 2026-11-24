@@ -23,12 +23,13 @@ class PresetBundle;
 
 struct U1PresetSnapshot;
 
-/** @return Stored U1 conversion values, or an empty pointer when no local printer matches. */
+/** @return Saved U1 printer and compatible process settings for the import, or an empty pointer without a matching printer. */
 std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config);
 
 /** @return Whether the target U1 variant was newly registered. */
 bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, const std::string& machine_id);
 
+/** @brief Exposes a localized message and technical diagnostics for conversion failures. */
 class U1EntryConversionError : public std::runtime_error
 {
 public:
@@ -49,18 +50,20 @@ using U1EntryCache = std::map<mz_uint, U1EntryBytes>;
 
 enum class U1EntryKind { ModelOrSettings, Metadata };
 
+/** @brief Supplies entry bytes or marks metadata for removal. Null bytes alone request a standard ZIP read. */
 struct U1EntryRead
 {
     U1EntryBytes bytes;
     bool         removed = false;
 };
 
+/** @brief Reuses source bytes cached during preparation and converts supported entries on demand. */
 struct U1EntryReader
 {
     U1EntryCache                                                                                            source_entries;
     std::function<U1EntryRead(mz_zip_archive&, const mz_zip_archive_file_stat&, U1EntryBytes, U1EntryKind)> convert;
 
-    // An empty payload without removal leaves the entry to the standard ZIP reader.
+    /** @return Converted or cached bytes when available, with removal indicated separately. */
     U1EntryRead read(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, U1EntryKind kind = U1EntryKind::ModelOrSettings) const
     {
         const auto found  = source_entries.find(stat.m_file_index);
@@ -69,6 +72,7 @@ struct U1EntryReader
     }
 };
 
+/** @brief Holds conversion details and the target system printer preset ID for the GUI. */
 struct U1ConversionReport
 {
     std::string report_json;
@@ -76,11 +80,12 @@ struct U1ConversionReport
     std::size_t warning_count = 0;
 };
 
+/** @return Localized report text for the GUI. */
 std::string format_u1_conversion_report(const std::string& report);
 
 struct U1EntryReportCollector;
 
-// Binds the snapshot and completed report to one synchronous archive import.
+/** @brief Binds the preset snapshot and report to one archive import on the calling thread. */
 class U1EntryConversionContext
 {
 public:
@@ -90,6 +95,7 @@ public:
     U1EntryConversionContext(const U1EntryConversionContext&)            = delete;
     U1EntryConversionContext& operator=(const U1EntryConversionContext&) = delete;
 
+    /** @return A report after the importer marks conversion complete, or an empty optional. */
     std::optional<U1ConversionReport> completed_report() const;
     static bool                       is_bound_to(std::string_view archive_path) noexcept;
     static void                       mark_project_converted(std::string_view archive_path) noexcept;
@@ -104,7 +110,7 @@ private:
     bool                                    m_project_converted = false;
 };
 
-// The reader shares prepared bytes across callers using separate ZIP handles.
+/** @return A reader with a shared project plan and cached bytes. An unset callback selects standard import. */
 U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
 
 } // namespace Slic3r

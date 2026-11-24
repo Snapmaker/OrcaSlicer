@@ -57,6 +57,7 @@ struct U1PresetSnapshot
     std::optional<Process> process;
 };
 
+// Key warnings by ZIP index so parallel model reads do not affect report order.
 struct U1EntryReportCollector
 {
     std::mutex                                  mutex;
@@ -231,14 +232,11 @@ struct Library
 #endif
         const auto symbol = [this](const char* name) { return module ? dlsym(module, name) : nullptr; };
 #endif
-        const auto make        = reinterpret_cast<decltype(&u1c_make_threemf_engine)>(symbol("u1c_make_threemf_engine"));
-        const auto abi_version = reinterpret_cast<decltype(&u1c_threemf_engine_abi_version)>(symbol("u1c_threemf_engine_abi_version"));
-        auto*      candidate   = make && abi_version && abi_version() == u1c::threemf_engine_abi_version ? make() : nullptr;
-        if (!candidate) {
-            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable or incompatible";
-            return;
+        const auto make = reinterpret_cast<decltype(&u1c_make_threemf_engine)>(symbol("u1c_make_threemf_engine"));
+        engine          = make ? make() : nullptr;
+        if (!engine) {
+            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable";
         }
-        engine = candidate;
     }
 
     std::shared_ptr<const PresetGeneration> acquire_presets(bool bundled_only = false)
@@ -316,6 +314,7 @@ std::string read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& 
     return bytes;
 }
 
+// Cache entries read during probing and planning so the importer can reuse them.
 struct SourceEntries
 {
     mz_zip_archive& archive;
@@ -424,7 +423,7 @@ void restore_printer(nlohmann::json& config, const U1PresetSnapshot::Printer& pr
     config["printer_settings_id"]                 = printer.preset_name;
 }
 
-/** @brief Restores saved process identity and recalculates differences against its parent. */
+/** @brief Preserves kernel-applied keys and recalculates preset differences after restoring saved process values. */
 void restore_process(nlohmann::json& config, const U1PresetSnapshot::Process& process, const std::vector<std::string>& kernel_keys)
 {
     const auto& values = process.values;
@@ -470,6 +469,7 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
         throw std::runtime_error("Converted project has invalid preset metadata");
     }
 
+    // Preset groups contain the process, one entry per filament, and the printer.
     const size_t count = config["filament_colour"].size() + 2;
     for (const char* key : {"different_settings_to_system", "inherits_group", "compatible_machine_expression_group"}) {
         if (!config.contains(key)) {
@@ -492,6 +492,7 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
     return config.dump();
 }
 
+/** @brief Dispatches one ZIP entry to the kernel and merges local presets into project settings. */
 U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
                                  const u1c::conv::EntryConversionPlan& plan,
                                  const std::string&                    root_path,
@@ -849,6 +850,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
             root_path.erase(0, 1);
         }
 
+        // Route signed archives through standard import to preserve their signed contents.
         const auto count = mz_zip_reader_get_num_files(&archive);
         for (mz_uint index = 0; index < count; ++index) {
             const auto name = entry_name(archive, index);
@@ -875,6 +877,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         const u1c::conv::ProjectInput input{project_settings, model_settings, {root_path, root_model}, [&source](std::string_view path) {
                                                 return source.read_model(path);
                                             }};
+        // Apply source project changes over the saved U1 process baseline when available.
         nlohmann::json options{{"conversion_mode", "modified"}};
         if (presets) {
             options["machine_id"] = presets->machine_id;
@@ -894,6 +897,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
                 BOOST_LOG_TRIVIAL(warning) << "Installed Snapmaker presets are incomplete: " << prepared.error().message();
                 preset_directory.reset();
                 preset_directory = library.acquire_presets(true);
+                // Active readers may still hold the installed preset tables.
                 if (preset_directory->installed.empty()) {
                     prepared = engine->prepare_entry_conversion(input, options_json);
                 }
@@ -901,6 +905,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
         }
         auto plan = checked(std::move(prepared));
 
+        // Keep the plan and preset tables alive while the importer reads entries, including parallel submodels.
         auto report    = context ? std::make_shared<U1EntryReportCollector>() : nullptr;
         reader.convert = [preset_directory = std::move(preset_directory), root_path = std::move(root_path), plan = std::move(plan),
                           saved_presets = std::move(presets), report,

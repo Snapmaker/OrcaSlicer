@@ -1469,6 +1469,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         } catch (const U1EntryConversionError& error) {
 #ifdef SLIC3R_U1C_ENTRY_CONVERSION
             add_error("source=" + filename + "\n" + error.diagnostic());
+            // Let the GUI present the conversion failure for this archive.
             if (U1EntryConversionContext::is_bound_to(filename)) {
                 log_errors();
                 throw;
@@ -1787,6 +1788,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (m_start_part_path.empty())
             return false;
 #ifdef SLIC3R_U1C_ENTRY_CONVERSION
+        // Prepare once for a full project open, before any model parser requests entry bytes.
         if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
             u1_reader              = prepare_u1_entry_reader(archive, m_start_part_path, filename);
             m_u1_conversion_active = static_cast<bool>(u1_reader.convert);
@@ -1906,6 +1908,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         // Orca: skip version check
         bool dont_load_config = !m_load_config;
+        // The source presets and sliced artifacts describe the original project settings.
         const bool load_source_presets_and_slices = !dont_load_config && !m_u1_conversion_active;
         [[maybe_unused]] bool project_config_loaded = false;
         // if (m_bambuslicer_generator_version) {
@@ -2038,6 +2041,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
         lock.close();
+        // Release the conversion plan and preset tables after all ZIP reads finish.
         u1_reader = {};
 
         if (!m_is_bbl_3mf) {
@@ -2415,6 +2419,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
 #ifdef SLIC3R_U1C_ENTRY_CONVERSION
+        // Publish conversion only after the importer accepts the converted project settings.
         if (m_u1_conversion_active && project_config_loaded) {
             U1EntryConversionContext::mark_project_converted(filename);
         }
@@ -2621,6 +2626,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                            const U1EntryReader&            u1_reader,
                                                            const char*                     label)
     {
+        // Removed metadata is skipped. With no supplied bytes, use the standard ZIP read.
         auto entry = u1_reader.read(archive, stat, U1EntryKind::Metadata);
         if (entry.removed) {
             return {};

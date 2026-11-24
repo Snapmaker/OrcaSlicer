@@ -7595,6 +7595,8 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                 const double top    = object_speed("support_top_interface_top_speed");
                 const double middle = object_speed("support_top_interface_middle_speed");
                 const double first  = object_speed("support_top_interface_first_speed");
+                // Absolute speed tolerance in mm/s: skip split selection when all three
+                // speeds differ from the ordinary interface speed by less than 0.01 mm/s.
                 if (support_interface_speed > 0. &&
                     ! (std::abs(top - support_interface_speed) < 0.01 &&
                        std::abs(middle - support_interface_speed) < 0.01 &&
@@ -7607,10 +7609,11 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
             }
         }
 
+        const bool flat_split_trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
         for (const ExtrusionEntity* ee : extrusions) {
             ExtrusionRole role = ee->role();
             assert(role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition || role == erIroning);
-            if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && (role == erSupportMaterialInterface || role == erSupportTransition)) {
+            if (flat_split_trace && (role == erSupportMaterialInterface || role == erSupportTransition)) {
                 const int dbg_class = ee->top_speed_split_class();
                 double dbg_len = 0.;
                 const ExtrusionPath* dbg_p = nullptr;
@@ -7624,7 +7627,8 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                     else if (dl) { dbg_len = dl->length(); if (! dl->paths.empty()) dbg_p = &dl->paths.front(); }
                     else if (dc) for (const ExtrusionEntity* de : dc->entities) dbg_len += de->length();
                 }
-                std::fprintf(stderr, "SPLITGCODE layer_z=%.2f role=%s class=%d len=%.1f f=%.1f front=(%.3f,%.3f)\n",
+                BOOST_LOG_TRIVIAL(debug) << Slic3r::format(
+                    "SPLITGCODE layer_z=%.2f role=%s class=%d len=%.1f f=%.1f front=(%.3f,%.3f)",
                     m_layer != nullptr ? m_layer->print_z : -1.,
                     role == erSupportMaterialInterface ? "if" : (role == erSupportTransition ? "tr" : "other"),
                     dbg_class, dbg_len,

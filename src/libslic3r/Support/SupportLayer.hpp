@@ -37,10 +37,10 @@ enum class SupporLayerType {
 // Support top interface speed split (horizontal contact groups only):
 // flat sourced sub areas of a layer attributed to a single flat contact patch.
 struct FlatSplitAttribution {
-	size_t   patch_id { size_t(-1) };
-	Polygons polygons;
-	FlatSplitAttribution() = default;
-	FlatSplitAttribution(size_t patch_id, Polygons polygons) : patch_id(patch_id), polygons(std::move(polygons)) {}
+    size_t   patch_id { size_t(-1) };
+    Polygons polygons;
+    FlatSplitAttribution() = default;
+    FlatSplitAttribution(size_t patch_id, Polygons polygons) : patch_id(patch_id), polygons(std::move(polygons)) {}
 };
 
 // A support layer type used internally by the SupportMaterial class. This class carries a much more detailed

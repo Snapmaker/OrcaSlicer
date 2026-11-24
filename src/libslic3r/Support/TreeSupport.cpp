@@ -1,7 +1,8 @@
 #include <chrono>
 #include <math.h>
 
-#include <cstdio>
+#include <cassert>
+#include <cstdlib>
 
 #include "format.hpp"
 #include "ClipperUtils.hpp"
@@ -1978,6 +1979,7 @@ void TreeSupport::generate_toolpaths()
         }
     );
     if (flat_split_active) {
+        const bool island_trace = std::getenv("SUPPORT_INTERFACE_ISLAND_TRACE") != nullptr;
         struct DenseLayer {
             Polygons source, regions, top, middle, first;
             std::vector<const Polyline *> paths;
@@ -2062,18 +2064,21 @@ void TreeSupport::generate_toolpaths()
                         members.emplace_back(i, std::move(piece));
                     }
                     for (size_t k = 0; k < members.size(); ++k) {
+                        // Members only contain indices from the bounded downward layer walk.
+                        assert(members[k].first < dense.size());
                         DenseLayer &layer = dense[members[k].first];
                         Polygons &dst = k == 0 ? layer.top : k + 1 == members.size() ? layer.first : layer.middle;
                         polygons_append(dst, std::move(members[k].second));
                     }
-                    if (std::getenv("SUPPORT_INTERFACE_ISLAND_TRACE") != nullptr) {
+                    if (island_trace) {
                         const BoundingBox box = get_extents(reference);
-                        std::fprintf(stderr, "INTERFACE_ISLAND plane=%.3f ref=[%.3f,%.3f,%.3f,%.3f] layers=%zu",
+                        std::string message = format(
+                            "INTERFACE_ISLAND plane=%.3f ref=[%.3f,%.3f,%.3f,%.3f] layers=%zu",
                             patch.z, unscale_(box.min.x()), unscale_(box.min.y()),
                             unscale_(box.max.x()), unscale_(box.max.y()), members.size());
                         for (const auto &member : members)
-                            std::fprintf(stderr, " %.3f", m_object->get_support_layer(member.first)->print_z);
-                        std::fprintf(stderr, "\n");
+                            message += format(" %.3f", m_object->get_support_layer(member.first)->print_z);
+                        BOOST_LOG_TRIVIAL(debug) << message;
                     }
                 }
                 if (found)
@@ -2394,6 +2399,7 @@ Polygons TreeSupport::get_trim_support_regions(
 
 void TreeSupport::draw_circles()
 {
+    const bool flat_split_trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
     const PrintObjectConfig &config = m_object->config();
     const Print* print = m_object->print();
     bool has_brim = print->has_brim();
@@ -2653,7 +2659,8 @@ void TreeSupport::draw_circles()
 
                     if (obj_layer_nr>0 && node.distance_to_top < 0) {
                         append(roof_gap_areas, area);
-                    } else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
+                    }
+                    else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
                              node.distance_to_top >= (int)top_interface_layers)
                     {
                         append(roof_1st_layer, area);
@@ -2726,8 +2733,9 @@ void TreeSupport::draw_circles()
                 }
 
                 ExPolygons roofs; append(roofs, roof_1st_layer); append(roofs, roof_areas);append(roofs, roof_gap_areas);
-                if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr && (area(roof_areas) > 0. || area(roof_1st_layer) > 0. || area(roof_gap_areas) > 0.))
-                    std::fprintf(stderr, "FLATSPLIT tree stack layer=%d pz=%.2f roofs=%.2f roof1st=%.2f gap=%.2f base=%.2f\n",
+                if (flat_split_trace && (area(roof_areas) > 0. || area(roof_1st_layer) > 0. || area(roof_gap_areas) > 0.))
+                    BOOST_LOG_TRIVIAL(debug) << format(
+                        "FLATSPLIT tree stack layer=%d pz=%.2f roofs=%.2f roof1st=%.2f gap=%.2f base=%.2f",
                         int(layer_nr), ts_layer->print_z, area(roof_areas) / 1e6, area(roof_1st_layer) / 1e6,
                         area(roof_gap_areas) / 1e6, area(base_areas) / 1e6);
                 base_areas = diff_ex(base_areas, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs, get_extents(base_areas)));

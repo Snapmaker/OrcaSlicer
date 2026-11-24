@@ -10,6 +10,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode.cpp
 	test_gcodewriter.cpp
 	test_model.cpp
+	test_model_move.cpp
 	test_print.cpp
 	test_sequential_print_clearance.cpp
 	test_printgcode.cpp

@@ -34,6 +34,7 @@
 #include "NotificationManager.hpp"
 #include "format.hpp"
 #include "DailyTips.hpp"
+#include "ModelMove.hpp"
 
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
@@ -6222,9 +6223,7 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
     if (!snapshot_type.empty())
         wxGetApp().plater()->take_snapshot(snapshot_type);
 
-    // Imported instances can retain a small Z residual after bed placement.
-    // Only commit bed corrections for instances affected by this move.
-    std::set<std::pair<int, int>> moved_instances;
+    ModelMove model_move(*m_model);
     bool assembly_moved = false;
 
     // BBS: support wipe-tower for multi-plates
@@ -6247,32 +6246,19 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
                 continue;
 
             if (selection_mode == Selection::Instance) {
-                ModelInstance* instance = model_object->instances[instance_idx];
                 const Geometry::Transformation& transform = v->get_instance_transformation();
                 if (m_canvas_type == CanvasAssembleView) {
+                    ModelInstance* instance = model_object->instances[instance_idx];
                     if ((instance->get_assemble_offset() - v->get_instance_offset()).norm() > 1e-2) {
                         instance->set_assemble_transformation(transform);
                         assembly_moved = true;
                     }
-                    continue;
+                } else {
+                    model_move.set_instance_transform(object_idx, instance_idx, transform);
                 }
-
-                if (instance->get_transformation().get_matrix().matrix() == transform.get_matrix().matrix())
-                    continue;
-                instance->set_transformation(transform);
-                moved_instances.emplace(object_idx, instance_idx);
-            } else {
-                ModelVolume* volume = model_object->volumes[volume_idx];
-                if (volume->get_transformation() == v->get_volume_transformation())
-                    continue;
-                volume->set_transformation(v->get_volume_transformation());
+            } else if (model_move.set_volume_transform(object_idx, volume_idx, v->get_volume_transformation())) {
                 Slic3r::save_object_mesh(*model_object);
-
-                // The edited part is shared by every instance of this object.
-                for (int index = 0; index < static_cast<int>(model_object->instances.size()); ++index)
-                    moved_instances.emplace(object_idx, index);
             }
-            model_object->invalidate_bounding_box();
         }
         else if (object_idx >= 1000 && object_idx < 1000 + n_plates) {
             // Move a wipe tower proxy.
@@ -6284,21 +6270,16 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
     if (wipe_tower_selected)
         m_selection.notify_instance_update(-1, 0);
 
-    for (const auto& [object_idx, instance_idx] : moved_instances) {
-        ModelObject* object = m_model->objects[object_idx];
-        const double shift_z = object->get_instance_min_z(instance_idx);
-        if ((current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && shift_z != 0.0) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
-            m_selection.translate(object_idx, instance_idx, shift);
-            object->translate_instance(instance_idx, shift);
-        }
+    const bool model_moved = model_move.commit(current_printer_technology(), [this](int object_idx, int instance_idx, double correction) {
+        if (correction != 0.0)
+            m_selection.translate(object_idx, instance_idx, Vec3d(0.0, 0.0, correction));
         m_selection.notify_instance_update(object_idx, instance_idx);
         wxGetApp().obj_list()->update_info_items(static_cast<size_t>(object_idx));
-    }
+    });
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
-    if (!moved_instances.empty() || assembly_moved || wipe_tower_selected)
+    if (model_moved || assembly_moved || wipe_tower_selected)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
 
     // BBS: support wipe-tower for multi-plates

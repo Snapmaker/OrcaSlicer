@@ -16,6 +16,7 @@
 #include "bbs_3mf.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -609,22 +610,47 @@ bool bbs_is_valid_object_type(const std::string& type)
 
 namespace Slic3r {
 
+struct XmlExtractState
+{
+    mz_file_write_func callback;
+    void*              opaque;
+    std::exception_ptr error;
+};
+
+// miniz's write callback is C. Hold the exception here and rethrow after it returns.
+static size_t xml_extract_write(void* opaque, mz_uint64 file_ofs, const void* buf, size_t n)
+{
+    auto* state = static_cast<XmlExtractState*>(opaque);
+    try {
+        return state->callback(state->opaque, file_ofs, buf, n);
+    } catch (...) {
+        state->error = std::current_exception();
+        return 0;
+    }
+}
+
 static bool extract_xml_to_callback(
     mz_zip_archive& archive, mz_uint index, const std::string* entry_bytes, mz_file_write_func callback, void* opaque)
 {
+    XmlExtractState state{callback, opaque, nullptr};
+    bool            ok = false;
     if (!entry_bytes) {
-        return mz_zip_reader_extract_to_callback(&archive, index, callback, opaque, 0);
-    }
-
-    constexpr size_t chunk_size = 64 * 1024;
-    for (size_t offset = 0; offset < entry_bytes->size();) {
-        const size_t size = std::min(chunk_size, entry_bytes->size() - offset);
-        if (callback(opaque, offset, entry_bytes->data() + offset, size) != size) {
-            return false;
+        ok = mz_zip_reader_extract_to_callback(&archive, index, xml_extract_write, &state, 0) != 0;
+    } else {
+        ok = true;
+        constexpr size_t chunk_size = 64 * 1024;
+        for (size_t offset = 0; offset < entry_bytes->size();) {
+            const size_t size = std::min(chunk_size, entry_bytes->size() - offset);
+            if (xml_extract_write(&state, offset, entry_bytes->data() + offset, size) != size) {
+                ok = false;
+                break;
+            }
+            offset += size;
         }
-        offset += size;
     }
-    return true;
+    if (state.error)
+        std::rethrow_exception(state.error);
+    return ok;
 }
 
 static size_t physical_filament_count_from_project_config(const DynamicPrintConfig &config)
@@ -1442,13 +1468,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                            plate_id);
         } catch (const U1EntryConversionError& error) {
 #ifdef SLIC3R_U1C_ENTRY_CONVERSION
+            add_error("source=" + filename + "\n" + error.diagnostic());
             if (U1EntryConversionContext::is_bound_to(filename)) {
-                add_error("source=" + filename + "\n" + error.diagnostic());
                 log_errors();
                 throw;
             }
-#endif
+#else
             add_error(error.what());
+#endif
         }
         is_bbl_3mf = m_is_bbl_3mf;
         if (m_bambuslicer_generator_version)
@@ -2451,9 +2478,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
             }
         }
+#ifdef SLIC3R_U1C_ENTRY_CONVERSION
+        catch (const U1EntryConversionError&) {
+            throw;
+        }
+#endif
         catch (const std::exception& e)
         {
-            // ensure the zip archive is closed and rethrow the exception
             add_error(e.what());
             return false;
         }

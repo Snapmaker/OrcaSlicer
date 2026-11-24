@@ -33,7 +33,7 @@ class U1EntryConversionError : public std::runtime_error
 {
 public:
     U1EntryConversionError(std::string message, u1c::ErrorCode code);
-    U1EntryConversionError(std::string prefix, const std::exception& failure);
+    U1EntryConversionError(std::string prefix, const std::exception& failure, std::string_view kernel_version);
 
     std::optional<u1c::ErrorCode> code() const noexcept { return m_code; }
     std::string                   user_message() const;
@@ -41,6 +41,7 @@ public:
 
 private:
     std::optional<u1c::ErrorCode> m_code;
+    std::string                  m_kernel_version;
 };
 
 using U1EntryBytes = std::shared_ptr<const std::string>;

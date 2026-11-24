@@ -336,6 +336,7 @@ U1ConversionErrorDialog::U1ConversionErrorDialog(wxWindow* parent, const wxStrin
     guidance->Wrap(FromDIP(280));
     guidance->SetMinSize(wxSize(std::max(FromDIP(140), guidance->GetBestSize().x), -1));
     content_sizer->Add(guidance, 0, wxEXPAND);
+#ifndef NDEBUG
     content_sizer->AddSpacer(FromDIP(16));
 
     auto* pane          = new wxCollapsiblePane(this, wxID_ANY, _L("Error details"), wxDefaultPosition, wxDefaultSize,
@@ -358,9 +359,16 @@ U1ConversionErrorDialog::U1ConversionErrorDialog(wxWindow* parent, const wxStrin
             wxTheClipboard->Close();
         }
         copy->SetLabel(copied ? _L("Copied") : _L("Copy failed. Try again."));
+        Layout();
         Fit();
     });
-    pane->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [this](wxCollapsiblePaneEvent&) { Fit(); });
+    pane->Bind(wxEVT_COLLAPSIBLEPANE_CHANGED, [this](wxCollapsiblePaneEvent&) {
+        Layout();
+        Fit();
+    });
+#else
+    (void) details;
+#endif
     finalize();
 }
 

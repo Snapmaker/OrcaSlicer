@@ -73,6 +73,97 @@ thread_local U1EntryConversionContext* current_context = nullptr;
 
 namespace fs = std::filesystem;
 
+std::string error_code_name(u1c::ErrorCode value)
+{
+    switch (value) {
+    case u1c::ErrorCode::InvalidOptionType: return "InvalidOptionType";
+    case u1c::ErrorCode::InvalidOptionValue: return "InvalidOptionValue";
+    case u1c::ErrorCode::UnknownOption: return "UnknownOption";
+    case u1c::ErrorCode::ConflictingOptions: return "ConflictingOptions";
+    case u1c::ErrorCode::RequiredArgumentMissing: return "RequiredArgumentMissing";
+    case u1c::ErrorCode::InvalidInputPath: return "InvalidInputPath";
+    case u1c::ErrorCode::InvalidOutputPath: return "InvalidOutputPath";
+    case u1c::ErrorCode::UnknownMachine: return "UnknownMachine";
+    case u1c::ErrorCode::UnknownProcessPreset: return "UnknownProcessPreset";
+    case u1c::ErrorCode::IncompatibleProcessPreset: return "IncompatibleProcessPreset";
+    case u1c::ErrorCode::UnknownFilamentPreset: return "UnknownFilamentPreset";
+    case u1c::ErrorCode::IncompatibleFilamentPreset: return "IncompatibleFilamentPreset";
+    case u1c::ErrorCode::NoCompatibleFilamentPreset: return "NoCompatibleFilamentPreset";
+    case u1c::ErrorCode::InvalidFilamentAssignment: return "InvalidFilamentAssignment";
+    case u1c::ErrorCode::InvalidSession: return "InvalidSession";
+    case u1c::ErrorCode::InputFileNotFound: return "InputFileNotFound";
+    case u1c::ErrorCode::InputReadFailed: return "InputReadFailed";
+    case u1c::ErrorCode::OutputWriteFailed: return "OutputWriteFailed";
+    case u1c::ErrorCode::ArchiveCreationFailed: return "ArchiveCreationFailed";
+    case u1c::ErrorCode::NotInitialized: return "NotInitialized";
+    case u1c::ErrorCode::InvalidAssetConfiguration: return "InvalidAssetConfiguration";
+    case u1c::ErrorCode::RequiredAssetMissing: return "RequiredAssetMissing";
+    case u1c::ErrorCode::RequiredAssetReadFailed: return "RequiredAssetReadFailed";
+    case u1c::ErrorCode::RequiredAssetInvalid: return "RequiredAssetInvalid";
+    case u1c::ErrorCode::RequiredMachinePresetMissing: return "RequiredMachinePresetMissing";
+    case u1c::ErrorCode::RequiredProcessPresetMissing: return "RequiredProcessPresetMissing";
+    case u1c::ErrorCode::Invalid3mfArchive: return "Invalid3mfArchive";
+    case u1c::ErrorCode::Duplicate3mfEntry: return "Duplicate3mfEntry";
+    case u1c::ErrorCode::Required3mfEntryMissing: return "Required3mfEntryMissing";
+    case u1c::ErrorCode::Invalid3mfReference: return "Invalid3mfReference";
+    case u1c::ErrorCode::Cyclic3mfReference: return "Cyclic3mfReference";
+    case u1c::ErrorCode::MalformedInput: return "MalformedInput";
+    case u1c::ErrorCode::UnsupportedInputVersion: return "UnsupportedInputVersion";
+    case u1c::ErrorCode::UnsupportedInputFeature: return "UnsupportedInputFeature";
+    case u1c::ErrorCode::InvalidGeometry: return "InvalidGeometry";
+    case u1c::ErrorCode::InvalidTransform: return "InvalidTransform";
+    case u1c::ErrorCode::EmptyModel: return "EmptyModel";
+    case u1c::ErrorCode::InvalidSceneStructure: return "InvalidSceneStructure";
+    case u1c::ErrorCode::SceneLimitExceeded: return "SceneLimitExceeded";
+    case u1c::ErrorCode::UnrecognizedFilamentConfiguration: return "UnrecognizedFilamentConfiguration";
+    case u1c::ErrorCode::InvariantViolation: return "InvariantViolation";
+    case u1c::ErrorCode::UnexpectedException: return "UnexpectedException";
+    case u1c::ErrorCode::UnknownException: return "UnknownException";
+    }
+    return "UnknownErrorCode(" + std::to_string(static_cast<int>(value)) + ")";
+}
+
+/** @return The symbolic name, retaining the numeric value for unknown enumerators. */
+std::string error_kind_name(u1c::ErrKind value)
+{
+    switch (value) {
+    case u1c::ErrKind::InvalidArgument: return "InvalidArgument";
+    case u1c::ErrKind::Session: return "Session";
+    case u1c::ErrKind::Threemf: return "Threemf";
+    case u1c::ErrKind::Parse: return "Parse";
+    case u1c::ErrKind::NotFound: return "NotFound";
+    case u1c::ErrKind::Init: return "Init";
+    case u1c::ErrKind::Io: return "Io";
+    case u1c::ErrKind::Internal: return "Internal";
+    }
+    return "UnknownErrKind(" + std::to_string(static_cast<int>(value)) + ")";
+}
+
+const char* file_error_message(u1c::ErrorCode code) noexcept
+{
+    using u1c::ErrorCode;
+    switch (code) {
+    case ErrorCode::InvalidInputPath: return L("The source file path is invalid.");
+    case ErrorCode::InputFileNotFound: return L("The source file was not found.");
+    case ErrorCode::InputReadFailed: return L("The source file could not be read.");
+    case ErrorCode::Invalid3mfArchive: return L("The 3MF file is damaged or invalid.");
+    case ErrorCode::Duplicate3mfEntry: return L("The 3MF file contains duplicate entries.");
+    case ErrorCode::Required3mfEntryMissing: return L("The 3MF file is missing required content.");
+    case ErrorCode::Invalid3mfReference: return L("The 3MF file contains invalid model references.");
+    case ErrorCode::Cyclic3mfReference: return L("The 3MF file contains circular model references.");
+    case ErrorCode::MalformedInput: return L("The source file contains invalid data.");
+    case ErrorCode::UnsupportedInputVersion: return L("This file format version is not supported.");
+    case ErrorCode::UnsupportedInputFeature: return L("The source file contains unsupported data or features.");
+    case ErrorCode::InvalidGeometry: return L("The model contains invalid geometry.");
+    case ErrorCode::InvalidTransform: return L("The model contains invalid position, rotation, or scale data.");
+    case ErrorCode::EmptyModel: return L("The file contains no valid model geometry.");
+    case ErrorCode::InvalidSceneStructure: return L("The model hierarchy is invalid.");
+    case ErrorCode::SceneLimitExceeded: return L("The model nesting depth or instance count exceeds the supported limit.");
+    case ErrorCode::UnrecognizedFilamentConfiguration: return L("The project filament configuration could not be recognized.");
+    default: return nullptr;
+    }
+}
+
 bool contains_preset_files(const fs::path& directory)
 {
     std::error_code error;
@@ -539,8 +630,8 @@ U1EntryConversionError::U1EntryConversionError(std::string message, u1c::ErrorCo
     : std::runtime_error(message), m_code(code)
 {}
 
-U1EntryConversionError::U1EntryConversionError(std::string prefix, const std::exception& failure)
-    : std::runtime_error(std::move(prefix) + failure.what())
+U1EntryConversionError::U1EntryConversionError(std::string prefix, const std::exception& failure, std::string_view kernel_version)
+    : std::runtime_error(std::move(prefix) + failure.what()), m_kernel_version(kernel_version)
 {
     if (const auto* conversion_error = dynamic_cast<const U1EntryConversionError*>(&failure)) {
         m_code = conversion_error->m_code;
@@ -549,34 +640,19 @@ U1EntryConversionError::U1EntryConversionError(std::string prefix, const std::ex
 
 std::string U1EntryConversionError::user_message() const
 {
-    using u1c::ErrorCode;
-    switch (m_code.value_or(ErrorCode::UnexpectedException)) {
-    case ErrorCode::InvalidInputPath: return _u8L("The source file path is invalid.");
-    case ErrorCode::InputFileNotFound: return _u8L("The source file was not found.");
-    case ErrorCode::InputReadFailed: return _u8L("The source file could not be read.");
-    case ErrorCode::Invalid3mfArchive: return _u8L("The 3MF file is damaged or invalid.");
-    case ErrorCode::Duplicate3mfEntry: return _u8L("The 3MF file contains duplicate entries.");
-    case ErrorCode::Required3mfEntryMissing: return _u8L("The 3MF file is missing required content.");
-    case ErrorCode::Invalid3mfReference: return _u8L("The 3MF file contains invalid model references.");
-    case ErrorCode::Cyclic3mfReference: return _u8L("The 3MF file contains circular model references.");
-    case ErrorCode::MalformedInput: return _u8L("The source file contains invalid data.");
-    case ErrorCode::UnsupportedInputVersion: return _u8L("This file format version is not supported.");
-    case ErrorCode::UnsupportedInputFeature: return _u8L("The source file contains unsupported data or features.");
-    case ErrorCode::InvalidGeometry: return _u8L("The model contains invalid geometry.");
-    case ErrorCode::InvalidTransform: return _u8L("The model contains invalid position, rotation, or scale data.");
-    case ErrorCode::EmptyModel: return _u8L("The file contains no valid model geometry.");
-    case ErrorCode::InvalidSceneStructure: return _u8L("The model hierarchy is invalid.");
-    case ErrorCode::SceneLimitExceeded: return _u8L("The model nesting depth or instance count exceeds the supported limit.");
-    case ErrorCode::UnrecognizedFilamentConfiguration: return _u8L("The project filament configuration could not be recognized.");
-    default: return _u8L("Internal error.");
-    }
+    const auto* message = file_error_message(m_code.value_or(u1c::ErrorCode::UnexpectedException));
+    return message ? I18N::translate(message) : _u8L("Internal error.");
 }
 
 std::string U1EntryConversionError::diagnostic() const
 {
-    std::string details = what();
+    const auto  code     = m_code.value_or(u1c::ErrorCode::UnexpectedException);
+    const char* category = file_error_message(code) ? "File" : "Internal";
+    std::string details  = std::string("category=") + category + "\ncode=" + error_code_name(code) +
+                           ", kind=" + error_kind_name(u1c::error_kind(code)) + "\nmessage=" + what() +
+                           "\nkernel_version=" + (m_kernel_version.empty() ? "unavailable" : m_kernel_version);
     if (m_code) {
-        details += "\nkernel_error_code=" + std::to_string(static_cast<int>(*m_code));
+        details += "\nkernel_error_code=" + std::to_string(static_cast<int>(code));
     }
     return details;
 }
@@ -763,6 +839,7 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
 
     SourceEntries source{archive, reader.source_entries};
     const char*   failure_prefix = "Could not probe 3MF for U1 conversion: ";
+    std::string   kernel_version;
     try {
         static Library library;
         if (!library.engine) {
@@ -781,7 +858,9 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
             }
         }
 
-        auto*                  engine           = library.engine;
+        auto* engine   = library.engine;
+        kernel_version = engine->version();
+
         const std::string_view root_model       = source.read(root_path);
         const std::string_view project_settings = source.read(PROJECT_SETTINGS);
         if (checked(engine->probe_project(root_model, project_settings)).is_snapmaker()) {
@@ -824,8 +903,9 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
 
         auto report    = context ? std::make_shared<U1EntryReportCollector>() : nullptr;
         reader.convert = [preset_directory = std::move(preset_directory), root_path = std::move(root_path), plan = std::move(plan),
-                          saved_presets = std::move(presets), report](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat,
-                                                                      U1EntryBytes source_bytes, U1EntryKind kind) {
+                          saved_presets = std::move(presets), report,
+                          kernel_version](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat, U1EntryBytes source_bytes,
+                                          U1EntryKind kind) {
             std::string path;
             try {
                 path = entry_name(source_archive, stat.m_file_index);
@@ -835,17 +915,18 @@ U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_
                 if (path.empty()) {
                     path = stat.m_filename;
                 }
-                throw U1EntryConversionError("U1 conversion failed for " + path + ": ", failure);
+                throw U1EntryConversionError("U1 conversion failed for " + path + ": ", failure, kernel_version);
             }
         };
         if (context) {
             context->m_report = std::move(report);
         }
     } catch (const std::exception& failure) {
+        const U1EntryConversionError error(failure_prefix, failure, kernel_version);
         if (context) {
-            throw U1EntryConversionError(failure_prefix, failure);
+            throw error;
         }
-        BOOST_LOG_TRIVIAL(warning) << failure_prefix << failure.what() << "; using standard 3MF import";
+        BOOST_LOG_TRIVIAL(warning) << "U1 conversion is using standard 3MF import\nsource=" << archive_path << '\n' << error.diagnostic();
     }
     return reader;
 }

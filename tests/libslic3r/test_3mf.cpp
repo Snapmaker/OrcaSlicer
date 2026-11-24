@@ -2,11 +2,87 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Zipper.hpp"
 
 #include <boost/filesystem/operations.hpp>
 
+#ifdef SLIC3R_GUI
+#include "libslic3r/Format/U1EntryConversion.hpp"
+#include "u1c/error.hpp"
+#endif
+
 using namespace Slic3r;
+
+#ifdef SLIC3R_GUI
+TEST_CASE("U1 entry errors retain their code and diagnostic when wrapped", "[3mf]")
+{
+    using u1c::ErrorCode;
+    const U1EntryConversionError file_error("same diagnostic", ErrorCode::InvalidGeometry);
+    const U1EntryConversionError internal_error("same diagnostic", ErrorCode::RequiredAssetMissing);
+    const U1EntryConversionError wrapped("U1 conversion failed for 3D/part.model: ", file_error, "1.2.3");
+
+    CHECK(wrapped.code() == ErrorCode::InvalidGeometry);
+    CHECK(wrapped.user_message() == "The model contains invalid geometry.");
+    CHECK(internal_error.user_message() == "Internal error.");
+
+    const auto details = wrapped.diagnostic();
+    CHECK(details.find("category=File") != std::string::npos);
+    CHECK(details.find("code=InvalidGeometry, kind=Parse") != std::string::npos);
+    CHECK(details.find("3D/part.model: same diagnostic") != std::string::npos);
+    CHECK(details.find("kernel_version=1.2.3") != std::string::npos);
+
+    const U1EntryConversionError unknown("unknown diagnostic", static_cast<ErrorCode>(9999));
+    CHECK(unknown.user_message() == "Internal error.");
+    CHECK(unknown.diagnostic().find("code=UnknownErrorCode(9999), kind=Internal") != std::string::npos);
+}
+#endif
+
+TEST_CASE("BBS importer reports invalid model entries", "[3mf]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-%%%%-%%%%-%%%%.3mf");
+    ScopeGuard cleanup([&] { boost::system::error_code ec; fs::remove(path, ec); });
+    const auto relationship = [](const std::string& target) {
+        return "<Relationships><Relationship Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\" Target=\"" +
+               target + "\"/></Relationships>";
+    };
+    std::string item = "<item objectid=\"1\"/>";
+    bool split = false;
+    SECTION("Root build item is missing its object ID") { item = "<item/>"; }
+    SECTION("Referenced object model contains incomplete XML") { split = true; }
+
+    {
+        Zipper zip(path.string());
+        zip.add_entry("_rels/.rels");
+        zip << relationship("/3D/3dmodel.model");
+        zip.add_entry("3D/3dmodel.model");
+        zip << R"(<model><resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>)"
+               R"(</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build>)"
+            << item << "</build></model>";
+        if (split) {
+            zip.add_entry("3D/_rels/3dmodel.model.rels");
+            zip << relationship("/3D/Objects/part.model");
+            zip.add_entry("3D/Objects/part.model");
+            zip << "<model><resources>";
+        }
+        zip.finalize();
+    }
+
+    Model model;
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    bool is_bbl = false;
+    Semver version;
+    REQUIRE_FALSE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl,
+                               &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+}
 
 SCENARIO("Reading 3mf file", "[3mf]") {
     GIVEN("umlauts in the path of the file") {

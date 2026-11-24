@@ -15921,23 +15921,3 @@ msgstr "无法识别项目耗材配置。"
 #: src/libslic3r/Format/U1EntryConversion.cpp
 msgid "Internal error."
 msgstr "内部错误。"
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Unable to import file"
-msgstr "无法导入文件"
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Error details"
-msgstr "错误详情"
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copy error details"
-msgstr "复制错误详情"
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copied"
-msgstr "已复制"
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copy failed. Try again."
-msgstr "复制失败，请重试。"

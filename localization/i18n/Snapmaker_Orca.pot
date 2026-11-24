@@ -16437,23 +16437,3 @@ msgstr ""
 #: src/libslic3r/Format/U1EntryConversion.cpp
 msgid "Internal error."
 msgstr ""
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Unable to import file"
-msgstr ""
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Error details"
-msgstr ""
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copy error details"
-msgstr ""
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copied"
-msgstr ""
-
-#: src/slic3r/GUI/MsgDialog.cpp
-msgid "Copy failed. Try again."
-msgstr ""

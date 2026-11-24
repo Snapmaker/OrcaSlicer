@@ -90,10 +90,9 @@ Native Snapmaker files, geometry-only loads, backup restores, and projects
 with package signatures use standard import. Unavailable or incompatible
 libraries also fall back to standard import. In the GUI, a U1 probe, plan
 preparation, or entry conversion failure stops the import of that file.
-Orca shows a localized message based on the error code. Unrecognized codes
-and internal failures show an internal error message. The log includes the
-source file, failed entry when applicable, original diagnostic, error code,
-and kernel version when available. Debug builds also show expandable,
-copyable details in the error dialog. Without a GUI import context, probe
-and preparation failures fall back to standard import, and entry conversion
-failures use the regular importer error path.
+The standard error dialog shows a localized message based on the error code.
+Unrecognized codes and internal failures show an internal error message.
+The log includes the source file, failed entry when applicable, original
+diagnostic, error code, and kernel version when available. Without a GUI
+import context, probe and preparation failures fall back to standard import,
+and entry conversion failures use the regular importer error path.

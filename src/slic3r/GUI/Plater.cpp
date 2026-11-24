@@ -12432,13 +12432,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
         } catch (const U1EntryConversionError& error) {
             if (!is_user_cancel) {
-                const auto diagnostic = error.diagnostic();
-                auto       details    = from_u8(diagnostic);
-                if (details.empty() && !diagnostic.empty()) {
-                    details = wxString::From8BitData(diagnostic.data(), diagnostic.size());
-                }
-                details = "source=" + from_path(path) + "\n" + details;
-                U1ConversionErrorDialog dialog(wxGetApp().mainframe, from_u8(error.user_message()), details);
+                ErrorDialog dialog(wxGetApp().mainframe, from_u8(error.user_message()), false);
                 dialog.ShowModal();
             }
             continue;

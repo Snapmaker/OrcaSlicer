@@ -18275,30 +18275,6 @@ msgstr "啟用內支撐肋以增強擦料塔的穩定性。"
 msgid "Enable tower interface features"
 msgstr "啟用料塔接觸層最佳化"
 
-msgid "Split top interface speeds"
-msgstr "支撐頂部接觸面速度細分"
-
-msgid "Split the top support interface speed per actual interface layer group of each separate horizontal contact area.\n\nApplies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides always keep the original support interface speed, as do areas that cannot be reliably identified as horizontal.\n\nWhen enabled, the top interface layers below each separate horizontal contact area are classified independently: the interface layer closest to the model underside is printed with the top interface speed, the deepest interface layer of that group with the first layer speed, and the layers in between with the middle layer speed. This also applies when a top Z distance is configured; the outermost interface layer below the gap is still the top layer.\n\nWhen the interface group is a single layer, the top speed is used; when it has two layers, the first and the top speeds are used. Contact areas that are geometrically separate are always classified independently, even when the support body below them is connected, and the same applies to separate tips of the same tree support."
-msgstr "按每個獨立水平接觸區域實際生成的介面層組細分支撐頂部介面速度。\n\n僅適用於水平（平行於列印平台）的模型下表面。傾斜與曲面下表面始終使用原有支撐介面速度，無法可靠識別為水平面的區域同樣回退。\n\n開啟後，每個獨立水平接觸區域下方的頂部介面層獨立分類：最靠近模型下表面的介面層使用頂層接觸面速度，該層組最深的介面層使用第一層接觸面速度，中間各層使用中間層接觸面速度。設定頂部 Z 間距時同樣適用；間隙下方最外側的介面層仍為頂層。\n\n介面層組只有一層時使用頂層速度；兩層時使用第一層與頂層速度。幾何上獨立的接觸區域始終獨立分類，即使下方支撐主體相連；同一樹支撐的不同樹尖同樣如此。"
-
-msgid "Top interface top layer"
-msgstr "頂層接觸面速度"
-
-msgid "Speed of the top interface layer closest to a horizontal model underside. Sloped and curved undersides are not affected and keep the support interface speed. Requires \"Split top interface speeds\" to be enabled."
-msgstr "距水平模型下表面最近的頂部介面層速度。傾斜與曲面下表面不受影響，繼續使用支撐介面速度。需開啟「支撐頂部接觸面速度細分」。"
-
-msgid "Top interface middle layers"
-msgstr "中間層接觸面速度"
-
-msgid "Speed of the top interface layers between the deepest one and the one closest to a horizontal model underside. Requires \"Split top interface speeds\" to be enabled."
-msgstr "水平接觸組中最深層與最靠近模型下表面的介面層之間各層的速度。需開啟「支撐頂部接觸面速度細分」。"
-
-msgid "Top interface first layer"
-msgstr "第一層接觸面速度"
-
-msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
-msgstr "每個水平接觸組最深的頂部介面層速度，該層將介面層組與支撐主體承接。這裡的「第一層」指該介面層組中的層，而非列印工作首層。需開啟「支撐頂部接觸面速度細分」。"
-
 msgid "Jump to: Support on build plate only"
 msgstr "跳至：僅限列印板上支撐"
 

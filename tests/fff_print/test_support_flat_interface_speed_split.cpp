@@ -642,7 +642,9 @@ TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT
     TriangleMesh mesh = user_scenario_mesh();
     struct StyleCfg { const char *type; const char *style; };
     for (double gap : {0., 0.2})
-    for (const auto &s : {StyleCfg{"normal(auto)", "default"}, StyleCfg{"normal(auto)", "snug"}, StyleCfg{"tree(auto)", "default"}}) {
+    for (const auto &s : {StyleCfg{"normal(auto)", "default"}, StyleCfg{"normal(auto)", "snug"},
+                          StyleCfg{"tree(auto)", "default"}, StyleCfg{"tree(auto)", "tree_hybrid"},
+                          StyleCfg{"tree(auto)", "tree_strong"}, StyleCfg{"tree(auto)", "tree_slim"}}) {
         DynamicPrintConfig cfg_off = user_scenario_config(4);
         cfg_off.set_deserialize_strict({{"support_type", s.type}, {"support_style", s.style}, {"support_top_z_distance", gap}, {"support_top_interface_speed_split", false}});
         DynamicPrintConfig cfg_on = user_scenario_config(4);
@@ -1254,4 +1256,195 @@ TEST_CASE("all tree styles split the horizontal contact", FLAT_TAG)
 {
     for (const char *style : {"tree_hybrid", "tree_strong", "tree_slim", "organic", "default"})
         check_style("tree(auto)", style);
+}
+
+// Support transition moves only: speed -> total length. The transition strips keep
+// their own role speed and must never carry one of the three split speeds.
+static std::map<int, double> transition_speed_lengths(const std::string &gcode)
+{
+    std::map<int, double> out;
+    GCodeReader parser;
+    bool in_transition = false;
+    double f = 0.;
+    Vec2d last_pos = Vec2d::Zero();
+    parser.parse_buffer(gcode, [&out, &in_transition, &f, &last_pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";TYPE:", 0) == 0)
+            in_transition = raw.substr(6) == "Support transition";
+        else if (raw.rfind("; FEATURE: ", 0) == 0)
+            in_transition = raw.substr(11) == "Support transition";
+        else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
+            return;
+        if (line.has_f())
+            f = line.f() / 60.0;
+        const Vec2d new_pos(line.new_X(self), line.new_Y(self));
+        if (line.extruding(self) && in_transition)
+            out[int(std::lround(f))] += (new_pos - last_pos).norm();
+        last_pos = new_pos;
+    });
+    return out;
+}
+
+// Directed trajectory refinement of ON against OFF, shared by the tree pipeline
+// parity tests below. Asserts that the ON move sequence covers every OFF move in
+// order with collinear sub pieces, so the split changed nothing but the speeds.
+static void require_refinement(const std::string &off_gcode, const std::string &on_gcode)
+{
+    auto off_moves = parse_directed_moves(off_gcode);
+    auto on_moves  = parse_directed_moves(on_gcode);
+    REQUIRE(off_moves.size() > 1000);
+    const double eps = 0.02;
+    size_t j = 0;
+    for (size_t i = 0; i < off_moves.size(); ++ i) {
+        const DirectedMove &m = off_moves[i];
+        Vec2d p = m.start;
+        bool matched = false;
+        while (j < on_moves.size()) {
+            const DirectedMove &n = on_moves[j];
+            CAPTURE(i, j, p.x(), p.y(), n.start.x(), n.start.y());
+            REQUIRE((n.start - p).norm() < eps);
+            const double remaining = (m.end - p).norm();
+            const double dn        = (n.end - n.start).norm();
+            REQUIRE(dn <= remaining + eps);
+            if (remaining > eps && dn > eps) {
+                const Vec2d d1 = (m.end - m.start).normalized();
+                const Vec2d d2 = (n.end - n.start).normalized();
+                REQUIRE(std::abs(d1.x() * d2.y() - d1.y() * d2.x()) < 0.05);
+                REQUIRE(d1.dot(d2) > 0.98);
+            }
+            p = n.end;
+            ++ j;
+            if ((m.end - p).norm() < eps) { matched = true; break; }
+        }
+        CAPTURE(i, m.end.x(), m.end.y(), matched);
+        REQUIRE(matched);
+    }
+    REQUIRE(j == on_moves.size());
+}
+
+TEST_CASE("tree styles: roof generation follows the original pipeline", FLAT_TAG)
+{
+    // The horizontal roof classification must not fork the roof generation into
+    // separate area groups: the ON trajectory has to be an exact refinement of
+    // the OFF one for every non organic tree style, at top z distance 0 and 0.2.
+    name_tbb_thread_pool_threads_set_locale();
+    tbb::global_control single_thread(tbb::global_control::max_allowed_parallelism, 1);
+    TriangleMesh mesh = user_scenario_mesh();
+    struct StyleCfg { const char *style; };
+    for (double gap : {0., 0.2})
+    for (const auto &s : {StyleCfg{"default"}, StyleCfg{"tree_hybrid"}, StyleCfg{"tree_strong"}, StyleCfg{"tree_slim"}}) {
+        DynamicPrintConfig cfg_off = user_scenario_config(4);
+        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_top_z_distance", gap}, {"support_top_interface_speed_split", false}});
+        DynamicPrintConfig cfg_on = user_scenario_config(4);
+        cfg_on.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_top_z_distance", gap}});
+        CAPTURE(gap, s.style);
+        require_refinement(Test::slice({ mesh }, cfg_off), Test::slice({ mesh }, cfg_on));
+    }
+}
+
+TEST_CASE("tree styles: interlaced interface keeps its phase and trajectories", FLAT_TAG)
+{
+    // The RoofType area groups carry the original interface_id; the interlaced
+    // pattern alternates per layer through it. With the split enabled the roof
+    // paths must stay a refinement of the split-off baseline, which pins the
+    // per layer fill phase and order.
+    name_tbb_thread_pool_threads_set_locale();
+    tbb::global_control single_thread(tbb::global_control::max_allowed_parallelism, 1);
+    TriangleMesh mesh = plate_on_pedestal(10., 26., 4., 8.);
+    struct StyleCfg { const char *style; };
+    for (const auto &s : {StyleCfg{"default"}, StyleCfg{"tree_hybrid"}, StyleCfg{"tree_strong"}, StyleCfg{"tree_slim"}}) {
+        DynamicPrintConfig cfg_off = split_config(3);
+        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}, {"support_top_interface_speed_split", false}});
+        DynamicPrintConfig cfg_on = split_config(3);
+        cfg_on.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}});
+        CAPTURE(s.style);
+        require_refinement(Test::slice({ mesh }, cfg_off), Test::slice({ mesh }, cfg_on));
+    }
+}
+
+TEST_CASE("tree styles: transition strips keep their role and material", FLAT_TAG)
+{
+    // The roof_1st_layer transition strips never participate in the split: their
+    // speed histogram carries no split speed and their total length matches the
+    // split-off baseline (role and extruder assignment unchanged).
+    TriangleMesh mesh = user_scenario_mesh();
+    for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid"),
+                              std::make_pair("tree(auto)", "tree_strong"), std::make_pair("tree(auto)", "tree_slim")}) {
+        DynamicPrintConfig cfg = user_scenario_config(4);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        std::string gcode = Test::slice({ mesh }, cfg);
+        auto trans = transition_speed_lengths(gcode);
+        CAPTURE(style.first, style.second);
+        for (const auto &f : trans) {
+            REQUIRE(f.first != int(TOP_SPEED));
+            REQUIRE(f.first != int(MIDDLE_SPEED));
+            REQUIRE(f.first != int(FIRST_SPEED));
+        }
+        DynamicPrintConfig off = cfg;
+        off.set_deserialize_strict({{"support_top_interface_speed_split", false}});
+        auto ta = feature_extrusion_totals(gcode);
+        auto tb = feature_extrusion_totals(Test::slice({ mesh }, off));
+        REQUIRE(ta.count("Support transition") > 0);
+        REQUIRE(tb.count("Support transition") > 0);
+        const double bigger = std::max(ta["Support transition"], tb["Support transition"]);
+        REQUIRE(std::abs(ta["Support transition"] - tb["Support transition"]) < 0.01 * bigger);
+    }
+}
+
+TEST_CASE("tree styles: small roof degradation keeps the baseline roles", FLAT_TAG)
+{
+    // A tiny flat roof is moved into the transition strip by the original small
+    // roof handling. The split must not interfere with that promotion: the roles
+    // (and therefore the transition total) match the split-off baseline.
+    TriangleMesh mesh = plate_on_pedestal(10., 2., 1., 8.);
+    for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid")}) {
+        DynamicPrintConfig cfg = split_config(3);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        std::string gcode = Test::slice({ mesh }, cfg);
+        auto trans = transition_speed_lengths(gcode);
+        CAPTURE(style.first, style.second);
+        for (const auto &f : trans) {
+            REQUIRE(f.first != int(TOP_SPEED));
+            REQUIRE(f.first != int(MIDDLE_SPEED));
+            REQUIRE(f.first != int(FIRST_SPEED));
+        }
+        DynamicPrintConfig off = cfg;
+        off.set_deserialize_strict({{"support_top_interface_speed_split", false}});
+        auto ta = feature_extrusion_totals(gcode);
+        auto tb = feature_extrusion_totals(Test::slice({ mesh }, off));
+        REQUIRE(ta.size() == tb.size());
+        for (const auto &kv : ta) {
+            REQUIRE(tb.count(kv.first) > 0);
+            const double bigger = std::max(kv.second, tb[kv.first]);
+            if (bigger < 1.)
+                REQUIRE(std::abs(kv.second - tb[kv.first]) < 0.5);
+            else
+                REQUIRE(std::abs(kv.second - tb[kv.first]) < bigger * 0.01);
+        }
+    }
+}
+
+TEST_CASE("tree styles: build plate only pruning classifies by final role", FLAT_TAG)
+{
+    // Build-plate-only pruning can promote the last roof-adjacent transition
+    // region into a complete contact layer. The classification follows the final
+    // role: promoted areas are interface and classed, areas that stay transition
+    // keep their own speed. The fixture may or may not trigger the promotion; in
+    // either case the role assertions must hold.
+    TriangleMesh mesh = plate_on_pedestal(10.);
+    for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid")}) {
+        DynamicPrintConfig cfg = split_config(3);
+        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_on_build_plate_only", true}});
+        std::string gcode = Test::slice({ mesh }, cfg);
+        CAPTURE(style.first, style.second);
+        auto trans = transition_speed_lengths(gcode);
+        for (const auto &f : trans) {
+            REQUIRE(f.first != int(TOP_SPEED));
+            REQUIRE(f.first != int(MIDDLE_SPEED));
+            REQUIRE(f.first != int(FIRST_SPEED));
+        }
+        auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
+        if (total_length(moves) > 20.)
+            check_contact_group(moves, -8., 8., -8., 8., 9.3, 10.05, "build plate only plate");
+    }
 }

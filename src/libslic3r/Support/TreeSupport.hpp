@@ -159,10 +159,6 @@ struct SupportNode
     // roof stack printed for this branch may use the split speeds. Sloped / curved
     // undersides never set this and keep the plain interface speed.
     bool flat_sourced = false;
-    // Set after the drops are complete: this node is interface material but none of
-    // its child branches is, i.e. it is the deepest interface layer of its group
-    // (the "first layer" of the speed split).
-    bool split_first_layer = false;
 
     /*!
      * \brief Whether to try to go towards the build plate.

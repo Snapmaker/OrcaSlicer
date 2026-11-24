@@ -16011,7 +16011,7 @@ msgid "Top interface first layer"
 msgstr "第一层接触面速度"
 
 msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
-msgstr "每个水平接触组最深的顶部界面层速度，该层将界面层组与支撑主体承接。这里的“第一层”指该界面层组中的层，而非打印任务首层。需开启“支撑顶部接触面速度细分”。"
+msgstr "每个水平顶部接触面层组最底部实际打印层的速度，无论该层是否接触支撑主体。这里的“第一层”指该界面层组中的层，而非打印任务首层。需开启“支撑顶部接触面速度细分”。"
 
 msgid "Jump to: Support on build plate only"
 msgstr "跳转到：仅在打印板上生成支撑"

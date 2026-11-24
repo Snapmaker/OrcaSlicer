@@ -16,9 +16,10 @@ add_subdirectory(mqtt)
 set(PAHO_MQTT_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt" CACHE PATH "Paho MQTT C++ path")
 set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CACHE PATH "Paho MQTT C path")
 
+set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
+
 # The GUI imports projects through the U1C kernel submodule.
 if(SLIC3R_GUI)
-    set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
     if(NOT EXISTS "${_u1c_kernel}/CMakeLists.txt")
         message(FATAL_ERROR "Initialize the U1C submodule with: git submodule update --init --recursive")
     endif()
@@ -58,13 +59,10 @@ if(SLIC3R_GUI)
 endif()
 
 add_subdirectory(libslic3r)
-if(TARGET sync_u1c_entry_assets)
-    target_sources(libslic3r PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.hpp")
-    target_compile_definitions(libslic3r PRIVATE SLIC3R_U1C_ENTRY_CONVERSION)
-    target_include_directories(libslic3r PRIVATE "${_u1c_kernel}/include")
-endif()
+target_sources(libslic3r PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.hpp")
+target_include_directories(libslic3r PRIVATE "${_u1c_kernel}/include")
 
 if (SLIC3R_GUI)
     # imgui, imguizmo, and hidapi are now included from deps_src

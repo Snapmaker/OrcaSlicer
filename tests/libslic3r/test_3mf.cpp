@@ -9,6 +9,8 @@
 #include "libslic3r/Zipper.hpp"
 
 #include <boost/filesystem/operations.hpp>
+#include <future>
+#include <type_traits>
 
 #ifdef SLIC3R_GUI
 #include "libslic3r/Format/U1EntryConversion.hpp"
@@ -18,12 +20,12 @@
 using namespace Slic3r;
 
 #ifdef SLIC3R_GUI
-TEST_CASE("U1 entry errors retain their code and diagnostic when wrapped", "[3mf]")
+TEST_CASE("U1 entry errors retain their code and diagnostic as values", "[3mf]")
 {
     using u1c::ErrorCode;
-    const U1EntryConversionError file_error("same diagnostic", ErrorCode::InvalidGeometry);
+    static_assert(!std::is_base_of_v<std::exception, U1EntryConversionError>);
     const U1EntryConversionError internal_error("same diagnostic", ErrorCode::RequiredAssetMissing);
-    const U1EntryConversionError wrapped("U1 conversion failed for 3D/part.model: ", file_error, "1.2.3");
+    const U1EntryConversionError wrapped("U1 conversion failed for 3D/part.model: same diagnostic", ErrorCode::InvalidGeometry, "1.2.3");
 
     CHECK(wrapped.code() == ErrorCode::InvalidGeometry);
     CHECK(wrapped.user_message() == "The model contains invalid geometry.");
@@ -39,6 +41,201 @@ TEST_CASE("U1 entry errors retain their code and diagnostic when wrapped", "[3mf
     CHECK(unknown.user_message() == "Internal error.");
     CHECK(unknown.diagnostic().find("code=UnknownErrorCode(9999), kind=Internal") != std::string::npos);
 }
+
+TEST_CASE("U1 conversion sessions isolate failures and restore enclosing imports", "[3mf]")
+{
+    using u1c::ErrorCode;
+    auto& conversion = U1EntryConversion::instance();
+    REQUIRE_FALSE(conversion.error());
+    {
+        auto outer = conversion.begin_import("outer.3mf");
+        conversion.record_error(U1EntryConversionError("first", ErrorCode::InvalidGeometry));
+        conversion.record_error(U1EntryConversionError("later", ErrorCode::MalformedInput));
+        REQUIRE(conversion.error());
+        CHECK(conversion.error()->code() == ErrorCode::InvalidGeometry);
+        {
+            auto bound = conversion.bind_import("outer.3mf");
+            REQUIRE(conversion.error());
+            CHECK(conversion.error()->code() == ErrorCode::InvalidGeometry);
+        }
+        {
+            auto nested = conversion.begin_import("outer.3mf");
+            CHECK_FALSE(conversion.error());
+            conversion.record_error(U1EntryConversionError("nested", ErrorCode::MalformedInput));
+            conversion.mark_project_converted("outer.3mf");
+            CHECK_FALSE(conversion.completed_report());
+        }
+        CHECK(conversion.is_bound_to("outer.3mf"));
+        REQUIRE(conversion.error());
+        CHECK(conversion.error()->code() == ErrorCode::InvalidGeometry);
+
+        auto worker = std::async(std::launch::async, [] {
+            auto&      shared          = U1EntryConversion::instance();
+            const bool initially_empty = !shared.error() && !shared.is_bound_to("outer.3mf");
+            auto       session         = shared.begin_import("worker.3mf");
+            shared.record_error(U1EntryConversionError("worker", ErrorCode::MalformedInput));
+            return initially_empty && shared.error()->code() == ErrorCode::MalformedInput;
+        });
+        CHECK(worker.get());
+        CHECK(conversion.error()->code() == ErrorCode::InvalidGeometry);
+    }
+    CHECK_FALSE(conversion.error());
+    CHECK_FALSE(conversion.is_bound_to("outer.3mf"));
+    auto next = conversion.begin_import("outer.3mf");
+    CHECK_FALSE(conversion.error());
+    CHECK_FALSE(conversion.completed_report());
+}
+
+TEST_CASE("U1 project reports survive inner scopes and require applied configuration", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    auto  project    = conversion.begin_import("project.3mf");
+    {
+        auto files   = conversion.bind_file_load("project.3mf");
+        auto archive = conversion.bind_import("project.3mf");
+        conversion.mark_config_applied("project.3mf");
+        CHECK_FALSE(conversion.applied_report());
+        conversion.mark_project_converted("project.3mf");
+        REQUIRE(conversion.completed_report());
+        CHECK_FALSE(conversion.applied_report());
+        conversion.mark_config_applied("other.3mf");
+        CHECK_FALSE(conversion.applied_report());
+        conversion.mark_config_applied("project.3mf");
+    }
+    REQUIRE(conversion.applied_report());
+    conversion.release_reader("project.3mf");
+    conversion.release_reader("project.3mf");
+    CHECK_FALSE(conversion.active());
+    CHECK(conversion.applied_report());
+    {
+        auto nested = conversion.begin_import("project.3mf");
+        CHECK_FALSE(conversion.applied_report());
+        conversion.record_error(U1EntryConversionError("nested failure", u1c::ErrorCode::MalformedInput));
+    }
+    CHECK(conversion.applied_report());
+    conversion.record_error(U1EntryConversionError("late failure", u1c::ErrorCode::MalformedInput));
+    CHECK_FALSE(conversion.applied_report());
+}
+
+TEST_CASE("Nested U1 file loads isolate identical paths and batch archives", "[3mf]")
+{
+    auto&      conversion = U1EntryConversion::instance();
+    auto       project    = conversion.begin_import("project.3mf");
+    auto       files      = conversion.bind_file_load("project.3mf");
+    const auto parent     = conversion.capture_session();
+    {
+        auto nested = conversion.bind_file_load("project.3mf");
+        CHECK(conversion.capture_session() != parent);
+        conversion.record_error(U1EntryConversionError("nested failure", u1c::ErrorCode::MalformedInput));
+    }
+    CHECK(conversion.capture_session() == parent);
+    CHECK_FALSE(conversion.error());
+    {
+        auto batch = conversion.bind_file_load("");
+        {
+            auto first = conversion.bind_import("first.3mf");
+            conversion.record_error(U1EntryConversionError("first failure", u1c::ErrorCode::MalformedInput));
+        }
+        auto second = conversion.bind_import("second.3mf");
+        CHECK_FALSE(conversion.error());
+        CHECK_FALSE(conversion.applied_report());
+    }
+    CHECK(conversion.capture_session() == parent);
+}
+
+TEST_CASE("U1 session handles preserve failures across worker bindings", "[3mf]")
+{
+    auto&                            conversion = U1EntryConversion::instance();
+    U1EntryConversion::SessionHandle handle;
+    {
+        auto session = conversion.begin_import("failed.3mf");
+        conversion.record_error(U1EntryConversionError("failed plan", u1c::ErrorCode::MalformedInput));
+        // A stored failure must stop preparation before any ZIP or kernel access.
+        mz_zip_archive archive{};
+        REQUIRE_FALSE(conversion.prepare_reader(archive, "3D/3dmodel.model", "failed.3mf"));
+        handle = conversion.capture_session();
+        conversion.release_reader("failed.3mf");
+        REQUIRE(conversion.error());
+    }
+    auto worker = std::async(std::launch::async, [handle] {
+        auto& conversion      = U1EntryConversion::instance();
+        auto  session         = conversion.begin_import("different.3mf");
+        bool  correctly_bound = false;
+        {
+            auto                     binding = conversion.bind_session(handle);
+            mz_zip_archive           archive{};
+            mz_zip_archive_file_stat stat{};
+            auto                     model    = conversion.read_entry(archive, stat);
+            auto                     metadata = conversion.read_entry(archive, stat, U1EntryKind::Metadata);
+            correctly_bound = conversion.is_bound_to("failed.3mf") && conversion.failed() && model.failed && !model.bytes &&
+                              !model.removed && metadata.failed && !metadata.bytes && !metadata.removed;
+        }
+        return correctly_bound && conversion.is_bound_to("different.3mf") && !conversion.error();
+    });
+    CHECK(worker.get());
+    CHECK_FALSE(conversion.error());
+}
+
+TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    auto  session    = conversion.begin_import("outer.3mf");
+    // An unprepared session must request source bytes without accessing the archive.
+    mz_zip_archive           archive{};
+    mz_zip_archive_file_stat stat{};
+    for (const auto kind : {U1EntryKind::ModelOrSettings, U1EntryKind::Metadata}) {
+        const auto entry = conversion.read_entry(archive, stat, kind);
+        CHECK_FALSE(entry.bytes);
+        CHECK_FALSE(entry.failed);
+        CHECK_FALSE(entry.removed);
+    }
+    conversion.record_error(U1EntryConversionError("outer failure", u1c::ErrorCode::InvalidGeometry));
+    {
+        auto                     suspended = conversion.bind_session({});
+        mz_zip_archive           archive{};
+        mz_zip_archive_file_stat stat{};
+        CHECK_FALSE(conversion.capture_session());
+        CHECK_FALSE(conversion.active());
+        CHECK_FALSE(conversion.failed());
+        auto entry = conversion.read_entry(archive, stat);
+        CHECK_FALSE(entry.bytes);
+        CHECK_FALSE(entry.failed);
+        CHECK_FALSE(entry.removed);
+    }
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+    CHECK(conversion.is_bound_to("outer.3mf"));
+}
+
+TEST_CASE("Parallel U1 workers publish errors to the captured import", "[3mf]")
+{
+    auto&                          conversion = U1EntryConversion::instance();
+    auto                           session    = conversion.begin_import("parallel.3mf");
+    auto                           handle     = conversion.capture_session();
+    std::vector<std::future<bool>> workers;
+    for (int i = 0; i < 4; ++i) {
+        workers.push_back(std::async(std::launch::async, [handle] {
+            auto& conversion = U1EntryConversion::instance();
+            {
+                auto binding = conversion.bind_session(handle);
+                conversion.record_error(U1EntryConversionError("worker failure", u1c::ErrorCode::InvalidGeometry));
+                mz_zip_archive           archive{};
+                mz_zip_archive_file_stat stat{};
+                if (!conversion.read_entry(archive, stat).failed) {
+                    return false;
+                }
+            }
+            return !conversion.capture_session();
+        }));
+    }
+    for (auto& worker : workers) {
+        CHECK(worker.get());
+    }
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+    CHECK_FALSE(conversion.completed_report());
+}
+
 #endif
 
 TEST_CASE("BBS importer reports invalid model entries", "[3mf]")
@@ -82,6 +279,22 @@ TEST_CASE("BBS importer reports invalid model entries", "[3mf]")
     Semver version;
     REQUIRE_FALSE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl,
                                &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+
+    En3mfType file_type = En3mfType::From_BBS;
+    CHECK_THROWS(Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                          LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version));
+#ifdef SLIC3R_GUI
+    auto& conversion = U1EntryConversion::instance();
+    auto  session    = conversion.begin_import(path.string());
+    conversion.record_error(U1EntryConversionError("conversion failed", u1c::ErrorCode::InvalidGeometry));
+    Model failed_model;
+    REQUIRE_NOTHROW(failed_model = Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                                            LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets,
+                                                            &version));
+    CHECK(failed_model.objects.empty());
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+#endif
 }
 
 SCENARIO("Reading 3mf file", "[3mf]") {

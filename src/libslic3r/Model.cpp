@@ -11,6 +11,7 @@
 #include "TriangleSelector.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/U1EntryConversion.hpp"
 #include "Format/svg.hpp"
 // BBS
 #include "FaceDetector.hpp"
@@ -367,7 +368,7 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
     Model model;
 
     bool result = false;
-    bool is_bbl_3mf;
+    bool is_bbl_3mf = false;
     if (boost::algorithm::iends_with(input_file, ".3mf")) {
         PrusaFileParser prusa_file_parser;
         if (prusa_file_parser.check_3mf_from_prusa(input_file)) {
@@ -389,8 +390,13 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
         out_file_type = is_bbl_3mf ? En3mfType::From_BBS : En3mfType::From_Other;
     }
 
-    if (!result)
+    if (!result) {
+        const auto& conversion = U1EntryConversion::instance();
+        if (conversion.is_bound_to(input_file) && conversion.failed()) {
+            return Model{};
+        }
         throw Slic3r::RuntimeError(_L("Loading of a model file failed."));
+    }
 
     for (ModelObject *o : model.objects) {
 //        if (boost::algorithm::iends_with(input_file, ".zip.amf"))

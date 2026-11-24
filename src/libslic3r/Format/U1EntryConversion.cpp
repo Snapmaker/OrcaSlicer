@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -63,14 +63,54 @@ struct U1EntryReportCollector
     std::mutex                                  mutex;
     nlohmann::json                              project;
     std::map<mz_uint, std::vector<std::string>> warnings;
+    std::optional<U1EntryConversionError>       error;
+
+    void record_error(U1EntryConversionError failure)
+    {
+        std::scoped_lock lock(mutex);
+        if (!error) {
+            error = std::move(failure);
+        }
+    }
+
+    bool failed()
+    {
+        std::scoped_lock lock(mutex);
+        return error.has_value();
+    }
 };
+
+using U1EntryCache = std::map<mz_uint, U1EntryBytes>;
+
+struct U1PresetGeneration
+{
+    u1c::ThreemfEngine&                            engine;
+    std::filesystem::path                          installed;
+    std::optional<std::filesystem::file_time_type> revision;
+};
+
+struct U1EntryConversionState
+{
+    std::string                             archive_path;
+    std::shared_ptr<const U1PresetSnapshot> presets;
+    std::shared_ptr<U1EntryReportCollector> report = std::make_shared<U1EntryReportCollector>();
+    U1EntryCache                            source_entries;
+    std::string                             root_path;
+    std::string                             kernel_version;
+    // Destroy the plan before releasing the preset generation it references.
+    std::shared_ptr<const U1PresetGeneration>     preset_generation;
+    std::optional<u1c::conv::EntryConversionPlan> plan;
+    bool                                          project_converted = false;
+    bool                                          config_applied    = false;
+    bool                                          file_load_started = false;
+};
+
+thread_local std::shared_ptr<U1EntryConversionState> U1EntryConversion::s_current;
 
 namespace {
 
 constexpr const char* PROJECT_SETTINGS = "Metadata/project_settings.config";
 constexpr const char* MODEL_SETTINGS   = "Metadata/model_settings.config";
-
-thread_local U1EntryConversionContext* current_context = nullptr;
 
 namespace fs = std::filesystem;
 
@@ -193,13 +233,6 @@ fs::path installed_preset_directory()
     return root;
 }
 
-struct PresetGeneration
-{
-    u1c::ThreemfEngine&               engine;
-    fs::path                          installed;
-    std::optional<fs::file_time_type> revision;
-};
-
 struct Library
 {
 #ifdef _WIN32
@@ -210,7 +243,7 @@ struct Library
     u1c::ThreemfEngine*                     engine = nullptr;
     const fs::path                          assets = fs::u8path(resources_dir()) / "u1c";
     std::mutex                              preset_mutex;
-    std::shared_ptr<const PresetGeneration> presets;
+    std::shared_ptr<const U1PresetGeneration> presets;
 
     Library()
     {
@@ -239,7 +272,7 @@ struct Library
         }
     }
 
-    std::shared_ptr<const PresetGeneration> acquire_presets(bool bundled_only = false)
+    u1c::Result<std::shared_ptr<const U1PresetGeneration>> acquire_presets(bool bundled_only = false)
     {
         std::lock_guard<std::mutex> lock(preset_mutex);
         // Keep the kernel's shared preset tables alive through all active entry plans.
@@ -254,22 +287,22 @@ struct Library
         std::error_code error;
         const auto      time       = fs::last_write_time(marker, error);
         const auto      revision   = error ? std::nullopt : std::optional{time};
-        const auto      initialize = [this](const fs::path& directory) {
-            if (auto result = engine->init(assets.u8string(), directory.u8string()); !result) {
-                throw U1EntryConversionError(result.error().message(), result.error().code());
-            }
-        };
+        const auto      initialize = [this](const fs::path& directory) { return engine->init(assets.u8string(), directory.u8string()); };
 
         if (presets && presets->installed == installed) {
             if (presets->revision == revision && (revision || installed.empty())) {
                 return presets;
             }
             // The kernel invalidates its tables when the init path changes.
-            initialize(installed.empty() ? fs::absolute(bundled) : fs::path{});
+            if (auto result = initialize(installed.empty() ? fs::absolute(bundled) : fs::path{}); !result) {
+                return u1c::fail(result.error());
+            }
             presets.reset();
         }
-        auto next = std::make_shared<const PresetGeneration>(PresetGeneration{*engine, std::move(installed), revision});
-        initialize(next->installed);
+        auto next = std::make_shared<const U1PresetGeneration>(U1PresetGeneration{*engine, std::move(installed), revision});
+        if (auto result = initialize(next->installed); !result) {
+            return u1c::fail(result.error());
+        }
         BOOST_LOG_TRIVIAL(info) << "U1 entry conversion is using Snapmaker presets from "
                                 << (next->installed.empty() ? bundled : next->installed).u8string();
         presets = std::move(next);
@@ -288,28 +321,31 @@ struct Library
     }
 };
 
-std::string entry_name(mz_zip_archive& archive, mz_uint index)
+u1c::Result<std::string> entry_name(mz_zip_archive& archive, mz_uint index)
 {
     const auto length = mz_zip_reader_get_filename(&archive, index, nullptr, 0);
-    if (length == 0)
-        throw U1EntryConversionError("could not read source 3MF entry name", u1c::ErrorCode::Invalid3mfArchive);
+    if (length == 0) {
+        return u1c::fail(u1c::ErrorCode::Invalid3mfArchive, "could not read source 3MF entry name");
+    }
     std::string name(length, '\0');
-    if (mz_zip_reader_get_filename(&archive, index, name.data(), length) != length)
-        throw U1EntryConversionError("could not read source 3MF entry name", u1c::ErrorCode::Invalid3mfArchive);
+    if (mz_zip_reader_get_filename(&archive, index, name.data(), length) != length) {
+        return u1c::fail(u1c::ErrorCode::Invalid3mfArchive, "could not read source 3MF entry name");
+    }
     name.pop_back();
-    if (name.find('\0') != std::string::npos)
-        throw U1EntryConversionError("3MF entry name contains a null character", u1c::ErrorCode::Invalid3mfArchive);
+    if (name.find('\0') != std::string::npos) {
+        return u1c::fail(u1c::ErrorCode::Invalid3mfArchive, "3MF entry name contains a null character");
+    }
     return name;
 }
 
-std::string read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, std::string_view path)
+u1c::Result<std::string> read_source_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, std::string_view path)
 {
     if (stat.m_uncomp_size > std::string{}.max_size()) {
-        throw U1EntryConversionError("3MF entry is too large: " + std::string(path), u1c::ErrorCode::UnsupportedInputFeature);
+        return u1c::fail(u1c::ErrorCode::UnsupportedInputFeature, "3MF entry is too large: " + std::string(path));
     }
     std::string bytes(static_cast<size_t>(stat.m_uncomp_size), '\0');
     if (!mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, bytes.data(), bytes.size(), 0)) {
-        throw U1EntryConversionError("could not read 3MF entry " + std::string(path), u1c::ErrorCode::InputReadFailed);
+        return u1c::fail(u1c::ErrorCode::InputReadFailed, "could not read 3MF entry " + std::string(path));
     }
     return bytes;
 }
@@ -320,42 +356,29 @@ struct SourceEntries
     mz_zip_archive& archive;
     U1EntryCache&   cache;
 
-    const std::string& read(std::string_view path)
+    u1c::Result<std::string_view> read(std::string_view path)
     {
         const std::string name(path);
         const int         index = mz_zip_reader_locate_file(&archive, name.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
         if (index < 0) {
-            throw U1EntryConversionError("could not locate 3MF entry " + name, u1c::ErrorCode::Required3mfEntryMissing);
+            return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "could not locate 3MF entry " + name);
         }
         if (const auto found = cache.find(index); found != cache.end()) {
-            return *found->second;
+            return std::string_view(*found->second);
         }
 
         mz_zip_archive_file_stat stat{};
         if (!mz_zip_reader_file_stat(&archive, index, &stat)) {
-            throw U1EntryConversionError("could not read 3MF entry information for " + name, u1c::ErrorCode::InputReadFailed);
+            return u1c::fail(u1c::ErrorCode::InputReadFailed, "could not read 3MF entry information for " + name);
         }
-        auto bytes = std::make_shared<const std::string>(read_entry(archive, stat, path));
-        return *cache.emplace(stat.m_file_index, std::move(bytes)).first->second;
-    }
-
-    u1c::Result<std::string_view> read_model(std::string_view path)
-    {
-        try {
-            return std::string_view(read(path));
-        } catch (const U1EntryConversionError& failure) {
-            return u1c::fail(failure.code().value_or(u1c::ErrorCode::InputReadFailed), failure.what());
+        auto result = read_source_entry(archive, stat, path);
+        if (!result) {
+            return u1c::fail(result.error());
         }
+        auto bytes = std::make_shared<const std::string>(std::move(result).value());
+        return std::string_view(*cache.emplace(stat.m_file_index, std::move(bytes)).first->second);
     }
 };
-
-template<class T> T checked(u1c::Result<T> result)
-{
-    if (!result) {
-        throw U1EntryConversionError(result.error().message(), result.error().code());
-    }
-    return std::move(result).value();
-}
 
 const Preset* select_u1_printer(const PresetCollection& printers)
 {
@@ -424,7 +447,9 @@ void restore_printer(nlohmann::json& config, const U1PresetSnapshot::Printer& pr
 }
 
 /** @brief Preserves kernel-applied keys and recalculates preset differences after restoring saved process values. */
-void restore_process(nlohmann::json& config, const U1PresetSnapshot::Process& process, const std::vector<std::string>& kernel_keys)
+u1c::Result<void> restore_process(nlohmann::json&                  config,
+                                  const U1PresetSnapshot::Process& process,
+                                  const std::vector<std::string>&  kernel_keys)
 {
     const auto& values = process.values;
     const auto& parent = process.parent_values;
@@ -437,7 +462,7 @@ void restore_process(nlohmann::json& config, const U1PresetSnapshot::Process& pr
     auto&                    process_diff = config["different_settings_to_system"][0];
     std::vector<std::string> kernel_diff;
     if (!unescape_strings_cstyle(process_diff.get_ref<const std::string&>(), kernel_diff)) {
-        throw std::runtime_error("Converted project has invalid process preset differences");
+        return u1c::fail(u1c::ErrorCode::InvariantViolation, "Converted project has invalid process preset differences");
     }
     std::set<std::string> changed(kernel_diff.begin(), kernel_diff.end());
     for (const std::string& key : Preset::print_options()) {
@@ -458,15 +483,18 @@ void restore_process(nlohmann::json& config, const U1PresetSnapshot::Process& pr
     if (process.compatible_printers) {
         config["print_compatible_printers"] = *process.compatible_printers;
     }
+    return {};
 }
 
 /** @return Converted settings with local printer and compatible saved process metadata. */
-std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& presets, const std::vector<std::string>& kernel_keys)
+u1c::Result<std::string> restore_presets(std::string_view                bytes,
+                                         const U1PresetSnapshot&         presets,
+                                         const std::vector<std::string>& kernel_keys)
 {
-    auto config = nlohmann::json::parse(bytes);
+    auto config = nlohmann::json::parse(bytes, nullptr, false);
     if (!config.is_object() || !config.contains("filament_colour") || !config["filament_colour"].is_array() ||
         config["filament_colour"].empty()) {
-        throw std::runtime_error("Converted project has invalid preset metadata");
+        return u1c::fail(u1c::ErrorCode::InvariantViolation, "Converted project has invalid preset metadata");
     }
 
     // Preset groups contain the process, one entry per filament, and the printer.
@@ -478,7 +506,7 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
         auto& group = config[key];
         if (!group.is_array() || group.size() > count ||
             !std::all_of(group.begin(), group.end(), [](const auto& value) { return value.is_string(); })) {
-            throw std::runtime_error("Converted project has invalid preset groups");
+            return u1c::fail(u1c::ErrorCode::InvariantViolation, "Converted project has invalid preset groups");
         }
         while (group.size() < count) {
             group.push_back("");
@@ -487,48 +515,62 @@ std::string restore_presets(std::string_view bytes, const U1PresetSnapshot& pres
 
     restore_printer(config, presets.printer);
     if (presets.process) {
-        restore_process(config, *presets.process, kernel_keys);
+        if (auto result = restore_process(config, *presets.process, kernel_keys); !result) {
+            return u1c::fail(result.error());
+        }
     }
     return config.dump();
 }
 
 /** @brief Dispatches one ZIP entry to the kernel and merges local presets into project settings. */
-U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
-                                 const u1c::conv::EntryConversionPlan& plan,
-                                 const std::string&                    root_path,
-                                 std::string&                          path,
-                                 mz_zip_archive&                       archive,
-                                 const mz_zip_archive_file_stat&       stat,
-                                 U1EntryBytes                          source,
-                                 U1EntryKind                           kind,
-                                 const U1PresetSnapshot*               presets,
-                                 U1EntryReportCollector*               report)
+u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&                   engine,
+                                              const u1c::conv::EntryConversionPlan& plan,
+                                              const std::string&                    root_path,
+                                              std::string&                          path,
+                                              mz_zip_archive&                       archive,
+                                              const mz_zip_archive_file_stat&       stat,
+                                              U1EntryBytes                          source,
+                                              U1EntryKind                           kind,
+                                              const U1PresetSnapshot*               presets,
+                                              U1EntryReportCollector*               report)
 {
     const bool is_metadata         = kind == U1EntryKind::Metadata;
     const bool is_project_settings = path == PROJECT_SETTINGS;
     const bool is_model_settings   = path == MODEL_SETTINGS;
     if (!is_metadata && !is_project_settings && !is_model_settings && path != root_path && !boost::algorithm::ends_with(path, ".model")) {
-        return {std::move(source)};
+        return U1EntryRead{std::move(source)};
     }
 
     if (!source) {
-        source = std::make_shared<const std::string>(read_entry(archive, stat, path));
+        auto bytes = read_source_entry(archive, stat, path);
+        if (!bytes) {
+            return u1c::fail(bytes.error());
+        }
+        source = std::make_shared<const std::string>(std::move(bytes).value());
     }
-    auto convert = [&] {
+    auto convert = [&]() -> u1c::Result<u1c::conv::EntryEdit> {
         if (is_metadata) {
             std::replace(path.begin(), path.end(), '\\', '/');
-            return checked(engine.convert_project_metadata({path, *source}, plan));
+            return engine.convert_project_metadata({path, *source}, plan);
         }
         if (is_project_settings) {
-            auto  result = checked(engine.convert_project_settings_with_process(*source, plan));
-            auto& edit   = result.edit;
+            auto result = engine.convert_project_settings_with_process(*source, plan);
+            if (!result) {
+                return u1c::fail(result.error());
+            }
+            auto& converted = result.value();
+            auto& edit      = converted.edit;
             if (presets && edit.operation != u1c::conv::EntryOperation::Remove) {
                 const auto& bytes = edit.operation == u1c::conv::EntryOperation::Keep ? *source : edit.bytes;
-                edit.bytes        = restore_presets(bytes, *presets, result.kernel_process_keys);
+                auto        restored = restore_presets(bytes, *presets, converted.kernel_process_keys);
+                if (!restored) {
+                    return u1c::fail(restored.error());
+                }
+                edit.bytes        = std::move(restored).value();
                 edit.operation    = u1c::conv::EntryOperation::Replace;
             }
             if (report) {
-                auto details = nlohmann::json::parse(result.report_json, nullptr, false);
+                auto details = nlohmann::json::parse(converted.report_json, nullptr, false);
                 if (presets && details.is_object()) {
                     details["machine"]["preserved_preset"] = presets->printer.preset_name;
                     details["machine"]["target_nozzle"]    = presets->printer.target_nozzle;
@@ -542,11 +584,15 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
             return std::move(edit);
         }
         if (is_model_settings) {
-            return checked(engine.convert_model_settings(*source, plan));
+            return engine.convert_model_settings(*source, plan);
         }
-        return checked(engine.convert_model({path, *source}, plan));
+        return engine.convert_model({path, *source}, plan);
     };
-    auto edit = convert();
+    auto result = convert();
+    if (!result) {
+        return u1c::fail(result.error());
+    }
+    auto edit = std::move(result).value();
     for (const auto& warning : edit.warnings) {
         BOOST_LOG_TRIVIAL(warning) << "U1 conversion " << path << ": " << warning;
     }
@@ -555,15 +601,15 @@ U1EntryRead read_converted_entry(u1c::ThreemfEngine&                   engine,
         report->warnings.try_emplace(stat.m_file_index, std::move(edit.warnings));
     }
     switch (edit.operation) {
-    case u1c::conv::EntryOperation::Keep: return {std::move(source)};
-    case u1c::conv::EntryOperation::Replace: return {std::make_shared<const std::string>(std::move(edit.bytes))};
+    case u1c::conv::EntryOperation::Keep: return U1EntryRead{std::move(source)};
+    case u1c::conv::EntryOperation::Replace: return U1EntryRead{std::make_shared<const std::string>(std::move(edit.bytes))};
     case u1c::conv::EntryOperation::Remove:
         if (is_metadata) {
-            return {{}, true};
+            return U1EntryRead{{}, true};
         }
         break;
     }
-    throw std::runtime_error("Unexpected U1 conversion operation for " + path);
+    return u1c::fail(u1c::ErrorCode::InvariantViolation, "Unexpected U1 conversion operation for " + path);
 }
 
 /** @return The stored preset against which project differences are calculated. */
@@ -627,17 +673,13 @@ U1PresetSnapshot::Process snapshot_process(const PresetCollection& collection, c
 
 } // namespace
 
-U1EntryConversionError::U1EntryConversionError(std::string message, u1c::ErrorCode code)
-    : std::runtime_error(message), m_code(code)
+U1EntryConversionError::U1EntryConversionError(std::string message, u1c::ErrorCode code, std::string_view kernel_version)
+    : m_message(std::move(message)), m_code(code), m_kernel_version(kernel_version)
 {}
 
 U1EntryConversionError::U1EntryConversionError(std::string prefix, const std::exception& failure, std::string_view kernel_version)
-    : std::runtime_error(std::move(prefix) + failure.what()), m_kernel_version(kernel_version)
-{
-    if (const auto* conversion_error = dynamic_cast<const U1EntryConversionError*>(&failure)) {
-        m_code = conversion_error->m_code;
-    }
-}
+    : m_message(std::move(prefix) + failure.what()), m_kernel_version(kernel_version)
+{}
 
 std::string U1EntryConversionError::user_message() const
 {
@@ -650,7 +692,7 @@ std::string U1EntryConversionError::diagnostic() const
     const auto  code     = m_code.value_or(u1c::ErrorCode::UnexpectedException);
     const char* category = file_error_message(code) ? "File" : "Internal";
     std::string details  = std::string("category=") + category + "\ncode=" + error_code_name(code) +
-                           ", kind=" + error_kind_name(u1c::error_kind(code)) + "\nmessage=" + what() +
+                           ", kind=" + error_kind_name(u1c::error_kind(code)) + "\nmessage=" + m_message +
                            "\nkernel_version=" + (m_kernel_version.empty() ? "unavailable" : m_kernel_version);
     if (m_code) {
         details += "\nkernel_error_code=" + std::to_string(static_cast<int>(code));
@@ -734,11 +776,123 @@ bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, co
     return true;
 }
 
-U1EntryConversionContext::U1EntryConversionContext(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets)
-    : m_archive_path(archive_path), m_presets(std::move(presets)), m_previous(std::exchange(current_context, this))
+U1EntryConversion::Session::Session(std::shared_ptr<U1EntryConversionState> state) : m_previous(std::exchange(s_current, std::move(state)))
 {}
 
-U1EntryConversionContext::~U1EntryConversionContext() { current_context = m_previous; }
+U1EntryConversion::Session::~Session() { s_current = std::move(m_previous); }
+
+U1EntryConversion& U1EntryConversion::instance()
+{
+    static U1EntryConversion conversion;
+    return conversion;
+}
+
+U1EntryConversion::Session U1EntryConversion::begin_import(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets)
+{
+    auto state          = std::make_shared<U1EntryConversionState>();
+    state->archive_path = archive_path;
+    state->presets      = std::move(presets);
+    return Session(std::move(state));
+}
+
+U1EntryConversion::Session U1EntryConversion::bind_file_load(std::string_view archive_path)
+{
+    auto state = is_bound_to(archive_path) && !s_current->file_load_started && !active() && !s_current->project_converted && !failed() ?
+                     s_current :
+                     std::make_shared<U1EntryConversionState>();
+    state->archive_path      = archive_path;
+    state->file_load_started = true;
+    return Session(std::move(state));
+}
+
+U1EntryConversion::Session U1EntryConversion::bind_import(std::string_view archive_path)
+{
+    if (is_bound_to(archive_path)) {
+        return Session(s_current);
+    }
+    return begin_import(archive_path, s_current ? s_current->presets : nullptr);
+}
+
+void U1EntryConversion::capture_presets(const PresetBundle& bundle, const AppConfig& app_config)
+{
+    if (s_current) {
+        s_current->presets = capture_u1_presets(bundle, app_config);
+    }
+}
+
+void U1EntryConversion::mark_config_applied(std::string_view archive_path)
+{
+    if (is_bound_to(archive_path) && s_current->project_converted && !failed()) {
+        s_current->config_applied = true;
+    }
+}
+
+std::optional<U1ConversionReport> U1EntryConversion::applied_report() const
+{ return s_current && s_current->config_applied ? completed_report() : std::nullopt; }
+
+U1EntryConversion::SessionHandle U1EntryConversion::capture_session() const { return s_current; }
+
+U1EntryConversion::Session U1EntryConversion::bind_session(SessionHandle state) { return Session(std::move(state)); }
+
+bool U1EntryConversion::active() const { return s_current && s_current->plan.has_value(); }
+
+bool U1EntryConversion::failed() const { return s_current && s_current->report->failed(); }
+
+U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, U1EntryKind kind) const
+{
+    const std::shared_ptr<const U1EntryConversionState> state = s_current;
+    if (!state) {
+        return {};
+    }
+    if (state->report->failed()) {
+        return {{}, false, true};
+    }
+    const auto found  = state->source_entries.find(stat.m_file_index);
+    auto       source = found == state->source_entries.end() ? U1EntryBytes{} : found->second;
+    if (!state->plan) {
+        return {std::move(source)};
+    }
+
+    std::string path = stat.m_filename;
+    try {
+        auto name = entry_name(archive, stat.m_file_index);
+        if (!name) {
+            state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": " + name.error().message(),
+                                                               name.error().code(), state->kernel_version));
+            return {{}, false, true};
+        }
+        path           = std::move(name).value();
+        auto converted = read_converted_entry(state->preset_generation->engine, *state->plan, state->root_path, path, archive, stat,
+                                              std::move(source), kind, state->presets.get(), state->report.get());
+        if (converted) {
+            return std::move(converted).value();
+        }
+        state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": " + converted.error().message(),
+                                                           converted.error().code(), state->kernel_version));
+    } catch (const std::exception& failure) {
+        state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": ", failure, state->kernel_version));
+    } catch (...) {
+        state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": unknown exception",
+                                                           u1c::ErrorCode::UnknownException, state->kernel_version));
+    }
+    return {{}, false, true};
+}
+
+void U1EntryConversion::record_error(U1EntryConversionError error)
+{
+    if (s_current) {
+        s_current->report->record_error(std::move(error));
+    }
+}
+
+std::optional<U1EntryConversionError> U1EntryConversion::error() const
+{
+    if (!s_current) {
+        return std::nullopt;
+    }
+    std::scoped_lock lock(s_current->report->mutex);
+    return s_current->report->error;
+}
 
 std::string format_u1_conversion_report(const std::string& report)
 {
@@ -796,21 +950,25 @@ std::string format_u1_conversion_report(const std::string& report)
     return text;
 }
 
-std::optional<U1ConversionReport> U1EntryConversionContext::completed_report() const
+std::optional<U1ConversionReport> U1EntryConversion::completed_report() const
 {
-    if (!m_project_converted || !m_report) {
+    if (!s_current || !s_current->project_converted) {
         return std::nullopt;
     }
 
-    std::scoped_lock lock(m_report->mutex);
-    auto             details = m_report->project;
+    const auto&      report = s_current->report;
+    std::scoped_lock lock(report->mutex);
+    if (report->error) {
+        return std::nullopt;
+    }
+    auto details = report->project;
     if (!details.is_object()) {
         return U1ConversionReport{};
     }
 
     auto& warnings = details["warnings"];
     warnings       = nlohmann::json::array();
-    for (const auto& entry : m_report->warnings) {
+    for (const auto& entry : report->warnings) {
         for (const auto& warning : entry.second) {
             warnings.push_back(warning);
         }
@@ -819,121 +977,151 @@ std::optional<U1ConversionReport> U1EntryConversionContext::completed_report() c
     return U1ConversionReport{details.dump(), machine_id, warnings.size()};
 }
 
-bool U1EntryConversionContext::is_bound_to(std::string_view archive_path) noexcept
-{ return current_context && std::string_view(current_context->m_archive_path) == archive_path; }
+bool U1EntryConversion::is_bound_to(std::string_view archive_path) const noexcept
+{ return s_current && std::string_view(s_current->archive_path) == archive_path; }
 
-void U1EntryConversionContext::mark_project_converted(std::string_view archive_path) noexcept
+void U1EntryConversion::release_reader(std::string_view archive_path)
 {
     if (is_bound_to(archive_path)) {
-        current_context->m_project_converted = true;
+        s_current->plan.reset();
+        s_current->preset_generation.reset();
+        s_current->source_entries.clear();
+        s_current->root_path.clear();
+        s_current->kernel_version.clear();
+        s_current->presets.reset();
     }
 }
 
-U1EntryReader prepare_u1_entry_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path)
+void U1EntryConversion::mark_project_converted(std::string_view archive_path)
 {
-    auto*         context = U1EntryConversionContext::is_bound_to(archive_path) ? current_context : nullptr;
-    auto          presets = context ? std::move(context->m_presets) : nullptr;
-    U1EntryReader reader;
-    if (mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
-        return reader;
+    if (is_bound_to(archive_path) && !s_current->report->failed()) {
+        s_current->project_converted = true;
+    }
+}
+
+bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path)
+{
+    if (!is_bound_to(archive_path)) {
+        return false;
+    }
+    auto state   = s_current;
+    auto presets = state->presets;
+    auto report  = state->report;
+    if (report->failed() || state->plan || mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
+        return !report->failed();
     }
 
-    SourceEntries source{archive, reader.source_entries};
+    SourceEntries source{archive, state->source_entries};
     const char*   failure_prefix = "Could not probe 3MF for U1 conversion: ";
-    std::string   kernel_version;
+    auto&         kernel_version = state->kernel_version;
     try {
-        static Library library;
-        if (!library.engine) {
-            return reader;
-        }
-        if (!root_path.empty() && root_path.front() == '/') {
-            root_path.erase(0, 1);
-        }
-
-        // Route signed archives through standard import to preserve their signed contents.
-        const auto count = mz_zip_reader_get_num_files(&archive);
-        for (mz_uint index = 0; index < count; ++index) {
-            const auto name = entry_name(archive, index);
-            if (boost::algorithm::istarts_with(name, "_xmlsignatures/")) {
-                BOOST_LOG_TRIVIAL(info) << "Using standard 3MF import for project with " << name;
-                return reader;
+        auto prepare = [&]() -> u1c::Result<void> {
+            static Library library;
+            if (!library.engine) {
+                return {};
             }
-        }
-
-        auto* engine   = library.engine;
-        kernel_version = engine->version();
-
-        const std::string_view root_model       = source.read(root_path);
-        const std::string_view project_settings = source.read(PROJECT_SETTINGS);
-        if (checked(engine->probe_project(root_model, project_settings)).is_snapmaker()) {
-            return reader;
-        }
-
-        failure_prefix = "Could not prepare U1 entry conversion: ";
-        std::optional<std::string_view> model_settings;
-        if (mz_zip_reader_locate_file(&archive, MODEL_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) >= 0) {
-            model_settings = source.read(MODEL_SETTINGS);
-        }
-        const u1c::conv::ProjectInput input{project_settings, model_settings, {root_path, root_model}, [&source](std::string_view path) {
-                                                return source.read_model(path);
-                                            }};
-        // Apply source project changes over the saved U1 process baseline when available.
-        nlohmann::json options{{"conversion_mode", "modified"}};
-        if (presets) {
-            options["machine_id"] = presets->machine_id;
-            if (presets->process) {
-                options["process_preset"] = presets->process->system_preset;
-                options["process_config"] = presets->process->values;
+            if (!root_path.empty() && root_path.front() == '/') {
+                root_path.erase(0, 1);
             }
-        }
-        auto       preset_directory = library.acquire_presets();
-        const auto options_json     = options.dump();
-        auto       prepared         = engine->prepare_entry_conversion(input, options_json);
-        if (!prepared && !preset_directory->installed.empty()) {
-            const auto code = prepared.error().code();
-            if (code == u1c::ErrorCode::RequiredMachinePresetMissing || code == u1c::ErrorCode::RequiredProcessPresetMissing ||
-                code == u1c::ErrorCode::UnknownMachine || code == u1c::ErrorCode::UnknownProcessPreset ||
-                code == u1c::ErrorCode::IncompatibleProcessPreset || code == u1c::ErrorCode::NoCompatibleFilamentPreset) {
-                BOOST_LOG_TRIVIAL(warning) << "Installed Snapmaker presets are incomplete: " << prepared.error().message();
-                preset_directory.reset();
-                preset_directory = library.acquire_presets(true);
-                // Active readers may still hold the installed preset tables.
-                if (preset_directory->installed.empty()) {
-                    prepared = engine->prepare_entry_conversion(input, options_json);
+
+            // Route signed archives through standard import to preserve their signed contents.
+            const auto count = mz_zip_reader_get_num_files(&archive);
+            for (mz_uint index = 0; index < count; ++index) {
+                auto name = entry_name(archive, index);
+                if (!name) {
+                    return u1c::fail(name.error());
+                }
+                if (boost::algorithm::istarts_with(name.value(), "_xmlsignatures/")) {
+                    BOOST_LOG_TRIVIAL(info) << "Using standard 3MF import for project with " << name.value();
+                    return {};
                 }
             }
-        }
-        auto plan = checked(std::move(prepared));
 
-        // Keep the plan and preset tables alive while the importer reads entries, including parallel submodels.
-        auto report    = context ? std::make_shared<U1EntryReportCollector>() : nullptr;
-        reader.convert = [preset_directory = std::move(preset_directory), root_path = std::move(root_path), plan = std::move(plan),
-                          saved_presets = std::move(presets), report,
-                          kernel_version](mz_zip_archive& source_archive, const mz_zip_archive_file_stat& stat, U1EntryBytes source_bytes,
-                                          U1EntryKind kind) {
-            std::string path;
-            try {
-                path = entry_name(source_archive, stat.m_file_index);
-                return read_converted_entry(preset_directory->engine, plan, root_path, path, source_archive, stat, std::move(source_bytes),
-                                            kind, saved_presets.get(), report.get());
-            } catch (const std::exception& failure) {
-                if (path.empty()) {
-                    path = stat.m_filename;
-                }
-                throw U1EntryConversionError("U1 conversion failed for " + path + ": ", failure, kernel_version);
+            auto* engine    = library.engine;
+            kernel_version  = engine->version();
+            auto root_model = source.read(root_path);
+            if (!root_model) {
+                return u1c::fail(root_model.error());
             }
-        };
-        if (context) {
-            context->m_report = std::move(report);
+            auto project_settings = source.read(PROJECT_SETTINGS);
+            if (!project_settings) {
+                return u1c::fail(project_settings.error());
+            }
+            auto probe = engine->probe_project(root_model.value(), project_settings.value());
+            if (!probe) {
+                return u1c::fail(probe.error());
+            }
+            if (probe.value().is_snapmaker()) {
+                return {};
+            }
+
+            failure_prefix = "Could not prepare U1 entry conversion: ";
+            std::optional<std::string_view> model_settings;
+            if (mz_zip_reader_locate_file(&archive, MODEL_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) >= 0) {
+                auto settings = source.read(MODEL_SETTINGS);
+                if (!settings) {
+                    return u1c::fail(settings.error());
+                }
+                model_settings = settings.value();
+            }
+            const u1c::conv::ProjectInput input{project_settings.value(),
+                                                model_settings,
+                                                {root_path, root_model.value()},
+                                                [&source](std::string_view path) { return source.read(path); }};
+            // Apply source project changes over the saved U1 process baseline when available.
+            nlohmann::json options{{"conversion_mode", "modified"}};
+            if (presets) {
+                options["machine_id"] = presets->machine_id;
+                if (presets->process) {
+                    options["process_preset"] = presets->process->system_preset;
+                    options["process_config"] = presets->process->values;
+                }
+            }
+            auto acquired = library.acquire_presets();
+            if (!acquired) {
+                return u1c::fail(acquired.error());
+            }
+            auto       preset_directory = std::move(acquired).value();
+            const auto options_json     = options.dump();
+            auto       prepared         = engine->prepare_entry_conversion(input, options_json);
+            if (!prepared && !preset_directory->installed.empty()) {
+                const auto code = prepared.error().code();
+                if (code == u1c::ErrorCode::RequiredMachinePresetMissing || code == u1c::ErrorCode::RequiredProcessPresetMissing ||
+                    code == u1c::ErrorCode::UnknownMachine || code == u1c::ErrorCode::UnknownProcessPreset ||
+                    code == u1c::ErrorCode::IncompatibleProcessPreset || code == u1c::ErrorCode::NoCompatibleFilamentPreset) {
+                    BOOST_LOG_TRIVIAL(warning) << "Installed Snapmaker presets are incomplete: " << prepared.error().message();
+                    preset_directory.reset();
+                    auto fallback = library.acquire_presets(true);
+                    if (!fallback) {
+                        return u1c::fail(fallback.error());
+                    }
+                    preset_directory = std::move(fallback).value();
+                    // Active readers may still hold the installed preset tables.
+                    if (preset_directory->installed.empty()) {
+                        prepared = engine->prepare_entry_conversion(input, options_json);
+                    }
+                }
+            }
+            if (!prepared) {
+                return u1c::fail(prepared.error());
+            }
+            state->root_path         = std::move(root_path);
+            state->preset_generation = std::move(preset_directory);
+            // Publish the plan only after its supporting resources are installed.
+            state->plan.emplace(std::move(prepared).value());
+            return {};
+        }();
+        if (!prepare) {
+            report->record_error(
+                U1EntryConversionError(std::string(failure_prefix) + prepare.error().message(), prepare.error().code(), kernel_version));
         }
     } catch (const std::exception& failure) {
-        const U1EntryConversionError error(failure_prefix, failure, kernel_version);
-        if (context) {
-            throw error;
-        }
-        BOOST_LOG_TRIVIAL(warning) << "U1 conversion is using standard 3MF import\nsource=" << archive_path << '\n' << error.diagnostic();
+        report->record_error(U1EntryConversionError(failure_prefix, failure, kernel_version));
+    } catch (...) {
+        report->record_error(
+            U1EntryConversionError(std::string(failure_prefix) + "unknown exception", u1c::ErrorCode::UnknownException, kernel_version));
     }
-    return reader;
+    return !report->failed();
 }
 
 } // namespace Slic3r

@@ -4,6 +4,11 @@ The U1 entry converter opens external editable 3MF projects through the regular
 Orca import flow. Orca resolves `u1c_make_threemf_engine` and calls the entry
 conversion methods on the returned `ThreemfEngine` interface.
 
+The conversion adapter is always compiled into `libslic3r`, including non-GUI
+builds, and requires the kernel submodule headers. No conversion-specific
+compile definition is needed. Kernel library and asset deployment remain part
+of the GUI build.
+
 Initialize the repository's submodules with `git submodule update --init --recursive`.
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
 kernel from the same build so they share the C++ runtime and ABI. The build
@@ -47,12 +52,50 @@ compatible process or system default without changing the active selection.
 The plan receives the system machine ID and any compatible process baseline. When a local printer match is available, the kernel keeps
 that target machine while choosing a process automatically if necessary.
 
-Plater binds the snapshot to the synchronous archive import. It contains
-serialized preset fields, printer differences, and the process baseline
-values needed for comparison. Preparation takes the matching snapshot
-from the calling thread's import context. Entry readers share the
-immutable snapshot.
-When the archive call exits, the context restores any enclosing import.
+`U1EntryConversion::instance()` provides the shared conversion entry point.
+`Plater::load_project` calls `begin_import` before loading files and keeps the
+session through configuration application and notification creation. File
+loading uses `bind_file_load` to reuse an unstarted matching project session,
+or create a batch scope for multiple files. Nested loads create fresh scopes,
+even when they target the same path. `capture_presets` stores the local baseline in the session
+before imported settings change the active selection; child archive sessions
+inherit that snapshot. Plater does not pass snapshots or reports through its
+loading interfaces.
+
+The returned RAII scopes restore the enclosing import on exit, including
+cancellation and unexpected exceptions. BBS calls `bind_import` to reuse the
+archive session or create a scoped session for direct importer calls.
+The singleton keeps the current session per calling thread. Each session owns
+its snapshot, source cache, conversion plan, completion state, report and error.
+Starting a new import creates fresh state, even for the same archive path.
+
+The snapshot contains serialized preset fields, printer differences, and the
+process baseline values needed for comparison. The session directly owns the
+plan, preset generation, root model path, kernel version, source cache and
+synchronized report/error collector. No stored entry-conversion callback is
+used. BBS extraction methods call `read_entry`, which checks the session error
+and dispatches conversion through ordinary functions. Without a plan, it
+returns cached source bytes or requests a standard ZIP read.
+
+`prepare_reader` returns a success flag and installs the plan only after its
+supporting resources are ready. `active` checks whether a plan exists.
+Preparation requires a matching bound import.
+
+Before parallel submodel reads, BBS captures a `SessionHandle`. Each TBB task
+uses `bind_session` to bind that handle on its executing thread and restores
+any previous binding on exit, including tasks executed on the calling thread.
+Only the handle crosses the task boundary; caches and plans remain in the session.
+Preparation finishes before parallel reads begin; resource release happens
+only after all worker reads have joined. Error and warning updates use the session's mutex.
+
+Geometry-only and restore entry points bind an empty session to disable
+conversion. Thumbnail and G-code stream reads do not manage conversion sessions;
+they are expected to run outside an active conversion on the calling thread.
+BBS releases
+the conversion plan before its preset generation, then clears source entries
+and other conversion resources after ZIP reads. Scoped cleanup covers early
+returns and exceptions. The report and error remain accessible until the import
+session ends.
 
 When Orca reads `Metadata/project_settings.config`, the kernel applies source
 changes marked as modified and allowed by the migration rules over the saved
@@ -93,6 +136,23 @@ preparation, or entry conversion failure stops the import of that file.
 The standard error dialog shows a localized message based on the error code.
 Unrecognized codes and internal failures show an internal error message.
 The log includes the source file, failed entry when applicable, original
-diagnostic, error code, and kernel version when available. Without a GUI
-import context, probe and preparation failures fall back to standard import,
-and entry conversion failures use the regular importer error path.
+diagnostic, error code, and kernel version when available.
+
+Kernel `Result` failures are recorded as `U1EntryConversionError` values; they
+are never thrown. The synchronized collector retains the first failure.
+Readers distinguish failure from `Keep`, `Remove`, and a standard ZIP read, so
+failed conversion cannot fall back to unconverted source bytes. Probe,
+preparation and entry failures stop both interactive and direct BBS imports.
+Unexpected standard exceptions at the conversion boundary are also recorded.
+
+BBS returns `false` on conversion failure. `Model::read_from_archive` keeps its
+original signature and returns an empty model when the matching bound session
+contains a conversion error. Plater checks that session and displays the error.
+Other loading failures retain their existing exception behavior.
+
+`completed_report()` becomes available after successful BBS conversion. Plater
+calls `mark_config_applied` only after applying the imported configuration;
+`load_project` reads `applied_report()` after file loading succeeds. Failed
+sessions cannot publish either report. The notification callback captures the
+final report JSON so its contents remain stable after the session ends or a
+later import begins. Project naming and unsaved state remain owned by Plater.

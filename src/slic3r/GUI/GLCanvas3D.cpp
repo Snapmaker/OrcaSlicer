@@ -4230,6 +4230,12 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 if (part_plate->get_objects_on_this_plate().empty())
                     continue;
 
+                // Slicing finished but no wipe tower was actually generated (e.g. every extrusion ended up on a
+                // single filament, so no tool change ever happens): keep the estimated tower box hidden instead
+                // of falling back to it on the prepare page.
+                if (current_print->is_step_done(psWipeTower) && !current_print->wipe_tower_data().wipe_tower_mesh_data)
+                    continue;
+
                 const auto&               wipe_tower_data = current_print->wipe_tower_data(extruder_nums);
                 float brim_width = wipe_tower_data.brim_width;
                 Vec3d wipe_tower_size = ppl.get_plate(plate_id)->estimate_wipe_tower_size(full_cfg, w, v, extruder_nums);

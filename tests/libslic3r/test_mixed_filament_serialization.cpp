@@ -5,11 +5,13 @@
 #include "libslic3r/MixedFilament/Serialization.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
 #include <boost/filesystem.hpp>
 #include <nlohmann/json.hpp>
+#include <set>
 
 using namespace Slic3r;
 using Json = nlohmann::json;
@@ -187,16 +189,6 @@ TEST_CASE("Mixed JSON validates numbers identities and references before publica
     SECTION("Bad total") { recipe["components"][0]["percent"] = 74; }
     SECTION("Empty pattern group") { recipe["pattern"] = Json::parse("[[]]"); }
     SECTION("Pattern references missing filament") { recipe["pattern"] = Json::parse("[[13]]"); }
-    SECTION("Manual references to physical slots 1 and 2 outside the primary pair")
-    {
-        recipe["components"] = Json::parse(
-            R"([{"filament":3,"percent":25},{"filament":4,"percent":25},{"filament":1,"percent":25},{"filament":2,"percent":25}])");
-        recipe["pattern"]                   = Json::parse("[[3,4]]");
-        auto typed                          = deserialize_mixed_filaments_json(document.dump(), 12).front();
-        typed.recipe.manual_pattern->groups = {{{1}, {3}, {2}, {4}}};
-        REQUIRE_THROWS_AS(mixed_filament_legacy_row_from_definition(typed), std::runtime_error);
-        recipe["pattern"] = Json::parse("[[1,3,2,4]]");
-    }
     SECTION("Bad gradient order") { document["recipes"][1]["gradient"]["order"] = {1, 2, 2}; }
     SECTION("Bad gradient stops") { document["recipes"][1]["gradient"]["stops"] = {0, .8, .5, .2, 1}; }
     SECTION("Bad gradient widths") { document["recipes"][1]["gradient"]["solid_widths"] = {0, .03}; }
@@ -232,6 +224,67 @@ TEST_CASE("Removing an unused slot keeps a manual pattern printable and saveable
         CHECK(groups.front()[i].id == i + 2);
     for (const auto& component : entries.front().recipe.blend.components)
         CHECK(component.percent == (component.filament.id == 2 ? 50 : 25));
+}
+
+TEST_CASE("A baseline manual pattern outside the primary pair can open, slice and resave", "[MixedFilamentJSON][Persistence][3mf]")
+{
+    TemporaryDirectory temporary;
+    Model              model;
+    model.set_backup_path((temporary.path / "export").string());
+    auto* object = model.add_object();
+    object->add_volume(make_cube(6., 6., 2.));
+    object->add_instance();
+    object->config.set("extruder", 5);
+    auto config = full_config();
+    config.set_num_extruders(4);
+    config.set_num_filaments(4);
+    config.option<ConfigOptionStrings>("filament_colour")->values  = {"#ff0000", "#00ff00", "#0000ff", "#ffffff"};
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.76, 1.77, 1.78};
+    config.set("enable_prime_tower", false);
+    config.set("mixed_filament_definitions", "3,4,1,1,25,0,m0,u101;1,2,1,1,50,0,m0,u102,12");
+    const auto archive = (temporary.path / "project.3mf").string();
+    REQUIRE(save_project(archive, model, config));
+    auto       entries  = read_zip(archive);
+    const auto expected = Json::parse(entry(entries, MIXED_FILAMENTS_3MF_PATH));
+    auto       document = expected;
+    // Baseline deletion of slot 1 shifts A/B from 4/5 to 3/4 and pattern 3,4,5 to 2,3,4.
+    SECTION("Slot 2 after deletion") { document["recipes"][0]["pattern"] = {{2, 3, 4}}; }
+    SECTION("Slot 1 outside the pair") { document["recipes"][0]["pattern"] = {{3, 1, 4}}; }
+    SECTION("Slot 1 and slot 2 in separate groups") { document["recipes"][0]["pattern"] = {{3, 1}, {2, 4}}; }
+    entry(entries, MIXED_FILAMENTS_3MF_PATH)           = document.dump();
+    auto settings                                      = Json::parse(entry(entries, "Metadata/project_settings.config"));
+    settings["mixed_filament_definitions"]             = "";
+    entry(entries, "Metadata/project_settings.config") = settings.dump();
+    write_zip(archive, entries);
+
+    LoadedProject loaded;
+    REQUIRE(loaded.load(archive, (temporary.path / "import").string()));
+    const auto typed = deserialize_mixed_filaments_json(document.dump(), 4);
+    CHECK(Json::parse(serialize_mixed_filaments_json(typed, 4)) == document);
+    REQUIRE(loaded.model.objects.size() == 1);
+    CHECK(loaded.model.objects.front()->config.opt_int("extruder") == 5);
+    Print print;
+    print.set_status_silent();
+    print.apply(loaded.model, loaded.config);
+    REQUIRE(print.config().filament_diameter.size() == 4);
+    REQUIRE(print.mixed_filament_manager().filament_id_from_stable_id(101, 4) == 5);
+    print.process();
+    GCodeProcessorResult preview;
+    const auto           gcode = (temporary.path / "sliced.gcode").string();
+    REQUIRE(print.export_gcode(gcode, &preview) == gcode);
+    std::set<unsigned> wall_filaments;
+    for (const auto& move : preview.moves)
+        if (move.type == EMoveType::Extrude && move.extrusion_role == erExternalPerimeter)
+            wall_filaments.insert(move.extruder_id + 1);
+    CHECK(wall_filaments == std::set<unsigned>{3, 4});
+
+    const auto resaved = (temporary.path / "resaved.3mf").string();
+    REQUIRE(save_project(resaved, loaded.model, loaded.config));
+    auto saved = read_zip(resaved);
+    CHECK(Json::parse(entry(saved, MIXED_FILAMENTS_3MF_PATH)) == expected);
+    LoadedProject reopened;
+    REQUIRE(reopened.load(resaved, (temporary.path / "reopen").string()));
+    CHECK(reopened.config.opt_string("mixed_filament_definitions") == loaded.config.opt_string("mixed_filament_definitions"));
 }
 
 TEST_CASE("Mixed JSON owns recipes across production 3MF loads and saves", "[MixedFilamentJSON][Persistence][3mf]")

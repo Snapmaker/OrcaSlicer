@@ -1,5 +1,6 @@
 #include "TriangleSelector.hpp"
 #include "Slicing/PaintedLayerOutlineCache.hpp"
+#include "Slicing/PaintedProjection.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "EdgeGrid.hpp"
@@ -1162,6 +1163,119 @@ static bool is_volume_sinking(const indexed_triangle_set &its, const Transform3d
     return false;
 }
 
+// A scanline visits all active edges. Count their visits without computing intersections.
+static uint64_t estimated_paint_scan_work(const ExPolygon &island, size_t vertex_count, int axis)
+{
+    std::vector<std::pair<coord_t, int>> events;
+    events.reserve(2 * vertex_count);
+    const auto add_ring = [&](const Points &ring) {
+        if (ring.empty())
+            return;
+        coord_t previous = ring.back()[axis];
+        for (const Point &point : ring) {
+            const coord_t current = point[axis];
+            if (current != previous) {
+                events.emplace_back(std::min(previous, current), 1);
+                events.emplace_back(std::max(previous, current), -1);
+            }
+            previous = current;
+        }
+    };
+    add_ring(island.contour.points);
+    for (const Polygon &hole : island.holes)
+        add_ring(hole.points);
+
+    std::sort(events.begin(), events.end());
+    int64_t active = 0;
+    uint64_t work = 0;
+    for (size_t i = 0; i < events.size();) {
+        const coord_t position = events[i].first;
+        do {
+            active += events[i++].second;
+        } while (i < events.size() && events[i].first == position);
+        work += uint64_t(active);
+    }
+    return work;
+}
+
+bool painted_projection_uses_x_scan(const ExPolygons &merged)
+{
+    // Keep opening in the original frame when the exact union has separate islands.
+    // This empirical cutoff avoids sorting scan events for small contours.
+    constexpr size_t min_vertices = 3000;
+    if (merged.size() != 1 || merged.front().contour.points.size() < min_vertices)
+        return false;
+
+    // Count holes as well as the contour: the opening clips the expanded holes
+    // against the shrunk contour. Allow enough headroom for the radius probes.
+    constexpr uint64_t min_visits_per_vertex = 128;
+    constexpr uint64_t min_work_ratio = 8;
+    const ExPolygon &island = merged.front();
+    size_t vertex_count = island.contour.points.size();
+    for (const Polygon &hole : island.holes)
+        vertex_count += hole.points.size();
+    const uint64_t y_work = estimated_paint_scan_work(island, vertex_count, 1);
+    return y_work / vertex_count >= min_visits_per_vertex &&
+           estimated_paint_scan_work(island, vertex_count, 0) < y_work / min_work_ratio;
+}
+
+static constexpr float paint_projection_min_size_mm = 0.1f;
+
+ExPolygons open_painted_projection(const Polygons &projection, float radius)
+{
+    ExPolygons merged = union_ex(projection);
+    if (merged.empty())
+        return merged;
+    const float radius_margin = float(SCALED_EPSILON);
+    if (radius <= radius_margin || !painted_projection_uses_x_scan(merged))
+        return opening_ex(merged, radius);
+
+    const auto can_rotate = [](const Polygon &ring) {
+        return std::none_of(ring.points.begin(), ring.points.end(), [](const Point &point) {
+            return point.y() == std::numeric_limits<coord_t>::lowest();
+        });
+    };
+    const ExPolygon &island = merged.front();
+    if (!can_rotate(island.contour) || !std::all_of(island.holes.begin(), island.holes.end(), can_rotate))
+        return opening_ex(merged, radius);
+
+    // Rotate the single island, including its holes, by a quarter-turn on the
+    // integer grid. This keeps every vertex and the winding for the opening.
+    const auto rotate_ring = [](Polygon &polygon, bool back) {
+        for (Point &point : polygon.points)
+            point = back ? Point(point.y(), -point.x()) : Point(-point.y(), point.x());
+    };
+    const auto rotate_island = [&rotate_ring](ExPolygon &polygon, bool back) {
+        rotate_ring(polygon.contour, back);
+        for (Polygon &hole : polygon.holes)
+            rotate_ring(hole, back);
+    };
+
+    ExPolygons rotated = merged;
+    rotate_island(rotated.front(), false);
+    ExPolygons opened = opening_ex(rotated, radius);
+    if (opened.size() != 1)
+        return opening_ex(merged, radius);
+
+    // Integer intersections depend on the sweep direction. A slight change to
+    // the radius must keep one island, its hole count, and its printable area.
+    // Cuts close to the width threshold use the original direction.
+    const double max_area_change = sqr(scaled<double>(paint_projection_min_size_mm));
+    for (float test_radius : {radius - radius_margin, radius + radius_margin}) {
+        const ExPolygons probe = opening_ex(rotated, test_radius);
+        if (probe.size() != 1 || probe.front().holes.size() != opened.front().holes.size())
+            return opening_ex(merged, radius);
+        double area_change = 0.;
+        for (const ExPolygon &difference : xor_ex(opened, probe))
+            area_change += std::abs(difference.area());
+        if (area_change > max_area_change)
+            return opening_ex(merged, radius);
+    }
+
+    rotate_island(opened.front(), true);
+    return opened;
+}
+
 //#define MMU_SEGMENTATION_DEBUG_TOP_BOTTOM
 
 // Returns segmentation of top and bottom layers based on painting in segmentation gizmos.
@@ -1269,9 +1383,9 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                         remove_small(raw_surfaces[extruder_idx][layer_idx], min_area);
     };
 
-    // Filter out polygons less than 0.1mm^2, because they are unprintable and causing dimples on outer primers (#7104)
-    filter_out_small_polygons(top_raw, Slic3r::sqr(scale_(0.1f)));
-    filter_out_small_polygons(bottom_raw, Slic3r::sqr(scale_(0.1f)));
+    // Drop projections below 0.01 mm² to avoid dimples on the outer perimeter (#7104).
+    filter_out_small_polygons(top_raw, Slic3r::sqr(scale_(paint_projection_min_size_mm)));
+    filter_out_small_polygons(bottom_raw, Slic3r::sqr(scale_(paint_projection_min_size_mm)));
 
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
     {
@@ -1376,46 +1490,38 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                 throw_on_cancel_callback();
                 LayerColorStat stat = layer_color_stat(layer_idx, color_idx);
                 if (std::vector<Polygons> &top = top_raw[color_idx]; ! top.empty() && ! top[layer_idx].empty())
-                    if (ExPolygons top_ex = union_ex(top[layer_idx]); ! top_ex.empty()) {
-                        // Clean up thin projections. They are not printable anyways.
-                        top_ex = opening_ex(top_ex, stat.small_region_threshold);
-                        if (! top_ex.empty()) {
-                            append(triangles_by_color_top[color_idx][layer_idx], top_ex);
-                            float offset = 0.f;
-                            // Scratch for the part of the chain that is deeper than the shared cache.
-                            ExPolygons layer_slices_trimmed;
-                            for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx) {
-                                //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                                //offset -= stat.extrusion_width ;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
-                                const ExPolygons& trimmed = trimmed_cache.step(true, layer_idx - size_t(last_idx), layer_slices_trimmed);
-                                ExPolygons last = opening_ex(intersection_ex(top_ex, offset_ex(trimmed, offset)),
-                                                             stat.small_region_threshold);
-                                if (last.empty())
-                                    break;
-                                shell_triangles_by_color_top[color_idx][layer_idx].emplace_back(size_t(last_idx), std::move(last));
-                            }
+                    if (ExPolygons top_ex = open_painted_projection(top[layer_idx], stat.small_region_threshold); !top_ex.empty()) {
+                        append(triangles_by_color_top[color_idx][layer_idx], top_ex);
+                        float offset = 0.f;
+                        // Scratch for the part of the chain that is deeper than the shared cache.
+                        ExPolygons layer_slices_trimmed;
+                        for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx) {
+                            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
+                            //offset -= stat.extrusion_width ;
+                            offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                            const ExPolygons& trimmed = trimmed_cache.step(true, layer_idx - size_t(last_idx), layer_slices_trimmed);
+                            ExPolygons last = opening_ex(intersection_ex(top_ex, offset_ex(trimmed, offset)),
+                                                         stat.small_region_threshold);
+                            if (last.empty())
+                                break;
+                            shell_triangles_by_color_top[color_idx][layer_idx].emplace_back(size_t(last_idx), std::move(last));
                         }
                     }
                 if (std::vector<Polygons> &bottom = bottom_raw[color_idx]; ! bottom.empty() && ! bottom[layer_idx].empty())
-                    if (ExPolygons bottom_ex = union_ex(bottom[layer_idx]); ! bottom_ex.empty()) {
-                        // Clean up thin projections. They are not printable anyways.
-                        bottom_ex = opening_ex(bottom_ex, stat.small_region_threshold);
-                        if (! bottom_ex.empty()) {
-                            append(triangles_by_color_bottom[color_idx][layer_idx], bottom_ex);
-                            float offset = 0.f;
-                            ExPolygons layer_slices_trimmed;
-                            for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers); ++last_idx) {
-                                //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                                //offset -= stat.extrusion_width;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
-                                const ExPolygons& trimmed = trimmed_cache.step(false, last_idx - layer_idx, layer_slices_trimmed);
-                                ExPolygons last = opening_ex(intersection_ex(bottom_ex, offset_ex(trimmed, offset)),
-                                                             stat.small_region_threshold);
-                                if (last.empty())
-                                    break;
-                                shell_triangles_by_color_bottom[color_idx][layer_idx].emplace_back(last_idx, std::move(last));
-                            }
+                    if (ExPolygons bottom_ex = open_painted_projection(bottom[layer_idx], stat.small_region_threshold); !bottom_ex.empty()) {
+                        append(triangles_by_color_bottom[color_idx][layer_idx], bottom_ex);
+                        float offset = 0.f;
+                        ExPolygons layer_slices_trimmed;
+                        for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers); ++last_idx) {
+                            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
+                            //offset -= stat.extrusion_width;
+                            offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                            const ExPolygons& trimmed = trimmed_cache.step(false, last_idx - layer_idx, layer_slices_trimmed);
+                            ExPolygons last = opening_ex(intersection_ex(bottom_ex, offset_ex(trimmed, offset)),
+                                                         stat.small_region_threshold);
+                            if (last.empty())
+                                break;
+                            shell_triangles_by_color_bottom[color_idx][layer_idx].emplace_back(last_idx, std::move(last));
                         }
                     }
             }

@@ -6,8 +6,9 @@
  * kept compact because the dialog content area is only 560px wide.
  *
  * The table rules are required by Feishu-exported markdown: GFM tables are split into
- * plain <table>s by markdown-it and their merged cells are rebuilt by fixFeishuMerges()
- * in releasenote.html. Do not switch the table to a fixed layout or to flex/grid.
+ * plain <table>s by markdown-it and their merged cells (colSpan/rowSpan) are rebuilt
+ * by fixFeishuMerges() in releasenote.html. Do not switch the table to a fixed layout
+ * or to flex/grid.
  */
 body {
     margin: 0;
@@ -137,8 +138,8 @@ body {
 }
 
 /* Feishu-exported tables: GFM has no merged cells, so fixFeishuMerges() rebuilds the
-   rowSpans after rendering. Cells must keep border-collapse and wrapping so long
-   parameter descriptions stay inside the 560px dialog. */
+   colSpans/rowSpans after rendering. Cells must keep border-collapse and wrapping so
+   long parameter descriptions stay inside the 560px dialog. */
 #contents table {
     max-width: 100%;
     margin: 8px auto;

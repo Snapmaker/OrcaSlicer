@@ -136,7 +136,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_object_xy_distance", "",21}, {"bridge_no_support", "",22},{"max_bridge_length", "",23},{"support_critical_regions_only", "",24},{"support_remove_small_overhang","",28},
                     {"support_object_first_layer_gap","",29}
                             }},
-    { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
+    { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13},
+                    {"support_top_interface_speed_split", "",14}, {"support_top_interface_top_speed", "",15},
+                    {"support_top_interface_middle_speed", "",16}, {"support_top_interface_first_speed", "",17}
                     }}
 };
 

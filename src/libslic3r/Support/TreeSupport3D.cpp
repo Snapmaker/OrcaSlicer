@@ -1132,6 +1132,29 @@ void sample_overhang_area(
     size_t                  dtt_roof             = 0;
     size_t                  layer_generation_dtt = 0;
 
+    // Support top interface speed split (horizontal contact groups only): the flat
+    // sourced sub area of the overhang, matched against the horizontal undersides in
+    // the z window of this layer. Roof levels are intersected with it; the pieces are
+    // attributed per patch and end up on the interface layers. Sloped / curved
+    // overhangs produce an empty flat source and never split.
+    Polygons                flat_roof_source;
+    coordf_t                flat_z_low  = 0.;
+    coordf_t                flat_z_high = 0.;
+    const bool              flat_split_enabled = interface_placer.flat_split_active &&
+                                                 interface_placer.flat_patches != nullptr;
+    bool                    flat_split_here = flat_split_enabled;
+    if (flat_split_here) {
+        const coordf_t this_layer_z = layer_z(interface_placer.slicing_parameters, interface_placer.config, layer_idx);
+        const coordf_t h            = interface_placer.slicing_parameters.layer_height;
+        flat_z_low  = this_layer_z - 2. * h;
+        flat_z_high = this_layer_z + 2. * h;
+        Polygons flat_rest;
+        interface_placer.flat_patches->split_flat(overhang_area, flat_z_low, flat_z_high, &flat_roof_source, &flat_rest);
+        if (flat_roof_source.empty())
+            flat_split_here = false;
+    }
+    std::vector<Polygons>   flat_roofs(flat_split_here ? num_support_roof_layers : 0);
+
     if (large_horizontal_roof) {
         assert(num_support_roof_layers > 0);
         // Sometimes roofs could be empty as the pattern does not generate lines if the area is narrow enough (i am looking at you, concentric infill).
@@ -1166,6 +1189,8 @@ void sample_overhang_area(
                 break;
             }
             added_roofs[dtt_roof] = overhang_area;
+            if (flat_split_here)
+                flat_roofs[dtt_roof] = intersection(added_roofs[dtt_roof], flat_roof_source);
             last_overhang   = std::move(overhang_area);
             overhang_area = std::move(overhang_area_next);
         }
@@ -1182,7 +1207,10 @@ void sample_overhang_area(
                 }
             }
         added_roofs.erase(added_roofs.begin() + dtt_roof, added_roofs.end());
-        interface_placer.add_roofs(std::move(added_roofs), layer_idx);
+        if (flat_split_here && flat_roofs.size() > dtt_roof)
+            flat_roofs.erase(flat_roofs.begin() + dtt_roof, flat_roofs.end());
+        interface_placer.add_roofs(std::move(added_roofs), layer_idx,
+            flat_split_here ? &flat_roofs : nullptr, flat_z_low, flat_z_high);
     }
 
     if (overhang_lines.empty()) {
@@ -3537,6 +3565,10 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
             print_object.slicing_parameters(), support_params, config,
             // Outputs
             layer_storage, top_contacts, interface_layers, base_interface_layers };
+        // Support top interface speed split (horizontal contact groups only): the gate
+        // and the horizontal underside registry were prepared by TreeSupport::generate().
+        interface_placer.flat_split_active = tree_support->flat_split_active;
+        interface_placer.flat_patches      = tree_support->flat_split_active ? &tree_support->flat_patches : nullptr;
 
         if (has_support) {
             auto t_precalc = std::chrono::high_resolution_clock::now();

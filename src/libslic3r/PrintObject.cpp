@@ -1295,7 +1295,13 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "tree_support_transition_layers"
             || opt_key == "support_transition_perimeter"
             || opt_key == "support_transition_speed"
-            || opt_key == "support_transition_flow_ratio") {
+            || opt_key == "support_transition_flow_ratio"
+            // The top interface speed split gate is evaluated during support generation
+            // (equal-speed short-circuit), so its four keys must re-run support material.
+            || opt_key == "support_top_interface_speed_split"
+            || opt_key == "support_top_interface_top_speed"
+            || opt_key == "support_top_interface_middle_speed"
+            || opt_key == "support_top_interface_first_speed") {
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "bottom_shell_layers"
@@ -1444,6 +1450,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "seam_slope_inner_walls"
             || opt_key == "support_speed"
             || opt_key == "support_interface_speed"
+            || opt_key == "support_top_interface_top_speed"
+            || opt_key == "support_top_interface_middle_speed"
+            || opt_key == "support_top_interface_first_speed"
             || opt_key == "overhang_1_4_speed"
             || opt_key == "overhang_2_4_speed"
             || opt_key == "overhang_3_4_speed"

@@ -1,13 +1,12 @@
 #include "MsgDialog.hpp"
 
-#include <algorithm>
-
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/button.h>
 #include <wx/statbmp.h>
 #include <wx/scrolwin.h>
+#include <wx/clipbrd.h>
 #include <wx/checkbox.h>
 #include <wx/html/htmlwin.h>
 
@@ -28,16 +27,11 @@
 namespace Slic3r {
 namespace GUI {
 
-MsgDialog::MsgDialog(wxWindow* parent, const wxString& title, const wxString& headline, long style, wxBitmap bitmap)
-    : DPIDialog(parent ? parent : dynamic_cast<wxWindow*>(wxGetApp().mainframe),
-                wxID_ANY,
-                title,
-                wxDefaultPosition,
-                wxSize(360, -1),
-                wxDEFAULT_DIALOG_STYLE)
-    , boldfont(wxGetApp().normal_font())
-    , content_sizer(new wxBoxSizer(wxVERTICAL))
-    , btn_sizer(new wxBoxSizer(wxHORIZONTAL))
+MsgDialog::MsgDialog(wxWindow *parent, const wxString &title, const wxString &headline, long style, wxBitmap bitmap)
+	: DPIDialog(parent ? parent : dynamic_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, title, wxDefaultPosition, wxSize(360, -1),wxDEFAULT_DIALOG_STYLE)
+	, boldfont(wxGetApp().normal_font())
+	, content_sizer(new wxBoxSizer(wxVERTICAL))
+	, btn_sizer(new wxBoxSizer(wxHORIZONTAL))
 {
 	boldfont.SetWeight(wxFONTWEIGHT_BOLD);
     SetBackgroundColour(0xFFFFFF);
@@ -58,9 +52,9 @@ MsgDialog::MsgDialog(wxWindow* parent, const wxString& title, const wxString& he
 
 	logo = new wxStaticBitmap(this, wxID_ANY, bitmap.IsOk() ? bitmap : wxNullBitmap);
     topsizer->Add(LOGO_SPACING, 0, 0, wxEXPAND, 0);
-    topsizer->Add(logo, 0, wxTOP, BORDER);
+	topsizer->Add(logo, 0, wxTOP, BORDER);
     topsizer->Add(LOGO_GAP, 0, 0, wxEXPAND, 0);
-    topsizer->Add(rightsizer, 1, wxTOP | wxEXPAND, BORDER);
+	topsizer->Add(rightsizer, 1, wxTOP | wxEXPAND, BORDER);
 
     main_sizer->Add(topsizer, 1, wxEXPAND);
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -7,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <miniz.h>
 
@@ -67,13 +69,18 @@ struct U1ConversionReport
 /** @return Localized report text for the GUI. */
 std::string format_u1_conversion_report(const std::string& report);
 
+struct U1InstanceBounds
+{
+    std::string                          object_id;
+    std::optional<std::array<double, 5>> bounds;
+};
+
 struct U1EntryConversionState;
 
 /** @brief Shares kernel resources and exposes the calling thread's scoped import state. */
 class U1EntryConversion
 {
 public:
-    using SessionHandle = std::shared_ptr<U1EntryConversionState>;
     class Session
     {
     public:
@@ -100,12 +107,14 @@ public:
     bool                  is_bound_to(std::string_view archive_path) const noexcept;
     /** @brief Stores the local preset baseline before imported settings change the active selection. */
     void capture_presets(const PresetBundle& bundle, const AppConfig& app_config);
-    /** @return A handle for binding this import in worker threads. */
-    SessionHandle capture_session() const;
-    /** @return A temporary thread binding; an empty handle suspends conversion. */
-    [[nodiscard]] Session bind_session(SessionHandle state);
+    /** @return A scope disabling conversion and restoring the enclosing import on destruction. */
+    [[nodiscard]] Session suspend_import();
     /** @return Whether preparation succeeded or conversion was unnecessary; requires a matching bound import. */
     bool prepare_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
+    /** @return Application metadata selected by the kernel. */
+    std::string application() const;
+    /** @brief Completes placement before project settings are converted. */
+    bool finish_geometry(const std::vector<U1InstanceBounds>& instances, std::vector<std::array<double, 2>>& offsets);
     bool active() const;
     bool failed() const;
     /** @return The bound session's entry override, or a standard ZIP read when unbound. */

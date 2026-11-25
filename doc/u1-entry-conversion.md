@@ -38,11 +38,30 @@ It refreshes the kernel's preset tables once active archive readers finish,
 so the next import can use the updated profiles without restarting Orca.
 
 For U1 entry conversion, Orca uses the ZIP already open in the BBS importer.
-It locates the root model through the package relationships and passes its
-bytes and the project settings to
-`ThreemfEngine::probe_project`. For an external project, Orca reuses those bytes
-to prepare one conversion plan in `modified` mode. It caches the model
-settings and any child models read for placement during preparation.
+A bounded Expat header scan collects root metadata and stops at `resources` or
+`build`, before model geometry. The source must place root metadata before these
+elements, as required by the 3MF model layout. Only configuration bytes are cached.
+The metadata-only root and project settings are probed and used to prepare a plan
+in `modified` mode; geometry is completed later from Orca instance bounds.
+The entry API has no model-reader callback or model XML converter. The factory
+uses the current C++ interface without ABI version negotiation; deploy matching
+host and kernel builds.
+
+Root and child models are decompressed directly into the original Expat callbacks.
+Triangle paint attributes are stored unchanged, following the original importer.
+Geometry parsing and validation remain with the original Orca importer. No model XML is cached,
+rewritten, or fed back from a complete replacement buffer. Application metadata
+is normalized before source-version-dependent importer behavior runs.
+
+For each root build item, Orca traverses the already-loaded vertices and component
+transforms to calculate exact world bounds in its native coordinate precision.
+It retains only the object ID and XY bounds/maximum Z, not another vertex array.
+At the end of root-model parsing, `finish_entry_geometry` applies the kernel's
+existing plate grouping and relocation algorithm to these summaries and returns
+an immutable completed plan and per-instance offsets. Orca applies offsets before
+its existing instance-transform step. Project settings are converted afterwards,
+so wipe-tower positions use the same completed placement. Rotation, scale, shear,
+and nested components are evaluated per vertex, not by transforming local AABBs.
 
 When opening a project, Orca handles preset changes, removes the previous
 project's embedded presets, and reloads the active selection. The loader
@@ -73,23 +92,21 @@ The snapshot contains serialized preset fields, printer differences, and the
 process baseline values needed for comparison. The session directly owns the
 plan, preset generation, root model path, kernel version, source cache and
 synchronized report/error collector. No stored entry-conversion callback is
-used. BBS extraction methods call `read_entry`, which checks the session error
-and dispatches conversion through ordinary functions. Without a plan, it
-returns cached source bytes or requests a standard ZIP read.
+used. BBS configuration and metadata extraction methods call `read_entry`;
+model extraction always streams the original ZIP entry. Without a plan,
+configuration reads return cached source bytes or request a standard ZIP read.
 
 `prepare_reader` returns a success flag and installs the plan only after its
 supporting resources are ready. `active` checks whether a plan exists.
 Preparation requires a matching bound import.
 
-Before parallel submodel reads, BBS captures a `SessionHandle`. Each TBB task
-uses `bind_session` to bind that handle on its executing thread and restores
-any previous binding on exit, including tasks executed on the calling thread.
-Only the handle crosses the task boundary; caches and plans remain in the session.
-Preparation finishes before parallel reads begin; resource release happens
-only after all worker reads have joined. Error and warning updates use the session's mutex.
+Parallel submodel reads use the original Orca parser without accessing conversion
+state. No session handle is passed to TBB workers. Configuration preparation and
+geometry completion run on the caller, with completion after workers join.
+Resource release happens only after all worker reads have joined.
 
-Geometry-only and restore entry points bind an empty session to disable
-conversion. Thumbnail and G-code stream reads do not manage conversion sessions;
+Geometry-only and restore entry points use `suspend_import` to disable conversion
+for their scope and restore the enclosing import on exit. Thumbnail and G-code stream reads do not manage conversion sessions;
 they are expected to run outside an active conversion on the calling thread.
 BBS releases
 the conversion plan before its preset generation, then clears source entries
@@ -109,7 +126,7 @@ settings stay in the local preset. After a successful project import, Orca
 registers the system U1 nozzle variant and refreshes the printer list.
 
 The regular 3MF parser requests conversion when it reads project or object
-settings, a model, or one of these `Metadata/` entries.
+settings or one of these `Metadata/` entries; model paint attributes remain unchanged in SAX callbacks.
 
 - `custom_gcode_per_layer.xml`
 - `layer_config_ranges.xml`
@@ -130,8 +147,8 @@ printer, nozzle, filament mappings, and process migration. Debug builds
 include warning counts and details.
 
 Native Snapmaker files, geometry-only loads, backup restores, and projects
-with package signatures use standard import. Unavailable or incompatible
-libraries also fall back to standard import. In the GUI, a U1 probe, plan
+with package signatures use standard import. An unavailable library or missing
+engine factory also falls back to standard import. In the GUI, a U1 probe, plan
 preparation, or entry conversion failure stops the import of that file.
 The standard error dialog shows a localized message based on the error code.
 Unrecognized codes and internal failures show an internal error message.

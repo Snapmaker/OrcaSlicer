@@ -1,8 +1,10 @@
 #include "U1EntryConversion.hpp"
 
 #include <algorithm>
+#include <expat.h>
 #include <filesystem>
 #include <map>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -100,6 +102,8 @@ struct U1EntryConversionState
     // Destroy the plan before releasing the preset generation it references.
     std::shared_ptr<const U1PresetGeneration>     preset_generation;
     std::optional<u1c::conv::EntryConversionPlan> plan;
+    std::string                                   application;
+    mz_uint                                       root_index        = 0;
     bool                                          project_converted = false;
     bool                                          config_applied    = false;
     bool                                          file_load_started = false;
@@ -350,7 +354,131 @@ u1c::Result<std::string> read_source_entry(mz_zip_archive& archive, const mz_zip
     return bytes;
 }
 
-// Cache entries read during probing and planning so the importer can reuse them.
+/** @return Root metadata XML, stopping ZIP decompression before resources or build content. */
+u1c::Result<std::string> read_model_header(mz_zip_archive& archive, const std::string& path)
+{
+    const int index = mz_zip_reader_locate_file(&archive, path.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
+    if (index < 0) {
+        return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "missing root model " + path);
+    }
+    struct Header
+    {
+        XML_Parser         parser   = nullptr;
+        std::string        xml      = "<model>";
+        int                depth    = 0;
+        bool               metadata = false;
+        bool               done     = false;
+        bool               invalid  = false;
+        std::exception_ptr error;
+        ~Header()
+        {
+            if (parser) {
+                XML_ParserFree(parser);
+            }
+        }
+        void append(std::string_view text)
+        {
+            for (char ch : text) {
+                switch (ch) {
+                case '&': xml += "&amp;"; break;
+                case '<': xml += "&lt;"; break;
+                case '>': xml += "&gt;"; break;
+                case '"': xml += "&quot;"; break;
+                default: xml += ch; break;
+                }
+            }
+            if (xml.size() > 1024 * 1024) {
+                invalid = true;
+                XML_StopParser(parser, XML_FALSE);
+            }
+        }
+    } header;
+    header.parser = XML_ParserCreate(nullptr);
+    if (!header.parser) {
+        return u1c::fail(u1c::ErrorCode::UnknownException, "could not create model header parser");
+    }
+    XML_SetUserData(header.parser, &header);
+    XML_SetElementHandler(
+        header.parser,
+        [](void* opaque, const char* name, const char** attrs) {
+            auto& h = *static_cast<Header*>(opaque);
+            try {
+                const std::string_view qualified(name);
+                const auto             split = qualified.rfind(':');
+                const auto             local = split == std::string_view::npos ? qualified : qualified.substr(split + 1);
+                ++h.depth;
+                if (h.depth == 2 && (local == "resources" || local == "build")) {
+                    h.done = true;
+                    XML_StopParser(h.parser, XML_FALSE);
+                } else if (h.depth == 2 && local == "metadata") {
+                    std::string_view key;
+                    for (size_t i = 0; attrs[i]; i += 2) {
+                        if (std::string_view(attrs[i]) == "name") {
+                            key = attrs[i + 1];
+                        }
+                    }
+                    h.metadata = key == "Application" || key == "OrcaSlicer";
+                    if (h.metadata) {
+                        h.xml += "<metadata name=\"";
+                        h.append(key);
+                        h.xml += "\">";
+                    }
+                }
+            } catch (...) {
+                h.error = std::current_exception();
+                XML_StopParser(h.parser, XML_FALSE);
+            }
+        },
+        [](void* opaque, const char* name) {
+            auto& h = *static_cast<Header*>(opaque);
+            try {
+                const std::string_view qualified(name);
+                const auto             split = qualified.rfind(':');
+                const auto             local = split == std::string_view::npos ? qualified : qualified.substr(split + 1);
+                if (h.depth == 2 && local == "metadata" && h.metadata) {
+                    h.xml += "</metadata>";
+                    h.metadata = false;
+                    h.append({});
+                }
+                --h.depth;
+            } catch (...) {
+                h.error = std::current_exception();
+                XML_StopParser(h.parser, XML_FALSE);
+            }
+        });
+    XML_SetCharacterDataHandler(header.parser, [](void* opaque, const char* text, int size) {
+        auto& h = *static_cast<Header*>(opaque);
+        try {
+            if (h.metadata) {
+                h.append(std::string_view(text, static_cast<size_t>(size)));
+            }
+        } catch (...) {
+            h.error = std::current_exception();
+            XML_StopParser(h.parser, XML_FALSE);
+        }
+    });
+    const auto read = mz_zip_reader_extract_to_callback(
+        &archive, index,
+        [](void* opaque, mz_uint64, const void* bytes, size_t size) -> size_t {
+            auto& h = *static_cast<Header*>(opaque);
+            if (size > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+                XML_Parse(h.parser, static_cast<const char*>(bytes), static_cast<int>(size), XML_FALSE) == XML_STATUS_ERROR) {
+                return 0;
+            }
+            return size;
+        },
+        &header, 0);
+    if (header.error) {
+        std::rethrow_exception(header.error);
+    }
+    if (header.invalid || (!header.done && (!read || XML_Parse(header.parser, nullptr, 0, XML_TRUE) == XML_STATUS_ERROR))) {
+        return u1c::fail(u1c::ErrorCode::MalformedInput, "invalid or oversized model header " + path);
+    }
+    header.xml += "</model>";
+    return std::move(header.xml);
+}
+
+// Cache configuration entries only; model XML is streamed by BBS.
 struct SourceEntries
 {
     mz_zip_archive& archive;
@@ -525,7 +653,6 @@ u1c::Result<std::string> restore_presets(std::string_view                bytes,
 /** @brief Dispatches one ZIP entry to the kernel and merges local presets into project settings. */
 u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&                   engine,
                                               const u1c::conv::EntryConversionPlan& plan,
-                                              const std::string&                    root_path,
                                               std::string&                          path,
                                               mz_zip_archive&                       archive,
                                               const mz_zip_archive_file_stat&       stat,
@@ -537,7 +664,7 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
     const bool is_metadata         = kind == U1EntryKind::Metadata;
     const bool is_project_settings = path == PROJECT_SETTINGS;
     const bool is_model_settings   = path == MODEL_SETTINGS;
-    if (!is_metadata && !is_project_settings && !is_model_settings && path != root_path && !boost::algorithm::ends_with(path, ".model")) {
+    if (!is_metadata && !is_project_settings && !is_model_settings) {
         return U1EntryRead{std::move(source)};
     }
 
@@ -586,7 +713,7 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
         if (is_model_settings) {
             return engine.convert_model_settings(*source, plan);
         }
-        return engine.convert_model({path, *source}, plan);
+        return u1c::conv::EntryEdit{};
     };
     auto result = convert();
     if (!result) {
@@ -830,9 +957,59 @@ void U1EntryConversion::mark_config_applied(std::string_view archive_path)
 std::optional<U1ConversionReport> U1EntryConversion::applied_report() const
 { return s_current && s_current->config_applied ? completed_report() : std::nullopt; }
 
-U1EntryConversion::SessionHandle U1EntryConversion::capture_session() const { return s_current; }
+U1EntryConversion::Session U1EntryConversion::suspend_import() { return Session(std::shared_ptr<U1EntryConversionState>{}); }
 
-U1EntryConversion::Session U1EntryConversion::bind_session(SessionHandle state) { return Session(std::move(state)); }
+namespace {
+/** @brief Collects placement warnings under the root entry's ZIP index. */
+void record_geometry_warnings(const std::shared_ptr<U1EntryConversionState>& state, const std::vector<std::string>& warnings)
+{
+    if (warnings.empty()) {
+        return;
+    }
+    std::scoped_lock lock(state->report->mutex);
+    auto&            saved = state->report->warnings[state->root_index];
+    for (const auto& warning : warnings) {
+        if (std::find(saved.begin(), saved.end(), warning) == saved.end()) {
+            saved.push_back(warning);
+            BOOST_LOG_TRIVIAL(warning) << "U1 conversion " << state->root_path << ": " << warning;
+        }
+    }
+}
+} // namespace
+
+std::string U1EntryConversion::application() const { return s_current ? s_current->application : std::string{}; }
+
+bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& instances, std::vector<std::array<double, 2>>& offsets)
+{
+    if (failed()) {
+        return false;
+    }
+    if (!active()) {
+        return true;
+    }
+    const auto state = s_current;
+    try {
+        std::vector<u1c::conv::InstanceBounds> bounds;
+        bounds.reserve(instances.size());
+        for (const auto& instance : instances) {
+            bounds.push_back({instance.object_id, instance.bounds});
+        }
+        auto finished = state->preset_generation->engine.finish_entry_geometry(bounds, *state->plan);
+        if (!finished) {
+            record_error(U1EntryConversionError("U1 placement failed: " + finished.error().message(), finished.error().code(),
+                                                state->kernel_version));
+            return false;
+        }
+        record_geometry_warnings(state, finished.value().warnings);
+        offsets = std::move(finished.value().offsets);
+        state->plan.emplace(std::move(finished.value().plan));
+    } catch (const std::exception& error) {
+        record_error(U1EntryConversionError("U1 placement failed: ", error, state->kernel_version));
+    } catch (...) {
+        record_error(U1EntryConversionError("U1 placement failed", u1c::ErrorCode::UnknownException, state->kernel_version));
+    }
+    return !failed();
+}
 
 bool U1EntryConversion::active() const { return s_current && s_current->plan.has_value(); }
 
@@ -846,6 +1023,9 @@ U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_
     }
     if (state->report->failed()) {
         return {{}, false, true};
+    }
+    if (boost::algorithm::iends_with(std::string_view(stat.m_filename), ".model")) {
+        return {};
     }
     const auto found  = state->source_entries.find(stat.m_file_index);
     auto       source = found == state->source_entries.end() ? U1EntryBytes{} : found->second;
@@ -862,8 +1042,8 @@ U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_
             return {{}, false, true};
         }
         path           = std::move(name).value();
-        auto converted = read_converted_entry(state->preset_generation->engine, *state->plan, state->root_path, path, archive, stat,
-                                              std::move(source), kind, state->presets.get(), state->report.get());
+        auto converted = read_converted_entry(state->preset_generation->engine, *state->plan, path, archive, stat, std::move(source), kind,
+                                              state->presets.get(), state->report.get());
         if (converted) {
             return std::move(converted).value();
         }
@@ -987,6 +1167,8 @@ void U1EntryConversion::release_reader(std::string_view archive_path)
         s_current->preset_generation.reset();
         s_current->source_entries.clear();
         s_current->root_path.clear();
+        s_current->application.clear();
+        s_current->root_index = 0;
         s_current->kernel_version.clear();
         s_current->presets.reset();
     }
@@ -1039,7 +1221,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
 
             auto* engine    = library.engine;
             kernel_version  = engine->version();
-            auto root_model = source.read(root_path);
+            auto root_model = read_model_header(archive, root_path);
             if (!root_model) {
                 return u1c::fail(root_model.error());
             }
@@ -1064,10 +1246,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
                 }
                 model_settings = settings.value();
             }
-            const u1c::conv::ProjectInput input{project_settings.value(),
-                                                model_settings,
-                                                {root_path, root_model.value()},
-                                                [&source](std::string_view path) { return source.read(path); }};
+            const u1c::conv::ProjectInput input{project_settings.value(), model_settings, {root_path, root_model.value()}};
             // Apply source project changes over the saved U1 process baseline when available.
             nlohmann::json options{{"conversion_mode", "modified"}};
             if (presets) {
@@ -1105,6 +1284,16 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
             if (!prepared) {
                 return u1c::fail(prepared.error());
             }
+            auto application = engine->entry_application(prepared.value());
+            if (!application) {
+                return u1c::fail(application.error());
+            }
+            state->application   = std::move(application).value();
+            const int root_index = mz_zip_reader_locate_file(&archive, root_path.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
+            if (root_index < 0) {
+                return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "missing root model " + root_path);
+            }
+            state->root_index        = static_cast<mz_uint>(root_index);
             state->root_path         = std::move(root_path);
             state->preset_generation = std::move(preset_directory);
             // Publish the plan only after its supporting resources are installed.

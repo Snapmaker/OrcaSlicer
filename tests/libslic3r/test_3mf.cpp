@@ -122,13 +122,12 @@ TEST_CASE("Nested U1 file loads isolate identical paths and batch archives", "[3
     auto&      conversion = U1EntryConversion::instance();
     auto       project    = conversion.begin_import("project.3mf");
     auto       files      = conversion.bind_file_load("project.3mf");
-    const auto parent     = conversion.capture_session();
     {
         auto nested = conversion.bind_file_load("project.3mf");
-        CHECK(conversion.capture_session() != parent);
+        CHECK_FALSE(conversion.completed_report());
         conversion.record_error(U1EntryConversionError("nested failure", u1c::ErrorCode::MalformedInput));
     }
-    CHECK(conversion.capture_session() == parent);
+    CHECK(conversion.is_bound_to("project.3mf"));
     CHECK_FALSE(conversion.error());
     {
         auto batch = conversion.bind_file_load("");
@@ -140,40 +139,26 @@ TEST_CASE("Nested U1 file loads isolate identical paths and batch archives", "[3
         CHECK_FALSE(conversion.error());
         CHECK_FALSE(conversion.applied_report());
     }
-    CHECK(conversion.capture_session() == parent);
+    CHECK(conversion.is_bound_to("project.3mf"));
 }
 
-TEST_CASE("U1 session handles preserve failures across worker bindings", "[3mf]")
+TEST_CASE("U1 failed imports stop entry reads after reader cleanup", "[3mf]")
 {
-    auto&                            conversion = U1EntryConversion::instance();
-    U1EntryConversion::SessionHandle handle;
-    {
-        auto session = conversion.begin_import("failed.3mf");
-        conversion.record_error(U1EntryConversionError("failed plan", u1c::ErrorCode::MalformedInput));
-        // A stored failure must stop preparation before any ZIP or kernel access.
-        mz_zip_archive archive{};
-        REQUIRE_FALSE(conversion.prepare_reader(archive, "3D/3dmodel.model", "failed.3mf"));
-        handle = conversion.capture_session();
-        conversion.release_reader("failed.3mf");
-        REQUIRE(conversion.error());
+    auto& conversion = U1EntryConversion::instance();
+    auto  session    = conversion.begin_import("failed.3mf");
+    conversion.record_error(U1EntryConversionError("failed plan", u1c::ErrorCode::MalformedInput));
+    // A stored failure must stop preparation before any ZIP or kernel access.
+    mz_zip_archive archive{};
+    REQUIRE_FALSE(conversion.prepare_reader(archive, "3D/3dmodel.model", "failed.3mf"));
+    conversion.release_reader("failed.3mf");
+    REQUIRE(conversion.error());
+    mz_zip_archive_file_stat stat{};
+    for (const auto kind : {U1EntryKind::ModelOrSettings, U1EntryKind::Metadata}) {
+        const auto entry = conversion.read_entry(archive, stat, kind);
+        CHECK(entry.failed);
+        CHECK_FALSE(entry.bytes);
+        CHECK_FALSE(entry.removed);
     }
-    auto worker = std::async(std::launch::async, [handle] {
-        auto& conversion      = U1EntryConversion::instance();
-        auto  session         = conversion.begin_import("different.3mf");
-        bool  correctly_bound = false;
-        {
-            auto                     binding = conversion.bind_session(handle);
-            mz_zip_archive           archive{};
-            mz_zip_archive_file_stat stat{};
-            auto                     model    = conversion.read_entry(archive, stat);
-            auto                     metadata = conversion.read_entry(archive, stat, U1EntryKind::Metadata);
-            correctly_bound = conversion.is_bound_to("failed.3mf") && conversion.failed() && model.failed && !model.bytes &&
-                              !model.removed && metadata.failed && !metadata.bytes && !metadata.removed;
-        }
-        return correctly_bound && conversion.is_bound_to("different.3mf") && !conversion.error();
-    });
-    CHECK(worker.get());
-    CHECK_FALSE(conversion.error());
 }
 
 TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf]")
@@ -191,10 +176,10 @@ TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf
     }
     conversion.record_error(U1EntryConversionError("outer failure", u1c::ErrorCode::InvalidGeometry));
     {
-        auto                     suspended = conversion.bind_session({});
+        auto                     suspended = conversion.suspend_import();
         mz_zip_archive           archive{};
         mz_zip_archive_file_stat stat{};
-        CHECK_FALSE(conversion.capture_session());
+        CHECK_FALSE(conversion.is_bound_to("outer.3mf"));
         CHECK_FALSE(conversion.active());
         CHECK_FALSE(conversion.failed());
         auto entry = conversion.read_entry(archive, stat);
@@ -207,34 +192,6 @@ TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf
     CHECK(conversion.is_bound_to("outer.3mf"));
 }
 
-TEST_CASE("Parallel U1 workers publish errors to the captured import", "[3mf]")
-{
-    auto&                          conversion = U1EntryConversion::instance();
-    auto                           session    = conversion.begin_import("parallel.3mf");
-    auto                           handle     = conversion.capture_session();
-    std::vector<std::future<bool>> workers;
-    for (int i = 0; i < 4; ++i) {
-        workers.push_back(std::async(std::launch::async, [handle] {
-            auto& conversion = U1EntryConversion::instance();
-            {
-                auto binding = conversion.bind_session(handle);
-                conversion.record_error(U1EntryConversionError("worker failure", u1c::ErrorCode::InvalidGeometry));
-                mz_zip_archive           archive{};
-                mz_zip_archive_file_stat stat{};
-                if (!conversion.read_entry(archive, stat).failed) {
-                    return false;
-                }
-            }
-            return !conversion.capture_session();
-        }));
-    }
-    for (auto& worker : workers) {
-        CHECK(worker.get());
-    }
-    REQUIRE(conversion.error());
-    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
-    CHECK_FALSE(conversion.completed_report());
-}
 
 #endif
 

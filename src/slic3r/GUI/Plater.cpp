@@ -17957,7 +17957,7 @@ void Plater::load_project(wxString const& filename2,
 
     auto&               conversion         = U1EntryConversion::instance();
     auto                conversion_session = conversion.begin_import(path.string());
-    std::vector<size_t> res                = load_files(input_paths, strategy, false);
+    std::vector<size_t> res                = load_files(input_paths, strategy);
     auto                u1_report          = conversion.applied_report();
     const bool u1_imported = !res.empty() && u1_report.has_value();
     // Make the selected U1 variant available in the preset list after a successful conversion.

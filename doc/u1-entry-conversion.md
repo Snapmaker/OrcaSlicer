@@ -12,8 +12,13 @@ of the GUI build.
 Initialize the repository's submodules with `git submodule update --init --recursive`.
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
 kernel from the same build so they share the C++ runtime and ABI. The build
-copies the library into `resources/u1c` or into `Contents/Frameworks` for a
-macOS bundle. The macOS release scripts merge the `arm64` and `x86_64` copies
+copies the library beside the executable, or into `Contents/Frameworks` for a
+macOS bundle. Windows packages install `3mf_engine.dll` beside the executable;
+Linux packages install it under `${CMAKE_INSTALL_LIBDIR}/Snapmaker_Orca`.
+The loader resolves the executable directory independently of the resource
+directory and uses the configured installation path as a Linux fallback.
+Rules, templates, and presets remain in `resources/u1c`.
+The macOS release scripts merge the `arm64` and `x86_64` copies
 of `lib3mf_engine.dylib`, verify both architectures, and ad hoc sign the merged
 library. Migration rules come from the kernel submodule. Orca ships the
 U1 template and supplies the preset snapshot from its Snapmaker profiles.

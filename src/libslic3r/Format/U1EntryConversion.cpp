@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 
@@ -237,6 +238,26 @@ fs::path installed_preset_directory()
     return root;
 }
 
+/** @return The library beside the executable, in the macOS bundle, or in the Linux installation directory. */
+fs::path library_path()
+{
+    const fs::path binary_dir = fs::path(boost::dll::program_location().native()).parent_path();
+#ifdef _WIN32
+    return binary_dir / "3mf_engine.dll";
+#elif defined(__APPLE__)
+    if (binary_dir.filename() == "MacOS" && binary_dir.parent_path().filename() == "Contents") {
+        return binary_dir.parent_path() / "Frameworks" / "lib3mf_engine.dylib";
+    }
+    return binary_dir / "lib3mf_engine.dylib";
+#else
+    const fs::path local_library = binary_dir / "lib3mf_engine.so";
+    if (fs::exists(local_library)) {
+        return local_library;
+    }
+    return binary_dir / U1C_INSTALL_LIBRARY_DIR / "lib3mf_engine.so";
+#endif
+}
+
 struct Library
 {
 #ifdef _WIN32
@@ -244,35 +265,25 @@ struct Library
 #else
     void* module = nullptr;
 #endif
-    u1c::ThreemfEngine*                     engine = nullptr;
-    const fs::path                          assets = fs::u8path(resources_dir()) / "u1c";
-    std::mutex                              preset_mutex;
+    u1c::ThreemfEngine*                       engine = nullptr;
+    const fs::path                            assets = fs::u8path(resources_dir()) / "u1c";
+    std::mutex                                preset_mutex;
     std::shared_ptr<const U1PresetGeneration> presets;
 
     Library()
     {
+        const fs::path path = library_path();
 #ifdef _WIN32
-        module            = LoadLibraryW((assets / "3mf_engine.dll").c_str());
+        module            = LoadLibraryW(path.c_str());
         const auto symbol = [this](const char* name) { return module ? GetProcAddress(module, name) : nullptr; };
 #else
-#ifdef __APPLE__
-        const auto resources = assets.parent_path();
-        if (resources.filename() == "Resources") {
-            const auto bundled = resources.parent_path() / "Frameworks" / "lib3mf_engine.dylib";
-            module             = dlopen(bundled.c_str(), RTLD_NOW | RTLD_LOCAL);
-        }
-        if (!module) {
-            module = dlopen((assets / "lib3mf_engine.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
-        }
-#else
-        module = dlopen((assets / "lib3mf_engine.so").c_str(), RTLD_NOW | RTLD_LOCAL);
-#endif
+        module = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         const auto symbol = [this](const char* name) { return module ? dlsym(module, name) : nullptr; };
 #endif
         const auto make = reinterpret_cast<decltype(&u1c_make_threemf_engine)>(symbol("u1c_make_threemf_engine"));
         engine          = make ? make() : nullptr;
         if (!engine) {
-            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable";
+            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable: " << path.u8string();
         }
     }
 
@@ -688,13 +699,13 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
             auto& converted = result.value();
             auto& edit      = converted.edit;
             if (presets && edit.operation != u1c::conv::EntryOperation::Remove) {
-                const auto& bytes = edit.operation == u1c::conv::EntryOperation::Keep ? *source : edit.bytes;
+                const auto& bytes    = edit.operation == u1c::conv::EntryOperation::Keep ? *source : edit.bytes;
                 auto        restored = restore_presets(bytes, *presets, converted.kernel_process_keys);
                 if (!restored) {
                     return u1c::fail(restored.error());
                 }
-                edit.bytes        = std::move(restored).value();
-                edit.operation    = u1c::conv::EntryOperation::Replace;
+                edit.bytes     = std::move(restored).value();
+                edit.operation = u1c::conv::EntryOperation::Replace;
             }
             if (report) {
                 auto details = nlohmann::json::parse(converted.report_json, nullptr, false);
@@ -1247,6 +1258,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
                 model_settings = settings.value();
             }
             const u1c::conv::ProjectInput input{project_settings.value(), model_settings, {root_path, root_model.value()}};
+
             // Apply source project changes over the saved U1 process baseline when available.
             nlohmann::json options{{"conversion_mode", "modified"}};
             if (presets) {
@@ -1256,15 +1268,19 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
                     options["process_config"] = presets->process->values;
                 }
             }
+
             auto acquired = library.acquire_presets();
             if (!acquired) {
                 return u1c::fail(acquired.error());
             }
+
             auto       preset_directory = std::move(acquired).value();
             const auto options_json     = options.dump();
             auto       prepared         = engine->prepare_entry_conversion(input, options_json);
+
             if (!prepared && !preset_directory->installed.empty()) {
                 const auto code = prepared.error().code();
+
                 if (code == u1c::ErrorCode::RequiredMachinePresetMissing || code == u1c::ErrorCode::RequiredProcessPresetMissing ||
                     code == u1c::ErrorCode::UnknownMachine || code == u1c::ErrorCode::UnknownProcessPreset ||
                     code == u1c::ErrorCode::IncompatibleProcessPreset || code == u1c::ErrorCode::NoCompatibleFilamentPreset) {

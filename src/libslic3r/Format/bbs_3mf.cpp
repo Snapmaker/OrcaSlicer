@@ -2465,20 +2465,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         XML_SetElementHandler(m_xml_parser, start_handler, end_handler);
         XML_SetCharacterDataHandler(m_xml_parser, _BBS_3MF_Importer::_handle_xml_characters);
 
-        void* parser_buffer = XML_GetBuffer(m_xml_parser, static_cast<int>(size));
-        if (parser_buffer == nullptr) {
-            add_error("Unable to create buffer");
-            return false;
-        }
-
+        XML_Status parse_result;
         if (entry_bytes) {
-            std::copy(entry_bytes->begin(), entry_bytes->end(), static_cast<char*>(parser_buffer));
-        } else if (!mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, parser_buffer, static_cast<size_t>(size), 0)) {
-            add_error("Error while reading config data to buffer");
-            return false;
+            parse_result = XML_Parse(m_xml_parser, entry_bytes->data(), static_cast<int>(size), 1);
+        } else {
+            void* parser_buffer = XML_GetBuffer(m_xml_parser, static_cast<int>(size));
+            if (parser_buffer == nullptr) {
+                add_error("Unable to create buffer");
+                return false;
+            }
+            if (!mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, parser_buffer, static_cast<size_t>(size), 0)) {
+                add_error("Error while reading config data to buffer");
+                return false;
+            }
+            parse_result = XML_ParseBuffer(m_xml_parser, static_cast<int>(size), 1);
         }
 
-        if (!XML_ParseBuffer(m_xml_parser, static_cast<int>(size), 1)) {
+        if (parse_result == XML_STATUS_ERROR) {
             char error_buf[1024];
             ::snprintf(error_buf, 1024, "Error (%s) while parsing xml file at line %d", XML_ErrorString(XML_GetErrorCode(m_xml_parser)), (int)XML_GetCurrentLineNumber(m_xml_parser));
             add_error(error_buf);

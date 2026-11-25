@@ -43,7 +43,7 @@ public:
 private:
     std::string                   m_message;
     std::optional<u1c::ErrorCode> m_code;
-    std::string                  m_kernel_version;
+    std::string                   m_kernel_version;
 };
 
 using U1EntryBytes = std::shared_ptr<const std::string>;

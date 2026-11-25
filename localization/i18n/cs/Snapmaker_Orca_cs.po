@@ -4965,26 +4965,26 @@ msgstr "Kalibrace teploty"
 msgid "Pass 1"
 msgstr "Postup 1"
 
-msgid "Flow rate test - Pass 1"
-msgstr "Test průtoku - Postup 1"
+msgid "Flow ratio test - Pass 1"
+msgstr "Test poměru průtoku – Průchod 1"
 
 msgid "Pass 2"
 msgstr "Postup 2"
 
-msgid "Flow rate test - Pass 2"
-msgstr "Test průtoku - Postup 2"
+msgid "Flow ratio test - Pass 2"
+msgstr "Test poměru průtoku – Průchod 2"
 
 msgid "YOLO (Recommended)"
 msgstr ""
 
-msgid "Orca YOLO flowrate calibration, 0.01 step"
-msgstr ""
+msgid "Orca YOLO flowratio calibration, 0.01 step"
+msgstr "Orca YOLO kalibrace poměru průtoku, krok 0,01"
 
 msgid "YOLO (perfectionist version)"
 msgstr ""
 
-msgid "Orca YOLO flowrate calibration, 0.005 step"
-msgstr ""
+msgid "Orca YOLO flowratio calibration, 0.005 step"
+msgstr "Orca YOLO kalibrace poměru průtoku, krok 0,005"
 
 msgid "Flow rate"
 msgstr "Průtok"

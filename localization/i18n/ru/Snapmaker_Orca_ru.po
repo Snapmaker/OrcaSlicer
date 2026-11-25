@@ -5106,26 +5106,26 @@ msgstr "Калибровка температуры"
 msgid "Pass 1"
 msgstr "Проход 1"
 
-msgid "Flow rate test - Pass 1"
-msgstr "Тест скорости потока - 1-ый проход"
+msgid "Flow ratio test - Pass 1"
+msgstr "Тест коэффициента потока - 1-ый проход"
 
 msgid "Pass 2"
 msgstr "Проход 2"
 
-msgid "Flow rate test - Pass 2"
-msgstr "Тест скорости потока - 2-ой проход"
+msgid "Flow ratio test - Pass 2"
+msgstr "Тест коэффициента потока - 2-ый проход"
 
 msgid "YOLO (Recommended)"
 msgstr "YOLO (рекомендуется)"
 
-msgid "Orca YOLO flowrate calibration, 0.01 step"
-msgstr "Калибровка скорости потока YOLO (шаг 0.01)"
+msgid "Orca YOLO flowratio calibration, 0.01 step"
+msgstr "Калибровка коэффициента потока YOLO (шаг 0.01)"
 
 msgid "YOLO (perfectionist version)"
 msgstr "YOLO (версия для перфекционистов)"
 
-msgid "Orca YOLO flowrate calibration, 0.005 step"
-msgstr "Калибровка скорости потока YOLO (шаг 0.005)"
+msgid "Orca YOLO flowratio calibration, 0.005 step"
+msgstr "Калибровка коэффициента потока YOLO (шаг 0.005)"
 
 msgid "Flow rate"
 msgstr "Скорость потока"

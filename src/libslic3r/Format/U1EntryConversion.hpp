@@ -17,6 +17,7 @@ enum class ErrorCode;
 
 namespace Slic3r {
 
+class Model;
 class AppConfig;
 class PresetBundle;
 
@@ -87,6 +88,10 @@ public:
     std::string application() const;
     /** @brief Completes placement before project settings are converted. */
     bool finish_geometry(const std::vector<U1InstanceBounds>& instances, std::vector<std::array<double, 2>>& offsets);
+    /** @brief Applies pending numbering to native model data after configuration entries have been converted. */
+    bool finish_import(Model& model);
+    /** @brief Remaps paint, height ranges and layer commands; object and part settings are already converted. */
+    static void remap_model_references(Model& model, const std::vector<unsigned int>& remap);
     bool active() const;
     bool failed() const;
     /** @return Supplied entry bytes, a conversion failure, or a standard ZIP read request. */

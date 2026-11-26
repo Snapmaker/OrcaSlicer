@@ -53,7 +53,8 @@ uses the current C++ interface without ABI version negotiation; deploy matching
 host and kernel builds.
 
 Root and child models are decompressed directly into the original Expat callbacks.
-Triangle paint attributes are stored unchanged, following the original importer.
+Triangle paint attributes are parsed unchanged by the original importer. Changed
+filament numbering is applied to the native paint data at import completion.
 Geometry parsing and validation remain with the original Orca importer. No model XML is cached,
 rewritten, or fed back from a complete replacement buffer. Application metadata
 is normalized before source-version-dependent importer behavior runs.
@@ -176,3 +177,13 @@ calls `mark_config_applied` only after applying the imported configuration;
 imports cannot publish either report. The notification callback captures the
 final report JSON so its contents remain stable after the current state is reset or a
 later import begins. Project naming and unsaved state remain owned by Plater.
+
+When Creality mixed rows have missing components, the kernel removes their virtual
+slots and maps their old IDs to zero instead of choosing a surviving component.
+Converted object/part settings reset extruders and remove affected feature
+overrides. The geometry result also supplies changed filament numbering; after
+native parsing, Orca applies it once to paint, height-range settings, and layer
+commands. Removed paint becomes NONE and removed tool changes are dropped.
+Identity numbering bypasses this step. The mapping survives reader cleanup until
+import completion and is cleared before the next file. Deploy matching host and
+kernel builds because the geometry-result layout includes the mapping.

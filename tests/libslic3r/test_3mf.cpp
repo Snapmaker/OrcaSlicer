@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/STL.hpp"
@@ -39,6 +40,43 @@ TEST_CASE("U1 entry errors retain their code and diagnostic as values", "[3mf]")
     const U1EntryConversionError unknown("unknown diagnostic", static_cast<ErrorCode>(9999));
     CHECK(unknown.user_message() == "Internal error.");
     CHECK(unknown.diagnostic().find("code=UnknownErrorCode(9999), kind=Internal") != std::string::npos);
+}
+
+TEST_CASE("U1 import remaps native references without remapping converted object settings twice", "[3mf]")
+{
+    Model model;
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(make_cube(10., 10., 10.));
+    object->config.set("extruder", 0);
+    volume->config.set("extruder", 3);
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(0, EnforcerBlockerType(3));
+    selector.set_facet(1, EnforcerBlockerType(4));
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    auto& range = object->layer_config_ranges[{0., 1.}];
+    range.set("extruder", 4);
+    range.set("wall_filament", 3);
+    range.set("support_filament", 4);
+    auto& commands = model.plates_custom_gcodes[0].gcodes;
+    commands.push_back({1., CustomGCode::ToolChange, 3, "", ""});
+    commands.push_back({2., CustomGCode::ToolChange, 4, "", ""});
+    U1EntryConversion::remap_model_references(model, {});
+    REQUIRE(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(4)));
+    REQUIRE(commands.size() == 2);
+
+    U1EntryConversion::remap_model_references(model, {0, 1, 2, 0, 3});
+    CHECK(object->config.extruder() == 0);
+    CHECK(volume->config.extruder() == 3);
+    CHECK(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(3)));
+    CHECK_FALSE(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(4)));
+    const auto removed_paint = volume->mmu_segmentation_facets.get_triangle_as_string(0);
+    CHECK((removed_paint.empty() || removed_paint == "0"));
+    CHECK(range.extruder() == 3);
+    CHECK_FALSE(range.has("wall_filament"));
+    CHECK(range.opt_int("support_filament") == 3);
+    REQUIRE(commands.size() == 1);
+    CHECK(commands.front().print_z == 2.);
+    CHECK(commands.front().extruder == 3);
 }
 
 TEST_CASE("U1 sequential imports reset errors even for the same path", "[3mf]")

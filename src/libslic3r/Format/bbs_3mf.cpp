@@ -2356,6 +2356,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         // Publish conversion only after the importer accepts the converted project settings.
         if (m_u1_conversion_active && project_config_loaded) {
+            if (!U1EntryConversion::instance().finish_import(*m_model)) {
+                return false;
+            }
             U1EntryConversion::instance().mark_project_converted(filename);
         }
         return true;

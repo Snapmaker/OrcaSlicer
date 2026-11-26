@@ -19,6 +19,8 @@
 #include <nlohmann/json.hpp>
 
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/MixedFilamentConfigRemap.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/format.hpp"
@@ -100,6 +102,7 @@ struct U1EntryConversionState
     // Destroy the plan before releasing the preset generation it references.
     std::shared_ptr<const U1PresetGeneration>     preset_generation;
     std::optional<u1c::conv::EntryConversionPlan> plan;
+    std::vector<unsigned int>                     filament_remap;
     std::string                                   application;
     mz_uint                                       root_index        = 0;
     bool                                          project_converted = false;
@@ -954,11 +957,68 @@ bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& ins
         }
         record_geometry_warnings(state, finished.value().warnings);
         offsets = std::move(finished.value().offsets);
+        state->filament_remap = std::move(finished.value().filament_remap);
         state->plan.emplace(std::move(finished.value().plan));
     } catch (const std::exception& error) {
         record_error(U1EntryConversionError("U1 placement failed: ", error, state->kernel_version));
     } catch (...) {
         record_error(U1EntryConversionError("U1 placement failed", u1c::ErrorCode::UnknownException, state->kernel_version));
+    }
+    return !failed();
+}
+
+void U1EntryConversion::remap_model_references(Model& model, const std::vector<unsigned int>& remap)
+{
+    if (remap.empty()) {
+        return;
+    }
+    const size_t            count = *std::max_element(remap.begin(), remap.end());
+    EnforcerBlockerStateMap states;
+    for (size_t i = 0; i < states.size(); ++i) {
+        const auto mapped = i < remap.size() ? remap[i] : static_cast<unsigned int>(i);
+        states[i]         = mapped < states.size() ? EnforcerBlockerType(mapped) : EnforcerBlockerType::NONE;
+    }
+    for (ModelObject* object : model.objects) {
+        for (ModelVolume* volume : object->volumes) {
+            volume->remap_extruder_ids(count, states);
+        }
+        for (auto& range : object->layer_config_ranges) {
+            remap_model_config_filament_ids(range.second, remap, count);
+        }
+    }
+    for (auto& plate : model.plates_custom_gcodes) {
+        auto& commands = plate.second.gcodes;
+        commands.erase(std::remove_if(commands.begin(), commands.end(),
+                                      [&](CustomGCode::Item& command) {
+                                          if (command.extruder <= 0 || static_cast<size_t>(command.extruder) >= remap.size()) {
+                                              return false;
+                                          }
+                                          const auto mapped = remap[command.extruder];
+                                          if (mapped == 0 && command.type == CustomGCode::ToolChange) {
+                                              return true;
+                                          }
+                                          command.extruder = static_cast<int>(mapped);
+                                          return false;
+                                      }),
+                       commands.end());
+    }
+}
+
+bool U1EntryConversion::finish_import(Model& model)
+{
+    if (failed()) {
+        return false;
+    }
+    if (!m_state || m_state->filament_remap.empty()) {
+        return true;
+    }
+    try {
+        remap_model_references(model, m_state->filament_remap);
+        m_state->filament_remap.clear();
+    } catch (const std::exception& error) {
+        record_error(U1EntryConversionError("U1 filament remapping failed: ", error, m_state->kernel_version));
+    } catch (...) {
+        record_error(U1EntryConversionError("U1 filament remapping failed", u1c::ErrorCode::UnknownException, m_state->kernel_version));
     }
     return !failed();
 }

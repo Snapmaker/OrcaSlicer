@@ -11645,6 +11645,8 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi)
 {
+    auto& conversion = U1EntryConversion::instance();
+    conversion.reset();
     std::vector<size_t> empty_result;
     bool dlg_cont = true;
     bool is_user_cancel = false;
@@ -11673,14 +11675,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool load_config = strategy & LoadStrategy::LoadConfig;
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
-
-    // Capture the local U1 baseline before the imported project config changes the active presets.
-    auto& conversion   = U1EntryConversion::instance();
-    auto  load_session = conversion.bind_file_load(input_files.size() == 1 ? input_files.front().string() : std::string{});
-    if (load_model && load_config && !(strategy & LoadStrategy::Restore) &&
-        std::any_of(input_files.begin(), input_files.end(), [](const fs::path& path) { return boost::algorithm::iends_with(path.string(), ".3mf"); })) {
-        conversion.capture_presets(*wxGetApp().preset_bundle, *wxGetApp().app_config);
-    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
 
@@ -11740,6 +11734,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
        // Don't make a copy on Posix. Slash is a path separator, back slashes are not accepted as a substitute.
         const auto &path = input_files[i];
 #endif // _WIN32
+        conversion.reset();
+        bool file_loaded = false;
+        ScopeGuard conversion_cleanup([&conversion, &file_loaded, archive_path = path.string()] {
+            conversion.release_reader(archive_path);
+            if (!file_loaded) {
+                conversion.reset();
+            }
+        });
         const auto filename         = path.filename();
         int  progress_percent = static_cast<int>(100.0f * static_cast<float>(i) / static_cast<float>(input_files.size()));
         const auto real_filename    = (strategy & LoadStrategy::Restore) ? input_files[++i].filename() : filename;
@@ -11773,7 +11775,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             if (type_3mf) {
                 DynamicPrintConfig config;
                 Semver             file_version;
-                auto               conversion_session = conversion.bind_import(path.string());
+                if (load_model && load_config && !(strategy & LoadStrategy::Restore)) {
+                    conversion.capture_presets(path.string(), *wxGetApp().preset_bundle, *wxGetApp().app_config);
+                }
                 {
                     DynamicPrintConfig config_loaded;
 
@@ -12604,6 +12608,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 }
             }
         }
+        file_loaded = true;
     }
 
     if (new_model != nullptr && new_model->objects.size() > 1) {
@@ -17939,10 +17944,8 @@ void Plater::load_project(wxString const& filename2,
     if (strategy & LoadStrategy::Restore)
         input_paths.push_back(into_u8(originfile));
 
-    auto&               conversion         = U1EntryConversion::instance();
-    auto                conversion_session = conversion.begin_import(path.string());
-    std::vector<size_t> res                = load_files(input_paths, strategy);
-    auto                u1_report          = conversion.applied_report();
+    std::vector<size_t> res = load_files(input_paths, strategy);
+    auto u1_report = U1EntryConversion::instance().applied_report();
     const bool u1_imported = !res.empty() && u1_report.has_value();
 
     reset_project_dirty_initial_presets();

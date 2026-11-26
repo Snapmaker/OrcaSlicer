@@ -76,48 +76,46 @@ compatible process or system default without changing the active selection.
 The plan receives the system machine ID and any compatible process baseline. When a local printer match is available, the kernel keeps
 that target machine while choosing a process automatically if necessary.
 
-`U1EntryConversion::instance()` provides the shared conversion entry point.
-`Plater::load_project` calls `begin_import` before loading files and keeps the
-session through configuration application and notification creation. File
-loading uses `bind_file_load` to reuse an unstarted matching project session,
-or create a batch scope for multiple files. Nested loads create fresh scopes,
-even when they target the same path. `capture_presets` stores the local baseline in the session
-before imported settings change the active selection; child archive sessions
-inherit that snapshot. Plater does not pass snapshots or reports through its
-loading interfaces.
+`U1EntryConversion::instance()` owns one current file's conversion state.
+Imports run sequentially on one thread; concurrent and reentrant imports are
+unsupported. There are no session scopes or previous states to restore.
 
-The returned RAII scopes restore the enclosing import on exit, including
-cancellation and unexpected exceptions. BBS calls `bind_import` to reuse the
-archive session or create a scoped session for direct importer calls.
-The singleton keeps the current session per calling thread. Each session owns
-its snapshot, source cache, conversion plan, completion state, report and error.
-Starting a new import creates fresh state, even for the same archive path.
+At the start of each file-loading call and before each file, Plater calls
+`reset` to discard the previous file's results. For a full 3MF project import,
+`capture_presets` stores a pending local baseline associated with that file's
+path before imported settings change the active selection. BBS calls
+`begin_import` once at its file entry point: it always creates fresh state,
+even for the same path, and consumes the pending snapshot only when the path
+matches. Direct BBS calls also start fresh and use kernel defaults without a
+pending snapshot. The next file never inherits a previous file's presets,
+errors, completion flags, or report.
 
-The snapshot contains serialized preset fields, printer differences, and the
-process baseline values needed for comparison. The session directly owns the
-plan, preset generation, root model path, kernel version, source cache and
-synchronized report/error collector. No stored entry-conversion callback is
-used. BBS configuration and metadata extraction methods call `read_entry`;
-model extraction always streams the original ZIP entry. Without a plan,
-configuration reads return cached source bytes or request a standard ZIP read.
+The singleton owns the current plan, preset generation, root model path,
+kernel version, source cache, and report/error collector. No stored
+entry-conversion callback is used. BBS project and object settings extraction
+methods call `read_entry`; model extraction streams the original ZIP entry.
+Without a plan, project configuration reads use cached source bytes when
+available or request a standard ZIP read.
 
-`prepare_reader` returns a success flag and installs the plan only after its
-supporting resources are ready. `active` checks whether a plan exists.
-Preparation requires a matching bound import.
-
-Parallel submodel reads use the original Orca parser without accessing conversion
-state. No session handle is passed to TBB workers. Configuration preparation and
+`prepare_reader` requires a matching current file, returns a success flag, and
+installs the plan only after its supporting resources are ready. `active`
+checks whether a plan exists. Parallel submodel reads use the original Orca
+parser without accessing conversion state. Configuration preparation and
 geometry completion run on the caller, with completion after workers join.
-Resource release happens only after all worker reads have joined.
 
-Geometry-only and restore entry points use `suspend_import` to disable conversion
-for their scope and restore the enclosing import on exit. Thumbnail and G-code stream reads do not manage conversion sessions;
-they are expected to run outside an active conversion on the calling thread.
-BBS releases
-the conversion plan before its preset generation, then clears source entries
-and other conversion resources after ZIP reads. Scoped cleanup covers early
-returns and exceptions. The report and error remain accessible until the import
-session ends.
+Geometry-only, configuration-only, and restore BBS imports reset conversion
+state instead of creating a plan. Prusa and AMF archive imports also clear
+conversion state. Thumbnail and G-code stream importers read XML directly,
+without consulting retained conversion results or replacing them.
+
+BBS releases the plan before its preset generation and clears source entries
+after ZIP reads. Cleanup guards in BBS and the per-file Plater loop release
+resources and unused pending snapshots on early returns or exceptions; they
+do not restore previous state. Direct BBS callers can inspect errors and reports
+until `reset` or the next `begin_import`. Plater clears unsuccessful file state
+after handling an error, cancellation, or exception; successful file results
+remain available after configuration application. The next file in a batch,
+including a geometry-only 3MF, starts with no previous result.
 
 When Orca reads `Metadata/project_settings.config`, the kernel applies source
 changes marked as modified and allowed by the migration rules over the saved
@@ -161,20 +159,20 @@ The log includes the source file, failed entry when applicable, original
 diagnostic, error code, and kernel version when available.
 
 Kernel `Result` failures are recorded as `U1EntryConversionError` values; they
-are never thrown. The synchronized collector retains the first failure.
-Readers distinguish failure from `Keep`, `Remove`, and a standard ZIP read, so
+are never thrown. The collector retains the first failure.
+Readers distinguish failures from supplied bytes and a standard ZIP read, so
 failed conversion cannot fall back to unconverted source bytes. Probe,
 preparation and entry failures stop both interactive and direct BBS imports.
 Unexpected standard exceptions at the conversion boundary are also recorded.
 
 BBS returns `false` on conversion failure. `Model::read_from_archive` keeps its
-original signature and returns an empty model when the matching bound session
-contains a conversion error. Plater checks that session and displays the error.
+original signature and returns an empty model when the matching current file
+contains a conversion error. Plater checks that result and displays the error.
 Other loading failures retain their existing exception behavior.
 
 `completed_report()` becomes available after successful BBS conversion. Plater
 calls `mark_config_applied` only after applying the imported configuration;
 `load_project` reads `applied_report()` after file loading succeeds. Failed
-sessions cannot publish either report. The notification callback captures the
-final report JSON so its contents remain stable after the session ends or a
+imports cannot publish either report. The notification callback captures the
+final report JSON so its contents remain stable after the current state is reset or a
 later import begins. Project naming and unsaved state remain owned by Plater.

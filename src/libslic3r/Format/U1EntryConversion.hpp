@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <miniz.h>
@@ -67,39 +66,22 @@ struct U1InstanceBounds
 
 struct U1EntryConversionState;
 
-/** @brief Shares kernel resources and exposes the calling thread's scoped import state. */
+/** @brief Manages one file conversion at a time; concurrent and reentrant imports are unsupported. */
 class U1EntryConversion
 {
 public:
-    class Session
-    {
-    public:
-        ~Session();
-        Session(const Session&)            = delete;
-        Session& operator=(const Session&) = delete;
-
-    private:
-        friend class U1EntryConversion;
-        explicit Session(std::shared_ptr<U1EntryConversionState> state);
-        std::shared_ptr<U1EntryConversionState> m_previous;
-    };
-
     static U1EntryConversion& instance();
     U1EntryConversion(const U1EntryConversion&)            = delete;
     U1EntryConversion& operator=(const U1EntryConversion&) = delete;
 
-    /** @return A fresh import scope, restoring the enclosing session on destruction. */
-    [[nodiscard]] Session begin_import(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets = {});
-    /** @return A file-loading scope, reusing only an unstarted matching project session. */
-    [[nodiscard]] Session bind_file_load(std::string_view archive_path);
-    /** @return A scope reusing a matching caller session, or a new session for direct importer calls. */
-    [[nodiscard]] Session bind_import(std::string_view archive_path);
-    bool                  is_bound_to(std::string_view archive_path) const noexcept;
-    /** @brief Stores the local preset baseline before imported settings change the active selection. */
-    void capture_presets(const PresetBundle& bundle, const AppConfig& app_config);
-    /** @return A scope disabling conversion and restoring the enclosing import on destruction. */
-    [[nodiscard]] Session suspend_import();
-    /** @return Whether preparation succeeded or conversion was unnecessary; requires a matching bound import. */
+    /** @brief Clears the previous file's results and any pending preset snapshot. */
+    void reset();
+    /** @brief Starts a fresh file, consuming only its pending preset snapshot. */
+    void begin_import(std::string_view archive_path);
+    bool is_bound_to(std::string_view archive_path) const noexcept;
+    /** @brief Captures the local baseline for the next import of this file. */
+    void capture_presets(std::string_view archive_path, const PresetBundle& bundle, const AppConfig& app_config);
+    /** @return Whether preparation succeeded or conversion was unnecessary; requires a matching file. */
     bool prepare_reader(mz_zip_archive& archive, std::string root_path, std::string_view archive_path);
     /** @return Application metadata selected by the kernel. */
     std::string application() const;
@@ -107,7 +89,7 @@ public:
     bool finish_geometry(const std::vector<U1InstanceBounds>& instances, std::vector<std::array<double, 2>>& offsets);
     bool active() const;
     bool failed() const;
-    /** @return The bound session's entry override, or a standard ZIP read when unbound. */
+    /** @return Supplied entry bytes, a conversion failure, or a standard ZIP read request. */
     U1EntryRead read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) const;
     void        release_reader(std::string_view archive_path);
     void        mark_project_converted(std::string_view archive_path);
@@ -124,7 +106,9 @@ public:
 
 private:
     U1EntryConversion() = default;
-    static thread_local std::shared_ptr<U1EntryConversionState> s_current;
+    std::shared_ptr<U1EntryConversionState> m_state;
+    std::string                            m_pending_archive_path;
+    std::shared_ptr<const U1PresetSnapshot> m_pending_presets;
 };
 
 } // namespace Slic3r

@@ -1355,6 +1355,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
         m_load_config = strategy & LoadStrategy::LoadConfig;
+        auto& conversion = U1EntryConversion::instance();
+        if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
+            conversion.begin_import(filename);
+        } else {
+            conversion.reset();
+        }
+        ScopeGuard reader_guard([&] { conversion.release_reader(filename); });
         m_model = &model;
         m_unit_factor = 1.0f;
         m_curr_object = nullptr;
@@ -1396,13 +1403,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         else {
             m_backup_path = model.get_backup_path();
         }
-        auto& conversion = U1EntryConversion::instance();
-        auto conversion_session = [&]() -> U1EntryConversion::Session {
-            if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
-                return conversion.bind_import(filename);
-            }
-            return conversion.suspend_import();
-        }();
         bool result = _load_model_from_file(filename, model, plate_data_list, project_presets, config, config_substitutions, proFn, project,
                                             plate_id);
         if (auto error = conversion.error()) {
@@ -1658,7 +1658,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     {
         m_u1_conversion_active = false;
         m_u1_instance_bounds.clear();
-        ScopeGuard reader_guard([&filename] { U1EntryConversion::instance().release_reader(filename); });
         bool cb_cancel = false;
         //BBS progress point
         // prepare restore
@@ -2438,7 +2437,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                       XML_StartElementHandler         start_handler,
                                                       XML_EndElementHandler           end_handler)
     {
-        auto entry = U1EntryConversion::instance().read_entry(archive, stat);
+        auto entry = m_u1_conversion_active ? U1EntryConversion::instance().read_entry(archive, stat) : U1EntryRead{};
         if (entry.failed) {
             return false;
         }

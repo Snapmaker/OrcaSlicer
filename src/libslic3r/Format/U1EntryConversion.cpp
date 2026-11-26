@@ -104,10 +104,7 @@ struct U1EntryConversionState
     mz_uint                                       root_index        = 0;
     bool                                          project_converted = false;
     bool                                          config_applied    = false;
-    bool                                          file_load_started = false;
 };
-
-thread_local std::shared_ptr<U1EntryConversionState> U1EntryConversion::s_current;
 
 namespace {
 
@@ -876,61 +873,44 @@ static std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBu
     return snapshot;
 }
 
-U1EntryConversion::Session::Session(std::shared_ptr<U1EntryConversionState> state) : m_previous(std::exchange(s_current, std::move(state)))
-{}
-
-U1EntryConversion::Session::~Session() { s_current = std::move(m_previous); }
-
 U1EntryConversion& U1EntryConversion::instance()
 {
     static U1EntryConversion conversion;
     return conversion;
 }
 
-U1EntryConversion::Session U1EntryConversion::begin_import(std::string_view archive_path, std::shared_ptr<const U1PresetSnapshot> presets)
+void U1EntryConversion::reset()
 {
-    auto state          = std::make_shared<U1EntryConversionState>();
-    state->archive_path = archive_path;
-    state->presets      = std::move(presets);
-    return Session(std::move(state));
+    m_state.reset();
+    m_pending_presets.reset();
+    m_pending_archive_path.clear();
 }
 
-U1EntryConversion::Session U1EntryConversion::bind_file_load(std::string_view archive_path)
+void U1EntryConversion::begin_import(std::string_view archive_path)
 {
-    auto state = is_bound_to(archive_path) && !s_current->file_load_started && !active() && !s_current->project_converted && !failed() ?
-                     s_current :
-                     std::make_shared<U1EntryConversionState>();
-    state->archive_path      = archive_path;
-    state->file_load_started = true;
-    return Session(std::move(state));
+    auto presets = m_pending_archive_path == archive_path ? std::move(m_pending_presets) : nullptr;
+    reset();
+    m_state               = std::make_shared<U1EntryConversionState>();
+    m_state->archive_path = archive_path;
+    m_state->presets      = std::move(presets);
 }
 
-U1EntryConversion::Session U1EntryConversion::bind_import(std::string_view archive_path)
+void U1EntryConversion::capture_presets(std::string_view archive_path, const PresetBundle& bundle, const AppConfig& app_config)
 {
-    if (is_bound_to(archive_path)) {
-        return Session(s_current);
-    }
-    return begin_import(archive_path, s_current ? s_current->presets : nullptr);
-}
-
-void U1EntryConversion::capture_presets(const PresetBundle& bundle, const AppConfig& app_config)
-{
-    if (s_current) {
-        s_current->presets = capture_u1_presets(bundle, app_config);
-    }
+    m_pending_presets.reset();
+    m_pending_archive_path = archive_path;
+    m_pending_presets      = capture_u1_presets(bundle, app_config);
 }
 
 void U1EntryConversion::mark_config_applied(std::string_view archive_path)
 {
-    if (is_bound_to(archive_path) && s_current->project_converted && !failed()) {
-        s_current->config_applied = true;
+    if (is_bound_to(archive_path) && m_state->project_converted && !failed()) {
+        m_state->config_applied = true;
     }
 }
 
 std::optional<U1ConversionReport> U1EntryConversion::applied_report() const
-{ return s_current && s_current->config_applied ? completed_report() : std::nullopt; }
-
-U1EntryConversion::Session U1EntryConversion::suspend_import() { return Session(std::shared_ptr<U1EntryConversionState>{}); }
+{ return m_state && m_state->config_applied ? completed_report() : std::nullopt; }
 
 namespace {
 /** @brief Collects placement warnings under the root entry's ZIP index. */
@@ -949,7 +929,7 @@ void record_geometry_warnings(const std::shared_ptr<U1EntryConversionState>& sta
 }
 } // namespace
 
-std::string U1EntryConversion::application() const { return s_current ? s_current->application : std::string{}; }
+std::string U1EntryConversion::application() const { return m_state ? m_state->application : std::string{}; }
 
 bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& instances, std::vector<std::array<double, 2>>& offsets)
 {
@@ -959,7 +939,7 @@ bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& ins
     if (!active()) {
         return true;
     }
-    const auto state = s_current;
+    const auto state = m_state;
     try {
         std::vector<u1c::conv::InstanceBounds> bounds;
         bounds.reserve(instances.size());
@@ -983,13 +963,13 @@ bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& ins
     return !failed();
 }
 
-bool U1EntryConversion::active() const { return s_current && s_current->plan.has_value(); }
+bool U1EntryConversion::active() const { return m_state && m_state->plan.has_value(); }
 
-bool U1EntryConversion::failed() const { return s_current && s_current->report->failed(); }
+bool U1EntryConversion::failed() const { return m_state && m_state->report->failed(); }
 
 U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) const
 {
-    const std::shared_ptr<const U1EntryConversionState> state = s_current;
+    const std::shared_ptr<const U1EntryConversionState> state = m_state;
     if (!state) {
         return {};
     }
@@ -1032,17 +1012,17 @@ U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_
 
 void U1EntryConversion::record_error(U1EntryConversionError error)
 {
-    if (s_current) {
-        s_current->report->record_error(std::move(error));
+    if (m_state) {
+        m_state->report->record_error(std::move(error));
     }
 }
 
 std::optional<U1EntryConversionError> U1EntryConversion::error() const
 {
-    if (!s_current) {
+    if (!m_state) {
         return std::nullopt;
     }
-    return s_current->report->error;
+    return m_state->report->error;
 }
 
 std::string format_u1_conversion_report(const std::string& report)
@@ -1103,11 +1083,11 @@ std::string format_u1_conversion_report(const std::string& report)
 
 std::optional<U1ConversionReport> U1EntryConversion::completed_report() const
 {
-    if (!s_current || !s_current->project_converted) {
+    if (!m_state || !m_state->project_converted) {
         return std::nullopt;
     }
 
-    const auto& report = s_current->report;
+    const auto& report = m_state->report;
     if (report->error) {
         return std::nullopt;
     }
@@ -1127,26 +1107,30 @@ std::optional<U1ConversionReport> U1EntryConversion::completed_report() const
 }
 
 bool U1EntryConversion::is_bound_to(std::string_view archive_path) const noexcept
-{ return s_current && std::string_view(s_current->archive_path) == archive_path; }
+{ return m_state && std::string_view(m_state->archive_path) == archive_path; }
 
 void U1EntryConversion::release_reader(std::string_view archive_path)
 {
+    if (m_pending_archive_path == archive_path) {
+        m_pending_presets.reset();
+        m_pending_archive_path.clear();
+    }
     if (is_bound_to(archive_path)) {
-        s_current->plan.reset();
-        s_current->preset_generation.reset();
-        s_current->source_entries.clear();
-        s_current->root_path.clear();
-        s_current->application.clear();
-        s_current->root_index = 0;
-        s_current->kernel_version.clear();
-        s_current->presets.reset();
+        m_state->plan.reset();
+        m_state->preset_generation.reset();
+        m_state->source_entries.clear();
+        m_state->root_path.clear();
+        m_state->application.clear();
+        m_state->root_index = 0;
+        m_state->kernel_version.clear();
+        m_state->presets.reset();
     }
 }
 
 void U1EntryConversion::mark_project_converted(std::string_view archive_path)
 {
-    if (is_bound_to(archive_path) && !s_current->report->failed()) {
-        s_current->project_converted = true;
+    if (is_bound_to(archive_path) && !m_state->report->failed()) {
+        m_state->project_converted = true;
     }
 }
 
@@ -1155,7 +1139,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
     if (!is_bound_to(archive_path)) {
         return false;
     }
-    auto state   = s_current;
+    auto state   = m_state;
     auto presets = state->presets;
     auto report  = state->report;
     if (report->failed() || state->plan || mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {

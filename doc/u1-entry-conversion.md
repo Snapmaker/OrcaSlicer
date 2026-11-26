@@ -127,23 +127,23 @@ metadata. It recalculates the process differences against the saved local
 parent (or the stored process itself for a system preset). Orca also restores
 the local printer name, inheritance, and printer-owned values, then
 recalculates the printer differences against its stored baseline. Print host
-settings stay in the local preset. After a successful project import, Orca
-registers the system U1 nozzle variant and refreshes the printer list.
+settings stay in the local preset. The standard project configuration loader
+selects the imported printer preset; conversion does not enable its variant in
+the application configuration.
 
-The regular 3MF parser requests conversion when it reads project or object
-settings or one of these `Metadata/` entries; model paint attributes remain unchanged in SAX callbacks.
-
-- `custom_gcode_per_layer.xml`
-- `layer_config_ranges.xml`
-- `layer_heights_profile.txt`
-- `brim_ear_points.txt`
-- `cut_information.xml`
-
+The regular 3MF parser requests conversion only for project and object settings.
 It uses cached source bytes when available and reads the original ZIP on a
-cache miss. The parser consumes the replacement bytes or the same source
-bytes for a `Keep` result. A `Remove` result skips the metadata entry before
-parsing. Orca releases the preparation cache after reading the archive
-entries. Converted imports skip source embedded presets and stale slicing
+cache miss. The parser consumes replacement bytes or the same source bytes
+for a `Keep` result. Model paint attributes remain unchanged in SAX callbacks.
+
+All other metadata entries, including height ranges, per-layer G-code, layer
+height profiles, brim ear points, and cut information, go directly through the
+standard ZIP read and Orca parser. The kernel does not translate their options,
+remap their filament numbers, filter stale plates, or validate their contents
+on this import path. Their errors follow Orca's import handling.
+
+Orca releases the preparation cache after reading the archive entries.
+Converted imports skip source embedded presets and stale slicing
 data. A project successfully opened through U1 conversion is marked unsaved,
 with the source name and an `_U1` suffix. The first Save prompts for the
 destination. After a successful interactive conversion, Orca shows

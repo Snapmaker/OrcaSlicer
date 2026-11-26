@@ -11784,47 +11784,31 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     std::vector<Preset *>     project_presets;
                     // BBS: backup & restore
                     q->skip_thumbnail_invalid = true;
-                    {
-                        const std::string archive_path = path.string();
-                        model = Slic3r::Model::read_from_archive(archive_path, &config_loaded, &config_substitutions, en_3mf_file_type,
-                                                                 strategy, &plate_data, &project_presets, &file_version,
-                                                                 [this, &dlg, real_filename, &progress_percent, &file_percent,
-                                                                  stage_percent, INPUT_FILES_RATIO, total_files, i,
-                                                                  &is_user_cancel](int import_stage, int current, int total, bool& cancel) {
-                                                                     bool cont = true;
-                                                                     float percent_float = (100.0f * (float) i / (float) total_files) +
-                                                                                           INPUT_FILES_RATIO *
-                                                                                               ((float) stage_percent[import_stage] +
-                                                                                                (float) current *
-                                                                                                    (float) (stage_percent[import_stage + 1] -
-                                                                                                             stage_percent[import_stage]) /
-                                                                                                    (float) total) /
-                                                                                               (float) total_files;
-                                                                     BOOST_LOG_TRIVIAL(trace)
-                                                                         << "load_3mf_file: percent(float)=" << percent_float
-                                                                         << ", stage = " << import_stage << ", curr = " << current
-                                                                         << ", total = " << total;
-                                                                     progress_percent = (int) percent_float;
-                                                                     wxString msg     = wxString::Format(_L("Loading file: %s"),
-                                                                                                         from_path(real_filename));
-                                                                     cont             = dlg.Update(progress_percent, msg);
-                                                                     cancel           = !cont;
-                                                                     if (cancel) {
-                                                                         is_user_cancel = cancel;
-                                                                     }
-                                                                 });
-                        if (auto error = conversion.error()) {
-                            if (!is_user_cancel) {
-                                ErrorDialog dialog(wxGetApp().mainframe, from_u8(error->user_message()), false);
-                                dialog.ShowModal();
-                            }
-                            release_PlateData_list(plate_data);
-                            for (auto* preset : project_presets) {
-                                delete preset;
-                            }
-                            q->skip_thumbnail_invalid = false;
-                            continue;
+                    model = Slic3r::Model::read_from_archive(path.string(), &config_loaded, &config_substitutions, en_3mf_file_type, strategy, &plate_data, &project_presets,
+                                                             &file_version,
+                                                             [this, &dlg, real_filename, &progress_percent, &file_percent, stage_percent, INPUT_FILES_RATIO, total_files, i,
+                                                              &is_user_cancel](int import_stage, int current, int total, bool &cancel) {
+                                                                 bool     cont = true;
+                                                                 float percent_float = (100.0f * (float)i / (float)total_files) + INPUT_FILES_RATIO * ((float)stage_percent[import_stage] + (float)current * (float)(stage_percent[import_stage + 1] - stage_percent[import_stage]) /(float) total) / (float)total_files;
+                                                                 BOOST_LOG_TRIVIAL(trace) << "load_3mf_file: percent(float)=" << percent_float << ", stage = " << import_stage << ", curr = " << current << ", total = " << total;
+                                                                 progress_percent = (int)percent_float;
+                                                                 wxString msg  = wxString::Format(_L("Loading file: %s"), from_path(real_filename));
+                                                                 cont          = dlg.Update(progress_percent, msg);
+                                                                 cancel        = !cont;
+                                                                 if (cancel)
+                                                                     is_user_cancel = cancel;
+                                                             });
+                    if (auto error = conversion.error()) {
+                        if (!is_user_cancel) {
+                            ErrorDialog dialog(wxGetApp().mainframe, from_u8(error->user_message()), false);
+                            dialog.ShowModal();
                         }
+                        release_PlateData_list(plate_data);
+                        for (auto* preset : project_presets) {
+                            delete preset;
+                        }
+                        q->skip_thumbnail_invalid = false;
+                        continue;
                     }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__
                                             << boost::format(", plate_data.size %1%, project_preset.size %2%, is_bbs_3mf %3%, file_version %4% \n") % plate_data.size() %
@@ -17960,11 +17944,6 @@ void Plater::load_project(wxString const& filename2,
     std::vector<size_t> res                = load_files(input_paths, strategy);
     auto                u1_report          = conversion.applied_report();
     const bool u1_imported = !res.empty() && u1_report.has_value();
-    // Make the selected U1 variant available in the preset list after a successful conversion.
-    if (u1_imported &&
-        register_u1_printer_variant(*wxGetApp().preset_bundle, *wxGetApp().app_config, u1_report->machine_id)) {
-        sidebar().update_all_preset_comboboxes(true);
-    }
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();

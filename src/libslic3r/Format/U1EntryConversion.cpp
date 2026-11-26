@@ -60,17 +60,15 @@ struct U1PresetSnapshot
     std::optional<Process> process;
 };
 
-// Key warnings by ZIP index so parallel model reads do not affect report order.
+// Keep warnings ordered by ZIP index.
 struct U1EntryReportCollector
 {
-    std::mutex                                  mutex;
     nlohmann::json                              project;
     std::map<mz_uint, std::vector<std::string>> warnings;
     std::optional<U1EntryConversionError>       error;
 
     void record_error(U1EntryConversionError failure)
     {
-        std::scoped_lock lock(mutex);
         if (!error) {
             error = std::move(failure);
         }
@@ -78,7 +76,6 @@ struct U1EntryReportCollector
 
     bool failed()
     {
-        std::scoped_lock lock(mutex);
         return error.has_value();
     }
 };
@@ -545,7 +542,7 @@ const Preset* select_u1_printer(const PresetCollection& printers)
     if (installed) {
         return installed;
     }
-    // An uninstalled default can be converted now and registered after a successful import.
+    // Fall back to the default system U1 preset even when its variant is not enabled.
     return fallback && fallback->is_system && is_u1(*fallback) ? fallback : nullptr;
 }
 
@@ -668,14 +665,12 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
                                               mz_zip_archive&                       archive,
                                               const mz_zip_archive_file_stat&       stat,
                                               U1EntryBytes                          source,
-                                              U1EntryKind                           kind,
                                               const U1PresetSnapshot*               presets,
                                               U1EntryReportCollector*               report)
 {
-    const bool is_metadata         = kind == U1EntryKind::Metadata;
     const bool is_project_settings = path == PROJECT_SETTINGS;
     const bool is_model_settings   = path == MODEL_SETTINGS;
-    if (!is_metadata && !is_project_settings && !is_model_settings) {
+    if (!is_project_settings && !is_model_settings) {
         return U1EntryRead{std::move(source)};
     }
 
@@ -687,10 +682,6 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
         source = std::make_shared<const std::string>(std::move(bytes).value());
     }
     auto convert = [&]() -> u1c::Result<u1c::conv::EntryEdit> {
-        if (is_metadata) {
-            std::replace(path.begin(), path.end(), '\\', '/');
-            return engine.convert_project_metadata({path, *source}, plan);
-        }
         if (is_project_settings) {
             auto result = engine.convert_project_settings_with_process(*source, plan);
             if (!result) {
@@ -716,7 +707,6 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
                         details["process_preset"]["print_settings_id"] = presets->process->preset_name;
                     }
                 }
-                std::scoped_lock lock(report->mutex);
                 report->project = std::move(details);
             }
             return std::move(edit);
@@ -735,17 +725,12 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
         BOOST_LOG_TRIVIAL(warning) << "U1 conversion " << path << ": " << warning;
     }
     if (report && !edit.warnings.empty()) {
-        std::scoped_lock lock(report->mutex);
         report->warnings.try_emplace(stat.m_file_index, std::move(edit.warnings));
     }
     switch (edit.operation) {
     case u1c::conv::EntryOperation::Keep: return U1EntryRead{std::move(source)};
     case u1c::conv::EntryOperation::Replace: return U1EntryRead{std::make_shared<const std::string>(std::move(edit.bytes))};
-    case u1c::conv::EntryOperation::Remove:
-        if (is_metadata) {
-            return U1EntryRead{{}, true};
-        }
-        break;
+    case u1c::conv::EntryOperation::Remove: break;
     }
     return u1c::fail(u1c::ErrorCode::InvariantViolation, "Unexpected U1 conversion operation for " + path);
 }
@@ -838,7 +823,8 @@ std::string U1EntryConversionError::diagnostic() const
     return details;
 }
 
-std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config)
+/** @return Saved U1 printer and compatible process settings, or an empty pointer without a matching printer. */
+static std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config)
 {
     const Preset* target = select_u1_printer(bundle.printers);
     if (!target) {
@@ -888,30 +874,6 @@ std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& b
         snapshot->process = snapshot_process(bundle.prints, *process, default_process->name);
     }
     return snapshot;
-}
-
-bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, const std::string& machine_id)
-{
-    if (machine_id.empty()) {
-        return false;
-    }
-    const Preset* preset = bundle.printers.find_preset2(machine_id, false);
-    if (!preset || !preset->is_system) {
-        BOOST_LOG_TRIVIAL(warning) << "Could not register the target U1 printer preset: " << machine_id;
-        return false;
-    }
-
-    const auto* model   = preset->config.option<ConfigOptionString>("printer_model");
-    const auto* variant = preset->config.option<ConfigOptionString>("printer_variant");
-    const auto  vendor  = preset->vendor ? preset->vendor->id : std::string(PresetBundle::SM_BUNDLE);
-    if (!model || model->value != "Snapmaker U1" || !variant || variant->value.empty() ||
-        app_config.get_variant(vendor, model->value, variant->value)) {
-        return false;
-    }
-
-    app_config.set_variant(vendor, model->value, variant->value, true);
-    bundle.load_installed_printers(app_config);
-    return true;
 }
 
 U1EntryConversion::Session::Session(std::shared_ptr<U1EntryConversionState> state) : m_previous(std::exchange(s_current, std::move(state)))
@@ -977,8 +939,7 @@ void record_geometry_warnings(const std::shared_ptr<U1EntryConversionState>& sta
     if (warnings.empty()) {
         return;
     }
-    std::scoped_lock lock(state->report->mutex);
-    auto&            saved = state->report->warnings[state->root_index];
+    auto& saved = state->report->warnings[state->root_index];
     for (const auto& warning : warnings) {
         if (std::find(saved.begin(), saved.end(), warning) == saved.end()) {
             saved.push_back(warning);
@@ -1026,14 +987,14 @@ bool U1EntryConversion::active() const { return s_current && s_current->plan.has
 
 bool U1EntryConversion::failed() const { return s_current && s_current->report->failed(); }
 
-U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, U1EntryKind kind) const
+U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) const
 {
     const std::shared_ptr<const U1EntryConversionState> state = s_current;
     if (!state) {
         return {};
     }
     if (state->report->failed()) {
-        return {{}, false, true};
+        return {{}, true};
     }
     if (boost::algorithm::iends_with(std::string_view(stat.m_filename), ".model")) {
         return {};
@@ -1050,10 +1011,10 @@ U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_
         if (!name) {
             state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": " + name.error().message(),
                                                                name.error().code(), state->kernel_version));
-            return {{}, false, true};
+            return {{}, true};
         }
         path           = std::move(name).value();
-        auto converted = read_converted_entry(state->preset_generation->engine, *state->plan, path, archive, stat, std::move(source), kind,
+        auto converted = read_converted_entry(state->preset_generation->engine, *state->plan, path, archive, stat, std::move(source),
                                               state->presets.get(), state->report.get());
         if (converted) {
             return std::move(converted).value();
@@ -1066,7 +1027,7 @@ U1EntryRead U1EntryConversion::read_entry(mz_zip_archive& archive, const mz_zip_
         state->report->record_error(U1EntryConversionError("U1 conversion failed for " + path + ": unknown exception",
                                                            u1c::ErrorCode::UnknownException, state->kernel_version));
     }
-    return {{}, false, true};
+    return {{}, true};
 }
 
 void U1EntryConversion::record_error(U1EntryConversionError error)
@@ -1081,7 +1042,6 @@ std::optional<U1EntryConversionError> U1EntryConversion::error() const
     if (!s_current) {
         return std::nullopt;
     }
-    std::scoped_lock lock(s_current->report->mutex);
     return s_current->report->error;
 }
 
@@ -1147,8 +1107,7 @@ std::optional<U1ConversionReport> U1EntryConversion::completed_report() const
         return std::nullopt;
     }
 
-    const auto&      report = s_current->report;
-    std::scoped_lock lock(report->mutex);
+    const auto& report = s_current->report;
     if (report->error) {
         return std::nullopt;
     }
@@ -1164,8 +1123,7 @@ std::optional<U1ConversionReport> U1EntryConversion::completed_report() const
             warnings.push_back(warning);
         }
     }
-    const auto machine_id = details.value("machine", nlohmann::json::object()).value("selected", std::string{});
-    return U1ConversionReport{details.dump(), machine_id, warnings.size()};
+    return U1ConversionReport{details.dump(), warnings.size()};
 }
 
 bool U1EntryConversion::is_bound_to(std::string_view archive_path) const noexcept

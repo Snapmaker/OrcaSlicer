@@ -40,7 +40,6 @@
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
-#include <boost/range/iterator_range.hpp>
 #include <boost/foreach.hpp>
 
 namespace pt = boost::property_tree;
@@ -1159,9 +1158,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool _extract_xml_from_archive(mz_zip_archive& archive, std::string const & path, XML_StartElementHandler start_handler, XML_EndElementHandler end_handler);
         bool _extract_xml_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, XML_StartElementHandler start_handler, XML_EndElementHandler end_handler);
         bool _extract_model_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
-        U1EntryBytes _read_project_metadata(mz_zip_archive&                 archive,
-                                            const mz_zip_archive_file_stat& stat,
-                                            const char*                     label);
         void _extract_cut_information_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat, ConfigSubstitutionContext &config_substitutions);
         void _extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat);
         void _extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions);
@@ -1849,7 +1845,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool dont_load_config = !m_load_config;
         // The source presets and sliced artifacts describe the original project settings.
         const bool load_source_presets_and_slices = !dont_load_config && !m_u1_conversion_active;
-        [[maybe_unused]] bool project_config_loaded = false;
+        bool project_config_loaded = false;
         // if (m_bambuslicer_generator_version) {
         //     Semver app_version = *(Semver::parse(Snapmaker_VERSION));
         //     Semver file_version = *m_bambuslicer_generator_version;
@@ -2556,36 +2552,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         return true;
     }
 
-    U1EntryBytes _BBS_3MF_Importer::_read_project_metadata(mz_zip_archive&                 archive,
-                                                           const mz_zip_archive_file_stat& stat,
-                                                           const char*                     label)
+    void _BBS_3MF_Importer::_extract_cut_information_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat, ConfigSubstitutionContext &config_substitutions)
     {
-        // Removed metadata is skipped. With no supplied bytes, use the standard ZIP read.
-        auto entry = U1EntryConversion::instance().read_entry(archive, stat, U1EntryKind::Metadata);
-        if (entry.failed || entry.removed) {
-            return {};
-        }
-        if (entry.bytes) {
-            return std::move(entry.bytes);
-        }
-        if (stat.m_uncomp_size == 0) {
-            return {};
-        }
+        if (stat.m_uncomp_size > 0) {
+            std::string buffer((size_t)stat.m_uncomp_size, 0);
+            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void *) buffer.data(), (size_t) stat.m_uncomp_size, 0);
+            if (res == 0) {
+                add_error("Error while reading cut information data to buffer");
+                return;
+            }
 
-        auto bytes = std::make_shared<std::string>(static_cast<size_t>(stat.m_uncomp_size), '\0');
-        if (!mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, bytes->data(), bytes->size(), 0)) {
-            add_error("Error while reading " + std::string(label) + " data to buffer");
-            return {};
-        }
-        return bytes;
-    }
-
-    void _BBS_3MF_Importer::_extract_cut_information_from_archive(mz_zip_archive&                 archive,
-                                                                  const mz_zip_archive_file_stat& stat,
-                                                                  ConfigSubstitutionContext&      config_substitutions)
-    {
-        if (auto bytes = _read_project_metadata(archive, stat, "cut information"); bytes && !bytes->empty()) {
-            std::istringstream iss(*bytes);
+            std::istringstream iss(buffer); // wrap returned xml to istringstream
             pt::ptree objects_tree;
             pt::read_xml(iss, objects_tree);
 
@@ -2847,11 +2824,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
-        if (auto bytes = _read_project_metadata(archive, stat, "layer heights profile"); bytes && !bytes->empty()) {
-            const auto               end  = bytes->end() - (bytes->back() == '\n' ? 1 : 0);
-            auto                     text = boost::make_iterator_range(bytes->begin(), end);
+        if (stat.m_uncomp_size > 0) {
+            std::string buffer((size_t)stat.m_uncomp_size, 0);
+            mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
+            if (res == 0) {
+                add_error("Error while reading layer heights profile data to buffer");
+                return;
+            }
+
+            if (buffer.back() == '\n')
+                buffer.pop_back();
+
             std::vector<std::string> objects;
-            boost::split(objects, text, boost::is_any_of("\n"), boost::token_compress_off);
+            boost::split(objects, buffer, boost::is_any_of("\n"), boost::token_compress_off);
 
             // Newer files carry a format version header line ("layer_heights_profile_format_version=N")
             // telling whether the object_id keys below are 3MF object ids (>= 2) or legacy 1 based
@@ -2911,12 +2896,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     }
 
-    void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive&                 archive,
-                                                                      const mz_zip_archive_file_stat& stat,
-                                                                      ConfigSubstitutionContext&      config_substitutions)
+    void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions)
     {
-        if (auto bytes = _read_project_metadata(archive, stat, "layer config ranges"); bytes && !bytes->empty()) {
-            std::istringstream iss(*bytes);
+        if (stat.m_uncomp_size > 0) {
+            std::string buffer((size_t)stat.m_uncomp_size, 0);
+            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
+            if (res == 0) {
+                add_error("Error while reading layer config ranges data to buffer");
+                return;
+            }
+
+            std::istringstream iss(buffer); // wrap returned xml to istringstream
             pt::ptree objects_tree;
             pt::read_xml(iss, objects_tree);
 
@@ -2966,11 +2956,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_brim_ear_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
-        if (auto bytes = _read_project_metadata(archive, stat, "brim ear points"); bytes && !bytes->empty()) {
-            const auto               end  = bytes->end() - (bytes->back() == '\n' ? 1 : 0);
-            auto                     text = boost::make_iterator_range(bytes->begin(), end);
+        if (stat.m_uncomp_size > 0) {
+            std::string buffer((size_t)stat.m_uncomp_size, 0);
+            mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
+            if (res == 0) {
+                add_error("Error while reading brim ear points data to buffer");
+                return;
+            }
+
+            if (buffer.back() == '\n')
+                buffer.pop_back();
+
             std::vector<std::string> objects;
-            boost::split(objects, text, boost::is_any_of("\n"), boost::token_compress_off);
+            boost::split(objects, buffer, boost::is_any_of("\n"), boost::token_compress_off);
 
             // Info on format versioning - see bbs_3mf.hpp
             int version = 0;
@@ -3220,11 +3218,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
     }
 
-    void _BBS_3MF_Importer::_extract_custom_gcode_per_print_z_from_archive(::mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
+    void _BBS_3MF_Importer::_extract_custom_gcode_per_print_z_from_archive(::mz_zip_archive &archive, const mz_zip_archive_file_stat &stat)
     {
         //BBS: add plate tree related logic
-        if (auto bytes = _read_project_metadata(archive, stat, "custom Gcodes per height"); bytes && !bytes->empty()) {
-            std::istringstream iss(*bytes);
+        if (stat.m_uncomp_size > 0) {
+            std::string buffer((size_t)stat.m_uncomp_size, 0);
+            mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
+            if (res == 0) {
+                add_error("Error while reading custom Gcodes per height data to buffer");
+                return;
+            }
+
+            std::istringstream iss(buffer); // wrap returned xml to istringstream
             pt::ptree main_tree;
             pt::read_xml(iss, main_tree);
 

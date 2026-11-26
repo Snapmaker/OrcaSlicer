@@ -153,12 +153,9 @@ TEST_CASE("U1 failed imports stop entry reads after reader cleanup", "[3mf]")
     conversion.release_reader("failed.3mf");
     REQUIRE(conversion.error());
     mz_zip_archive_file_stat stat{};
-    for (const auto kind : {U1EntryKind::ModelOrSettings, U1EntryKind::Metadata}) {
-        const auto entry = conversion.read_entry(archive, stat, kind);
-        CHECK(entry.failed);
-        CHECK_FALSE(entry.bytes);
-        CHECK_FALSE(entry.removed);
-    }
+    const auto               entry = conversion.read_entry(archive, stat);
+    CHECK(entry.failed);
+    CHECK_FALSE(entry.bytes);
 }
 
 TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf]")
@@ -168,12 +165,9 @@ TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf
     // An unprepared session must request source bytes without accessing the archive.
     mz_zip_archive           archive{};
     mz_zip_archive_file_stat stat{};
-    for (const auto kind : {U1EntryKind::ModelOrSettings, U1EntryKind::Metadata}) {
-        const auto entry = conversion.read_entry(archive, stat, kind);
-        CHECK_FALSE(entry.bytes);
-        CHECK_FALSE(entry.failed);
-        CHECK_FALSE(entry.removed);
-    }
+    const auto               entry = conversion.read_entry(archive, stat);
+    CHECK_FALSE(entry.bytes);
+    CHECK_FALSE(entry.failed);
     conversion.record_error(U1EntryConversionError("outer failure", u1c::ErrorCode::InvalidGeometry));
     {
         auto                     suspended = conversion.suspend_import();
@@ -185,7 +179,6 @@ TEST_CASE("Suspending U1 conversion restores the enclosing failed import", "[3mf
         auto entry = conversion.read_entry(archive, stat);
         CHECK_FALSE(entry.bytes);
         CHECK_FALSE(entry.failed);
-        CHECK_FALSE(entry.removed);
     }
     REQUIRE(conversion.error());
     CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);

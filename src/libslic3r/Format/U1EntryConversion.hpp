@@ -23,12 +23,6 @@ class PresetBundle;
 
 struct U1PresetSnapshot;
 
-/** @return Saved U1 printer and compatible process settings for the import, or an empty pointer without a matching printer. */
-std::shared_ptr<const U1PresetSnapshot> capture_u1_presets(const PresetBundle& bundle, const AppConfig& app_config);
-
-/** @return Whether the target U1 variant was newly registered. */
-bool register_u1_printer_variant(PresetBundle& bundle, AppConfig& app_config, const std::string& machine_id);
-
 /** @brief Exposes a localized message and technical diagnostics for conversion failures. */
 class U1EntryConversionError
 {
@@ -48,21 +42,17 @@ private:
 
 using U1EntryBytes = std::shared_ptr<const std::string>;
 
-enum class U1EntryKind { ModelOrSettings, Metadata };
-
-/** @brief Distinguishes conversion failures and removed metadata from a standard ZIP read. */
+/** @brief Distinguishes converted bytes and conversion failures from a standard ZIP read. */
 struct U1EntryRead
 {
     U1EntryBytes bytes;
-    bool         removed = false;
     bool         failed  = false;
 };
 
-/** @brief Holds conversion details and the target system printer preset ID for the GUI. */
+/** @brief Holds conversion details and the warning count for the GUI. */
 struct U1ConversionReport
 {
     std::string report_json;
-    std::string machine_id;
     std::size_t warning_count = 0;
 };
 
@@ -118,9 +108,7 @@ public:
     bool active() const;
     bool failed() const;
     /** @return The bound session's entry override, or a standard ZIP read when unbound. */
-    U1EntryRead read_entry(mz_zip_archive&                 archive,
-                           const mz_zip_archive_file_stat& stat,
-                           U1EntryKind                     kind = U1EntryKind::ModelOrSettings) const;
+    U1EntryRead read_entry(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) const;
     void        release_reader(std::string_view archive_path);
     void        mark_project_converted(std::string_view archive_path);
     void        mark_config_applied(std::string_view archive_path);

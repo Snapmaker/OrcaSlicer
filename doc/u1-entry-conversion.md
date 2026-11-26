@@ -9,7 +9,15 @@ builds, and requires the kernel submodule headers. No conversion-specific
 compile definition is needed. Kernel library and asset deployment remain part
 of the GUI build.
 
-Initialize the repository's submodules with `git submodule update --init --recursive`.
+CMake configuration automatically initializes and updates the U1C submodule to the
+commit recorded by the superproject, including nested submodules. This also runs
+for non-GUI builds because the adapter needs the kernel headers. It does not follow
+the remote branch tip or force overwrites of local changes. Concurrent configurations
+serialize this checkout step. Git failures stop configuration with their diagnostics;
+CI must have access to the kernel repository and the recorded commit.
+
+The same initialization can be run manually with
+`git submodule update --init --checkout --recursive -- src/projectcore/3mf_engine`.
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
 kernel from the same build so they share the C++ runtime and ABI. The build
 copies the library beside the executable, or into `Contents/Frameworks` for a
@@ -24,6 +32,10 @@ The macOS release scripts merge the `arm64` and `x86_64` copies
 of `lib3mf_engine.dylib`, verify both architectures, and ad hoc sign the merged
 library. Migration rules come from the kernel submodule. Orca ships the
 U1 template.
+
+The initialization regression checks run without configuring or compiling Orca:
+`python tests/cmake/test_sync_u1c_kernel.py`. They use temporary local Git repositories
+and execute only the synchronization script with `cmake -P`.
 
 At import time, Orca gives `<data directory>/system/Snapmaker` directly to the
 kernel. This installed system directory is the only preset source for entry

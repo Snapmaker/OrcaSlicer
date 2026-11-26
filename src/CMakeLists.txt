@@ -18,12 +18,16 @@ set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CA
 
 set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
 
+# Both GUI and non-GUI builds require the kernel's public headers.
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncU1CKernel.cmake"
+    RESULT_VARIABLE _u1c_sync_result)
+if(NOT _u1c_sync_result STREQUAL "0")
+    message(FATAL_ERROR "U1C kernel preparation failed (${_u1c_sync_result})")
+endif()
+unset(_u1c_sync_result)
+
 # The GUI imports projects through the U1C kernel submodule.
 if(SLIC3R_GUI)
-    if(NOT EXISTS "${_u1c_kernel}/CMakeLists.txt")
-        message(FATAL_ERROR "Initialize the U1C submodule with: git submodule update --init --recursive")
-    endif()
-
     set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
     set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)
     set(U1C_FEATURE_STL OFF CACHE BOOL "" FORCE)

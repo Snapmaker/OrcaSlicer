@@ -50,14 +50,9 @@ if(SLIC3R_GUI)
             "${_u1c_kernel}/rules/u1_craft_migration.yaml"
             "${_u1c_kernel}/rules/orca_override_fields.json"
             "${_u1c_resources}/rules"
-        COMMAND ${CMAKE_COMMAND}
-            "-DSOURCE=${SLIC3R_RESOURCES_DIR}/profiles/Snapmaker"
-            "-DDESTINATION=${_u1c_resources}/presets/snapmaker"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncU1CPresets.cmake"
         DEPENDS 3mf_engine
-        COMMENT "Syncing Snapmaker presets from resources/profiles into resources/u1c"
+        COMMENT "Syncing U1 conversion rules into resources/u1c"
         VERBATIM)
-    add_dependencies(sync_u1c_entry_assets sync_snapmaker_profiles)
 endif()
 
 add_subdirectory(libslic3r)

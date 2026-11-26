@@ -17,30 +17,32 @@ macOS bundle. Windows packages install `3mf_engine.dll` beside the executable;
 Linux packages install it under `${CMAKE_INSTALL_LIBDIR}/Snapmaker_Orca`.
 The loader resolves the executable directory independently of the resource
 directory and uses the configured installation path as a Linux fallback.
-Rules, templates, and presets remain in `resources/u1c`.
+Rules and templates remain in `resources/u1c`.
 The macOS release scripts merge the `arm64` and `x86_64` copies
 of `lib3mf_engine.dylib`, verify both architectures, and ad hoc sign the merged
 library. Migration rules come from the kernel submodule. Orca ships the
-U1 template and supplies the preset snapshot from its Snapmaker profiles.
+U1 template.
 
-Run the preset sync independently from the repository root.
+At import time, Orca gives `<data directory>/system/Snapmaker` directly to the
+kernel. This installed system directory is the only preset source for entry
+conversion; no separate preset snapshot is copied or packaged in `resources/u1c`.
+Missing machine, process, or filament files, or unresolved required U1 presets,
+stop conversion through the existing error-reporting path.
 
-```sh
-cmake -P cmake/SyncU1CPresets.cmake
-```
-
-The command mirrors machine, process, and filament JSON presets from
-`resources/profiles/Snapmaker` into `resources/u1c/presets/snapmaker`.
-Pass `-DSOURCE=<Snapmaker profiles directory>` or `-DDESTINATION=<snapshot>`
-before `-P` to use a different resource tree.
-
-At import time, Orca looks for the installed Snapmaker system presets under
-`<data directory>/system/Snapmaker` first and gives that directory directly
-to the kernel. It uses the bundled snapshot when the installed tree is
-unavailable or cannot resolve the required U1 presets. Orca detects updates
-through the installed `Snapmaker.json` manifest or the bundled sync marker.
+Orca detects preset updates through the installed `Snapmaker.json` manifest.
 It refreshes the kernel's preset tables once active archive readers finish,
-so the next import can use the updated profiles without restarting Orca.
+so the next import uses the updated system profiles without restarting Orca.
+If the manifest timestamp cannot be read, the next import refreshes the tables
+instead of reusing an unverifiable revision. Refresh always uses the same
+installed directory.
+
+Manual verification with a matching host and kernel build:
+- Import a third-party project with installed Snapmaker presets and verify the
+  log reports the system directory.
+- Use a temporary data directory without Snapmaker presets and verify conversion
+  fails, even if an old `resources/u1c/presets` directory exists.
+- Update a system preset and the `Snapmaker.json` manifest between imports and
+  verify the next import uses the updated settings.
 
 For U1 entry conversion, Orca uses the ZIP already open in the BBS importer.
 A bounded Expat header scan collects root metadata and stops at `resources` or

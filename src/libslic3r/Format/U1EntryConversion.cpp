@@ -221,15 +221,15 @@ bool contains_preset_files(const fs::path& directory)
     return false;
 }
 
-fs::path installed_preset_directory()
+u1c::Result<fs::path> installed_preset_directory()
 {
     if (data_dir().empty()) {
-        return {};
+        return u1c::fail(u1c::ErrorCode::InvalidAssetConfiguration, "Orca data directory is not configured");
     }
     const auto root = fs::absolute(fs::u8path(data_dir()) / PRESET_SYSTEM_DIR / PresetBundle::SM_BUNDLE);
     for (const char* category : {PRESET_PRINTER_NAME, PRESET_PRINT_NAME, PRESET_FILAMENT_NAME}) {
         if (!contains_preset_files(root / category)) {
-            return {};
+            return u1c::fail(u1c::ErrorCode::RequiredAssetMissing, "Missing installed Snapmaker presets in " + (root / category).u8string());
         }
     }
     return root;
@@ -284,7 +284,7 @@ struct Library
         }
     }
 
-    u1c::Result<std::shared_ptr<const U1PresetGeneration>> acquire_presets(bool bundled_only = false)
+    u1c::Result<std::shared_ptr<const U1PresetGeneration>> acquire_presets()
     {
         std::lock_guard<std::mutex> lock(preset_mutex);
         // Keep the kernel's shared preset tables alive through all active entry plans.
@@ -292,21 +292,23 @@ struct Library
             return presets;
         }
 
-        const auto      bundled   = assets / "presets" / "snapmaker";
-        auto            installed = bundled_only ? fs::path{} : installed_preset_directory();
-        const auto      marker    = installed.empty() ? bundled / ".preset-revision" :
-                                                        installed.parent_path() / (installed.filename().u8string() + ".json");
+        auto directory = installed_preset_directory();
+        if (!directory) {
+            return u1c::fail(directory.error());
+        }
+        auto            installed = std::move(directory).value();
+        const auto      marker    = installed.parent_path() / (installed.filename().u8string() + ".json");
         std::error_code error;
         const auto      time       = fs::last_write_time(marker, error);
         const auto      revision   = error ? std::nullopt : std::optional{time};
         const auto      initialize = [this](const fs::path& directory) { return engine->init(assets.u8string(), directory.u8string()); };
 
         if (presets && presets->installed == installed) {
-            if (presets->revision == revision && (revision || installed.empty())) {
+            if (revision && presets->revision == revision) {
                 return presets;
             }
-            // The kernel invalidates its tables when the init path changes.
-            if (auto result = initialize(installed.empty() ? fs::absolute(bundled) : fs::path{}); !result) {
+            // A distinct spelling of the same directory invalidates the kernel's path-keyed caches.
+            if (auto result = initialize(installed / "."); !result) {
                 return u1c::fail(result.error());
             }
             presets.reset();
@@ -315,8 +317,7 @@ struct Library
         if (auto result = initialize(next->installed); !result) {
             return u1c::fail(result.error());
         }
-        BOOST_LOG_TRIVIAL(info) << "U1 entry conversion is using Snapmaker presets from "
-                                << (next->installed.empty() ? bundled : next->installed).u8string();
+        BOOST_LOG_TRIVIAL(info) << "U1 entry conversion is using Snapmaker presets from " << next->installed.u8string();
         presets = std::move(next);
         return presets;
     }
@@ -1280,25 +1281,6 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
             const auto options_json     = options.dump();
             auto       prepared         = engine->prepare_entry_conversion(input, options_json);
 
-            if (!prepared && !preset_directory->installed.empty()) {
-                const auto code = prepared.error().code();
-
-                if (code == u1c::ErrorCode::RequiredMachinePresetMissing || code == u1c::ErrorCode::RequiredProcessPresetMissing ||
-                    code == u1c::ErrorCode::UnknownMachine || code == u1c::ErrorCode::UnknownProcessPreset ||
-                    code == u1c::ErrorCode::IncompatibleProcessPreset || code == u1c::ErrorCode::NoCompatibleFilamentPreset) {
-                    BOOST_LOG_TRIVIAL(warning) << "Installed Snapmaker presets are incomplete: " << prepared.error().message();
-                    preset_directory.reset();
-                    auto fallback = library.acquire_presets(true);
-                    if (!fallback) {
-                        return u1c::fail(fallback.error());
-                    }
-                    preset_directory = std::move(fallback).value();
-                    // Active readers may still hold the installed preset tables.
-                    if (preset_directory->installed.empty()) {
-                        prepared = engine->prepare_entry_conversion(input, options_json);
-                    }
-                }
-            }
             if (!prepared) {
                 return u1c::fail(prepared.error());
             }

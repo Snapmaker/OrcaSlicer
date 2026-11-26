@@ -59,7 +59,3 @@ sentry-native/
 CLAUDE.md
 # snapmaker_connection CLI binaries are placed into resources/ locally per platform/architecture and are not tracked
 /resources/snapmaker_connection*
-# U1C deployment files generated from the kernel and Orca profiles.
-/resources/u1c/presets/
-/resources/u1c/rules/orca_override_fields.json
-/resources/u1c/rules/u1_craft_migration.yaml

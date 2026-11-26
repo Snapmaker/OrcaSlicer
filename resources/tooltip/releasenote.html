@@ -3,6 +3,40 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+        <script>
+            // Authoritative page-side theme switch; the C++ side drives it via
+            // RunScript once the shell page is ready. The force argument keeps
+            // repeated injections with the same value idempotent.
+            window.SwitchDarkMode = function (isDark) {
+                document.documentElement.classList.toggle('dark', isDark);
+            };
+            // Guarded first-frame bootstrap: all three backends append a
+            // "(dark)" token to the user agent in dark mode (WebView.cpp
+            // SetUserAgent: WebView2, WKWebView, WebKitGTK). Apply the dark
+            // class before the stylesheet paints, so the first frame has no
+            // light flash. The C++ injection stays the authoritative driver
+            // for later theme switches, guarded by the SwitchDarkMode check.
+            (function () {
+                try {
+                    if (navigator.userAgent.indexOf('(dark)') !== -1) {
+                        window.SwitchDarkMode(true);
+                    }
+                } catch (e) {
+                    // Any error: keep the light default.
+                }
+            })();
+        </script>
+        <style>
+            /* Pre-stylesheet dark-canvas guard: the first frame paints before
+               releasenote.css loads, so keep this background-color in sync with
+               the html.dark body rule in releasenote.css (the palette's single
+               source of truth). color-scheme: light replicates the :root guard,
+               keeping WebView2's dark PreferredColorScheme from mutating the
+               canvas; light mode declares nothing here, the canvas still takes
+               the body #F8F8F8 propagated up (CSS Backgrounds 3, section 3.11).
+               Keep this rule before the stylesheet link below. */
+            html.dark { color-scheme: light; background-color: #36363C; color: #EFEFF0; }
+        </style>
         <link rel="stylesheet" href="./releasenote.css" />
         <script src="./main.js"></script>
     </head>

@@ -18732,3 +18732,9 @@ msgstr ""
 "偵測到未受支撐的懸空結構。\n"
 "模型「%1%」有 %2% 個無法獲得支撐的懸空區域。嘗試調整支撐設定或重新擺放物件。"
 
+msgid "Upload Preprocessing"
+msgstr "上傳前置處理"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "檔案名稱不得包含以下字元：# * ; \\ / : \" < > |"
+

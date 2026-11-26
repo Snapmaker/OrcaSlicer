@@ -86,10 +86,9 @@ set(lisbslic3r_sources
     calib.hpp
     Circle.cpp
     Circle.hpp
-    clipper.cpp
-    clipper.hpp
     ClipperUtils.cpp
     ClipperUtils.hpp
+    ClipperZUtils.cpp
     ClipperZUtils.hpp
     Color.cpp
     Color.hpp
@@ -132,12 +131,14 @@ set(lisbslic3r_sources
     Feature/Interlocking/VoxelUtils.cpp
     Feature/Interlocking/VoxelUtils.hpp
     FileParserError.hpp
-    AllowlistManager.cpp
-    AllowlistManager.hpp
+    FilamentRulesManager.cpp
+    FilamentRulesManager.hpp
     FilamentColorLibrary.cpp
     FilamentColorLibrary.hpp
     FilamentHotBedNozzleRules.cpp
     FilamentHotBedNozzleRules.hpp
+    SupportFilamentRules.cpp
+    SupportFilamentRules.hpp
     Fill/Fill3DHoneycomb.cpp
     Fill/Fill3DHoneycomb.hpp
     Fill/FillAdaptive.cpp
@@ -458,6 +459,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     Slicing.cpp
     Slicing.hpp
+    Support/FlatInterfaceSupport.cpp
+    Support/FlatInterfaceSupport.hpp
     Support/SupportCommon.cpp
     Support/SupportCommon.hpp
     Support/SupportLayer.hpp
@@ -643,7 +646,7 @@ target_link_libraries(libslic3r
         assimp::assimp
         boost_libs
         cereal::cereal
-        clipper
+        Clipper2
         eigen
         glu-libtess
         JPEG::JPEG

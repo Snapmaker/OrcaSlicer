@@ -283,8 +283,11 @@ private:
             Microsoft::WRL::Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
                 [weak_self](HRESULT errorCode, LPCWSTR scriptId) -> HRESULT {
                     (void) scriptId;
-                    if (WebViewEdge *self = weak_self.get())
+                    if (WebViewEdge *self = weak_self.get()) {
+                        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [webview-bridge] [register_callback] handler="
+                                                << self->m_scriptMessageHandlerName.ToUTF8().data() << " hr=" << errorCode;
                         self->MarkBridgeScriptReady(SUCCEEDED(errorCode));
+                    }
                     return S_OK;
                 }).Get());
         if (FAILED(hr)) {
@@ -382,7 +385,12 @@ public:
 
     void LoadURL(const wxString &url) override
     {
-        if (!m_scriptMessageHandlerInstalled && url != wxString("about:blank")) {
+        if (!m_scriptMessageHandlerInstalled) {
+            // wxWebViewWebKit::Create() calls LoadURL() with an empty URL while
+            // creating the view. Ignore it so it cannot overwrite the pending URL
+            // or create a blank back/forward entry.
+            if (IsBlankUrl(url))
+                return;
             m_pendingUrl = url;
             return;
         }
@@ -601,8 +609,9 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
 #endif
 #ifdef __WXMAC__
         // WKWebView starts loading during Create(), before the delayed handler callback runs.
-        // Keep its initial document blank; the subclass flushes the pending URL after installation.
-        webView->Create(parent, wxID_ANY, wxString("about:blank"), wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
+        // Create without a navigation so about:blank does not enter the back/forward
+        // list; the pending URL is flushed after the script handler is installed.
+        webView->Create(parent, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         static_cast<WebViewWebKit *>(webView)->AttachNavigationGate();
 #else
         webView->Create(parent, wxID_ANY, url2, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);

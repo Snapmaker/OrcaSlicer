@@ -268,6 +268,15 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
 
+    // Using both of these parameters simultaneously may cause the connection of the wipe tower to become unstable.
+    if (config->opt_bool("wipe_tower_no_sparse_layers") &&
+        config->opt_float("wipe_tower_extra_rib_length") > EPSILON)
+    {
+        DynamicPrintConfig new_conf = *config;
+        new_conf.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(0.0));
+        apply(config, &new_conf);
+    }
+
     if (abs(config->option<ConfigOptionFloat>("xy_hole_compensation")->value) > 2)
     {
         const wxString msg_text = _(L("This setting is only used for model size tunning with small value in some cases.\n"
@@ -790,6 +799,20 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     (config->opt_int("skirt_height") > 1 || config->opt_enum<DraftShield>("draft_shield") != dsEnabled);
     toggle_line("support_speed", have_support_material || have_skirt_height);
     toggle_line("support_interface_speed", have_support_material && have_support_interface);
+    // Support top interface speed split: whether a given contact area is horizontal,
+    // sloped or curved is decided at slice time, so the entry must never be removed
+    // based on the model, the slice state or the support style. It follows the support
+    // enablement only (project convention for support settings); a preset with zero top
+    // interface layers keeps the entry visible and disables it instead of hiding it.
+    const bool have_top_interface_layers = config->opt_int("support_interface_top_layers") > 0;
+    toggle_line("support_top_interface_speed_split", have_support_material);
+    toggle_field("support_top_interface_speed_split", have_support_material && have_top_interface_layers);
+    bool top_interface_speed_split_on = have_support_material &&
+        config->opt_bool("support_top_interface_speed_split");
+    for (auto el : {"support_top_interface_top_speed", "support_top_interface_middle_speed", "support_top_interface_first_speed"}) {
+        toggle_line(el, top_interface_speed_split_on);
+        toggle_field(el, top_interface_speed_split_on && have_top_interface_layers);
+    }
 
     // BBS
     //toggle_field("support_material_synchronize_layers", have_support_soluble);
@@ -856,8 +879,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("fs_painted_zone_extra_perimeters", config->opt_bool("fs_surface_paint_only"));
 
     WipeTowerWallType wipe_tower_wall_type = config->opt_enum<WipeTowerWallType>("wipe_tower_wall_type");
+    // Snapmaker: rib length is forced to 0 by update_print_fff_config() when there are
+    // no sparse tower layers; keep the field visible (toggle_line unchanged) but read-only (toggle_field) in that state.
+    const bool rib_length_locked = config->opt_bool("wipe_tower_no_sparse_layers");
     toggle_line("wipe_tower_cone_angle", have_prime_tower && !is_BBL_Printer && wipe_tower_wall_type == WipeTowerWallType::wtwCone);
     toggle_line("wipe_tower_extra_rib_length", have_prime_tower && !is_BBL_Printer && wipe_tower_wall_type == WipeTowerWallType::wtwRib);
+    toggle_field("wipe_tower_extra_rib_length", !rib_length_locked);
     toggle_line("wipe_tower_rib_width", have_prime_tower && !is_BBL_Printer && wipe_tower_wall_type == WipeTowerWallType::wtwRib);
     toggle_line("wipe_tower_fillet_wall", have_prime_tower && !is_BBL_Printer && wipe_tower_wall_type == WipeTowerWallType::wtwRib);
     

@@ -21724,3 +21724,9 @@ msgstr ""
 "Nicht unterstützte Überhänge erkannt.\n"
 "Modell „%1%“ weist %2% Überhangbereich(e) auf, die nicht gestützt werden konnten. Versuchen Sie, die Einstellungen für Stützstrukturen anzupassen oder das Objekt neu auszurichten."
 
+msgid "Upload Preprocessing"
+msgstr "Upload-Vorbereitung"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Der Dateiname darf folgende Zeichen nicht enthalten: # * ; \\ / : \" < > |"
+

@@ -21621,3 +21621,9 @@ msgstr ""
 "Des surplombs non supportés ont été détectés.\n"
 "Le modèle \"%1%\" possède %2% région(s) de surplomb qui n'ont pas pu être supportées. Essayez d'ajuster les paramètres de support ou de réorienter l'objet."
 
+msgid "Upload Preprocessing"
+msgstr "Prétraitement du chargement"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Le nom de fichier ne peut pas contenir les caractères suivants : # * ; \\ / : \" < > |"
+

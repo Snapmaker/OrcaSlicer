@@ -68,7 +68,7 @@ void PrintHostSendDialog::init()
 
     const AppConfig* app_config = wxGetApp().app_config;
 
-    auto *label_dir_hint = new wxStaticText(this, wxID_ANY, _L("Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."));
+    auto *label_dir_hint = new wxStaticText(this, wxID_ANY, _L("The filename cannot contain the following characters: # * ; \\ / : \" < > |"));
     label_dir_hint->Wrap(CONTENT_WIDTH * wxGetApp().em_unit());
 
     content_sizer->Add(txt_filename, 0, wxEXPAND);

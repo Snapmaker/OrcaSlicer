@@ -941,6 +941,7 @@ static std::vector<std::string> s_Preset_print_options {
     "max_volumetric_extrusion_rate_slope", "max_volumetric_extrusion_rate_slope_segment_length","extrusion_rate_smoothing_external_perimeter_only",
     "inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
     "top_surface_speed", "support_speed", "support_object_xy_distance", "support_object_first_layer_gap", "support_interface_speed",
+    "support_top_interface_speed_split", "support_top_interface_top_speed", "support_top_interface_middle_speed", "support_top_interface_first_speed",
     "bridge_speed", "internal_bridge_speed", "gap_infill_speed", "travel_speed", "travel_speed_z", "initial_layer_speed",
     "outer_wall_acceleration", "initial_layer_acceleration", "top_surface_acceleration", "default_acceleration", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle", "skirt_height","single_loop_draft_shield", "draft_shield",
     "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_type", "brim_ears_max_angle", "brim_ears_detection_length", "enable_support", "support_type", "support_threshold_angle", "support_threshold_overlap","enforce_support_layers",
@@ -1000,45 +1001,48 @@ static std::vector<std::string> s_Preset_print_options {
      "dithering_local_z_gradient_middle_filament_window",
 };
 
-static std::vector<std::string> s_Preset_filament_options {
+static std::vector<std::string> s_Preset_filament_options{
     "filament_transmission_distance", "filament_full_spectrum_material_id",
-    /*"filament_colour", */ "default_filament_colour","required_nozzle_HRC","filament_diameter", "pellet_flow_coefficient", "filament_type", "filament_soluble", "filament_is_support",
-    "filament_max_volumetric_speed",
-    "filament_flow_ratio", "filament_density", "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower",
-    "nozzle_temperature", "nozzle_temperature_initial_layer",
+    /*"filament_colour", */ "default_filament_colour", "required_nozzle_HRC", "filament_diameter", "pellet_flow_coefficient",
+    "filament_type", "filament_soluble", "filament_is_support", "filament_max_volumetric_speed", "filament_flow_ratio", "filament_density",
+    "filament_adhesiveness_category", "filament_cost", "filament_minimal_purge_on_wipe_tower", "nozzle_temperature",
+    "nozzle_temperature_initial_layer",
     // BBS
     "cool_plate_temp", "textured_cool_plate_temp", "eng_plate_temp", "hot_plate_temp", "textured_plate_temp",
     "cool_plate_temp_initial_layer", "textured_cool_plate_temp_initial_layer", "eng_plate_temp_initial_layer",
     "hot_plate_temp_initial_layer", "textured_plate_temp_initial_layer", "supertack_plate_temp_initial_layer", "supertack_plate_temp",
     "graphic_effect_plate_temp", "graphic_effect_plate_temp_initial_layer",
     // "bed_type",
-    //BBS:temperature_vitrification
+    // BBS:temperature_vitrification
     "temperature_vitrification", "filament_is_high_temperature", "reduce_fan_stop_start_freq", "dont_slow_down_outer_wall",
-    "slow_down_for_layer_cooling", "cooling_slowdown_logic", "cooling_perimeter_transition_distance", "fan_min_speed",
-    "fan_max_speed", "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold", "overhang_threshold_participating_cooling", "close_fan_the_first_x_layers", "full_fan_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
+    "slow_down_for_layer_cooling", "cooling_slowdown_logic", "cooling_perimeter_transition_distance", "fan_min_speed", "fan_max_speed",
+    "enable_overhang_bridge_fan", "overhang_fan_speed", "overhang_fan_threshold", "overhang_threshold_participating_cooling",
+    "close_fan_the_first_x_layers", "full_fan_speed_layer", "fan_cooling_layer_time", "slow_down_layer_time", "slow_down_min_speed",
     "filament_start_gcode", "filament_end_gcode",
-    //exhaust fan control
-    "activate_air_filtration","during_print_exhaust_fan_speed","complete_print_exhaust_fan_speed",
+    // exhaust fan control
+    "activate_air_filtration", "during_print_exhaust_fan_speed", "complete_print_exhaust_fan_speed",
     // Retract overrides
-    "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above", "filament_retract_lift_below", "filament_retract_lift_enforce", "filament_retraction_speed", "filament_deretraction_speed", "filament_retract_restart_extra", "filament_retraction_minimum_travel",
-    "filament_retract_when_changing_layer", "filament_wipe", "filament_retract_before_wipe", "filament_retract_length_toolchange", "filament_retract_restart_extra_toolchange",
+    "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above", "filament_retract_lift_below",
+    "filament_retract_lift_enforce", "filament_retraction_speed", "filament_deretraction_speed", "filament_retract_restart_extra",
+    "filament_retraction_minimum_travel", "filament_retract_when_changing_layer", "filament_wipe", "filament_retract_before_wipe",
+    "filament_retract_length_toolchange", "filament_retract_restart_extra_toolchange",
     // Profile compatibility
-    "filament_vendor", "compatible_prints", "compatible_prints_condition", "compatible_printers", "compatible_printers_condition", "inherits",
-    //BBS
-    "filament_wipe_distance", "additional_cooling_fan_speed",
-    "nozzle_temperature_range_low", "nozzle_temperature_range_high",
-    //SoftFever
-    "enable_pressure_advance", "pressure_advance","adaptive_pressure_advance","adaptive_pressure_advance_model","adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges","chamber_temperature", "filament_shrink","filament_shrinkage_compensation_z", "support_material_interface_fan_speed","internal_bridge_fan_speed", "filament_notes" /*,"filament_seam_gap"*/,
-    "ironing_fan_speed",
-    "filament_loading_speed", "filament_loading_speed_start",
-    "filament_unloading_speed", "filament_unloading_speed_start", "filament_toolchange_delay", "filament_cooling_moves", "filament_stamping_loading_speed", "filament_stamping_distance",
-    "filament_cooling_initial_speed", "filament_cooling_final_speed", "filament_ramming_parameters",
-    "filament_multitool_ramming", "filament_multitool_ramming_volume", "filament_multitool_ramming_flow", "activate_chamber_temp_control",
-    "filament_long_retractions_when_cut","filament_retraction_distances_when_cut", "idle_temperature",
-    "filament_tower_ironing_area", "filament_tower_interface_pre_extrusion_dist",
-    "filament_tower_interface_pre_extrusion_length", "filament_tower_interface_print_temp",
-    "filament_flow_support"
-    };
+    "filament_vendor", "compatible_prints", "compatible_prints_condition", "compatible_printers", "compatible_printers_condition",
+    "inherits",
+    // BBS
+    "filament_wipe_distance", "additional_cooling_fan_speed", "nozzle_temperature_range_low", "nozzle_temperature_range_high",
+    // SoftFever
+    "enable_pressure_advance", "pressure_advance", "adaptive_pressure_advance", "adaptive_pressure_advance_model",
+    "adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges", "chamber_temperature", "filament_shrink",
+    "filament_shrinkage_compensation_z", "support_material_interface_fan_speed", "internal_bridge_fan_speed",
+    "filament_notes" /*,"filament_seam_gap"*/, "ironing_fan_speed", "filament_loading_speed", "filament_loading_speed_start",
+    "filament_unloading_speed", "filament_unloading_speed_start", "filament_toolchange_delay", "filament_cooling_moves",
+    "filament_stamping_loading_speed", "filament_stamping_distance", "filament_cooling_initial_speed", "filament_cooling_final_speed",
+    "filament_ramming_parameters", "filament_multitool_ramming", "filament_multitool_ramming_volume", "filament_multitool_ramming_flow",
+    "activate_chamber_temp_control", "filament_ramming_travel_time", "filament_pre_cooling_temperature",
+    "filament_long_retractions_when_cut", "filament_retraction_distances_when_cut", "idle_temperature",
+    "filament_tower_ironing_area", "filament_tower_interface_pre_extrusion_dist", "filament_tower_interface_pre_extrusion_length",
+    "filament_tower_interface_print_temp", "filament_flow_support"};
 
 static std::vector<std::string> s_Preset_machine_limits_options {
     "machine_max_acceleration_extruding", "machine_max_acceleration_retracting", "machine_max_acceleration_travel",
@@ -2478,6 +2482,10 @@ std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filamen
 void PresetCollection::save_current_preset(const std::string &new_name, bool detach, bool save_to_project, Preset* _curr_preset, const Preset* _current_printer)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
+    // Whether the source preset is a project embedded one
+    const bool curr_is_project_embedded = curr_preset.is_project_embedded;
+    // Old file path if the preset is relocated
+    std::string relocated_old_file;
     //BBS: add lock logic for sync preset in background
     std::string final_inherits;
     lock();
@@ -2499,6 +2507,9 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         preset.config = std::move(curr_preset.config);
         // The newly saved preset will be activated -> make it visible.
         preset.is_visible = true;
+        // Drop the inherits link carried over from a project embedded preset
+        if (!save_to_project && curr_is_project_embedded && preset.is_user())
+            preset.inherits().clear();
         //TODO: remove the detach logic
         if (detach) {
             // Clear the link to the parent profile.
@@ -2508,6 +2519,15 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
 			preset.renamed_from.clear();
             preset.m_excluded_from.clear();
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": save preset %1% , with detach")%new_name;
+        }
+        // Re-evaluate the storage location: root presets belong to the "base" folder
+        if (preset.is_user()) {
+            std::string new_file = this->path_for_preset(preset);
+            if (new_file != preset.file) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": preset %1% relocated %2% -> %3%")%new_name%preset.file%new_file;
+                relocated_old_file = preset.file;
+                preset.file        = new_file;
+            }
         }
         //BBS: add lock logic for sync preset in background
 
@@ -2536,7 +2556,7 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         preset.renamed_from.clear();
         preset.m_excluded_from.clear();
         preset.setting_id.clear();
-        if (detach) {
+        if (detach || (!save_to_project && curr_is_project_embedded)) {
         	// Clear the link to the parent profile.
         	inherits.clear();
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": save preset %1% , with detach")%new_name;
@@ -2554,17 +2574,12 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         preset.is_default  = false;
         preset.is_system   = false;
         preset.is_external = false;
+        preset.is_project_embedded = save_to_project;
         preset.file        = this->path_for_preset(preset);
         // The newly saved preset will be activated -> make it visible.
         preset.is_visible  = true;
         // Just system presets have aliases
         preset.alias.clear();
-        //BBS: add project embedded preset logic
-        if (save_to_project) {
-            preset.is_project_embedded = true;
-        }
-        else
-            preset.is_project_embedded = false;
         if (m_type == Preset::TYPE_PRINT)
             preset.config.option<ConfigOptionString>("print_settings_id", true)->value = new_name;
         else if (m_type == Preset::TYPE_FILAMENT)
@@ -2591,6 +2606,15 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         this->get_selected_preset().save(&(parent_preset->config));
     else
         this->get_selected_preset().save(nullptr);
+    // Remove the old files only after the new location is written
+    if (!relocated_old_file.empty()) {
+        if (boost::nowide::remove(relocated_old_file.c_str()) != 0)
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": failed to remove old preset file %1%") % relocated_old_file;
+        fs::path old_idx_file(relocated_old_file);
+        old_idx_file.replace_extension(".info");
+        if (fs::exists(old_idx_file))
+            boost::nowide::remove(old_idx_file.string().c_str());
+    }
 }
 
 bool PresetCollection::delete_current_preset()
@@ -2700,6 +2724,14 @@ const Preset* PresetCollection::get_preset_parent(const Preset& child) const
          preset == &child) ?
             nullptr :
             preset;
+}
+
+const DynamicPrintConfig& PresetCollection::get_config_for_preset(const Preset& preset) const
+{
+    // The filament tab edits a live preset. Callers that classify a preset by
+    // name must see those unsaved changes when it is the current edited preset.
+    const Preset& edited_preset = get_edited_preset();
+    return edited_preset.name == preset.name ? edited_preset.config : preset.config;
 }
 
 const Preset *PresetCollection::get_preset_base(const Preset &child) const

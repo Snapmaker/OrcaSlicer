@@ -17,6 +17,54 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: Poedit 3.8\n"
 
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+msgid "Suggestion"
+msgstr "建议"
+
+msgid "Current Value"
+msgstr "当前值"
+
+msgid "Recommended Value"
+msgstr "推荐值"
+
+msgid "Default Value"
+msgstr "默认值"
+
+msgid "When a support material is used as the support interface, we recommend the following settings:"
+msgstr "当使用支撑材料作为支撑接触面时，我们推荐以下设置:"
+
+msgid "You are no longer using support material. Restore these settings to the preset defaults?"
+msgstr "您已经不再使用支撑耗材。是否将以下设置恢复为预设默认值？"
+
+msgid "Are you sure you want to change to the recommended values?"
+msgstr "是否确认修改为推荐值？"
+
+msgid "Support Material Usage Guide"
+msgstr "支撑材料使用指南"
+
+msgid "Using support material for the first time? We strongly recommend reading the official guide first to avoid unexpected print results."
+msgstr "首次使用支撑材料？我们强烈建议您先阅读官方指南,以免不符合预期的打印效果；"
+
+msgid "If you want to use this material for support printing, you can go to the process parameters and change the \"Support/Raft Interface\" parameter to the corresponding material number. We will recommend suitable support settings for you."
+msgstr "若您想要使用该材料来打印支撑，您可以前往工艺参数中将“支撑/筏层界面”参数改为对应编号的耗材，我们将为您推荐合适的支撑参数。"
+
+msgid "Support for PLA is brittle and may break when it is used as the support base.\nUse it as the support base anyway?"
+msgstr "Support for PLA 较脆，用作支撑主体时可能断裂。\n仍要将其用作支撑主体吗？"
+
+msgid "PLA and PETG do not bond together. The following support settings are recommended:"
+msgstr "PLA 和 PETG 无法粘接在一起。推荐以下支撑设置："
+
+msgid "Change these settings automatically?"
+msgstr "自动更改这些设置？"
+
+msgid "View User Guide"
+msgstr "查看用户指南"
+
+msgid "Don't remind me again"
+msgstr "不再提醒"
+
 msgid "Enable model shadows"
 msgstr "显示模型阴影"
 
@@ -31,6 +79,9 @@ msgstr "\"%s\" 细分后面数将超过 100 万，可能增加切片时间。是
 
 msgid "\"%s\" part's mesh contains errors. Please repair it first."
 msgstr "\"%s\" 零件的网格存在错误，请先修复。"
+
+msgid "Subdivision discarded: the model changed while it was running"
+msgstr "细分结果已丢弃：运行期间模型发生了变化"
 
 msgid "Current AMS humidity"
 msgstr "当前AMS湿度"
@@ -2055,7 +2106,7 @@ msgstr "当前需要重启以使预设生效"
 msgid "Print Preprocessing"
 msgstr "打印预处理"
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr "上传预处理"
 
 msgid "Wait for the temperature when changing tools"
@@ -8829,6 +8880,9 @@ msgstr "当前仅支持使用相对挤出器寻址（use_relative_e_distances=1�
 msgid "Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off."
 msgstr "只有当'single_extruder_multi_material'关闭时，擦拭塔才支持防渗。"
 
+msgid "Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) below zero. Please reduce the absolute value of the temperature variation or raise the nozzle temperature."
+msgstr "已启用 Ooze 预防：待机温差（%1%°C）会使耗材 %2% 的喷嘴温度降至零度以下（喷嘴温度 %3%°C，首层喷嘴温度 %4%°C）。请减小温度变化的绝对值或提高喷嘴温度。"
+
 msgid "The prime tower is currently only supported for the Marlin, RepRap/Sprinter, RepRapFirmware and Repetier G-code flavors."
 msgstr "擦拭塔目前仅支持Marlin、RepRap/Sprinter、RepRapFirmware和Repetier G-code风格。"
 
@@ -9915,6 +9969,12 @@ msgstr "顺时针"
 msgid "Height to rod"
 msgstr "到横杆高度"
 
+msgid "Distance to rod"
+msgstr "到横杆的距离"
+
+msgid "Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing."
+msgstr "喷嘴尖端到横杆较远一侧边缘的水平距离。用于逐件打印时的避障。"
+
 msgid "Distance of the nozzle tip to the lower rod. Used for collision avoidance in by-object printing."
 msgstr "喷嘴尖端到下方滑杆的距离。用于在逐件打印中避免碰撞。"
 
@@ -10231,6 +10291,18 @@ msgstr "多色尖端成型流量"
 
 msgid "Flow used for ramming the filament before the tool change."
 msgstr "换色前耗材尖端成型的流量"
+
+msgid "Travel time after ramming"
+msgstr "尖端成型后的空驶时间"
+
+msgid "To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. This setting defines the travel time. Set to 0 to disable. Valid range is 0-5 seconds."
+msgstr "为了防止溢料，尖端成型完成后，喷嘴会进行一段时间的反向空驶，该设置用于定义空驶时间，0表示禁用。有效范围为 0-5 秒。"
+
+msgid "Pre-cooling target temperature"
+msgstr "预降温目标温度"
+
+msgid "To prevent oozing, the nozzle temperature is lowered when printing the ramming line. Therefore, the ramming line time must be longer than the cooling time. Set to 0 to disable."
+msgstr "为了防止溢料，打印尖端成型线时会降低喷嘴温度。因此，尖端成型线时间必须大于冷却时间。0表示禁用。"
 
 msgid "Density"
 msgstr "密度"
@@ -12032,6 +12104,9 @@ msgstr "无稀疏层 （实验）"
 msgid "If enabled, the wipe tower will not be printed on layers with no tool changes. On layers with a tool change, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print."
 msgstr "如果启用，将不会在没有换色的层打印擦拭塔。存在换色的层时，挤出机将降低高度打印擦拭塔。用户应该确保不会与打印内容发生冲突。"
 
+msgid "The relative position of the model and the prime tower does not meet the requirements of the \"No sparse layers\" feature. Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\"."
+msgstr "模型与擦料塔的相对位置不满足“无稀疏层”功能的要求。请调整它们的相对位置、降低模型高度，或关闭“无稀疏层”。"
+
 msgid "Prime all printing extruders"
 msgstr "所有挤出机画线"
 
@@ -12180,9 +12255,11 @@ msgid "Top interface spacing"
 msgstr "顶部接触面线距"
 
 msgid ""
-"Spacing of interface lines. Zero means solid interface.\n"
-"Force using solid interface when support ironing is enabled."
+"Spacing of top interface lines. Zero means solid interface.\n"
+"Support ironing makes the top and raft interfaces solid. The bottom interface keeps its own spacing."
 msgstr ""
+"顶部接触面走线的线距。0 表示实心接触面。\n"
+"开启支撑熨烫后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Bottom interface spacing"
 msgstr "底部接触面线距"
@@ -12374,8 +12451,8 @@ msgstr "这个设置决定是否为树状支撑内部的空腔生成填充。"
 msgid "Ironing Support Interface"
 msgstr "支撑界面熨烫"
 
-msgid "Ironing is using small flow to print on same height of support interface again to make it more smooth. This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too."
-msgstr ""
+msgid "Ironing smooths the support interface with a low-flow pass at the same height. When enabled, the top and raft interfaces are printed solid. The bottom interface keeps its own spacing."
+msgstr "熨烫会在同一高度以低流量再铺一遍，使支撑接触面更平滑。开启后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Support Ironing Pattern"
 msgstr "支撑熨烫图案"
@@ -15328,8 +15405,8 @@ msgstr "面和面组装"
 msgid "Point and point assembly"
 msgstr "点和点组装"
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
-msgstr "在文件名中勿使用特殊字符#, *, ;, \\, /, :, \", <, >或|。"
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "文件名不得包含以下字符：# * ; \\ / : \" < > |"
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
 msgstr "文件名'%s'包含特殊字符（# * ; \\ / : \" < > |）可能会导致问题。是否继续？"
@@ -16022,6 +16099,78 @@ msgstr "正在计算纹理颜色..."
 
 msgid "Repairing mesh"
 msgstr "正在修复网格"
+msgid "Local Subdivision"
+msgstr "局部细分"
+
+msgid "Global Subdivision"
+msgstr "全局细分"
+
+msgid "Subdivision level"
+msgstr "细分层数"
+
+msgid "Subdivide"
+msgstr "细分"
+
+msgid "Selected facets"
+msgstr "已选面数"
+
+msgid "Select facets"
+msgstr "选择面片"
+
+msgid "Unselect facets"
+msgstr "取消选择面片"
+
+msgid "Erase all selection"
+msgstr "清除所有选择"
+
+msgid "Detect geometry edge"
+msgstr "检测几何边缘"
+
+msgid "Entering Local subdivision"
+msgstr "进入局部细分"
+
+msgid "Leaving Local subdivision"
+msgstr "退出局部细分"
+
+msgid "Local subdivision facet selection"
+msgstr "局部细分面选择"
+
+msgid "Subdivision started"
+msgstr "细分开始"
+
+msgid "Subdivision finished"
+msgstr "细分完成"
+
+msgid "Subdivision failed"
+msgstr "细分失败"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域无法细分（存在非流形边或退化几何）。"
+
+#, c-format
+msgid "Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry; reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域无法细分（存在非流形边或退化几何；到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains non-manifold edges."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在非流形边。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains degenerate geometry."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在退化几何。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains non-manifold edges (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在非流形边（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains degenerate geometry (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在退化几何（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+msgid "The selected region has no faces that can be subdivided."
+msgstr "所选区域没有可细分的面。"
+
 msgid "Enable Snapmaker Space"
 msgstr "开启模型站"
 
@@ -16071,6 +16220,30 @@ msgstr "参与冷却降速的悬垂阈值"
 
 msgid "Decide which overhang part join the cooling function to slow down the speed. Expressed as percentage which indicates how much width of the line is without support from the lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree."
 msgstr "决定哪部分悬垂结构参与冷却降速。以线宽无下层支撑的比例表示。100% 表示无论悬垂程度如何，所有外墙都强制参与冷却降速。"
+
+msgid "Split top interface speeds"
+msgstr "支撑顶部接触面速度细分"
+
+msgid "Split the top support interface speed per actual interface layer group of each separate horizontal contact area.\n\nApplies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides always keep the original support interface speed, as do areas that cannot be reliably identified as horizontal.\n\nWhen enabled, the top interface layers below each separate horizontal contact area are classified independently: the interface layer closest to the model underside is printed with the top interface speed, the deepest interface layer of that group with the first layer speed, and the layers in between with the middle layer speed. This also applies when a top Z distance is configured; the outermost interface layer below the gap is still the top layer.\n\nWhen the interface group is a single layer, the top speed is used; when it has two layers, the first and the top speeds are used. Contact areas that are geometrically separate are always classified independently, even when the support body below them is connected, and the same applies to separate tips of the same tree support."
+msgstr "按每个独立水平接触区域实际生成的界面层组细分支撑顶部界面速度。\n\n仅适用于水平（平行于打印平台）的模型下表面。倾斜与曲面下表面始终使用原有支撑界面速度，无法可靠识别为水平面的区域同样回退。\n\n开启后，每个独立水平接触区域下方的顶部界面层独立分类：最靠近模型下表面的界面层使用顶层接触面速度，该层组最深的界面层使用第一层接触面速度，中间各层使用中间层接触面速度。设置顶部 Z 间距时同样适用；间隙下方最外侧的界面层仍为顶层。\n\n界面层组只有一层时使用顶层速度；两层时使用第一层与顶层速度。几何上独立的接触区域始终独立分类，即使下方支撑主体相连；同一树支撑的不同树尖同样如此。"
+
+msgid "Top interface top layer"
+msgstr "顶层接触面速度"
+
+msgid "Speed of the top interface layer closest to a horizontal model underside. Sloped and curved undersides are not affected and keep the support interface speed. Requires \"Split top interface speeds\" to be enabled."
+msgstr "距水平模型下表面最近的顶部界面层速度。倾斜与曲面下表面不受影响，继续使用支撑界面速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface middle layers"
+msgstr "中间层接触面速度"
+
+msgid "Speed of the top interface layers between the deepest one and the one closest to a horizontal model underside. Requires \"Split top interface speeds\" to be enabled."
+msgstr "水平接触组中最深层与最靠近模型下表面的界面层之间各层的速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface first layer"
+msgstr "第一层接触面速度"
+
+msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgstr "每个水平顶部接触面层组最底部实际打印层的速度，无论该层是否接触支撑主体。这里的“第一层”指该界面层组中的层，而非打印任务首层。需开启“支撑顶部接触面速度细分”。"
 
 msgid "Jump to: Support on build plate only"
 msgstr "跳转到：仅在打印板上生成支撑"
@@ -16488,3 +16661,116 @@ msgstr "耗材 %d 混色比例过低，可能会影响混色效果。"
 
 msgid "Filament %d mix ratio is too high and may affect the mixing result."
 msgstr "耗材 %d 混色比例过高，可能会影响混色效果。"
+msgid " (%d of %d objects change)"
+msgstr "（%d / %d 个对象会更改）"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr "查看转换报告"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr "U1 转换报告"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr "无法显示转换报告。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr "工艺预设"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr "已迁移工艺参数：%s 项"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr "耗材映射"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr "警告（%d）"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file path is invalid."
+msgstr "源文件路径无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file was not found."
+msgstr "未找到源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file could not be read."
+msgstr "无法读取源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is damaged or invalid."
+msgstr "3MF 文件已损坏或无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains duplicate entries."
+msgstr "3MF 文件包含重名条目。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is missing required content."
+msgstr "3MF 文件缺少必需的内容。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains invalid model references."
+msgstr "3MF 文件包含无效的模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains circular model references."
+msgstr "3MF 文件包含循环模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains invalid data."
+msgstr "源文件包含无效数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "This file format version is not supported."
+msgstr "暂不支持此文件格式版本。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains unsupported data or features."
+msgstr "源文件包含暂不支持的数据或功能。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid geometry."
+msgstr "模型包含无效几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid position, rotation, or scale data."
+msgstr "模型的位置、旋转或缩放数据无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The file contains no valid model geometry."
+msgstr "文件中没有有效的模型几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model hierarchy is invalid."
+msgstr "模型层级结构无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model nesting depth or instance count exceeds the supported limit."
+msgstr "模型嵌套层级或实例数量超出支持范围。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The project filament configuration could not be recognized."
+msgstr "无法识别项目耗材配置。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Internal error."
+msgstr "内部错误。"

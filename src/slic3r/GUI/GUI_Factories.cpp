@@ -136,7 +136,9 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_object_xy_distance", "",21}, {"bridge_no_support", "",22},{"max_bridge_length", "",23},{"support_critical_regions_only", "",24},{"support_remove_small_overhang","",28},
                     {"support_object_first_layer_gap","",29}
                             }},
-    { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13}
+    { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13},
+                    {"support_top_interface_speed_split", "",14}, {"support_top_interface_top_speed", "",15},
+                    {"support_top_interface_middle_speed", "",16}, {"support_top_interface_first_speed", "",17}
                     }}
 };
 
@@ -1993,8 +1995,16 @@ void MenuFactory::append_menu_item_simplify(wxMenu* menu)
 
 void MenuFactory::append_menu_item_smooth_mesh(wxMenu* menu)
 {
-    wxMenuItem* menu_item = append_menu_item(
-        menu, wxID_ANY, _L("Subdivision mesh") + _L("(Lost color)"), "", [](wxCommandEvent&) { obj_list()->smooth_mesh(); }, "", menu,
+    wxMenu* subdivision_menu = new wxMenu();
+    if (!subdivision_menu)
+        return;
+    append_menu_item(subdivision_menu, wxID_ANY, _L("Global Subdivision"), "",
+        [](wxCommandEvent&) { obj_list()->smooth_mesh(); }, "", menu,
+        []() { return plater()->can_smooth_mesh(); }, m_parent);
+    append_menu_item(subdivision_menu, wxID_ANY, _L("Local Subdivision"), "",
+        [](wxCommandEvent&) { obj_list()->smooth_mesh_local(); }, "", menu,
+        []() { return plater()->can_smooth_mesh(); }, m_parent);
+    append_submenu(menu, subdivision_menu, wxID_ANY, _L("Subdivision mesh") + _L("(Lost color)"), "", "",
         []() { return plater()->can_smooth_mesh(); }, m_parent);
 }
 

@@ -554,8 +554,8 @@ std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     gcodegen.m_writer.add_object_end_labels(gcode);
 
     double current_z = gcodegen.writer().get_position().z();
-    if (z == -1.) // in case no specific z was provided, print at the logical layer Z;
-        z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z; // defer to the writer's physical Z while priming, before change_layer() has run
+    if (z == -1.) // in case no specific z was provided, print at current_z pos
+        z = current_z;
     if (!is_approx(z, current_z)) {
         gcode += gcodegen.writer().retract();
         gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
@@ -799,7 +799,7 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     Vec2f wipe_tower_offset = (tcr.priming ? Vec2f::Zero() : m_wipe_tower_pos) + m_rib_offset;
     float wipe_tower_rotation = tcr.priming ? 0.f : alpha;
 
-	// For Snapmaker Artision
+    // For Snapmaker Artision
     gcodegen.m_next_wipe_x = 0;
     gcodegen.m_next_wipe_y = 0;
     auto transformed_pos = Eigen::Rotation2Df(wipe_tower_rotation) * tcr.start_pos + wipe_tower_offset;
@@ -811,8 +811,8 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     Vec2f plate_origin_2d(m_plate_origin(0), m_plate_origin(1));
 
     double current_z = gcodegen.writer().get_position().z();
-    if (z == -1.) // in case no specific z was provided, print at the logical layer Z;
-        z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z; // defer to the writer's physical Z while priming, before change_layer() has run
+    if (z == -1.) // in case no specific z was provided, print at current_z pos
+        z = current_z;
 
     const bool will_go_down = !is_approx(z, current_z);
     if (!tcr.priming && (tcr.is_finish_first || will_go_down)) {
@@ -871,15 +871,32 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         check_add_eol(start_pos_str);
         nozzle_change_gcode_trans += start_pos_str;
         nozzle_change_gcode_trans += gcodegen.unretract();
-        nozzle_change_gcode_trans += transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
+        std::string nozzle_change_gcode = transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
         gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
         gcodegen.m_wipe.reset_path();
         for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
             gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
-        nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false);
+        std::string nozzle_change_retract_str = gcodegen.retract(tcr.is_tool_change, false);
+        check_add_eol(nozzle_change_retract_str);
+        size_t ramming_travel_pos = nozzle_change_gcode.find(WipeTower2::ramming_travel_tag());
+        if (ramming_travel_pos != std::string::npos) {
+            nozzle_change_gcode_trans += nozzle_change_gcode.substr(0, ramming_travel_pos);
+            nozzle_change_gcode_trans += nozzle_change_retract_str;
+            nozzle_change_gcode_trans += nozzle_change_gcode.substr(ramming_travel_pos);
+        } else {
+            nozzle_change_gcode_trans += nozzle_change_gcode;
+            nozzle_change_gcode_trans += nozzle_change_retract_str;
+        }
         end_filament_gcode_str = nozzle_change_gcode_trans + end_filament_gcode_str;
     }
     end_filament_gcode_str = toolchange_retract_str + end_filament_gcode_str;
+
+    if (!tcr.priming && needs_toolchange && will_go_down && !m_tower_ahead_of_models) {
+        std::string restore_layer_z_str = gcodegen.writer().travel_to_z(current_z, 
+            "Restore layer Z before toolchange to avoid collision with printed parts", true);
+        check_add_eol(restore_layer_z_str);
+        end_filament_gcode_str += restore_layer_z_str;
+    }
 
     std::string toolchange_gcode_str = end_filament_gcode_str;
     std::string deretraction_str;
@@ -926,6 +943,13 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         toolchange_gcode_str += gcodegen.set_extruder(new_extruder_id, tcr.print_z, false);
     }
 
+    if (!gcodegen.config().wipe_tower_wall_gap.value && !tcr.priming && needs_toolchange) {
+        Point target_obj = wipe_tower_point_to_object_point(
+            gcodegen, tool_change_start_pos + plate_origin_2d);
+        toolchange_gcode_str += gcodegen.writer().travel_to_xy(gcodegen.point_to_gcode(target_obj), "Travel to wipe tower");
+        gcodegen.set_last_pos(target_obj);
+    }
+
     // Return detour: route back from the safe position to the wipe tower, avoiding the tower body
     if (has_detour_bbox && needs_toolchange) {
         Point start_obj = gcodegen.last_pos();
@@ -951,6 +975,10 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
                 toolchange_gcode_str += gcodegen.writer().travel_to_xy(
                     gcodegen.point_to_gcode(detour.points[i]), "Return to wipe tower");
             }
+        } else {
+            gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+            toolchange_gcode_str += gcodegen.writer().travel_to_xy(
+                gcodegen.point_to_gcode(target_obj), "Return to wipe tower");
         }
         gcodegen.set_last_pos(target_obj);
     }
@@ -988,14 +1016,9 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
     // A phony move to the end position at the wipe tower.
     gcodegen.writer().travel_to_xy((end_pos + plate_origin_2d).cast<double>());
     gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, end_pos + plate_origin_2d));
-    // Return to the logical layer the model printing resumes at. current_z is only
-    // the writer's physical Z on entry, which may still be the previous layer while
-    // the layer change is deferred - returning there would dip below the new layer
-    // and cross back over the model.
-    const double return_z = gcodegen.nominal_z() > 0. ? gcodegen.nominal_z() : current_z;
-    if (!is_approx(z, return_z)) {
+    if (!is_approx(z, current_z)) {
         gcode += gcodegen.writer().retract();
-        gcode += gcodegen.writer().travel_to_z(return_z, "Travel back up to the current object layer.");
+        gcode += gcodegen.writer().travel_to_z(current_z, "Travel back up to the topmost object layer.");
         gcode += gcodegen.writer().unretract();
     }
     else {
@@ -1126,7 +1149,7 @@ Polyline WipeTowerIntegration::generate_path_to_wipe_tower(const Point& start_po
     bool is_bbx_in_bed = true;
     Points avoid_points = avoid_polygon_inner.polygon().points;
     for (auto& wipe_tower_bbx_p : avoid_points) {
-        if (ClipperLib::PointInPolygon(wipe_tower_bbx_p, bed_polygon.points) != 1) {
+        if (! contains(bed_polygon, wipe_tower_bbx_p, false)) {
             is_bbx_in_bed = false;
             break;
         }
@@ -1383,8 +1406,13 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
     auto emit_local_z_unplanned_toolchange = [&]() -> std::string {
         if (extruder_id < 0 || !gcodegen.writer().need_toolchange(extruder_id))
             return "";
-        const double current_z          = gcodegen.writer().get_position().z();
-        const double tower_z            = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        const double current_z = gcodegen.writer().get_position().z();
+        double tower_z = local_z_nominal_layer_z >= 0. ? local_z_nominal_layer_z : current_z;
+        if (gcodegen.config().wipe_tower_no_sparse_layers.value && m_layer_idx >= 0 &&
+            size_t(m_layer_idx) < m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
+            const float tower_layer_height = m_tool_changes[m_layer_idx].front().layer_height;
+            tower_z = (m_last_wipe_tower_print_z > EPSILON) ? m_last_wipe_tower_print_z : tower_layer_height;
+        }
         const double toolchange_print_z = tower_z - gcodegen.config().z_offset.value;
 
         if (m_layer_idx >= 0 && size_t(m_layer_idx) < m_local_z_tool_changes.size() &&
@@ -1625,9 +1653,7 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
                 bool   ignore_sparse = false;
                 if (gcodegen.config().wipe_tower_no_sparse_layers.value && !m_tool_changes[m_layer_idx].empty()) {
                     wipe_tower_z  = m_last_wipe_tower_print_z;
-                    ignore_sparse = (m_tool_changes[m_layer_idx].size() == 1 &&
-                                     m_tool_changes[m_layer_idx].front().initial_tool == m_tool_changes[m_layer_idx].front().new_tool &&
-                                     m_layer_idx != 0);
+                    ignore_sparse = no_sparse_layer_skipped(m_tool_changes[m_layer_idx], m_layer_idx, false);
                     if (m_tool_change_idx == 0 && !ignore_sparse)
                         wipe_tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
                 }
@@ -1654,8 +1680,7 @@ std::string WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
         bool   ignore_sparse = false;
         if (gcodegen.config().wipe_tower_no_sparse_layers.value && !m_tool_changes[m_layer_idx].empty()) {
             wipe_tower_z  = m_last_wipe_tower_print_z;
-            ignore_sparse = (m_tool_changes[m_layer_idx].size() == 1 &&
-                             m_tool_changes[m_layer_idx].front().initial_tool == m_tool_changes[m_layer_idx].front().new_tool);
+            ignore_sparse = no_sparse_layer_skipped(m_tool_changes[m_layer_idx], m_layer_idx, true);
             if (m_tool_change_idx == 0 && !ignore_sparse)
                 wipe_tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
         }
@@ -3427,6 +3452,23 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
                                                             print.wipe_tower_data().bbx));
                 m_wipe_tower->set_wipe_tower_bbx(print.get_wipe_tower_bbx());
                 m_wipe_tower->set_rib_offset(print.get_rib_offset());
+                {
+                    // Same world frame as the no-sparse-layers Y-overlap check in Print::export_gcode():
+                    // both extents include the plate origin and the instance shifts.
+                    bool tower_ahead = false;
+                    if (!print.wipe_tower_data().tool_changes.empty()) {
+                        const BoundingBoxf tower_bbx = get_wipe_tower_extrusions_extents(
+                            print, print.wipe_tower_data().tool_ordering.back().print_z);
+                        tower_ahead = tower_bbx.defined;
+                        for (const PrintObject *print_object : print.objects()) {
+                            const BoundingBoxf object_bbx = get_print_object_extrusions_extents(
+                                *print_object, std::numeric_limits<coordf_t>::max());
+                            if (tower_ahead && object_bbx.defined && object_bbx.max.y() >= tower_bbx.min.y())
+                                tower_ahead = false;
+                        }
+                    }
+                    m_wipe_tower->set_tower_ahead_of_models(tower_ahead);
+                }
                 // BBS
                 file.write(m_writer.travel_to_z(initial_layer_print_height + m_config.z_offset.value, "Move to the first layer height"));
 
@@ -5853,9 +5895,9 @@ LayerResult GCode::process_layer(const Print& print,
             const SupportLayer& support_layer = *layer_to_print.support_layer;
             const PrintObject&  object        = *layer_to_print.original_object;
             if (!support_layer.support_fills.entities.empty()) {
-                ExtrusionRole role          = support_layer.support_fills.role();
-                bool          has_support   = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
-                bool          has_interface = role == erMixed || role == erSupportMaterialInterface;
+                ExtrusionRole role = support_layer.support_fills.role();
+                bool has_support = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
+                bool has_interface = role == erMixed || role == erSupportMaterialInterface || role == erIroning;
                 // Extruder ID of the support base. -1 if "don't care".
                 unsigned int support_extruder = object.config().support_filament.value - 1;
                 // Shall the support be printed with the active extruder, preferably with non-soluble, to avoid tool changes?
@@ -6341,7 +6383,50 @@ LayerResult GCode::process_layer(const Print& print,
                                 << " print_z=" << print_z
                                 << " path_passes=" << local_z_pass_refs.size();
         gcode += "; local-z phase-b path passes begin\n";
+        auto local_z_object_start = [&](const InstanceToPrint& instance_to_print) {
+            const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+            if (!m_enable_exclude_object)
+                return;
+            if (is_BBL_Printer()) {
+                m_writer.set_object_start_str(std::string("; start printing object, unique label id: ") +
+                                              std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
+                                              _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
+            }
+            else {
+                const auto gflavor = print.config().gcode_flavor.value;
+                if (gflavor == gcfKlipper) {
+                    m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
+                                                  get_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                }
+                else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                    m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
+                }
+            }
+        };
+        auto local_z_object_end = [&](const InstanceToPrint& instance_to_print) {
+            const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+            if (!m_writer.is_object_start_str_empty()) {
+                m_writer.set_object_start_str("");
+            }
+            else if (m_enable_exclude_object) {
+                if (is_BBL_Printer()) {
+                    m_writer.set_object_end_str(std::string("; stop printing object, unique label id: ") +
+                                                std::to_string(instance_to_print.label_object_id) + "\n" + "M625\n");
+                }
+                else {
+                    const auto gflavor = print.config().gcode_flavor.value;
+                    if (gflavor == gcfKlipper) {
+                        m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
+                                                    get_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                    }
+                    else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        m_writer.set_object_end_str(std::string("M486 S-1\n"));
+                    }
+                }
+            }
+        };
         auto emit_local_z_toolchange = [&](unsigned int extruder_id, double toolchange_print_z) {
+            m_writer.add_object_end_labels(gcode);
             if (has_wipe_tower && m_wipe_tower) {
                 gcode += m_wipe_tower->tool_change(*this, int(extruder_id), false, true, print_z + m_config.z_offset.value);
                 // Local-Z phase-b uses the wipe tower outside the normal per-layer
@@ -6383,6 +6468,7 @@ LayerResult GCode::process_layer(const Print& print,
                                      << " pass_print_z=" << pass_plan.print_z
                                      << " pass_flow_height=" << pass_plan.flow_height
                                      << " extruder=" << local_extruder_id;
+            m_writer.add_object_end_labels(gcode);
             if (std::abs(m_writer.get_position().z() - pass_z) > EPSILON) {
                 gcode += this->retract(false, false, LiftType::NormalLift);
                 gcode += m_writer.travel_to_z(pass_z, "Local-Z path pass");
@@ -6418,19 +6504,22 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.reduce_crossing_wall.value = false;
                 m_avoid_crossing_perimeters.disable_once();
 
-                const Point& offset = instance_to_print.print_object.instances()[instance_to_print.instance_id].shift;
+                const auto& inst  = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+                const Point& offset = inst.shift;
                 std::pair<const PrintObject*, Point> this_object_copy(&instance_to_print.print_object, offset);
                 if (m_last_obj_copy != this_object_copy)
                     m_avoid_crossing_perimeters.use_external_mp_once();
                 m_last_obj_copy = this_object_copy;
                 this->set_origin(unscale(offset));
 
+                local_z_object_start(instance_to_print);
                 for (ObjectByExtruder::Island& island : instance_to_print.object_by_extruder.islands) {
                     gcode += this->extrude_perimeters(print, island.by_region, first_layer, false);
                     gcode += this->extrude_infill(print, island.by_region, false);
                     gcode += this->extrude_perimeters(print, island.by_region, first_layer, true);
                     gcode += this->extrude_infill(print, island.by_region, true);
                 }
+                local_z_object_end(instance_to_print);
                 m_config.reduce_crossing_wall.value = saved_reduce_crossing_wall;
             }
 
@@ -6461,6 +6550,7 @@ LayerResult GCode::process_layer(const Print& print,
         }
         nominal_layer_start_extruder = local_z_phase_b_active_extruder;
 
+        m_writer.add_object_end_labels(gcode);
         if (std::abs(m_writer.get_position().z() - nominal_layer_z) > EPSILON) {
             gcode += this->retract(false, false, LiftType::NormalLift);
             gcode += m_writer.travel_to_z(nominal_layer_z, "Local-Z return to nominal layer");
@@ -7545,9 +7635,69 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
 
         const double support_speed           = this->process_flow_value(m_config.support_speed);
         const double support_interface_speed = this->process_flow_value(m_config.support_interface_speed);
+
+        // Support top interface speed split (horizontal contact groups only): resolve the
+        // per class speeds from the object config (honoring object overrides). Interface
+        // entities carry the class of their source region; unclassified entities and
+        // non interface roles keep the role based speed. With all three speeds equal to
+        // the interface speed the split is a no-op and stays inactive.
+        double split_speeds[3] = { -1., -1., -1. };
+        bool   top_speed_split_active = false;
+        if (m_config.support_top_interface_speed_split &&
+            (support_extrusion_role == erSupportMaterialInterface || support_extrusion_role == erSupportMaterial || support_extrusion_role == erMixed) &&
+            m_layer != nullptr && m_layer->object() != nullptr) {
+            const PrintObject &object = *m_layer->object();
+            if (object.config().support_top_interface_speed_split) {
+                const size_t flow_idx = get_config_idx(object.config(), ConfigFlowDomain::Process,
+                    m_writer.extruder() != nullptr ? m_writer.extruder()->id() : 0);
+                auto object_speed = [&object, flow_idx](const char *key) -> double {
+                    const ConfigOptionFloats *opt = object.config().option<ConfigOptionFloats>(key);
+                    return (opt != nullptr && opt->size() > flow_idx) ? opt->get_at(flow_idx) : 0.;
+                };
+                const double top    = object_speed("support_top_interface_top_speed");
+                const double middle = object_speed("support_top_interface_middle_speed");
+                const double first  = object_speed("support_top_interface_first_speed");
+                // Absolute speed tolerance in mm/s: skip split selection when all three
+                // speeds differ from the ordinary interface speed by less than 0.01 mm/s.
+                if (support_interface_speed > 0. &&
+                    ! (std::abs(top - support_interface_speed) < 0.01 &&
+                       std::abs(middle - support_interface_speed) < 0.01 &&
+                       std::abs(first - support_interface_speed) < 0.01)) {
+                    top_speed_split_active = true;
+                    split_speeds[0] = top;
+                    split_speeds[1] = middle;
+                    split_speeds[2] = first;
+                }
+            }
+        }
+
+        const bool flat_split_trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
         for (const ExtrusionEntity* ee : extrusions) {
             ExtrusionRole role = ee->role();
             assert(role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition || role == erIroning);
+            if (flat_split_trace && (role == erSupportMaterialInterface || role == erSupportTransition)) {
+                const int dbg_class = ee->top_speed_split_class();
+                double dbg_len = 0.;
+                const ExtrusionPath* dbg_p = nullptr;
+                {
+                    const ExtrusionPath* dp = dynamic_cast<const ExtrusionPath*>(ee);
+                    const ExtrusionMultiPath* dm = dynamic_cast<const ExtrusionMultiPath*>(ee);
+                    const ExtrusionLoop* dl = dynamic_cast<const ExtrusionLoop*>(ee);
+                    const ExtrusionEntityCollection* dc = dynamic_cast<const ExtrusionEntityCollection*>(ee);
+                    if (dp) { dbg_len = dp->length(); dbg_p = dp; }
+                    else if (dm) { dbg_len = dm->length(); if (! dm->paths.empty()) dbg_p = &dm->paths.front(); }
+                    else if (dl) { dbg_len = dl->length(); if (! dl->paths.empty()) dbg_p = &dl->paths.front(); }
+                    else if (dc) for (const ExtrusionEntity* de : dc->entities) dbg_len += de->length();
+                }
+                BOOST_LOG_TRIVIAL(debug) << Slic3r::format(
+                    "SPLITGCODE layer_z=%.2f role=%s class=%d len=%.1f f=%.1f front=(%.3f,%.3f)",
+                    m_layer != nullptr ? m_layer->print_z : -1.,
+                    role == erSupportMaterialInterface ? "if" : (role == erSupportTransition ? "tr" : "other"),
+                    dbg_class, dbg_len,
+                    (top_speed_split_active && dbg_class >= 0) ? split_speeds[dbg_class] : support_interface_speed,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().x()) : 0.,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().y()) : 0.);
+            }
             const char* label = (role == erSupportMaterial) ?
                                     support_label :
                                     ((role == erSupportMaterialInterface) ?
@@ -7555,7 +7705,10 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                                          ((role == erIroning) ? support_ironing_label : support_transition_label));
             // BBS
             // const double speed = (role == erSupportMaterial) ? support_speed : support_interface_speed;
-            const double                     speed      = -1.0;
+            // The split controls top interfaces only. Transition and body paths
+            // always use their independent role speeds, even if a stale tag exists.
+            const int split_class = role == erSupportMaterialInterface ? ee->top_speed_split_class() : -1;
+            const double speed    = (top_speed_split_active && split_class >= 0) ? split_speeds[split_class] : -1.0;
             const ExtrusionPath*             path       = dynamic_cast<const ExtrusionPath*>(ee);
             const ExtrusionMultiPath*        multipath  = dynamic_cast<const ExtrusionMultiPath*>(ee);
             const ExtrusionLoop*             loop       = dynamic_cast<const ExtrusionLoop*>(ee);
@@ -8561,7 +8714,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         // use a lower acceleration for short travel moves near external perimeters to reduce ringing / VFA (vertical fine artifacts).
         double short_travel_accel   = this->process_flow_value(m_config.travel_short_distance_acceleration);
         bool use_short_travel_accel = short_travel_accel > 0.5 &&  (role == erExternalPerimeter || role == erOverhangPerimeter) &&
-                                      unscaled(travel.length()) < EXTRUDER_CONFIG(retraction_minimum_travel);
+                                      unscaled(travel.length()) < get_value_at(m_config, m_config.retraction_minimum_travel, ConfigFlowDomain::Filament, m_writer.extruder()->id());
         if (use_short_travel_accel) {
             acceleration_to_set = (unsigned int) floor(short_travel_accel + 0.5);
         } else if (this->process_flow_value(m_config.default_acceleration) > 0 && this->process_flow_value(m_config.travel_acceleration) > 0) {
@@ -8687,7 +8840,7 @@ LiftType GCode::to_lift_type(ZHopType z_hop_types)
 
 bool GCode::needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type)
 {
-    if (travel.length() < scale_(EXTRUDER_CONFIG(retraction_minimum_travel))) {
+    if (travel.length() < scale_(get_value_at(m_config, m_config.retraction_minimum_travel, ConfigFlowDomain::Filament, m_writer.extruder()->id()))) {
         // skip retraction if the move is shorter than the configured threshold
         return false;
     }

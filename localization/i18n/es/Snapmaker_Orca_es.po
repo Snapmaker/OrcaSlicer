@@ -22321,3 +22321,9 @@ msgstr ""
 "Se detectaron voladizos sin soporte.\n"
 "El modelo \"%1%\" tiene %2% región(es) de voladizo que no pudieron obtener soporte. Intenta ajustar los ajustes de soporte o reorientar el objeto."
 
+msgid "Upload Preprocessing"
+msgstr "Preprocesamiento de subida"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "El nombre del archivo no puede contener los siguientes caracteres: # * ; \\ / : \" < > |"
+

@@ -1,6 +1,9 @@
 #include <chrono>
 #include <math.h>
 
+#include <cassert>
+#include <cstdlib>
+
 #include "format.hpp"
 #include "ClipperUtils.hpp"
 #include "Fill/FillBase.hpp"
@@ -641,7 +644,7 @@ TreeSupport::TreeSupport(PrintObject& object, const SlicingParameters &slicing_p
 }
 
 
-#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
 // Ported from Bambu 976b5062c.
 // Adds an overhang to both loverhangs and loverhangs_with_type, tagging it with a type.
@@ -1799,6 +1802,7 @@ void TreeSupport::generate_toolpaths()
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_flow, erSupportTransition,
                             filler_Roof1stLayer.get(), interface_density, false);
+                        // Transition strips have their own speed; never label them here.
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
                             ts_layer->support_fills.entities.push_back(temp_support_fills);
@@ -1974,6 +1978,122 @@ void TreeSupport::generate_toolpaths()
             }
         }
     );
+    if (flat_split_active) {
+        const bool island_trace = std::getenv("SUPPORT_INTERFACE_ISLAND_TRACE") != nullptr;
+        struct DenseLayer {
+            Polygons source, regions, top, middle, first;
+            std::vector<const Polyline *> paths;
+        };
+        std::vector<DenseLayer> dense(m_object->support_layer_count());
+        auto collect_paths = [](auto &&self, const ExtrusionEntity &entity, std::vector<const Polyline *> &paths) -> void {
+            if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection *>(&entity)) {
+                for (const auto *child : collection->entities)
+                    self(self, *child, paths);
+            } else if (entity.role() == erSupportMaterialInterface) {
+                if (const auto *path = dynamic_cast<const ExtrusionPath *>(&entity))
+                    paths.push_back(&path->polyline);
+                else if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(&entity)) {
+                    for (const auto &path : loop->paths)
+                        paths.push_back(&path.polyline);
+                } else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath *>(&entity)) {
+                    for (const auto &path : multi->paths)
+                        paths.push_back(&path.polyline);
+                }
+            }
+        };
+        for (size_t i = m_raft_layers; i < dense.size(); ++i) {
+            const SupportLayer *layer = m_object->get_support_layer(i);
+            // Side channel metadata only: where the roofs actually printed at this
+            // layer came from a horizontal model underside. The roof generation,
+            // the area groups and the fills above are exactly the baseline ones.
+            dense[i].source = to_polygons(layer->flat_split_roof_source_areas);
+            for (const auto &group : layer->area_groups)
+                if (group.type == SupportLayer::RoofType)
+                    polygons_append(dense[i].regions, to_polygons(*group.area));
+            dense[i].regions = union_(dense[i].regions);
+            collect_paths(collect_paths, layer->support_fills, dense[i].paths);
+        }
+        // Identify complete, independent interface islands from final roof geometry.
+        // A smaller foundation strip below an island cannot move that island's First
+        // downwards. Transition roles are excluded before inspecting any speed tags.
+        const coord_t line_tolerance = m_support_params.support_material_interface_flow.scaled_width();
+        for (const FlatContactPatch &patch : flat_patches.patches()) {
+            const Polygons footprint = offset(patch.footprint, scale_(3.0 + object_config.support_expansion.value));
+            const double target_z = patch.z - top_z_distance;
+            auto regions_at = [&](size_t i) {
+                ExPolygons regions = intersection_ex(dense[i].regions, footprint);
+                regions.erase(std::remove_if(regions.begin(), regions.end(), [&](const ExPolygon &region) {
+                    return intersection(to_polygons(region), dense[i].source).empty();
+                }), regions.end());
+                return regions;
+            };
+            auto is_printed = [&](size_t i, const Polygons &area) {
+                const BoundingBox box = get_extents(area);
+                for (const Polyline *path : dense[i].paths)
+                    if (get_extents(*path).overlap(box) && !intersection_pl(*path, area).empty())
+                        return true;
+                return false;
+            };
+            for (size_t top = dense.size(); top-- > m_raft_layers;) {
+                const SupportLayer *top_layer = m_object->get_support_layer(top);
+                if (top_layer->print_z > target_z + top_layer->height + EPSILON)
+                    continue;
+                if (top_layer->print_z < target_z - 2. * top_layer->height - EPSILON)
+                    break;
+                ExPolygons roots = regions_at(top);
+                bool found = false;
+                for (const ExPolygon &root : roots) {
+                    Polygons reference = intersection(to_polygons(root), patch.footprint);
+                    if (reference.empty() || !is_printed(top, reference))
+                        continue;
+                    found = true;
+                    Polygons core = offset(reference, -line_tolerance);
+                    if (core.empty())
+                        core = reference;
+                    const Polygons ownership = offset(to_polygons(root), line_tolerance);
+                    std::vector<std::pair<size_t, Polygons>> members;
+                    for (size_t i = top + 1; i-- > m_raft_layers;) {
+                        Polygons piece = intersection(to_polygons(regions_at(i)), ownership);
+                        if (piece.empty() || !is_printed(i, piece))
+                            break;
+                        // Tolerate line-width contour changes, but stop before a
+                        // partial strip that does not support the complete island.
+                        const Polygons missing = diff(core, offset(piece, line_tolerance));
+                        if (area(missing) > double(scale_(0.02)) * double(scale_(0.02)))
+                            break;
+                        members.emplace_back(i, std::move(piece));
+                    }
+                    for (size_t k = 0; k < members.size(); ++k) {
+                        // Members only contain indices from the bounded downward layer walk.
+                        assert(members[k].first < dense.size());
+                        DenseLayer &layer = dense[members[k].first];
+                        Polygons &dst = k == 0 ? layer.top : k + 1 == members.size() ? layer.first : layer.middle;
+                        polygons_append(dst, std::move(members[k].second));
+                    }
+                    if (island_trace) {
+                        const BoundingBox box = get_extents(reference);
+                        std::string message = format(
+                            "INTERFACE_ISLAND plane=%.3f ref=[%.3f,%.3f,%.3f,%.3f] layers=%zu",
+                            patch.z, unscale_(box.min.x()), unscale_(box.min.y()),
+                            unscale_(box.max.x()), unscale_(box.max.y()), members.size());
+                        for (const auto &member : members)
+                            message += format(" %.3f", m_object->get_support_layer(member.first)->print_z);
+                        BOOST_LOG_TRIVIAL(debug) << message;
+                    }
+                }
+                if (found)
+                    break;
+            }
+        }
+        for (size_t i = m_raft_layers; i < dense.size(); ++i) {
+            DenseLayer &layer = dense[i];
+            if (!layer.top.empty() || !layer.middle.empty() || !layer.first.empty())
+                label_top_speed_split(m_object->get_support_layer(i)->support_fills.entities, 0,
+                    layer.top, layer.middle, layer.first,
+                    float(scale_(1.0 + object_config.support_expansion.value)), true);
+        }
+    }
+
 }
 
 void deleteDirectoryContents(const std::filesystem::path& dir)
@@ -2015,6 +2135,17 @@ void TreeSupport::move_bounds_to_contact_nodes(std::vector<TreeSupport3D::Suppor
 void TreeSupport::generate()
 {
     if (!is_tree(m_object_config->support_type.value)) return;
+
+    // Support top interface speed split (horizontal contact groups only): gate and
+    // collect the horizontal undersides once, for both the hybrid and the organic
+    // path. When the split is off (or the three speeds all equal the interface
+    // speed), nothing is collected and the generation runs like the baseline.
+    flat_split_active = top_interface_speed_split_active(*m_object);
+    if (flat_split_active) {
+        flat_patches = FlatContactPatches::collect(*m_object);
+        if (flat_patches.empty())
+            flat_split_active = false;
+    }
 
     if (m_support_params.support_style == smsTreeOrganic) {
         generate_tree_support_3D(*m_object, this, this->throw_on_cancel);
@@ -2268,6 +2399,7 @@ Polygons TreeSupport::get_trim_support_regions(
 
 void TreeSupport::draw_circles()
 {
+    const bool flat_split_trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
     const PrintObjectConfig &config = m_object->config();
     const Print* print = m_object->print();
     bool has_brim = print->has_brim();
@@ -2525,12 +2657,22 @@ void TreeSupport::draw_circles()
                                                scale_(MIN_BRANCH_RADIUS * 0.5), 0, 1);
                     }
 
-                    if (obj_layer_nr>0 && node.distance_to_top < 0)
+                    if (obj_layer_nr>0 && node.distance_to_top < 0) {
                         append(roof_gap_areas, area);
+                    }
                     else if (top_interface_layers > 0 && obj_layer_nr > 0 && (node.support_roof_layers_below == 0 || node.support_roof_layers_below == 1) &&
                              node.distance_to_top >= (int)top_interface_layers)
                     {
                         append(roof_1st_layer, area);
+                        // Support top interface speed split: side channel metadata only.
+                        // A flat sourced branch records its area here so that, when the
+                        // original roof post processing later promotes a transition
+                        // region into a complete contact layer, the promoted area keeps
+                        // its source and can be classified by final role. Areas that
+                        // stay transition are excluded again when the classification
+                        // inspects the final paths (role based), never by this flag.
+                        if (flat_split_active && node.flat_sourced)
+                            append(ts_layer->flat_split_roof_source_areas, area);
                         max_layers_above_roof1 = std::max(max_layers_above_roof1, node.dist_mm_to_top);
                     }
                     else if (top_interface_layers > 0 && obj_layer_nr > 0 && node.support_roof_layers_below > 0)
@@ -2538,6 +2680,12 @@ void TreeSupport::draw_circles()
                         append(roof_areas, area);
                         max_layers_above_roof = std::max(max_layers_above_roof, node.dist_mm_to_top);
                         interface_id = node.obj_layer_nr % top_interface_layers;
+                        // Support top interface speed split: side channel metadata only.
+                        // The roof above is generated and post processed exactly like
+                        // the baseline; this records where it came from a horizontal
+                        // model underside for the post-generation classification.
+                        if (flat_split_active && node.flat_sourced)
+                            append(ts_layer->flat_split_roof_source_areas, area);
                     }
                     else
                     {
@@ -2585,6 +2733,11 @@ void TreeSupport::draw_circles()
                 }
 
                 ExPolygons roofs; append(roofs, roof_1st_layer); append(roofs, roof_areas);append(roofs, roof_gap_areas);
+                if (flat_split_trace && (area(roof_areas) > 0. || area(roof_1st_layer) > 0. || area(roof_gap_areas) > 0.))
+                    BOOST_LOG_TRIVIAL(debug) << format(
+                        "FLATSPLIT tree stack layer=%d pz=%.2f roofs=%.2f roof1st=%.2f gap=%.2f base=%.2f",
+                        int(layer_nr), ts_layer->print_z, area(roof_areas) / 1e6, area(roof_1st_layer) / 1e6,
+                        area(roof_gap_areas) / 1e6, area(base_areas) / 1e6);
                 base_areas = diff_ex(base_areas, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs, get_extents(base_areas)));
                 base_areas = intersection_ex(base_areas, m_machine_border);
 
@@ -2805,7 +2958,7 @@ void TreeSupport::draw_circles()
                                 Point   direction = normal(pt_on_expoly - pt_on_poly, line_width_scaled / 2);
                                 hole_lower.translate(direction);
                                 // note to expand a hole, we need to do negative offset
-                                auto hole_expanded = offset(hole_lower, -line_width_scaled / 4, ClipperLib::JoinType::jtSquare);
+                                auto hole_expanded = offset(hole_lower, -line_width_scaled / 4, jtSquare);
                                 if (!hole_expanded.empty()) {
                                     base_area_lower.holes.push_back(std::move(hole_expanded[0]));
                                     holePropagationInfos.insert({ &base_area_lower.holes.back(), {25, direction, pt_far_on_poly} });
@@ -2818,7 +2971,7 @@ void TreeSupport::draw_circles()
                                 auto&& direction = std::get<1>(holePropagationInfos[&hole]);
                                 hole_lower.translate(direction);
                                 // note to shrink a hole, we need to do positive offset
-                                auto  hole_expanded = offset(hole_lower, line_width_scaled / 2, ClipperLib::JoinType::jtSquare);
+                                auto  hole_expanded = offset(hole_lower, line_width_scaled / 2, jtSquare);
                                 Point farPoint = std::get<2>(holePropagationInfos[&hole]) + direction * 2;
                                 if (!hole_expanded.empty()) {
                                     base_area_lower.holes.push_back(std::move(hole_expanded[0]));
@@ -3869,6 +4022,15 @@ void TreeSupport::generate_contact_points()
                                                           radius);
                     contact_node->overhang = overhang;
                     contact_node->is_sharp_tail = is_sharp_tail;
+                    // Support top interface speed split: the tip participates only when
+                    // its overhang predominantly sits on a horizontal (bed-parallel) model
+                    // underside. Sloped / curved tips keep the plain interface speed.
+                    if (flat_split_active && overhang.contour.points.size() >= 3) {
+                        Polygons flat_parts, rest_parts;
+                        flat_patches.split_flat(to_polygons(overhang), bottom_z - layer->height, bottom_z + layer->height, &flat_parts, &rest_parts);
+                        const double total = area(to_polygons(overhang));
+                        contact_node->flat_sourced = total > 0. && area(flat_parts) >= 0.5 * total;
+                    }
                     curr_nodes.emplace_back(contact_node);
                     added = true;
                 };

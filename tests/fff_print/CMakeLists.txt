@@ -10,12 +10,14 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode.cpp
 	test_gcodewriter.cpp
 	test_model.cpp
+	test_model_move.cpp
 	test_print.cpp
 	test_sequential_print_clearance.cpp
 	test_printgcode.cpp
 	test_printobject.cpp
 	test_skirt_brim.cpp
 	test_support_material.cpp
+	test_support_flat_interface_speed_split.cpp
 	test_tree_support_bridge.cpp
 	test_tree_support_interface.cpp
 	test_bed_temperature.cpp

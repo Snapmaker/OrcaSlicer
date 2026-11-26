@@ -7,7 +7,9 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Support/SupportCommon.hpp"
 #include "test_data.hpp"
 
 using namespace Slic3r;
@@ -88,6 +90,199 @@ void check_bridge_envelopes(const PrintObject& object, double expected_height = 
 }
 
 } // namespace
+
+TEST_CASE("Support honors bottom interface spacing independently", "[SupportMaterial]")
+{
+    const auto shelf = [](double width, double depth, double platform, double clearance) {
+        TriangleMesh mesh = make_cube(width, depth, platform);
+        TriangleMesh column = make_cube(4., depth, clearance);
+        column.translate(0.f, 0.f, float(platform));
+        mesh.merge(column);
+        TriangleMesh deck = make_cube(width, depth, 2.);
+        deck.translate(0.f, 0.f, float(platform + clearance));
+        mesh.merge(deck);
+        return mesh;
+    };
+    double platform_z = 2.;
+    double split_z = 4.5;
+    bool organic = false;
+    TriangleMesh mesh = shelf(22., 16., platform_z, 5.);
+
+    DynamicPrintConfig config = Test::default_print_config();
+    config.set("enable_support", true);
+    config.set("bridge_no_support", false);
+    config.set("support_on_build_plate_only", false);
+    config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stNormalAuto));
+    config.set_key_value("support_interface_pattern", new ConfigOptionEnum<SupportMaterialInterfacePattern>(smipRectilinearInterlaced));
+    config.set("support_top_z_distance", 0.2);
+    config.set("support_bottom_z_distance", 0.2);
+    config.set("support_interface_top_layers", 3);
+    config.set("support_interface_bottom_layers", 3);
+    config.set("support_interface_spacing", 0.5);
+
+    SECTION("Normal support") {}
+    SECTION("Organic trees landing on a model surface")
+    {
+        organic = true;
+        config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stTreeAuto));
+        config.set_key_value("support_style", new ConfigOptionEnum<SupportMaterialStyle>(smsTreeOrganic));
+        config.set("max_bridge_length", 0.);
+        config.set("support_critical_regions_only", false);
+        config.set("support_top_z_distance", 0.);
+        config.set("support_bottom_z_distance", 0.);
+        config.set("support_interface_bottom_layers", GENERATE(3, -1));
+        platform_z = 4.;
+        split_z = 7.;
+        // The overhang sits well inside the platform outline, too far for a branch to reach the bed.
+        mesh = make_cube(90., 70., platform_z);
+        TriangleMesh column = make_cube(4., 20., 6.);
+        column.translate(35.f, 25.f, float(platform_z));
+        mesh.merge(column);
+        TriangleMesh deck = make_cube(22., 20., 2.);
+        deck.translate(35.f, 25.f, float(platform_z + 6.));
+        mesh.merge(deck);
+    }
+    SECTION("Normal support with ironing and raft")
+    {
+        config.set("support_ironing", true);
+        config.set("raft_layers", 3);
+    }
+    SECTION("Ignoring bottom line spacing without bottom interfaces")
+    {
+        config.set("support_interface_bottom_layers", 0);
+        const auto moves = [&](double spacing) {
+            config.set("support_bottom_interface_spacing", spacing);
+            std::vector<std::string> lines;
+            GCodeReader().parse_buffer(Test::slice({mesh}, config), [&](GCodeReader&, const GCodeReader::GCodeLine& line) {
+                if (line.cmd_is("G0") || line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3"))
+                    lines.push_back(line.raw());
+            });
+            return lines;
+        };
+        const auto sparse = moves(0.5);
+        REQUIRE_FALSE(sparse.empty());
+        CHECK(moves(0.) == sparse);
+        return;
+    }
+    auto interface_lengths = [&](double bottom_spacing) {
+        config.set("support_bottom_interface_spacing", bottom_spacing);
+        Print print;
+        Model model;
+        Test::init_print({mesh}, print, model, config);
+        print.process();
+        const auto& object = *print.objects().front();
+        const auto& slicing = object.slicing_parameters();
+        if (config.opt_bool("support_ironing")) {
+            const SupportParameters params(object);
+            CHECK(params.interface_density == 1.);
+            CHECK(params.raft_interface_density == 1.);
+        }
+        const auto& first = *object.layers().front();
+        const double model_offset = first.print_z - first.height;
+        std::array<double, 3> lengths{};
+        auto lowest_support_z = std::numeric_limits<coordf_t>::max();
+        for (const SupportLayer* support : object.support_layers()) {
+            std::vector<const ExtrusionPath*> paths;
+            collect_fill_paths(support->support_fills, paths);
+            if (!paths.empty())
+                lowest_support_z = std::min(lowest_support_z, support->print_z - model_offset);
+            for (const ExtrusionPath* path : paths)
+                if (path->role() == erSupportMaterialInterface) {
+                    if (slicing.raft_layers() && support->print_z <= slicing.raft_contact_top_z + EPSILON)
+                        lengths[2] += path->length();
+                    else if (support->print_z > model_offset + platform_z && support->print_z < model_offset + split_z)
+                        lengths[0] += path->length();
+                    else if (support->print_z >= model_offset + split_z)
+                        lengths[1] += path->length();
+                }
+        }
+        if (organic) {
+            // The lowest branch lands on the inset model platform and still extrudes support body.
+            REQUIRE(lowest_support_z > platform_z);
+            REQUIRE(lowest_support_z <= platform_z + 0.6);
+        }
+        return lengths;
+    };
+    const auto sparse = interface_lengths(0.5);
+    const auto solid = interface_lengths(0.);
+    REQUIRE(sparse[1] > 0.);
+    if (organic) {
+        CHECK(sparse[0] == 0.);
+        CHECK(solid == sparse);
+        return;
+    }
+    REQUIRE(sparse[0] > 0.);
+    CHECK(solid[0] > sparse[0]);
+    CHECK(solid[1] == sparse[1]);
+    if (config.opt_int("raft_layers") > 0) {
+        CHECK(sparse[2] > 0.);
+        CHECK(solid[2] == sparse[2]);
+    }
+}
+
+TEST_CASE("Coplanar support interfaces give their overlap to the top density", "[SupportMaterial][NormalSupport]")
+{
+    const auto rectangle = [](double x0, double x1, double y0, double y1) {
+        return Polygon({Point::new_scale(x0, y0), Point::new_scale(x1, y0),
+                        Point::new_scale(x1, y1), Point::new_scale(x0, y1)});
+    };
+    const auto measure = [&](double bottom_spacing) {
+        auto config = Test::default_print_config();
+        config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stNormalAuto));
+        config.set_key_value("support_interface_pattern", new ConfigOptionEnum<SupportMaterialInterfacePattern>(smipRectilinearInterlaced));
+        config.set("support_interface_top_layers", 3);
+        config.set("support_interface_bottom_layers", 3);
+        config.set("support_transition_perimeter", false);
+        config.set("support_interface_spacing", 0.5);
+        config.set("support_bottom_interface_spacing", bottom_spacing);
+
+        Print print;
+        Model model;
+        Test::init_print({make_cube(24., 12., 2.)}, print, model, config);
+        auto& object = *print.get_object(size_t(0));
+        const SupportParameters params(object);
+        SupportGeneratorLayerStorage storage;
+        const auto layer = [&](SupporLayerType type, double z, Polygon polygon) {
+            auto& created = storage.allocate_unguarded(type);
+            created.print_z = z;
+            created.bottom_z = z - 0.2;
+            created.height = 0.2;
+            created.polygons = {std::move(polygon)};
+            return &created;
+        };
+        const SupportGeneratorLayersPtr bottom{layer(SupporLayerType::BottomContact, 1., rectangle(8, 24, 0, 12))};
+        const SupportGeneratorLayersPtr top{layer(SupporLayerType::TopContact, 1.4, rectangle(0, 14, 0, 12))};
+        const SupportGeneratorLayersPtr raft;
+        SupportGeneratorLayersPtr intermediate{layer(SupporLayerType::Base, 1.2, rectangle(0, 24, 0, 12))};
+        SupportGeneratorLayersPtr precomputed_top, precomputed_base;
+        const auto [interfaces, bases] = generate_interface_layers(object.config(), params, bottom, top,
+            precomputed_top, precomputed_base, intermediate, storage);
+        REQUIRE(interfaces.size() == 1);
+        generate_support_layers(object, raft, bottom, top, intermediate, interfaces, bases);
+        generate_support_toolpaths(object.support_layers(), object.config(), params, object.slicing_parameters(),
+            raft, bottom, top, intermediate, interfaces, bases);
+        const auto* middle = object.get_support_layer_at_printz(1.2, EPSILON);
+        REQUIRE(middle != nullptr);
+        std::vector<const ExtrusionPath*> paths;
+        collect_fill_paths(middle->support_fills, paths);
+        const std::array<Polygon, 3> samples{rectangle(2, 6, 2, 10), rectangle(9, 13, 2, 10), rectangle(17, 21, 2, 10)};
+        std::array<double, 3> lengths{};
+        for (const ExtrusionPath* path : paths) {
+            if (path->role() != erSupportMaterialInterface)
+                continue;
+            for (size_t i = 0; i < samples.size(); ++i)
+                for (const auto& clipped : intersection_pl(path->polyline, Polygons{samples[i]}))
+                    lengths[i] += clipped.length();
+        }
+        return lengths;
+    };
+    const auto uniform = measure(0.5);
+    const auto independent = measure(0.);
+    REQUIRE(std::all_of(uniform.begin(), uniform.end(), [](double length) { return length > 0.; }));
+    CHECK(independent[0] == uniform[0]);
+    CHECK(independent[1] == uniform[1]);
+    CHECK(independent[2] > uniform[2]);
+}
 
 TEST_CASE("Automatic support preserves external bridge infill with zero top Z distance",
           "[SupportMaterial][TreeSupport][NormalSupport][Bridge]")

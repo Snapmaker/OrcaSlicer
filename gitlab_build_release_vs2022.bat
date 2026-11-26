@@ -5,21 +5,22 @@
 @REM
 @REM  GitLab repos:
 @REM    1. snapmaker_orca/orca (main)             -- this repo
-@REM    2. snapmaker_orca/snapmaker_orca_vendor   -- deps build system + DL_CACHE
+@REM    2. snapmaker_orca/snapmaker_orca_vendor   -- offline DL_CACHE archives
 @REM    3. snapmaker_orca/Orca-deps-wxWidgets     -- wxWidgets fork
 @REM    4. snapmaker_orca/sentry-native           -- Sentry SDK (crashpad backend)
 @REM
 @REM  Directory layout (after script runs):
 @REM    %ORCA_ROOT%/
 @REM    |-- gitlab_build_win.bat
-@REM    |-- gitlab_vendor/                -- cloned vendor repo
+@REM    |-- deps/                         -- deps CMake recipes (main repo)
+@REM    |-- deps_src/                     -- bundled library sources (main repo)
+@REM    |-- gitlab_vendor/                -- cloned vendor repo (DL_CACHE only)
 @REM    |   `-- gitlab_deps/
+@REM    |       |-- DL_CACHE/             -- offline source archives
 @REM    |       `-- build/                -- deps build output
 @REM    |-- Orca-deps-wxWidgets/          -- cloned wxWidgets (source)
 @REM    |-- sentry-native/                -- cloned sentry (source + crashpad)
-@REM    |-- gitlab_build/                 -- slicer build output
-@REM    |-- gitlab_deps_src/              -- xcopy from vendor/gitlab_deps_src
-@REM    `-- deps_src/                     -- original repo version (untouched)
+@REM    `-- gitlab_build/                 -- slicer build output
 @REM
 @REM  Usage:
 @REM    gitlab_build_win.bat              -- build deps + slicer
@@ -60,7 +61,9 @@ set "WXWIDGETS_DIR=%ORCA_ROOT%\Orca-deps-wxWidgets"
 set "SENTRY_DIR=%ORCA_ROOT%\sentry-native"
 
 REM Build directories
+set "DEPS_CMAKE_DIR=%ORCA_ROOT%\deps"
 set "DEPS_DIR=%VENDOR_DIR%\gitlab_deps"
+set "DEP_DOWNLOAD_DIR=%DEPS_DIR%\DL_CACHE"
 
 echo.
 echo ============================================================
@@ -70,7 +73,9 @@ echo   ORCA_ROOT    : %ORCA_ROOT%
 echo   VENDOR       : %VENDOR_DIR%
 echo   WXWIDGETS    : %WXWIDGETS_DIR%
 echo   SENTRY       : %SENTRY_DIR%
-echo   DEPS DIR     : %DEPS_DIR%
+echo   DEPS RECIPES : %DEPS_CMAKE_DIR%
+echo   DEPS CACHE   : %DEP_DOWNLOAD_DIR%
+echo   DEPS BUILD   : %DEPS_DIR%
 echo ============================================================
 echo.
 
@@ -80,18 +85,39 @@ REM ============================================================
 echo [1/6] Syncing sub-repositories...
 
 REM --- gitlab_vendor ---
-if exist "%VENDOR_DIR%\.git" (
-    echo   vendor: fetching latest...
-    pushd "%VENDOR_DIR%"
-    git fetch origin
-    git reset --hard FETCH_HEAD
-    popd
-) else (
-    REM Remove placeholder dir (e.g. only contains .gitkeep) so git clone can proceed
-    if exist "%VENDOR_DIR%\" rmdir /s /q "%VENDOR_DIR%"
-    echo   vendor: cloning %GITLAB_VENDOR% ...
-    git clone "%GITLAB_VENDOR%" "%VENDOR_DIR%"
+REM gitlab_vendor.ref is key=value. No file, or an empty commitid,
+REM uses the tip of vendor main. branch=main with a commitid checks
+REM out that commit on main. Unknown keys are ignored.
+set "ORCA_ROOT_ENV=%ORCA_ROOT%"
+del /q "%TEMP%\orca_vendor_pin.txt" 2>nul
+powershell -NoProfile -Command "$b='main'; $c=''; $p=Join-Path $env:ORCA_ROOT_ENV 'gitlab_vendor.ref'; if (Test-Path -LiteralPath $p) { foreach ($raw in Get-Content -LiteralPath $p) { $line=$raw; $i=$line.IndexOf('#'); if ($i -ge 0) { $line=$line.Substring(0,$i) }; $line=$line.Trim(); if ($line -eq '') { continue }; $e=$line.IndexOf('='); if ($e -lt 1) { exit 4 }; $k=$line.Substring(0,$e).Trim(); $v=$line.Substring($e+1).Trim(); switch ($k) { 'branch' { $b=$v } 'commitid' { $c=$v } } } }; if ($b -notmatch '^[A-Za-z0-9._][A-Za-z0-9._/-]*$' -or $b.Contains('..') -or $b.Contains('//') -or $b.StartsWith('-') -or $b.StartsWith('.') -or $b.EndsWith('/')) { exit 2 }; if ($c -ne '' -and $c -notmatch '^[0-9a-fA-F]{7,40}$') { exit 3 }; $text='branch='+$b+[char]13+[char]10+'commitid='+$c+[char]13+[char]10; [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'orca_vendor_pin.txt'), $text)"
+if errorlevel 1 (
+    echo   [ERROR] Invalid gitlab_vendor.ref. branch must be a branch name, commitid must be empty or a 7-40 hex hash.
+    goto :restore_exit
 )
+set "VENDOR_REF=main"
+set "VENDOR_COMMIT="
+for /f "usebackq tokens=1,* delims==" %%A in ("%TEMP%\orca_vendor_pin.txt") do (
+    if /I "%%A"=="branch" set "VENDOR_REF=%%B"
+    if /I "%%A"=="commitid" set "VENDOR_COMMIT=%%B"
+)
+echo   vendor branch: !VENDOR_REF!
+if "!VENDOR_COMMIT!"=="" (
+    echo   vendor commitid: main tip
+) else (
+    echo   vendor commitid: !VENDOR_COMMIT!
+)
+if not exist "%VENDOR_DIR%\.git" (
+    if exist "%VENDOR_DIR%\" rmdir /s /q "%VENDOR_DIR%"
+    echo   vendor: cloning %GITLAB_VENDOR% ^(!VENDOR_REF!^) ...
+    git clone -b "!VENDOR_REF!" "%GITLAB_VENDOR%" "%VENDOR_DIR%"
+    if errorlevel 1 (
+        echo   [ERROR] Failed to clone vendor repo
+        goto :restore_exit
+    )
+)
+call :pin_vendor_repo
+if errorlevel 1 goto :restore_exit
 if errorlevel 1 (
     echo   [ERROR] Failed to sync vendor repo
     goto :restore_exit
@@ -148,59 +174,19 @@ echo   All repos synced successfully.
 echo.
 
 REM ============================================================
-REM  3. Patch vendor cmake files to use local source dirs
-REM     Instead of letting ExternalProject git-clone from GitHub,
-REM     we point it to the already-cloned local repos.
+REM  3. Prepare CMake forward-slash paths for local source dirs
+REM     Passed via CMake options to deps/CMakeLists.txt so
+REM     ExternalProject skips git-clone from GitHub without
+REM     mutating any tracked cmake files.
 REM ============================================================
-echo [2/6] Patching cmake files for local sources...
-
-REM Convert Windows paths to cmake-friendly forward slashes
 set "WX_SOURCE_DIR=%WXWIDGETS_DIR:\=/%"
 set "SENTRY_SOURCE_DIR=%SENTRY_DIR:\=/%"
-
-REM Patch wxWidgets.cmake and Sentry.cmake via gitlab_patch_cmake.ps1
-REM Replaces GIT_REPOSITORY (GitHub) -> SOURCE_DIR (local clone from GitLab)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ORCA_ROOT%\gitlab_patch_cmake.ps1" "%DEPS_DIR%" "%WX_SOURCE_DIR%" "%SENTRY_SOURCE_DIR%"
-if errorlevel 1 (
-    echo   [ERROR] Failed to patch cmake files
-    goto :restore_exit
-)
-echo.
+set "DEP_DL_DIR_CMAKE=%DEP_DOWNLOAD_DIR:\=/%"
 
 REM ============================================================
-REM  4. Prepare gitlab_deps_src from vendor
-REM     The slicer build uses deps_src/ via add_subdirectory().
-REM     We copy the vendor's version to gitlab_deps_src/ and
-REM     pass -DDEPS_SRC_DIR=gitlab_deps_src to CMake.
-REM     The original deps_src/ is NOT touched -- no swap, no restore.
+REM  4. Verify local repos and offline cache are usable
 REM ============================================================
-echo [3/6] Preparing vendored library sources...
-
-if exist "%VENDOR_DIR%\gitlab_deps_src\" (
-    REM Remove stale copy from previous run
-    if exist "%ORCA_ROOT%\gitlab_deps_src\" (
-        echo   Removing stale gitlab_deps_src/...
-        rmdir /s /q "%ORCA_ROOT%\gitlab_deps_src"
-    )
-
-    REM Copy vendor version to root as gitlab_deps_src/ (name matches vendor)
-    echo   Copying vendor/gitlab_deps_src/ to gitlab_deps_src/...
-    xcopy /E /I /Q "%VENDOR_DIR%\gitlab_deps_src" "%ORCA_ROOT%\gitlab_deps_src"
-    if errorlevel 1 (
-        echo   [ERROR] Failed to copy gitlab_deps_src from vendor
-        goto :restore_exit
-    )
-) else (
-    echo   [WARNING] Vendor repo has no gitlab_deps_src/, using original deps_src/
-)
-
-echo   deps_src ready.
-echo.
-
-REM ============================================================
-REM  5. Verify local repos are usable
-REM ============================================================
-echo [4/6] Verifying local repos...
+echo [2/4] Verifying local repos...
 
 if exist "%WXWIDGETS_DIR%\CMakeLists.txt" (
     echo   wxWidgets: CMakeLists.txt found - OK
@@ -216,10 +202,24 @@ if exist "%SENTRY_DIR%\CMakeLists.txt" (
     goto :restore_exit
 )
 
-if exist "%DEPS_DIR%\CMakeLists.txt" (
-    echo   Deps:     CMakeLists.txt found - OK
+if exist "%DEPS_CMAKE_DIR%\CMakeLists.txt" (
+    echo   Deps:     CMakeLists.txt found at %DEPS_CMAKE_DIR% - OK
 ) else (
-    echo   [ERROR] Deps: CMakeLists.txt NOT found at %DEPS_DIR%
+    echo   [ERROR] Deps: CMakeLists.txt NOT found at %DEPS_CMAKE_DIR%
+    goto :restore_exit
+)
+
+if exist "%ORCA_ROOT%\deps_src\CMakeLists.txt" (
+    echo   Deps src: CMakeLists.txt found at %ORCA_ROOT%\deps_src - OK
+) else (
+    echo   [ERROR] Deps src: CMakeLists.txt NOT found at %ORCA_ROOT%\deps_src
+    goto :restore_exit
+)
+
+if exist "%DEP_DOWNLOAD_DIR%\" (
+    echo   DL_CACHE: found at %DEP_DOWNLOAD_DIR% - OK
+) else (
+    echo   [ERROR] DL_CACHE NOT found at %DEP_DOWNLOAD_DIR%
     goto :restore_exit
 )
 
@@ -227,9 +227,9 @@ echo   All repos verified.
 echo.
 
 REM ============================================================
-REM  6. Build
+REM  5. Build
 REM ============================================================
-echo [5/6] Starting build...
+echo [3/4] Starting build...
 echo.
 
 REM Optional. Unset / false / 0 / no: do not clean. true / 1 / yes: clean.
@@ -280,12 +280,12 @@ REM ============================================================
 REM  Build dependencies (deps)
 REM
 REM  Runs cmake from:  %DEPS_DIR%/%deps_build_dir%/
-REM  Reads cmake from: %DEPS_DIR%/CMakeLists.txt
+REM  Reads cmake from: %DEPS_CMAKE_DIR%/CMakeLists.txt
 REM
-REM  wxWidgets and Sentry use SOURCE_DIR (patched above) so
+REM  wxWidgets and Sentry use local SOURCE_DIR via CMake options so
 REM  ExternalProject skips git-clone and builds from local repos.
 REM
-REM  Other 24 deps (Boost, OpenCV, etc.) use DL_CACHE for offline build.
+REM  Other deps (Boost, OpenCV, etc.) use DL_CACHE for offline build.
 REM  All deps install to: %DEPS% -> usr/local/
 REM ============================================================
 if "%1"=="slicer" goto :slicer
@@ -296,20 +296,28 @@ if "%DO_CLEAN%"=="1" (
     if exist "%DEPS_DIR%\build-dbg" rmdir /s /q "%DEPS_DIR%\build-dbg"
     if exist "%DEPS_DIR%\build-dbginfo" rmdir /s /q "%DEPS_DIR%\build-dbginfo"
     echo.
+) else (
+    call :clean_stale_deps_cache "%DEPS_DIR%\%deps_build_dir%" "%DEPS_CMAKE_DIR%"
 )
 
 echo [deps] Building dependencies...
-echo   Source:  %DEPS_DIR%
+echo   Source:  %DEPS_CMAKE_DIR%
+echo   Cache:   %DEP_DOWNLOAD_DIR%
 echo   Build:   %DEPS_DIR%\%deps_build_dir%
 echo.
 
+if not exist "%DEPS_DIR%" mkdir "%DEPS_DIR%"
 pushd "%DEPS_DIR%"
 if not exist "%deps_build_dir%" mkdir "%deps_build_dir%"
 pushd "%deps_build_dir%"
 set "DEPS=%CD%/OrcaSlicer_dep"
 
-cmake ../ -G "Visual Studio 17 2022" -A x64 ^
+cmake "%DEPS_CMAKE_DIR%" -G "Visual Studio 17 2022" -A x64 ^
     -DDESTDIR="%DEPS%" ^
+    -DDEP_DOWNLOAD_DIR="%DEP_DL_DIR_CMAKE%" ^
+    -DDEP_WXWIDGETS_SOURCE_DIR="%WX_SOURCE_DIR%" ^
+    -DDEP_SENTRY_SOURCE_DIR="%SENTRY_SOURCE_DIR%" ^
+    -DDEP_OPENVDB_BUILD_VDB_PRINT=OFF ^
     -DCMAKE_BUILD_TYPE=%build_type% ^
     -DDEP_DEBUG=%debug% ^
     -DORCA_INCLUDE_DEBUG_INFO=%debuginfo%
@@ -341,8 +349,7 @@ REM  Main CMakeLists.txt uses find_package() / find_library() to
 REM  locate wxWidgets, Sentry, and all other deps via:
 REM    CMAKE_PREFIX_PATH = %DEPS%/usr/local
 REM
-REM  gitlab_deps_src/ is used via -DDEPS_SRC_DIR=gitlab_deps_src
-REM  (copied from vendor in step [3/6], original deps_src/ untouched).
+REM  Main repo deps_src/ is used directly (clears any stale cached DEPS_SRC_DIR).
 REM ============================================================
 :slicer
 if "%DO_CLEAN%"=="1" (
@@ -388,7 +395,7 @@ cmake .. -G "Visual Studio 17 2022" -A x64 ^
     -DBBL_RELEASE_TO_PUBLIC=1 ^
     -DORCA_TOOLS=ON ^
     %SIG_FLAG% ^
-    -DDEPS_SRC_DIR=gitlab_deps_src ^
+    -U DEPS_SRC_DIR ^
     -DCMAKE_PREFIX_PATH="%DEPS%/usr/local" ^
     -DOPENSSL_ROOT_DIR="%DEPS%/usr/local" ^
     -DCMAKE_INSTALL_PREFIX="./Snapmaker_Orca" ^
@@ -434,24 +441,25 @@ set "EC=0"
 goto :restore_exit
 
 REM ============================================================
-REM  Restore and exit
-REM
-REM  Restore vendor cmake files so vendor repo stays clean.
-REM  No need to restore deps_src -- the original was never touched.
+REM  Exit
 REM ============================================================
 :restore_exit
 if not defined EC set "EC=1"
-
-REM Restore vendor cmake files (undo SOURCE_DIR patches)
-if exist "%VENDOR_DIR%\.git" (
-    pushd "%VENDOR_DIR%"
-    git checkout -- gitlab_deps/wxWidgets/wxWidgets.cmake 2>nul
-    git checkout -- gitlab_deps/Sentry/Sentry.cmake 2>nul
-    git checkout -- gitlab_deps/OpenVDB/OpenVDB.cmake 2>nul
-    popd
-)
-
 exit /b %EC%
+
+:clean_stale_deps_cache
+set "_CACHE_DIR=%~1"
+set "_EXPECTED_SRC=%~2"
+if not exist "%_CACHE_DIR%\CMakeCache.txt" exit /b 0
+set "_CACHED_SRC="
+for /f "usebackq tokens=1,* delims==" %%A in (`findstr /B /C:"CMAKE_HOME_DIRECTORY:INTERNAL=" "%_CACHE_DIR%\CMakeCache.txt"`) do set "_CACHED_SRC=%%B"
+if not defined _CACHED_SRC exit /b 0
+set "_CACHED_SRC=!_CACHED_SRC:/=\!"
+if /I not "!_CACHED_SRC!"=="%_EXPECTED_SRC%" (
+    echo   Deps source dir changed ^(!_CACHED_SRC! -^> %_EXPECTED_SRC%^); cleaning %_CACHE_DIR%...
+    rmdir /s /q "%_CACHE_DIR%"
+)
+exit /b 0
 
 :ensure_win10_sdk
 call :load_vcvars_for_sdk
@@ -522,6 +530,64 @@ set "WindowsSdkDir=%WindowsSdkDir:~0,-1%"
 set "WindowsSDKVersion=%WindowsSDKVersion:~0,-1%"
 exit /b 0
 
+:pin_vendor_repo
+pushd "%VENDOR_DIR%"
+git fetch origin "!VENDOR_REF!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Failed to fetch vendor branch !VENDOR_REF!
+    exit /b 1
+)
+for /f %%T in ('git rev-parse FETCH_HEAD') do set "VENDOR_TIP=%%T"
+
+if "!VENDOR_COMMIT!"=="" goto :pin_checkout_tip
+
+git cat-file -e "!VENDOR_COMMIT!" 2>nul
+if errorlevel 1 goto :pin_try_deepen
+git merge-base --is-ancestor "!VENDOR_COMMIT!" "!VENDOR_TIP!"
+if not errorlevel 1 goto :pin_checkout_commit
+
+:pin_try_deepen
+REM A shallow clone can only verify ancestry inside its fetched window.
+if not exist ".git\shallow" goto :pin_commit_missing
+echo   vendor: deepening the shallow clone to verify !VENDOR_COMMIT!
+git fetch --unshallow origin "!VENDOR_REF!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Failed to unshallow vendor repo
+    exit /b 1
+)
+git cat-file -e "!VENDOR_COMMIT!" 2>nul
+if errorlevel 1 goto :pin_commit_missing
+git merge-base --is-ancestor "!VENDOR_COMMIT!" "!VENDOR_TIP!"
+if errorlevel 1 goto :pin_commit_missing
+
+:pin_checkout_commit
+git checkout -f --detach "!VENDOR_COMMIT!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Failed to check out vendor commitid !VENDOR_COMMIT!
+    exit /b 1
+)
+for /f %%H in ('git rev-parse HEAD') do set "VENDOR_COMMIT=%%H"
+echo   vendor commitid on !VENDOR_REF!: !VENDOR_COMMIT!
+set "PIN_ERR=0"
+popd
+exit /b !PIN_ERR!
+
+:pin_checkout_tip
+git checkout -f --detach "!VENDOR_TIP!"
+set "PIN_ERR=!ERRORLEVEL!"
+if !PIN_ERR! neq 0 (
+    echo   [ERROR] Failed to check out vendor branch tip !VENDOR_REF!
+)
+popd
+exit /b !PIN_ERR!
+
+:pin_commit_missing
+popd
+echo   [ERROR] Vendor commitid !VENDOR_COMMIT! is not on branch !VENDOR_REF!
+exit /b 1
 :set_clean_from_value
 if /I "%~1"=="1" set "DO_CLEAN=1"
 if /I "%~1"=="true" set "DO_CLEAN=1"

@@ -335,7 +335,7 @@ static double calc_max_layer_height(const PrintConfig &config, double max_object
 {
     double max_layer_height = std::numeric_limits<double>::max();
     for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i) {
-        double mlh = config.max_layer_height.values[i];
+        double mlh = config.max_layer_height.get_at(i);
         if (mlh == 0.)
             mlh = 0.75 * config.nozzle_diameter.values[i];
         max_layer_height = std::min(max_layer_height, mlh);
@@ -845,7 +845,7 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         layer_tools.layer_height = support_layer->height;
         ExtrusionRole role = support_layer->support_fills.role();
         bool has_support = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
-        bool has_interface = role == erMixed || role == erSupportMaterialInterface;
+        bool has_interface = role == erMixed || role == erSupportMaterialInterface || role == erIroning;
         unsigned int extruder_support = resolve_mixed(object.config().support_filament.value,
             layer_tools.layer_index, float(support_layer->print_z), float(support_layer->height), &object);
         unsigned int extruder_interface = resolve_mixed(object.config().support_interface_filament.value,

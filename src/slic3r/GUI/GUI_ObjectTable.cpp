@@ -3433,16 +3433,12 @@ void ObjectTableDialog::OnClose(wxCloseEvent &evt)
 {
     this->GetSize(&g_dialog_width, &g_dialog_height);
 
-    #ifdef __WINDOWS__
-    if (m_obj_panel) {
-        delete m_obj_panel;
-        m_obj_panel = nullptr;
-    }
-    DestroyChildren();
-    Destroy();
-    #else
+    // The dialog is stack-allocated in Plater::priv::PopupObjectTable, so it must
+    // not be Destroy()ed here (wx 3.1.5 Destroy() = delete this = UB on a stack
+    // object). Skip to wxDialog's default close, which ends the modal loop; the
+    // destructor chain (including DestroyChildren for m_obj_panel, a child
+    // window) runs once, naturally, when the owner's scope exits.
     evt.Skip();
-    #endif
 }
 
 void ObjectTableDialog::OnText(wxKeyEvent &evt)

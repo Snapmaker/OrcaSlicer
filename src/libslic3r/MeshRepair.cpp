@@ -2,6 +2,7 @@
 
 #include "I18N.hpp"
 #include "TriangleMesh.hpp"
+#include <boost/next_prior.hpp>
 
 #include <CGAL/AABB_face_graph_triangle_primitive.h>
 #include <CGAL/AABB_traits.h>

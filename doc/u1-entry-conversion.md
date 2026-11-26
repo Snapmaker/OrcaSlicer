@@ -107,8 +107,12 @@ parser without accessing conversion state. Configuration preparation and
 geometry completion run on the caller, with completion after workers join.
 
 Geometry-only, configuration-only, and restore BBS imports reset conversion
-state instead of creating a plan. Prusa and AMF archive imports also clear
-conversion state. Thumbnail and G-code stream importers read XML directly,
+state instead of creating a plan. AMF archive imports also clear conversion
+state. Prusa archives use the same BBS importer as other 3MF files, without
+Prusa-specific configuration handling. Archives without
+`Metadata/project_settings.config` skip U1 conversion and use standard parsing;
+Prusa-specific settings and painting are not translated by this path.
+Thumbnail and G-code stream importers read XML directly,
 without consulting retained conversion results or replacing them.
 
 BBS releases the plan before its preset generation and clears source entries

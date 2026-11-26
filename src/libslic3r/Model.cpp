@@ -370,17 +370,7 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
     bool result = false;
     bool is_bbl_3mf = false;
     if (boost::algorithm::iends_with(input_file, ".3mf")) {
-        PrusaFileParser prusa_file_parser;
-        if (prusa_file_parser.check_3mf_from_prusa(input_file)) {
-            U1EntryConversion::instance().reset();
-            // for Prusa 3mf
-            result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, true);
-            out_file_type = En3mfType::From_Prusa;
-        } else {
-            // BBS: add part plate related logic
-            // BBS: backup & restore
-            result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, file_version, proFn, options, project);
-        }
+        result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, file_version, proFn, options, project);
     }
     else if (boost::algorithm::iends_with(input_file, ".zip.amf")) {
         U1EntryConversion::instance().reset();
@@ -390,9 +380,7 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
         throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .3mf or .zip.amf extension."));
     }
 
-    if (out_file_type != En3mfType::From_Prusa) {
-        out_file_type = is_bbl_3mf ? En3mfType::From_BBS : En3mfType::From_Other;
-    }
+    out_file_type = is_bbl_3mf ? En3mfType::From_BBS : En3mfType::From_Other;
 
     if (!result) {
         const auto& conversion = U1EntryConversion::instance();

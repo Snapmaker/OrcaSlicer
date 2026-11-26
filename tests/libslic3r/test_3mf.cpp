@@ -183,6 +183,56 @@ TEST_CASE("Resetting U1 conversion clears a completed or abandoned file", "[3mf]
 
 #endif
 
+TEST_CASE("Prusa and unknown archives without project settings use standard import", "[3mf]")
+{
+    namespace fs        = boost::filesystem;
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-%%%%-%%%%-%%%%.3mf");
+    ScopeGuard     cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+    });
+    std::string    application;
+    SECTION("Prusa producer") { application = "PrusaSlicer-2.9.0"; }
+    SECTION("Unknown producer") { application = "UnknownSlicer-1.0"; }
+    {
+        Zipper zip(path.string());
+        zip.add_entry("_rels/.rels");
+        zip << R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)";
+        zip.add_entry("3D/3dmodel.model");
+        zip << R"(<model unit="millimeter"><metadata name="Application">)" << application
+            << R"(</metadata><resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>)"
+               R"(<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>)"
+               R"(</vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>)"
+               R"(<triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh>)"
+               R"(</object></resources><build><item objectid="1"/></build></model>)";
+        zip.finalize();
+    }
+#ifdef SLIC3R_GUI
+    auto&      conversion = U1EntryConversion::instance();
+    ScopeGuard conversion_cleanup([&] { conversion.reset(); });
+    conversion.begin_import("previous.3mf");
+    conversion.record_error(U1EntryConversionError("previous failure", u1c::ErrorCode::MalformedInput));
+#endif
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    Semver                    version;
+    En3mfType                 file_type = En3mfType::From_Prusa;
+    Model                     model     = Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                                                   LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version);
+    CHECK(file_type == En3mfType::From_Other);
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    CHECK(model.objects.front()->volumes.front()->mesh().facets_count() == 4);
+#ifdef SLIC3R_GUI
+    CHECK_FALSE(conversion.active());
+    CHECK_FALSE(conversion.failed());
+    CHECK_FALSE(conversion.completed_report());
+#endif
+}
+
 TEST_CASE("BBS importer reports invalid model entries", "[3mf]")
 {
     namespace fs = boost::filesystem;

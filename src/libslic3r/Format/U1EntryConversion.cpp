@@ -24,7 +24,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/format.hpp"
-#include "libslic3r/utils.hpp"
+#include "libslic3r/Utils.hpp"
 #include "u1c/threemf_engine.hpp"
 
 #ifdef _WIN32
@@ -270,17 +270,49 @@ struct Library
     Library()
     {
         const fs::path path = library_path();
+        const auto     log_failure = [&path](const std::string& detail) {
+            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable: " << path.u8string() << ": " << detail;
+        };
 #ifdef _WIN32
-        module            = LoadLibraryW(path.c_str());
-        const auto symbol = [this](const char* name) { return module ? GetProcAddress(module, name) : nullptr; };
+        module = LoadLibraryW(path.c_str());
+        if (!module) {
+            const auto error = GetLastError();
+            log_failure("LoadLibraryW failed, GetLastError=" + std::to_string(error));
+            return;
+        }
+        const auto symbol = [this, &log_failure](const char* name) {
+            const auto address = GetProcAddress(module, name);
+            if (!address) {
+                const auto error = GetLastError();
+                log_failure(std::string("GetProcAddress failed for ") + name + ", GetLastError=" + std::to_string(error));
+            }
+            return address;
+        };
 #else
         module = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-        const auto symbol = [this](const char* name) { return module ? dlsym(module, name) : nullptr; };
+        if (!module) {
+            const char* error = dlerror();
+            log_failure(std::string("dlopen failed: ") + (error ? error : "unknown error"));
+            return;
+        }
+        const auto symbol = [this, &log_failure](const char* name) -> void* {
+            dlerror();
+            void*       address = dlsym(module, name);
+            const char* error   = dlerror();
+            if (error || !address) {
+                log_failure(std::string("dlsym failed for ") + name + ": " + (error ? error : "null symbol address"));
+                return nullptr;
+            }
+            return address;
+        };
 #endif
         const auto make = reinterpret_cast<decltype(&u1c_make_threemf_engine)>(symbol("u1c_make_threemf_engine"));
-        engine          = make ? make() : nullptr;
+        if (!make) {
+            return;
+        }
+        engine = make();
         if (!engine) {
-            BOOST_LOG_TRIVIAL(warning) << "U1 entry conversion library is unavailable: " << path.u8string();
+            log_failure("u1c_make_threemf_engine returned null");
         }
     }
 

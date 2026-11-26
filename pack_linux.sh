@@ -412,6 +412,12 @@ pack_appimage() {
     fi
     echo -e "Using binary: ${GREEN}${BIN_PATH}${NC}"
 
+    local u1c_library="${BIN_PATH%/*}/lib3mf_engine.so"
+    if [[ ! -f "$u1c_library" ]]; then
+        echo "Missing U1C conversion library: $u1c_library" >&2
+        return 1
+    fi
+
     local APPIMAGETOOL_CACHE="${HOST_BUILD_DIR}/appimagetool.AppImage"
     local APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
     local APPIMAGE_RUNTIME_CACHE="${HOST_BUILD_DIR}/appimage-runtime-${ARCH}"
@@ -452,6 +458,7 @@ pack_appimage() {
     echo -e "${YELLOW}Copying resources/ ...${NC}"
     cp -Rf resources "$PACKAGE_DIR/resources"
     cp -f "$BIN_PATH" "$PACKAGE_DIR/bin/${APP_CMD}"
+    cp -fL "$u1c_library" "$PACKAGE_DIR/bin/lib3mf_engine.so"
     chmod +x "$PACKAGE_DIR/bin/${APP_CMD}"
 
     cat > "$PACKAGE_DIR/${APP_CMD}" <<EOF

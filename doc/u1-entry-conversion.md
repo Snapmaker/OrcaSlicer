@@ -14,7 +14,9 @@ The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
 kernel from the same build so they share the C++ runtime and ABI. The build
 copies the library beside the executable, or into `Contents/Frameworks` for a
 macOS bundle. Windows packages install `3mf_engine.dll` beside the executable;
-Linux packages install it under `${CMAKE_INSTALL_LIBDIR}/Snapmaker_Orca`.
+CMake Linux installs place it under `${CMAKE_INSTALL_LIBDIR}/Snapmaker_Orca`.
+Portable Linux and AppImage packages copy `lib3mf_engine.so` beside the executable
+in `bin/` and fail packaging if the library is missing from the build directory.
 The loader resolves the executable directory independently of the resource
 directory and uses the configured installation path as a Linux fallback.
 Rules and templates remain in `resources/u1c`.
@@ -53,6 +55,11 @@ in `modified` mode; geometry is completed later from Orca instance bounds.
 The entry API has no model-reader callback or model XML converter. The factory
 uses the current C++ interface without ABI version negotiation; deploy matching
 host and kernel builds.
+
+Library load failures retain `GetLastError()` on Windows or `dlerror()` on
+macOS/Linux, along with the library path. Missing symbols and a null factory
+result are logged separately. An unavailable library retains the existing
+standard-import fallback.
 
 Root and child models are decompressed directly into the original Expat callbacks.
 Triangle paint attributes are parsed unchanged by the original importer. Changed

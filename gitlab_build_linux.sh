@@ -585,7 +585,7 @@ if [[ -n "${BUILD_ORCA}" ]] ; then
         "${CMAKE_C_CXX_COMPILER_CLANG[@]}" "${CMAKE_LLD_LINKER_ARGS[@]}" \
         -G "Ninja Multi-Config" \
         -DSLIC3R_PCH="${SLIC3R_PRECOMPILED_HEADERS}" \
-        -DDEPS_SRC_DIR=gitlab_deps_src \
+        -DDEPS_SRC_DIR=deps_src \
         -DCMAKE_PREFIX_PATH="${DEPS}/usr/local" \
         -DSLIC3R_STATIC=1 \
         -DORCA_TOOLS=ON \

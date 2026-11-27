@@ -388,7 +388,7 @@ cmake .. -G "Visual Studio 17 2022" -A x64 ^
     -DBBL_RELEASE_TO_PUBLIC=1 ^
     -DORCA_TOOLS=ON ^
     %SIG_FLAG% ^
-    -DDEPS_SRC_DIR=gitlab_deps_src ^
+    -DDEPS_SRC_DIR=deps_src ^
     -DCMAKE_PREFIX_PATH="%DEPS%/usr/local" ^
     -DOPENSSL_ROOT_DIR="%DEPS%/usr/local" ^
     -DCMAKE_INSTALL_PREFIX="./Snapmaker_Orca" ^

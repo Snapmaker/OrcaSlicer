@@ -552,31 +552,34 @@ if errorlevel 1 (
     exit /b 1
 )
 for /f %%T in ('git rev-parse FETCH_HEAD') do set "VENDOR_TIP=%%T"
-if "!VENDOR_COMMIT!"=="" (
-    git reset --hard "!VENDOR_TIP!"
-    set "PIN_ERR=!ERRORLEVEL!"
-    popd
-    exit /b !PIN_ERR!
-)
-git cat-file -e "!VENDOR_COMMIT!"
-if errorlevel 1 (
-    git fetch origin "!VENDOR_COMMIT!"
-    if errorlevel 1 (
-        popd
-        echo   [ERROR] Failed to fetch vendor commitid !VENDOR_COMMIT!
-        exit /b 1
-    )
-)
+
+if "!VENDOR_COMMIT!"=="" goto :pin_checkout_tip
+
+git cat-file -e "!VENDOR_COMMIT!" 2>nul
+if errorlevel 1 goto :pin_try_deepen
 git merge-base --is-ancestor "!VENDOR_COMMIT!" "!VENDOR_TIP!"
+if not errorlevel 1 goto :pin_checkout_commit
+
+:pin_try_deepen
+REM A shallow clone can only verify ancestry inside its fetched window.
+if not exist ".git\shallow" goto :pin_commit_missing
+echo   vendor: deepening the shallow clone to verify !VENDOR_COMMIT!
+git fetch --unshallow origin "!VENDOR_REF!"
 if errorlevel 1 (
     popd
-    echo   [ERROR] Vendor commitid !VENDOR_COMMIT! is not on branch !VENDOR_REF!
+    echo   [ERROR] Failed to unshallow vendor repo
     exit /b 1
 )
-git reset --hard "!VENDOR_COMMIT!"
+git cat-file -e "!VENDOR_COMMIT!" 2>nul
+if errorlevel 1 goto :pin_commit_missing
+git merge-base --is-ancestor "!VENDOR_COMMIT!" "!VENDOR_TIP!"
+if errorlevel 1 goto :pin_commit_missing
+
+:pin_checkout_commit
+git checkout -f --detach "!VENDOR_COMMIT!"
 if errorlevel 1 (
     popd
-    echo   [ERROR] Failed to reset vendor to commitid !VENDOR_COMMIT!
+    echo   [ERROR] Failed to check out vendor commitid !VENDOR_COMMIT!
     exit /b 1
 )
 for /f %%H in ('git rev-parse HEAD') do set "VENDOR_COMMIT=%%H"
@@ -584,6 +587,20 @@ echo   vendor commitid on !VENDOR_REF!: !VENDOR_COMMIT!
 set "PIN_ERR=0"
 popd
 exit /b !PIN_ERR!
+
+:pin_checkout_tip
+git checkout -f --detach "!VENDOR_TIP!"
+set "PIN_ERR=!ERRORLEVEL!"
+if !PIN_ERR! neq 0 (
+    echo   [ERROR] Failed to check out vendor branch tip !VENDOR_REF!
+)
+popd
+exit /b !PIN_ERR!
+
+:pin_commit_missing
+popd
+echo   [ERROR] Vendor commitid !VENDOR_COMMIT! is not on branch !VENDOR_REF!
+exit /b 1
 
 :set_clean_from_value
 if /I "%~1"=="1" set "DO_CLEAN=1"

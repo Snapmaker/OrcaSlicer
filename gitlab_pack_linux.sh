@@ -645,31 +645,42 @@ pin_gitlab_vendor_checkout() {
     local dir="$1"
     local branch="$2"
     local commit="$3"
-    local depth="$4"
     local branch_tip
+
     pushd "${dir}" > /dev/null
-    if [ -n "${commit}" ] && [ -f .git/shallow ]; then
-        git fetch --unshallow origin "${branch}"
-    elif [ -n "${depth}" ]; then
-        git fetch --depth "${depth}" origin "${branch}"
-    else
-        git fetch origin "${branch}"
-    fi
+
+    # A plain fetch never changes an existing clone's depth.
+    git fetch origin "${branch}"
     branch_tip="$(git rev-parse FETCH_HEAD)"
-    if [ -n "${commit}" ]; then
-        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
-            git fetch origin "${commit}"
-        fi
-        if ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+
+    if [ -z "${commit}" ]; then
+        git checkout -f --detach "${branch_tip}"
+        echo -e "${GREEN}vendor: ${branch} @ ${branch_tip}${NC}"
+        popd > /dev/null
+        return 0
+    fi
+
+    # A shallow clone can only verify ancestry inside its fetched window.
+    if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+       ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+        if [ ! -f .git/shallow ]; then
             echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
             exit 1
         fi
-        commit="$(git rev-parse "${commit}^{commit}")"
-        echo "  vendor commitid on ${branch}: ${commit}"
-        git reset --hard "${commit}"
-    else
-        git reset --hard "${branch_tip}"
+        echo -e "${YELLOW}vendor: deepening the shallow clone to verify ${commit}${NC}"
+        git fetch --unshallow origin "${branch}"
+        branch_tip="$(git rev-parse FETCH_HEAD)"
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+           ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
     fi
+
+    commit="$(git rev-parse "${commit}^{commit}")"
+    # Detach instead of reset: a pinned build must not move a local branch ref.
+    git checkout -f --detach "${commit}"
+    echo -e "${GREEN}vendor commitid on ${branch}: ${commit}${NC}"
     popd > /dev/null
 }
 
@@ -711,7 +722,7 @@ pack_flatpak() {
                 exit 1
             }
         fi
-        pin_gitlab_vendor_checkout "$REPO_DIR/gitlab_vendor" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}" "1"
+        pin_gitlab_vendor_checkout "$REPO_DIR/gitlab_vendor" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}"
     fi
 
     if ! command -v flatpak &>/dev/null; then

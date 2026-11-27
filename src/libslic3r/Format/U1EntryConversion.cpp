@@ -395,13 +395,36 @@ u1c::Result<std::string> read_source_entry(mz_zip_archive& archive, const mz_zip
     return bytes;
 }
 
-/** @return Root metadata XML, stopping ZIP decompression before resources or build content. */
-u1c::Result<std::string> read_model_header(mz_zip_archive& archive, const std::string& path)
+/** @return Root entry index with case-insensitive, native encoding and Unicode extra-field fallbacks. */
+int find_root_entry(mz_zip_archive& archive, const std::string& path)
 {
-    const int index = mz_zip_reader_locate_file(&archive, path.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
-    if (index < 0) {
-        return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "missing root model " + path);
+    if (path.empty()) {
+        return -1;
     }
+    int index = mz_zip_reader_locate_file(&archive, path.c_str(), nullptr, 0);
+    if (index < 0) {
+        const std::string native_path = encode_path(path.c_str());
+        index                         = mz_zip_reader_locate_file(&archive, native_path.c_str(), nullptr, 0);
+    }
+    if (index < 0) {
+        for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&archive); ++i) {
+            const auto size = mz_zip_reader_get_extra(&archive, i, nullptr, 0);
+            if (size <= 1) {
+                continue;
+            }
+            std::string name(size, '\0');
+            const auto  length = mz_zip_reader_get_filename_from_extra(&archive, i, name.data(), size);
+            if (length > 0 && std::string_view(name.data(), length) == path) {
+                return static_cast<int>(i);
+            }
+        }
+    }
+    return index;
+}
+
+/** @return Root metadata XML, stopping ZIP decompression before resources or build content. */
+u1c::Result<std::string> read_model_header(mz_zip_archive& archive, mz_uint index, const std::string& path)
+{
     struct Header
     {
         XML_Parser         parser   = nullptr;
@@ -528,7 +551,7 @@ struct SourceEntries
     u1c::Result<std::string_view> read(std::string_view path)
     {
         const std::string name(path);
-        const int         index = mz_zip_reader_locate_file(&archive, name.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
+        const int         index = mz_zip_reader_locate_file(&archive, name.c_str(), nullptr, 0);
         if (index < 0) {
             return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "could not locate 3MF entry " + name);
         }
@@ -701,8 +724,8 @@ u1c::Result<U1EntryRead> read_converted_entry(u1c::ThreemfEngine&               
                                               const U1PresetSnapshot*               presets,
                                               U1EntryReportCollector*               report)
 {
-    const bool is_project_settings = path == PROJECT_SETTINGS;
-    const bool is_model_settings   = path == MODEL_SETTINGS;
+    const bool is_project_settings = boost::algorithm::iequals(path, PROJECT_SETTINGS);
+    const bool is_model_settings   = boost::algorithm::iequals(path, MODEL_SETTINGS);
     if (!is_project_settings && !is_model_settings) {
         return U1EntryRead{std::move(source)};
     }
@@ -1235,7 +1258,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
     auto state   = m_state;
     auto presets = state->presets;
     auto report  = state->report;
-    if (report->failed() || state->plan || mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) < 0) {
+    if (report->failed() || state->plan || mz_zip_reader_locate_file(&archive, PROJECT_SETTINGS, nullptr, 0) < 0) {
         return !report->failed();
     }
 
@@ -1267,7 +1290,11 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
 
             auto* engine    = library.engine;
             kernel_version  = engine->version();
-            auto root_model = read_model_header(archive, root_path);
+            const int root_index = find_root_entry(archive, root_path);
+            if (root_index < 0) {
+                return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "missing root model " + root_path);
+            }
+            auto root_model = read_model_header(archive, static_cast<mz_uint>(root_index), root_path);
             if (!root_model) {
                 return u1c::fail(root_model.error());
             }
@@ -1285,7 +1312,7 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
 
             failure_prefix = "Could not prepare U1 entry conversion: ";
             std::optional<std::string_view> model_settings;
-            if (mz_zip_reader_locate_file(&archive, MODEL_SETTINGS, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE) >= 0) {
+            if (mz_zip_reader_locate_file(&archive, MODEL_SETTINGS, nullptr, 0) >= 0) {
                 auto settings = source.read(MODEL_SETTINGS);
                 if (!settings) {
                     return u1c::fail(settings.error());
@@ -1321,10 +1348,6 @@ bool U1EntryConversion::prepare_reader(mz_zip_archive& archive, std::string root
                 return u1c::fail(application.error());
             }
             state->application   = std::move(application).value();
-            const int root_index = mz_zip_reader_locate_file(&archive, root_path.c_str(), nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
-            if (root_index < 0) {
-                return u1c::fail(u1c::ErrorCode::Required3mfEntryMissing, "missing root model " + root_path);
-            }
             state->root_index        = static_cast<mz_uint>(root_index);
             state->root_path         = std::move(root_path);
             state->preset_generation = std::move(preset_directory);

@@ -2633,7 +2633,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                                                  ConfigSubstitutionContext&      config_substitutions,
                                                                  Model&                          model)
     {
-        auto entry = U1EntryConversion::instance().read_entry(archive, stat);
+        auto entry = m_u1_conversion_active ? U1EntryConversion::instance().read_entry(archive, stat) : U1EntryRead{};
         if (entry.failed) {
             return false;
         }

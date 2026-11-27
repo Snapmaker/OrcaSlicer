@@ -10,6 +10,8 @@
 #include "libslic3r/Zipper.hpp"
 
 #include <boost/filesystem/operations.hpp>
+#include <sstream>
+#include <string_view>
 #include <type_traits>
 
 #ifdef SLIC3R_GUI
@@ -153,6 +155,43 @@ TEST_CASE("U1 failed imports retain errors after cleanup without affecting the n
     const auto next = conversion.read_entry(archive, stat);
     CHECK_FALSE(next.failed);
     CHECK_FALSE(next.bytes);
+}
+
+TEST_CASE("G-code stream imports ignore another file's U1 conversion state", "[3mf]")
+{
+    auto&      conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("other-project.3mf");
+    conversion.record_error(U1EntryConversionError("other project failed", u1c::ErrorCode::InvalidGeometry));
+
+    mz_zip_archive archive{};
+    REQUIRE(mz_zip_writer_init_heap(&archive, 0, 0));
+    ScopeGuard archive_cleanup([&] { mz_zip_writer_end(&archive); });
+    const auto add_entry = [&](const char* name, std::string_view bytes) {
+        REQUIRE(mz_zip_writer_add_mem(&archive, name, bytes.data(), bytes.size(), MZ_DEFAULT_COMPRESSION));
+    };
+    add_entry(
+        "_rels/.rels",
+        R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)");
+    add_entry("3D/3dmodel.model", "<model><resources/><build/></model>");
+    add_entry("Metadata/project_settings.config", R"({"layer_height":"0.24"})");
+    void*  bytes = nullptr;
+    size_t size  = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&archive, &bytes, &size));
+    ScopeGuard         bytes_cleanup([&] { mz_free(bytes); });
+    std::istringstream input(std::string(static_cast<const char*>(bytes), size));
+
+    DynamicPrintConfig config;
+    Model              model;
+    PlateDataPtrs      plates;
+    ScopeGuard         plates_cleanup([&] { release_PlateData_list(plates); });
+    Semver             version;
+    REQUIRE(load_gcode_3mf_from_stream(input, &config, &model, &plates, &version));
+    REQUIRE(config.has("layer_height"));
+    CHECK(config.opt_float("layer_height") == 0.24);
+    CHECK(conversion.is_bound_to("other-project.3mf"));
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
 }
 
 TEST_CASE("Resetting U1 conversion clears a completed or abandoned file", "[3mf]")

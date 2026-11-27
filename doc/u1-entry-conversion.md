@@ -73,6 +73,10 @@ Manual verification with a matching host and kernel build:
   verify the next import uses the updated settings.
 
 For U1 entry conversion, Orca uses the ZIP already open in the BBS importer.
+Root lookup in the U1 adapter supports case-insensitive names, native filename
+encoding, and Unicode path extra fields. The resolved entry index is reused for
+the header scan and conversion state. Project and model settings use case-insensitive names during
+probing, cache reads, and conversion dispatch, matching the BBS metadata loop.
 A bounded Expat header scan collects root metadata and stops at `resources` or
 `build`, before model geometry. The source must place root metadata before these
 elements, as required by the 3MF model layout. Only configuration bytes are cached.

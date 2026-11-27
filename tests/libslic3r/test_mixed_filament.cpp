@@ -1156,7 +1156,7 @@ TEST_CASE("Local-Z layers preserve mixed infill when purge overrides are enabled
     const auto extrusion = [](ExtrusionRole role) {
         auto* collection = new ExtrusionEntityCollection;
         auto* path       = new ExtrusionPath(role, 0.08, 0.4f, 0.2f);
-        path->polyline   = Polyline3(Polyline({Point::new_scale(1., 1.), Point::new_scale(19., 1.)}));
+        path->polyline   = Polyline3(Slic3r::Polyline({Point::new_scale(1., 1.), Point::new_scale(19., 1.)}));
         collection->entities.emplace_back(path);
         return collection;
     };
@@ -1188,7 +1188,7 @@ TEST_CASE("Local-Z layers preserve mixed infill when purge overrides are enabled
         plan.flow_height         = 0.1;
         plan.painted_masks_by_extruder.resize(4);
         plan.painted_masks_by_extruder[index].emplace_back(
-            Polygon({Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 20.), Point::new_scale(0., 20.)}));
+            Slic3r::Polygon({Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 20.), Point::new_scale(0., 20.)}));
     }
 
     bool expect_subdivision = true;

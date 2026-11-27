@@ -80,18 +80,39 @@ REM ============================================================
 echo [1/6] Syncing sub-repositories...
 
 REM --- gitlab_vendor ---
-if exist "%VENDOR_DIR%\.git" (
-    echo   vendor: fetching latest...
-    pushd "%VENDOR_DIR%"
-    git fetch origin
-    git reset --hard FETCH_HEAD
-    popd
-) else (
-    REM Remove placeholder dir (e.g. only contains .gitkeep) so git clone can proceed
-    if exist "%VENDOR_DIR%\" rmdir /s /q "%VENDOR_DIR%"
-    echo   vendor: cloning %GITLAB_VENDOR% ...
-    git clone "%GITLAB_VENDOR%" "%VENDOR_DIR%"
+REM gitlab_vendor.ref is key=value. No file, or an empty commitid,
+REM uses the tip of vendor main. branch=main with a commitid checks
+REM out that commit on main. Unknown keys are ignored.
+set "ORCA_ROOT_ENV=%ORCA_ROOT%"
+del /q "%TEMP%\orca_vendor_pin.txt" 2>nul
+powershell -NoProfile -Command "$b='main'; $c=''; $p=Join-Path $env:ORCA_ROOT_ENV 'gitlab_vendor.ref'; if (Test-Path -LiteralPath $p) { foreach ($raw in Get-Content -LiteralPath $p) { $line=$raw; $i=$line.IndexOf('#'); if ($i -ge 0) { $line=$line.Substring(0,$i) }; $line=$line.Trim(); if ($line -eq '') { continue }; $e=$line.IndexOf('='); if ($e -lt 1) { exit 4 }; $k=$line.Substring(0,$e).Trim(); $v=$line.Substring($e+1).Trim(); switch ($k) { 'branch' { $b=$v } 'commitid' { $c=$v } } } }; if ($b -notmatch '^[A-Za-z0-9._][A-Za-z0-9._/-]*$' -or $b.Contains('..') -or $b.Contains('//') -or $b.StartsWith('-') -or $b.StartsWith('.') -or $b.EndsWith('/')) { exit 2 }; if ($c -ne '' -and $c -notmatch '^[0-9a-fA-F]{7,40}$') { exit 3 }; $text='branch='+$b+[char]13+[char]10+'commitid='+$c+[char]13+[char]10; [System.IO.File]::WriteAllText((Join-Path $env:TEMP 'orca_vendor_pin.txt'), $text)"
+if errorlevel 1 (
+    echo   [ERROR] Invalid gitlab_vendor.ref. branch must be a branch name, commitid must be empty or a 7-40 hex hash.
+    goto :restore_exit
 )
+set "VENDOR_REF=main"
+set "VENDOR_COMMIT="
+for /f "usebackq tokens=1,* delims==" %%A in ("%TEMP%\orca_vendor_pin.txt") do (
+    if /I "%%A"=="branch" set "VENDOR_REF=%%B"
+    if /I "%%A"=="commitid" set "VENDOR_COMMIT=%%B"
+)
+echo   vendor branch: !VENDOR_REF!
+if "!VENDOR_COMMIT!"=="" (
+    echo   vendor commitid: main tip
+) else (
+    echo   vendor commitid: !VENDOR_COMMIT!
+)
+if not exist "%VENDOR_DIR%\.git" (
+    if exist "%VENDOR_DIR%\" rmdir /s /q "%VENDOR_DIR%"
+    echo   vendor: cloning %GITLAB_VENDOR% ^(!VENDOR_REF!^) ...
+    git clone -b "!VENDOR_REF!" "%GITLAB_VENDOR%" "%VENDOR_DIR%"
+    if errorlevel 1 (
+        echo   [ERROR] Failed to clone vendor repo
+        goto :restore_exit
+    )
+)
+call :pin_vendor_repo
+if errorlevel 1 goto :restore_exit
 if errorlevel 1 (
     echo   [ERROR] Failed to sync vendor repo
     goto :restore_exit
@@ -388,7 +409,7 @@ cmake .. -G "Visual Studio 17 2022" -A x64 ^
     -DBBL_RELEASE_TO_PUBLIC=1 ^
     -DORCA_TOOLS=ON ^
     %SIG_FLAG% ^
-    -DDEPS_SRC_DIR=deps_src ^
+    -DDEPS_SRC_DIR=gitlab_deps_src ^
     -DCMAKE_PREFIX_PATH="%DEPS%/usr/local" ^
     -DOPENSSL_ROOT_DIR="%DEPS%/usr/local" ^
     -DCMAKE_INSTALL_PREFIX="./Snapmaker_Orca" ^
@@ -521,6 +542,48 @@ endlocal & set "WindowsSdkDir=%WindowsSdkDir%." & set "WindowsSDKVersion=%Window
 set "WindowsSdkDir=%WindowsSdkDir:~0,-1%"
 set "WindowsSDKVersion=%WindowsSDKVersion:~0,-1%"
 exit /b 0
+
+:pin_vendor_repo
+pushd "%VENDOR_DIR%"
+git fetch origin "!VENDOR_REF!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Failed to fetch vendor branch !VENDOR_REF!
+    exit /b 1
+)
+for /f %%T in ('git rev-parse FETCH_HEAD') do set "VENDOR_TIP=%%T"
+if "!VENDOR_COMMIT!"=="" (
+    git reset --hard "!VENDOR_TIP!"
+    set "PIN_ERR=!ERRORLEVEL!"
+    popd
+    exit /b !PIN_ERR!
+)
+git cat-file -e "!VENDOR_COMMIT!"
+if errorlevel 1 (
+    git fetch origin "!VENDOR_COMMIT!"
+    if errorlevel 1 (
+        popd
+        echo   [ERROR] Failed to fetch vendor commitid !VENDOR_COMMIT!
+        exit /b 1
+    )
+)
+git merge-base --is-ancestor "!VENDOR_COMMIT!" "!VENDOR_TIP!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Vendor commitid !VENDOR_COMMIT! is not on branch !VENDOR_REF!
+    exit /b 1
+)
+git reset --hard "!VENDOR_COMMIT!"
+if errorlevel 1 (
+    popd
+    echo   [ERROR] Failed to reset vendor to commitid !VENDOR_COMMIT!
+    exit /b 1
+)
+for /f %%H in ('git rev-parse HEAD') do set "VENDOR_COMMIT=%%H"
+echo   vendor commitid on !VENDOR_REF!: !VENDOR_COMMIT!
+set "PIN_ERR=0"
+popd
+exit /b !PIN_ERR!
 
 :set_clean_from_value
 if /I "%~1"=="1" set "DO_CLEAN=1"

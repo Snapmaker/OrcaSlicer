@@ -12195,24 +12195,26 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             const double oh3_abs = NOZZLE_CONFIG(overhang_3_4_speed).get_abs_value(ref_speed);
             const double oh4_abs = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(ref_speed);
             const double ohT_abs = NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(ref_speed);
+            // Snapmaker Orca: a level without its own speed keeps the path's speed, which resonance avoidance may have raised.
+            const FloatOrPercent path_speed{std::max(speed, ref_speed) * 100 / ref_speed, true};
             ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
-                {FloatOrPercent{100, true},
+                {path_speed,
                  (oh1_abs < 0.5) ?
-                     FloatOrPercent{100, true} :
+                     path_speed :
                      FloatOrPercent{oh1_abs * 100 / ref_speed, true},
                  (oh2_abs < 0.5) ?
-                     FloatOrPercent{100, true} :
+                     path_speed :
                      FloatOrPercent{oh2_abs * 100 / ref_speed, true},
                  (oh3_abs < 0.5) ?
-                     FloatOrPercent{100, true} :
+                     path_speed :
                      FloatOrPercent{oh3_abs * 100 / ref_speed, true},
                  (oh4_abs < 0.5) ?
-                     FloatOrPercent{100, true} :
+                     path_speed :
                      FloatOrPercent{oh4_abs * 100 / ref_speed, true},
                  (ohT_abs > 0.5) ?
                      FloatOrPercent{ohT_abs * 100 / ref_speed, true} :
                  (oh4_abs < 0.5) ?
-                     FloatOrPercent{100, true} :
+                     path_speed :
                      FloatOrPercent{oh4_abs * 100 / ref_speed, true}});
 
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,

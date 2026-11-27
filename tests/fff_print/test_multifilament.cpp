@@ -59,6 +59,25 @@ static std::set<int> tools_for_role(const std::string& gcode, const std::string&
     return tools;
 }
 
+// 0-based tool of the first extrusion under a ";TYPE:" marker.
+static int first_extruding_tool(const std::string& gcode)
+{
+    int  current_tool = 0;
+    int  first_tool   = -1;
+    bool in_feature   = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char)cmd[1]))
+            current_tool = std::stoi(cmd.substr(1));
+        else if (cmd.empty() && line.comment().substr(0, 5) == "TYPE:")
+            in_feature = true;
+        else if (first_tool < 0 && in_feature && line.extruding(self) && line.dist_XY(self) > 0)
+            first_tool = current_tool;
+    });
+    return first_tool;
+}
+
 TEST_CASE("Painted filaments slice when the display palette is shorter than the filament list", "[MultiFilament][Regression]")
 {
     auto config = multifilament_config(2, {
@@ -393,6 +412,25 @@ TEST_CASE("Per-object wall filament override is honored", "[MultiFilament]")
         { {}, { { "outer_wall_filament_id", 2 }, { "inner_wall_filament_id", 2 } } });
     CHECK(tools_for_role(gcode, "perimeter") == std::set<int>{ 0, 1 });
     CHECK(tools_for_role(gcode, "infill")    == std::set<int>{ 0 }); // infill not overridden: stays on F1
+}
+
+// The 30 mm cube on filament 2 has the larger smallest island, so the first layer starts with it.
+TEST_CASE("The first layer starts with the filament of the larger islands, with widths in millimetres or percent", "[MultiFilament][Regression]")
+{
+    auto [initial_layer_line_width, line_width] = GENERATE(table<std::string, std::string>({ { "0.5", "0.42" }, { "125%", "105%" } }));
+    DYNAMIC_SECTION("first layer width " << initial_layer_line_width << ", width " << line_width) {
+        const std::string gcode = slice_with_object_overrides(
+            { cube(10), cube(30) },
+            multifilament_config(2, {
+                { "skirt_loops",              0 },
+                { "brim_type",                "no_brim" },
+                { "print_sequence",           "by layer" },
+                { "initial_layer_line_width", initial_layer_line_width },
+                { "line_width",               line_width },
+            }),
+            { {}, { { "outer_wall_filament_id", 2 }, { "inner_wall_filament_id", 2 } } });
+        CHECK(first_extruding_tool(gcode) == 1);
+    }
 }
 
 // Filament 3 prints nothing but the brim, so the brim still needs a pass of its own.

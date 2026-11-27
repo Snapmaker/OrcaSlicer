@@ -961,9 +961,8 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
         for(auto layer : object->layers()){
             for(auto layerm : layer->regions()){
                 for(auto& expoly : layerm->raw_slices){
-                    // Snapmaker Orca: the width is a column per tool head; the first column's number,
-                    // as the scalar read (a percent read as a number, the pre-existing quirk).
-                    if (!offset_ex(expoly, -0.2 * scale_(Flow::width_at(print.config().initial_layer_line_width, 0).value)).empty()) {
+                    const coordf_t width = print.config().get_abs_value_at("initial_layer_line_width", 0, print.config().nozzle_diameter.get_at(0));
+                    if (!offset_ex(expoly, -0.2 * scale_(width)).empty()) {
                         target_layer = layer;
                         break;
                     }
@@ -1027,9 +1026,8 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
     for(auto layer : object.layers()){
         for(auto layerm : layer->regions()){
             for(auto& expoly : layerm->raw_slices){
-                // Snapmaker Orca: the width is a column per tool head; the first column's number, as
-                // the scalar read (a percent read as a number, the pre-existing quirk).
-                if (!offset_ex(expoly, -0.2 * scale_(Flow::width_at(object.config().line_width, 0).value)).empty()) {
+                const coordf_t width = object.config().get_abs_value_at("line_width", 0, object.print()->config().nozzle_diameter.get_at(0));
+                if (!offset_ex(expoly, -0.2 * scale_(width)).empty()) {
                     target_layer = layer;
                     break;
                 }

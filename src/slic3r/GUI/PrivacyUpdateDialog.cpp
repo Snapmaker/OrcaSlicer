@@ -22,6 +22,7 @@
 #include <wx/webview.h>
 #include <wx/utils.h>
 #include <boost/filesystem.hpp>
+#include <boost/format.hpp>
 
 namespace fs = boost::filesystem;
 

@@ -13,6 +13,7 @@
 #include <cctype>
 #include <iomanip>
 #include <boost/filesystem/operations.hpp>
+#include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstddef>
 #include <wx/display.h>

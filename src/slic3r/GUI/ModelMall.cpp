@@ -13,6 +13,7 @@
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include <wx/log.h>
 #include <wx/webview.h>
+#include <boost/format.hpp>
 #include <nlohmann/json.hpp>
 #include <exception>
 #include <wx/wx.h>

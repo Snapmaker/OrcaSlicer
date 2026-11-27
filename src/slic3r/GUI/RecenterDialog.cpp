@@ -15,6 +15,7 @@
 #include <wx/gdicmn.h>
 #include <wx/sizer.h>
 #include <wx/panel.h>
+#include <boost/format.hpp>
 
 #define BORDER FromDIP(25)
 #define DRAW_PANEL_SIZE wxSize(FromDIP(475), FromDIP(100))

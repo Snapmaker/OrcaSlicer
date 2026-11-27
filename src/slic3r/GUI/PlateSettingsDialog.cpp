@@ -29,6 +29,7 @@
 #include <cstddef>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/format.hpp>
 #include "libslic3r/Config.hpp"
 
 namespace Slic3r { namespace GUI {

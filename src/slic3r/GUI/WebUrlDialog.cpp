@@ -7,6 +7,7 @@
 #include <wx/sizer.h>
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include "app_common/SentryWrapper.hpp"
+#include <boost/format.hpp>
 
 namespace Slic3r { namespace GUI {
 

@@ -8,6 +8,7 @@
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include "NotificationManager.hpp"
 #include "app_common/SentryWrapper.hpp"
+#include <boost/format.hpp>
 
 namespace Slic3r { namespace GUI {
 

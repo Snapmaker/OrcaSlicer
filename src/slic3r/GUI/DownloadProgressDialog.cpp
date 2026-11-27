@@ -22,6 +22,7 @@
 #include <wx/html/htmlwin.h>
 
 #include <boost/algorithm/string/replace.hpp>
+#include <boost/format.hpp>
 #include <wx/string.h>
 #include <wx/toplevel.h>
 

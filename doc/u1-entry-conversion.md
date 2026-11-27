@@ -16,6 +16,13 @@ the remote branch tip or force overwrites of local changes. Concurrent configura
 serialize this checkout step. Git failures stop configuration with their diagnostics;
 CI must have access to the kernel repository and the recorded commit.
 
+Both `gitlab_pack_linux.sh` and `pack_linux.sh` run the same U1C synchronization
+script on the host before starting Flatpak preparation. This supplies the kernel
+checkout and Git objects to the manifests' local-directory source, so configuration
+inside the build sandbox does not need to contact the kernel repository. Preparation
+failures stop packaging before `flatpak-builder` starts. Direct `flatpak-builder`
+users must initialize the submodule on the host first and include its Git metadata.
+
 The same initialization can be run manually with
 `git submodule update --init --checkout --recursive -- src/projectcore/3mf_engine`.
 The GUI builds the kernel from `src/projectcore/3mf_engine`. Deploy the GUI and
@@ -28,6 +35,11 @@ in `bin/` and fail packaging if the library is missing from the build directory.
 The loader resolves the executable directory independently of the resource
 directory and uses the configured installation path as a Linux fallback.
 Rules and templates remain in `resources/u1c`.
+For macOS bundles, the application's post-build step ad hoc signs the deployed
+U1C dynamic library before Xcode signs the enclosing app. This runs for both
+arm64 and x86_64, independently of Sentry, and stops the build if signing fails.
+The release packaging scripts retain their existing final signing and notarization
+flow.
 The macOS release scripts merge the `arm64` and `x86_64` copies
 of `lib3mf_engine.dylib`, verify both architectures, and ad hoc sign the merged
 library. Migration rules come from the kernel submodule. Orca ships the
@@ -35,7 +47,9 @@ U1 template.
 
 The initialization regression checks run without configuring or compiling Orca:
 `python tests/cmake/test_sync_u1c_kernel.py`. They use temporary local Git repositories
-and execute only the synchronization script with `cmake -P`.
+and execute only the synchronization script with `cmake -P`. With Bash available,
+they also exercise the Flatpak entry points' preparation sections and repeat the
+synchronization from a copied source tree with Git network access disabled.
 
 At import time, Orca gives `<data directory>/system/Snapmaker` directly to the
 kernel. This installed system directory is the only preset source for entry

@@ -655,6 +655,13 @@ else ()
             COMMAND ${CMAKE_COMMAND} -E create_symlink "${SLIC3R_RESOURCES_DIR}" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Resources"
             COMMENT "Symlinking the resources directory into the build tree"
             VERBATIM)
+        if(APPLE AND TARGET 3mf_engine)
+            # Sign the deployed kernel before Xcode signs the enclosing application bundle.
+            add_custom_command(TARGET Snapmaker_Orca POST_BUILD
+                COMMAND /usr/bin/codesign --force --sign - "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/$<TARGET_FILE_NAME:3mf_engine>"
+                COMMENT "Signing the bundled U1C conversion library"
+                VERBATIM)
+        endif()
         # Copy Sentry crashpad_handler to MacOS directory (same directory as executable)
         if (SLIC3R_SENTRY)
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD

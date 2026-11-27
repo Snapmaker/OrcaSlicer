@@ -8,6 +8,11 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "cmake" / "SyncU1CKernel.cmake"
 SUBMODULE = "src/projectcore/3mf_engine"
+BASH = shutil.which("bash")
+if os.name == "nt" and shutil.which("git"):
+    git_bash = Path(shutil.which("git")).resolve().parents[1] / "bin" / "bash.exe"
+    if git_bash.is_file():
+        BASH = str(git_bash)
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("cmake"), "Git and CMake required")
@@ -66,9 +71,9 @@ class SyncU1CKernelTest(unittest.TestCase):
     def pin(self, revision):
         self.git(self.host, "update-index", "--add", "--cacheinfo", "160000", revision, SUBMODULE)
 
-    def sync(self, success=True):
+    def sync(self, success=True, repo=None):
         result = subprocess.run(
-            ["cmake", "-P", str(self.host / "cmake" / SCRIPT.name)],
+            ["cmake", "-P", str((repo or self.host) / "cmake" / SCRIPT.name)],
             env=self.env, capture_output=True, text=True, timeout=60,
         )
         output = result.stdout + result.stderr
@@ -118,6 +123,64 @@ class SyncU1CKernelTest(unittest.TestCase):
         self.pin(self.git(self.kernel, "rev-parse", "HEAD"))
         output = " ".join(self.sync(success=False).split())
         self.assertIn("after U1C submodule initialization", output)
+
+    def prepare_flatpak(self, script_name, source, success=True):
+        script = SCRIPT.parents[1] / script_name
+        syntax = subprocess.run([BASH, "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        content = script.read_text(encoding="utf-8")
+        start = content.index("pack_flatpak() {")
+        end = content.index("    local MANIFEST_REL=", start)
+        # Run the real preparation section only; unrelated staging and packaging never execute.
+        command = "\n".join([
+            "set -eu",
+            "init_snapmaker_profiles() { :; }",
+            "stage_snapmaker_control() { :; }",
+            content[start:end] + "}",
+            "pack_flatpak",
+            "echo U1C_PREPARATION_COMPLETE",
+        ])
+        env = self.env.copy()
+        env.update({"REPO_DIR": source.as_posix(), "BLUE": "", "YELLOW": "", "NC": ""})
+        result = subprocess.run(
+            [BASH, "-c", command], env=env, capture_output=True, text=True, timeout=60,
+        )
+        output = result.stdout + result.stderr
+        if success:
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("U1C_PREPARATION_COMPLETE", output)
+        else:
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertNotIn("U1C_PREPARATION_COMPLETE", output)
+        return output
+
+    @unittest.skipUnless(BASH, "Bash required for Flatpak preparation checks")
+    def test_flatpak_preparation_supplies_an_offline_source_copy(self):
+        for script in ("gitlab_pack_linux.sh", "pack_linux.sh"):
+            with self.subTest(script=script):
+                source = self.root / (script + " source")
+                shutil.copytree(self.host, source)
+                self.prepare_flatpak(script, source)
+                self.assertEqual(self.git(source / SUBMODULE, "rev-parse", "HEAD"), self.pinned)
+                sandbox = self.root / (script + " sandbox")
+                shutil.copytree(source, sandbox)
+                # No transport, including local file remotes, is available inside this simulated sandbox.
+                self.env["GIT_ALLOW_PROTOCOL"] = ""
+                try:
+                    output = self.sync(repo=sandbox)
+                    self.assertIn("U1C kernel: submodule revision " + self.pinned, output)
+                finally:
+                    self.env["GIT_ALLOW_PROTOCOL"] = "file"
+
+    @unittest.skipUnless(BASH, "Bash required for Flatpak preparation checks")
+    def test_flatpak_preparation_failure_stops_the_entry_point(self):
+        self.git(self.host, "config", "-f", ".gitmodules", "submodule.u1c.url", (self.root / "missing remote").as_posix())
+        for script in ("gitlab_pack_linux.sh", "pack_linux.sh"):
+            with self.subTest(script=script):
+                source = self.root / (script + " source")
+                shutil.copytree(self.host, source)
+                output = self.prepare_flatpak(script, source, success=False)
+                self.assertIn("U1C update failed", output)
 
 
 if __name__ == "__main__":

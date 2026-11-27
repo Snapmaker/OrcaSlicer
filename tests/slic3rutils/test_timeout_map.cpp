@@ -1,7 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 // Snapmaker Orca: the expiry rules of the TimeoutMap behind SSWCP's instance list. The checker
-// thread ticks once a second, so every case below waits a little over one or two ticks.
+// thread ticks once a second, so the expiry cases below wait a little over one or two ticks.
 #include "slic3r/Utils/TimeoutMap.hpp"
 
 #include <atomic>
@@ -102,4 +102,15 @@ TEST_CASE("a renewed item stays, an infinite item never expires", "[TimeoutMap]"
     CHECK(map.get(2) != nullptr);
     CHECK(map.get_and_remove(2) != nullptr);
     CHECK(map.size() == 0);
+}
+
+TEST_CASE("destroying a map does not wait out the checker's tick", "[TimeoutMap]")
+{
+    auto map = std::make_unique<ProbeMap>();
+    // The checker is inside its one-second wait by now.
+    std::this_thread::sleep_for(100ms);
+    const auto start = std::chrono::steady_clock::now();
+    map.reset();
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(took < 500ms);
 }

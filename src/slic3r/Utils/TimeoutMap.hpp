@@ -1,9 +1,11 @@
 #ifndef slic3r_TimeoutMap_hpp_
 #define slic3r_TimeoutMap_hpp_
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <thread>
 #include <functional>
@@ -72,7 +74,9 @@ public:
 
     // Destructor ensures background thread is stopped and joined
     ~TimeoutMap() {
+        // Unlocked: on Windows, ExitProcess may have killed the checker while it held m_mutex.
         m_running = false;
+        m_wake.notify_all();
         if (m_check_thread.joinable()) {
             m_check_thread.join();
         }
@@ -196,10 +200,11 @@ public:
 private:
     // Background thread function to check for expired items
     void check_timeouts() {
+        std::unique_lock<std::mutex> lock(m_mutex);
         while (m_running) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-            
-            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_wake.wait_for(lock, std::chrono::seconds(1), [this] { return ! m_running; }))
+                break;
+
             auto now = clock_type::now();
             
             for (auto it = m_items.begin(); it != m_items.end();) {
@@ -233,7 +238,8 @@ private:
     mutable std::mutex m_mutex;                        // Mutex for thread safety
     std::chrono::milliseconds m_default_timeout;       // Default timeout duration
     std::thread m_check_thread;                        // Background check thread
-    bool m_running;                                    // Thread control flag
+    std::condition_variable m_wake;                    // Ends the check thread's wait on destruction
+    std::atomic<bool> m_running;                       // Thread control flag
 };
 
 }

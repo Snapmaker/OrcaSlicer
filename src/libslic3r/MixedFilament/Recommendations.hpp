@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/MixedFilament.hpp"
 
 #include <string>

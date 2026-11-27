@@ -19,8 +19,8 @@ system parent's class), the one whose layer height is nearest to the extruder's 
 goes to the thinner preset. When the extruder's size has no preset of that class, the rule walks a
 ladder: `High Quality` and `Color Mixing` ask for `High Quality`, then `Standard`; every other class
 asks for itself, then `Standard`. Without any class match the machine preset's default process
-preset is taken, then the first compatible preset by name. The 32 speed, acceleration and jerk keys
-come from that preset; a value changed in the selected preset under "All extruders" is kept on
+preset is taken, then the first compatible preset by name. The 45 speed, volumetric flow, acceleration
+and jerk keys come from that preset; a value changed in the selected preset under "All extruders" is kept on
 every extruder, and a value set for one extruder on the Speed or Quality page beats everything while
 the extruder carries the nozzle size it was set for.
 
@@ -346,9 +346,6 @@ Limits:
 - **"Vice versa" starts with the High Flow values.** A preset without a High Flow column prints its
   Standard values on a High Flow extruder too, so a Standard change reaches both extruders until the
   preset has High Flow values.
-- **An override switched off.** A retraction override switched off under High Flow only is written
-  as "nil", the only "off" such a key has, and "nil" means "follow the parent": after loading, the
-  override is on again when the parent has it on.
 
 Other readers:
 
@@ -360,7 +357,7 @@ Other readers:
 - Snapmaker Orca 2.4, projects: it reads filament i at column i of every per-column key, while this
   application lists a filament's High Flow column right after its Standard column, so from the first
   filament with High Flow values on, 2.4 prints the next filament with the previous one's High Flow
-  values (a PLA at the 265 °C of a PETG, say, and its bed and chamber temperatures). The 15 Snapmaker
+  values (a PLA at the 265 °C of a PETG, say, and its bed and chamber temperatures). The Snapmaker
   presets with High Flow values already do this. 2.4 shows its notice for projects of a newer schema and goes on loading.
 - Mainline OrcaSlicer: the same shift is expected for the keys this application keeps per column;
   not verified.

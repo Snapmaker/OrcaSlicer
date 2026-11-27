@@ -1,13 +1,19 @@
+#include <algorithm>
 #include <catch2/catch_all.hpp>
 
 #include <cstdlib>
+#include <vector>
 
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Polyline.hpp"
 
-#include "test_helpers.hpp"
 
 using namespace Slic3r;
 
@@ -85,31 +91,80 @@ SCENARIO("Polygon flattening", "[ExtrusionEntity]") {
     }
 }
 
-static ExtrusionPaths straight_path(const std::vector<double> &xs)
+static ExtrusionPaths path_through(const std::vector<Vec2d> &points)
 {
     ExtrusionPath path{erExternalPerimeter, 1.0, 0.45f, 0.2f};
-    for (double x : xs)
-        path.polyline.append(Point3::new_scale(x, 0., 0.));
+    for (const Vec2d &point : points)
+        path.polyline.append(Point3::new_scale(point.x(), point.y(), 0.));
     return {path};
 }
 
-TEST_CASE("Scarf ramp ends on the next loop vertex instead of leaving a short stub", "[ExtrusionEntity]")
+static ExtrusionPaths straight_path(const std::vector<double> &xs)
+{
+    std::vector<Vec2d> points;
+    for (double x : xs)
+        points.emplace_back(x, 0.);
+    return path_through(points);
+}
+
+TEST_CASE("Scarf ramp leaves no short stub before the next loop vertex", "[ExtrusionEntity]")
 {
     using Catch::Matchers::WithinAbs;
-    // A 20 mm scarf in 10 steps: a remainder shorter than half a 2 mm step is snapped forward.
+    // A 20 mm scarf in 10 steps: a remainder shorter than half a 2 mm step is merged away.
     const double slope_length = 20.;
     const double max_segment  = scale_(slope_length / 10);
 
-    SECTION("a 0.09 mm remainder extends the ramp to the vertex") {
+    SECTION("a 0.09 mm remainder before a vertex on the straight line skips that vertex") {
         ExtrusionPaths     paths = straight_path({0., 5., 10., 15., 20.09, 25., 30.});
         ExtrusionLoopSloped loop(paths, 0., slope_length, max_segment, 0.);
         REQUIRE(loop.starts.size() == 1);
         REQUIRE(loop.ends.size() == 1);
         REQUIRE(loop.paths.size() == 1);
-        CHECK_THAT(unscale_(loop.starts.front().polyline.last_point().x()), WithinAbs(20.09, 1e-3));
-        CHECK_THAT(unscale_(loop.ends.front().polyline.last_point().x()), WithinAbs(20.09, 1e-3));
-        CHECK_THAT(unscale_(loop.paths.front().polyline.first_point().x()), WithinAbs(20.09, 1e-3));
-        CHECK_THAT(unscale_(loop.paths.front().polyline.lines().front().length()), WithinAbs(4.91, 1e-3));
+        CHECK_THAT(unscale_(loop.starts.front().polyline.last_point().x()), WithinAbs(20., 1e-3));
+        CHECK_THAT(unscale_(loop.ends.front().polyline.last_point().x()), WithinAbs(20., 1e-3));
+        const Polyline3 &flat = loop.paths.front().polyline;
+        CHECK_THAT(unscale_(flat.first_point().x()), WithinAbs(20., 1e-3));
+        CHECK_THAT(unscale_(flat.lines().front().length()), WithinAbs(5., 1e-3));
+        CHECK_THAT(unscale_(flat.last_point().x()), WithinAbs(30., 1e-3));
+    }
+
+    SECTION("the ramp ends at the same place whichever vertex the loop has just past it") {
+        // One layer's wall has a vertex 0.1 mm past the scarf length, the next layer's 0.4 mm past it.
+        for (double vertex : {20.1, 20.4}) {
+            ExtrusionPaths     paths = straight_path({0., 5., 10., 15., vertex, 25., 30.});
+            ExtrusionLoopSloped loop(paths, 0., slope_length, max_segment, 0.);
+            REQUIRE(loop.paths.size() == 1);
+            CHECK_THAT(unscale_(loop.starts.front().polyline.last_point().x()), WithinAbs(20., 1e-3));
+            CHECK_THAT(unscale_(loop.paths.front().polyline.lines().front().length()), WithinAbs(5., 1e-3));
+        }
+    }
+
+    SECTION("a slight bend within the window is skipped, a corner is not") {
+        // Skipping a vertex 0.3 mm past the ramp moves the path by 0.3 mm times the sine of its turn:
+        // 0.026 mm at 5 degrees, 0.15 mm at 30 degrees, against a tolerance of 0.05 mm.
+        ExtrusionPaths     bend = path_through({{0., 0.}, {5., 0.}, {10., 0.}, {15., 0.}, {20.3, 0.}, {25.28, 0.436}, {30.26, 0.872}});
+        ExtrusionLoopSloped bend_loop(bend, 0., slope_length, max_segment, 0.);
+        REQUIRE(bend_loop.paths.size() == 1);
+        CHECK_THAT(unscale_(bend_loop.starts.front().polyline.last_point().x()), WithinAbs(20., 1e-3));
+        CHECK(bend_loop.paths.front().polyline.size() == 3);
+
+        ExtrusionPaths     corner = path_through({{0., 0.}, {5., 0.}, {10., 0.}, {15., 0.}, {20.3, 0.}, {24.63, 2.5}, {28.96, 5.}});
+        ExtrusionLoopSloped corner_loop(corner, 0., slope_length, max_segment, 0.);
+        REQUIRE(corner_loop.paths.size() == 1);
+        CHECK_THAT(unscale_(corner_loop.starts.front().polyline.last_point().x()), WithinAbs(20.3, 1e-3));
+        CHECK(corner_loop.paths.front().polyline.size() == 3);
+    }
+
+    SECTION("the ramp that ends in a loop's second path keeps its exact length too") {
+        ExtrusionPaths     paths = straight_path({0., 5., 12.});
+        ExtrusionPaths     rest  = straight_path({12., 15., 20.2, 25., 30.});
+        paths.push_back(rest.front());
+        ExtrusionLoopSloped loop(paths, 0., slope_length, max_segment, 0.);
+        REQUIRE(loop.starts.size() == 2);
+        REQUIRE(loop.paths.size() == 1);
+        CHECK_THAT(unscale_(loop.starts.back().polyline.last_point().x()), WithinAbs(20., 1e-3));
+        CHECK_THAT(unscale_(loop.paths.front().polyline.first_point().x()), WithinAbs(20., 1e-3));
+        CHECK_THAT(unscale_(loop.paths.front().polyline.lines().front().length()), WithinAbs(5., 1e-3));
     }
 
     SECTION("a remainder longer than half a step keeps the exact scarf length") {
@@ -184,4 +239,81 @@ TEST_CASE("Scarf loop drops the micro segments the seam insertion leaves at both
         CHECK_THAT(unscale_(loop.starts.front().polyline.lines().front().length()), WithinAbs(0.3, 1e-3));
         CHECK_THAT(unscale_(loop.paths.front().polyline.lines().back().length()), WithinAbs(0.3, 1e-3));
     }
+}
+
+// Full ExtrusionRole <-> string mapping, shared by the role<->string unit tests.
+namespace {
+struct RoleStringPair
+{
+    ExtrusionRole role;
+    const char   *str;
+};
+const RoleStringPair kRoleStringMap[] = {
+    { erNone,                     "Undefined" },
+    { erPerimeter,                "Inner wall" },
+    { erExternalPerimeter,        "Outer wall" },
+    { erOverhangPerimeter,        "Overhang wall" },
+    { erInternalInfill,           "Sparse infill" },
+    { erSolidInfill,              "Internal solid infill" },
+    { erTopSolidInfill,           "Top surface" },
+    { erBottomSurface,            "Bottom surface" },
+    { erIroning,                  "Ironing" },
+    { erBridgeInfill,             "Bridge" },
+    { erInternalBridgeInfill,     "Internal Bridge" },
+    { erGapFill,                  "Gap infill" },
+    { erSkirt,                    "Skirt" },
+    { erBrim,                     "Brim" },
+    { erSupportMaterial,          "Support" },
+    { erSupportMaterialInterface, "Support interface" },
+    { erSupportTransition,        "Support transition" },
+    { erWipeTower,                "Prime tower" },
+    { erCustom,                   "Custom" },
+    { erMixed,                    "Multiple" },
+};
+} // namespace
+
+TEST_CASE("ExtrusionEntity: role_to_string exact golden", "[ExtrusionEntity]") {
+    for (const auto& p : kRoleStringMap) {
+        DYNAMIC_SECTION(p.str) {
+            REQUIRE(ExtrusionEntity::role_to_string(p.role) == p.str);
+        }
+    }
+}
+
+TEST_CASE("ExtrusionEntity: string_to_role exact golden", "[ExtrusionEntity]") {
+    for (const auto& p : kRoleStringMap) {
+        DYNAMIC_SECTION(p.str) {
+            REQUIRE(ExtrusionEntity::string_to_role(p.str) == p.role);
+        }
+    }
+
+    // Unknown / malformed strings fall back to erNone (the default branch).
+    REQUIRE(ExtrusionEntity::string_to_role("") == erNone);
+    REQUIRE(ExtrusionEntity::string_to_role("garbage") == erNone);
+    REQUIRE(ExtrusionEntity::string_to_role("inner wall") == erNone); // case-sensitive
+}
+
+TEST_CASE("ExtrusionEntity: role to string full round-trip", "[ExtrusionEntity]") {
+    for (const auto& p : kRoleStringMap) {
+        DYNAMIC_SECTION(p.str) {
+            REQUIRE(ExtrusionEntity::string_to_role(ExtrusionEntity::role_to_string(p.role)) == p.role);
+        }
+    }
+}
+
+// Pin the Skirt/Brim i18n asymmetry bug (source-level, not runtime-observable).
+// role_to_string marks "Skirt"/"Brim" via L() for gettext extraction, but
+// string_to_role compares against bare string literals — the only two entries
+// not wrapped in L(). Because L() is a no-op macro (#define L(s) (s) in
+// ExtrusionEntity.cpp), the two directions agree at runtime; the asymmetry only
+// affects whether xgettext extracts these strings. This test locks the runtime
+// behavior and documents the source bug so it isn't silently "fixed" without a
+// corresponding gettext review.
+TEST_CASE("ExtrusionEntity: Skirt/Brim i18n asymmetry is pinned", "[ExtrusionEntity]") {
+    // Forward direction (role -> string): marks the strings via L().
+    REQUIRE(ExtrusionEntity::role_to_string(erSkirt) == "Skirt");
+    REQUIRE(ExtrusionEntity::role_to_string(erBrim) == "Brim");
+    // Reverse direction (string -> role): compares against the bare literals.
+    REQUIRE(ExtrusionEntity::string_to_role("Skirt") == erSkirt);
+    REQUIRE(ExtrusionEntity::string_to_role("Brim") == erBrim);
 }

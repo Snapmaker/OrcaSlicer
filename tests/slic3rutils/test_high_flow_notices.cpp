@@ -99,26 +99,26 @@ TEST_CASE("The shipped allow list rates filaments for High Flow nozzles", "[High
     // every check below would pass as "compatible".
     const AllowlistManager::StringList unavailable = AllowlistManager::instance().get_list("high_flow", "unavailable_filaments");
     const AllowlistManager::StringList discouraged = AllowlistManager::instance().get_list("high_flow", "not_recommended_filaments");
-    REQUIRE(unavailable == AllowlistManager::StringList{ "TPU 85A" });
-    REQUIRE(discouraged == AllowlistManager::StringList{ "PLA Wood", "TPU 90A", "PEBA 90A" });
+    REQUIRE(unavailable == AllowlistManager::StringList{ "TPU", "PEBA 90A" });
+    REQUIRE(discouraged == AllowlistManager::StringList{ "PLA Wood" });
 
     SECTION("an unavailable filament is unsupported and named without vendor and printer suffix") {
-        const auto result = HighFlowCompat::check("TPU", "Snapmaker TPU 85A @U1 0.4 nozzle");
-        CHECK(result.level == CompatibilityLevel::Unsupported);
-        CHECK(result.material == "TPU 85A");
-    }
-    SECTION("the listed presets of the Snapmaker U1 are not recommended") {
         for (const auto &[preset, material] : std::vector<std::pair<std::string, std::string>>{
-                 { "Snapmaker PLA Wood @U1 0.4 nozzle", "PLA Wood" },
-                 { "Snapmaker PEBA 90A @U1 0.4 nozzle", "PEBA 90A" },
-                 { "Snapmaker TPU 90A @U1 0.6 nozzle", "TPU 90A" } }) {
-            const auto result = HighFlowCompat::check("PLA", preset);
-            CHECK(result.level == CompatibilityLevel::NotRecommended);
+                 { "Snapmaker TPU 85A @U1 0.4 nozzle", "TPU 85A" },
+                 { "Snapmaker TPU 90A @U1 0.6 nozzle", "TPU 90A" },
+                 { "Snapmaker PEBA 90A @U1 0.4 nozzle", "PEBA 90A" } }) {
+            const auto result = HighFlowCompat::check("TPU", preset);
+            CHECK(result.level == CompatibilityLevel::Unsupported);
             CHECK(result.material == material);
         }
     }
+    SECTION("a listed preset of the Snapmaker U1 is not recommended") {
+        const auto result = HighFlowCompat::check("PLA", "Snapmaker PLA Wood @U1 0.4 nozzle");
+        CHECK(result.level == CompatibilityLevel::NotRecommended);
+        CHECK(result.material == "PLA Wood");
+    }
     SECTION("a user preset derived from a listed one is matched by its name, whatever the case") {
-        CHECK(HighFlowCompat::check("TPU", "my  tpu 85a   soft").level == CompatibilityLevel::Unsupported);
+        CHECK(HighFlowCompat::check("PEBA", "my  peba 90a   soft").level == CompatibilityLevel::Unsupported);
     }
     SECTION("fibre filled filaments are not recommended, by type or by name") {
         CHECK(HighFlowCompat::check("PLA-CF", "Generic PLA-CF @U1 base").level == CompatibilityLevel::NotRecommended);
@@ -722,7 +722,7 @@ TEST_CASE("A user preset that lowers a Standard value keeps the High Flow value 
     load_shipped_allow_list(); // evaluate() rates the filament on the High Flow tool head
     const auto    loaded = load_snapmaker_bundle();
     PresetBundle &bundle = *loaded;
-    const char   *parent_name = "Snapmaker PLA SnapSpeed @U1";
+    const char   *parent_name = "Snapmaker PLA SnapSpeed @U1 0.4 nozzle";
 
     const boost::filesystem::path user_dir = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("high-flow-user-%%%%-%%%%");
     boost::filesystem::create_directories(user_dir / "filament");

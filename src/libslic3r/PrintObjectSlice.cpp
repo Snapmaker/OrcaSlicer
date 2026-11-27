@@ -1,31 +1,61 @@
-#include <boost/log/trivial.hpp>
-
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <boost/log/trivial.hpp>
+#include <limits>
+
+#include <cstddef>
+#include <functional>
+#include <cassert>
 #include <cstdlib>
+#include <memory>
+#include <math.h>
+#include <cmath>
+#include <iterator>
+#include <array>
 #include <fstream>
 #include <iomanip>
-#include <limits>
 #include <numeric>
 #include <sstream>
 #include <unordered_map>
 #include <tbb/parallel_for.h>
+#include <vector>
+#include <utility>
+
+#include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
+#include "ExPolygon.hpp"
 #include "Exception.hpp"
+#include "Flow.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
 #include "MixedFilament.hpp"
+#include "Model.hpp"
 #include "MultiMaterialSegmentation.hpp"
+#include "ObjectID.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
 #include "Print.hpp"
 #include "SVG.hpp"
+#include "BeltTransform.hpp"
+#include "BeltSliceStrategy.hpp"
+#include "Geometry.hpp"
 //BBS
+#include "PrintConfig.hpp"
+#include "PrintBase.hpp"
 #include "ShortestPath.hpp"
+#include "libslic3r.h"
+#include "TriangleMeshSlicer.hpp"
+#include "TriangleMesh.hpp"
+#include "Slicing.hpp"
+#include "Surface.hpp"
+#include "Utils.hpp"
 #include "libslic3r/Feature/Interlocking/InterlockingGenerator.hpp"
+#include "Config.hpp"
+#include "SurfaceCollection.hpp"
 
 //! macro used to mark string used at localization, return same string
 #define L(s) Slic3r::I18N::translate(s)
+
 
 namespace Slic3r {
 
@@ -161,7 +191,8 @@ static std::vector<ExPolygons> slice_volume(
 static inline bool model_volume_needs_slicing(const ModelVolume &mv)
 {
     ModelVolumeType type = mv.type();
-    return type == ModelVolumeType::MODEL_PART || type == ModelVolumeType::NEGATIVE_VOLUME || type == ModelVolumeType::PARAMETER_MODIFIER;
+    return type == ModelVolumeType::MODEL_PART || type == ModelVolumeType::NEGATIVE_VOLUME || type == ModelVolumeType::PARAMETER_MODIFIER ||
+           type == ModelVolumeType::PAINTED_MODIFIER;
 }
 
 // Slice printable volumes, negative volumes and modifier volumes, sorted by ModelVolume::id().
@@ -175,7 +206,8 @@ static std::vector<VolumeSlices> slice_volumes_inner(
     ModelVolumePtrs                                           model_volumes,
     const std::vector<PrintObjectRegions::LayerRangeRegions> &layer_ranges,
     const std::vector<float>                                 &zs,
-    const std::function<void()>                              &throw_on_cancel_callback)
+    const std::function<void()>                              &throw_on_cancel_callback,
+    double                                                   *out_belt_min_z = nullptr)
 {
     model_volumes_sort_by_id(model_volumes);
 
@@ -190,6 +222,10 @@ static std::vector<VolumeSlices> slice_volumes_inner(
     params_base.closing_radius = print_object_config.slice_closing_radius.value;
     params_base.extra_offset   = 0;
     params_base.trafo          = object_trafo;
+    // Pre-slice mesh transforms: axis remap (standalone — works without belt
+    // mode), belt rotation, and the per-object Z-shift.  Owned by BeltSliceStrategy
+    // so this belt/remap-specific logic stays out of the generic slicing pipeline.
+    BeltSliceStrategy::apply_preslice_transforms(params_base.trafo, print_config, model_volumes, out_belt_min_z);
     //BBS: 0.0025mm is safe enough to simplify the data to speed slicing up for high-resolution model.
     //Also has on influence on arc fitting which has default resolution 0.0125mm.
     params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
@@ -214,26 +250,31 @@ static std::vector<VolumeSlices> slice_volumes_inner(
             MeshSlicingParamsEx params { params_base };
             if (! model_volume->is_negative_volume())
                 params.extra_offset = extra_offset;
-            if (layer_ranges.size() == 1) {
-                if (const PrintObjectRegions::LayerRangeRegions &layer_range = layer_ranges.front(); layer_range.has_volume(model_volume->id())) {
-                    if (model_volume->is_model_part() && print_config.spiral_mode) {
-                        auto it = std::find_if(layer_range.volume_regions.begin(), layer_range.volume_regions.end(),
-                            [model_volume](const auto &slice){ return model_volume == slice.model_volume; });
+            if (model_volume->is_model_part() && print_config.spiral_mode) {
+                if (const auto layer_range_it = std::find_if(layer_ranges.begin(), layer_ranges.end(),
+                        [model_volume](const auto &layer_range) { return layer_range.has_volume(model_volume->id()); });
+                    layer_range_it != layer_ranges.end()) {
+                    if (const auto volume_region_it = std::find_if(layer_range_it->volume_regions.begin(), layer_range_it->volume_regions.end(),
+                            [model_volume](const auto &slice) { return model_volume == slice.model_volume; });
+                        volume_region_it != layer_range_it->volume_regions.end()) {
                         params.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
                         // Slice the bottom layers with SlicingMode::Regular.
                         // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
-                        const PrintRegionConfig &region_config = it->region->config();
+                        const PrintRegionConfig &region_config = volume_region_it->region->config();
                         params.slicing_mode_normal_below_layer = size_t(region_config.bottom_shell_layers.value);
                         for (; params.slicing_mode_normal_below_layer < zs.size() && zs[params.slicing_mode_normal_below_layer] < region_config.bottom_shell_thickness - EPSILON;
                             ++ params.slicing_mode_normal_below_layer);
                     }
+                }
+            }
+            if (layer_ranges.size() == 1) {
+                if (const PrintObjectRegions::LayerRangeRegions &layer_range = layer_ranges.front(); layer_range.has_volume(model_volume->id())) {
                     out.push_back({
                         model_volume->id(),
                         slice_volume(*model_volume, zs, params, throw_on_cancel_callback)
                     });
                 }
             } else {
-                assert(! print_config.spiral_mode);
                 slicing_ranges.clear();
                 for (const PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges)
                     if (layer_range.has_volume(model_volume->id()))
@@ -291,6 +332,7 @@ static std::vector<PrintObjectRegions::LayerRangeRegions>::const_iterator layer_
 
 static std::vector<std::vector<ExPolygons>> slices_to_regions(
     const PrintConfig                                        &print_config,
+    bool                                                      overlap_area_carving,
     const PrintObject                                        &print_object,
     ModelVolumePtrs                                           model_volumes,
     const PrintObjectRegions                                 &print_object_regions,
@@ -323,14 +365,38 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                 }
             } else {
                 zs_complex.reserve(zs.size());
+                // region.bbox is computed in pre-belt-transform slicer space (see PrintApply.cpp::trafo_for_bbox).
+                // When belt transforms are active, layer Z values are in post-rotation/shear/scale/remap space,
+                // so the Z components of region.bbox aren't comparable to z. Skipping the Z filter here
+                // pushes those layers into the parallel_for path below, which handles multi-volume
+                // clipping per layer without relying on the bbox Z range.
+                const bool bbox_z_in_layer_frame = !(print_config.belt_printer.value &&
+                    BeltTransformPipeline::has_rotation(print_config));
+                // Belt-transform addendum: with bbox-Z untrusted, the simple path's
+                // "first model_part wins" logic drops subsequent volumes' slices unless
+                // they XY-overlap with the first.  Assemblies whose volumes are stacked
+                // or side-by-side in pre-transform Z (different bbox.z ranges) thus lose
+                // the volumes that originally sat outside the first volume's Z range —
+                // showing up as truncation at the top or bottom of the assembly.  Force
+                // every layer in a multi-volume range through the parallel_for path,
+                // which correctly merges all volumes per layer.
+                int num_model_parts = 0;
+                for (const PrintObjectRegions::VolumeRegion &vr : layer_range.volume_regions)
+                    if (vr.model_volume->is_model_part())
+                        ++num_model_parts;
+                const bool force_complex_for_belt = !bbox_z_in_layer_frame && num_model_parts > 1;
                 for (; z_idx < zs.size() && zs[z_idx] < layer_range.layer_height_range.second; ++ z_idx) {
                     float z                          = zs[z_idx];
+                    if (force_complex_for_belt) {
+                        zs_complex.push_back({ z_idx, z });
+                        continue;
+                    }
                     int   idx_first_printable_region = -1;
                     bool  complex                    = false;
                     std::vector<int> printable_region_ids;
                     for (int idx_region = 0; idx_region < int(layer_range.volume_regions.size()); ++ idx_region) {
                         const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[idx_region];
-                        if (region.bbox->min().z() <= z && region.bbox->max().z() >= z) {
+                        if (!bbox_z_in_layer_frame || (region.bbox->min().z() <= z && region.bbox->max().z() >= z)) {
                             if (region.model_volume->is_model_part())
                                 printable_region_ids.push_back(idx_region);
                             if (idx_first_printable_region == -1 && region.model_volume->is_model_part()) {
@@ -340,7 +406,9 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                                 // Test for overlap with some other region.
                                 for (int idx_region2 = idx_first_printable_region; idx_region2 < idx_region; ++ idx_region2) {
                                     const PrintObjectRegions::VolumeRegion &region2 = layer_range.volume_regions[idx_region2];
-                                    if (region2.bbox->min().z() <= z && region2.bbox->max().z() >= z && overlap_in_xy(*region.bbox, *region2.bbox)) {
+                                    const bool region2_in_z = !bbox_z_in_layer_frame
+                                        || (region2.bbox->min().z() <= z && region2.bbox->max().z() >= z);
+                                    if (region2_in_z && overlap_in_xy(*region.bbox, *region2.bbox)) {
                                         complex = true;
                                         break;
                                     }
@@ -374,7 +442,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
         }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, zs_complex.size()),
-            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, clip_multipart_objects, &throw_on_cancel_callback]
+            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, clip_multipart_objects, &throw_on_cancel_callback, overlap_area_carving]
                 (const tbb::blocked_range<size_t> &range) {
                 float z              = zs_complex[range.begin()].second;
                 auto  it_layer_range = layer_range_first(print_object_regions.layer_ranges, z);
@@ -439,7 +507,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                     for (int idx_region = 0; idx_region < int(layer_range.volume_regions.size()); ++ idx_region)
                         if (! temp_slices[idx_region].expolygons.empty()) {
                             const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[idx_region];
-                            if (region.model_volume->is_modifier()) {
+                            if (region.model_volume->is_region_modifier()) {
                                 assert(region.parent > -1);
                                 bool next_region_same_modifier = idx_region + 1 < int(temp_slices.size()) && layer_range.volume_regions[idx_region + 1].model_volume == region.model_volume;
                                 RegionSlice &parent_slice = temp_slices[region.parent];
@@ -456,13 +524,23 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                                     temp_slices[idx_region + 1].expolygons = std::move(source);
                             } else if ((region.model_volume->is_model_part() && clip_multipart_objects) || region.model_volume->is_negative_volume()) {
                                 // Clip every non-zero region preceding it.
-                                // Pre-pass: accumulate per-layer XY area per print_object_region_id
+                                // Overlap carving contract (developer switch enable_overlap_area_carving):
+                                //   off (default) - upstream legacy: the part listed last carves everything
+                                //     before it ("last listed wins").
+                                //   on  - exactly what 2.4.1 shipped (ddc522ba21): on each layer the smaller
+                                //     slice area wins, and while the two areas stay within 1.5x the region
+                                //     listed first wins. Same-region pairs, null-region pairs and negative
+                                //     volumes take the plain diff in both states.
+                                // Pre-pass: accumulate per-layer XY area per print_object_region_id (2.4.1
+                                // semantics: areas are sampled before this region's carvings start and go
+                                // stale as the loop below mutates temp_slices - kept verbatim).
                                 std::unordered_map<int, double> region_area_map;
-                                for (int i = 0; i < int(temp_slices.size()); ++i) {
-                                    const RegionSlice &ts = temp_slices[i];
-                                    if (ts.region_id >= 0 && !ts.expolygons.empty())
-                                        region_area_map[ts.region_id] += area(ts.expolygons);
-                                }
+                                if (overlap_area_carving)
+                                    for (int i = 0; i < int(temp_slices.size()); ++i) {
+                                        const RegionSlice &ts = temp_slices[i];
+                                        if (ts.region_id >= 0 && !ts.expolygons.empty())
+                                            region_area_map[ts.region_id] += area(ts.expolygons);
+                                    }
                                 for (int idx_region2 = 0; idx_region2 < idx_region; ++ idx_region2)
                                     if (! temp_slices[idx_region2].expolygons.empty()) {
                                         // Skip trim_overlap for now, because it slow down the performace so much for some special cases
@@ -472,21 +550,26 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                                                 // Negative volume: always subtract with diff_ex
                                                 temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
                                             } else if (region.region && region2.region && region.region->print_object_region_id() != region2.region->print_object_region_id()) {
-                                                // Different print regions: smaller per-layer XY area carves larger
-                                                int pid_current = region.region->print_object_region_id();
-                                                int pid_other   = region2.region->print_object_region_id();
-                                                double area_current = region_area_map[pid_current];
-                                                double area_other   = region_area_map[pid_other];
-                                                // Hysteresis guard: only switch carving direction if area ratio is significant
-                                                bool smaller_carves = false;
-                                                if (std::max(area_current, area_other) / std::min(area_current, area_other) < 1.5)
-                                                    smaller_carves = (pid_current <= pid_other);
-                                                else
-                                                    smaller_carves = (area_current <= area_other);
-                                                if (smaller_carves)
+                                                if (overlap_area_carving) {
+                                                    // 2.4.1: smaller per-layer XY area carves larger
+                                                    int pid_current = region.region->print_object_region_id();
+                                                    int pid_other   = region2.region->print_object_region_id();
+                                                    double area_current = region_area_map[pid_current];
+                                                    double area_other   = region_area_map[pid_other];
+                                                    // Hysteresis guard: only switch carving direction if area ratio is significant
+                                                    bool smaller_carves = false;
+                                                    if (std::max(area_current, area_other) / std::min(area_current, area_other) < 1.5)
+                                                        smaller_carves = (pid_current <= pid_other);
+                                                    else
+                                                        smaller_carves = (area_current <= area_other);
+                                                    if (smaller_carves)
+                                                        temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
+                                                    else
+                                                        temp_slices[idx_region].expolygons = diff_ex(temp_slices[idx_region].expolygons, temp_slices[idx_region2].expolygons);
+                                                } else {
+                                                    // Legacy upstream: last listed wins
                                                     temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
-                                                else
-                                                    temp_slices[idx_region].expolygons = diff_ex(temp_slices[idx_region].expolygons, temp_slices[idx_region2].expolygons);
+                                                }
                                             } else {
                                                 // Same print region: the later volume carves the earlier one.
                                                 temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
@@ -532,7 +615,11 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
 }
 
 //BBS: justify whether a volume is connected to another one
-bool doesVolumeIntersect(VolumeSlices& vs1, VolumeSlices& vs2)
+// bboxes1 and bboxes2 hold the extents of each layer's slices. Slices whose boxes are disjoint cannot overlap, so
+// the Clipper test runs only for slices that are close. The layers are scanned serially because this is called
+// for every pair of volumes: a parallel_for per call costs far more in thread wake-ups than the scan itself.
+static bool doesVolumeIntersect(const VolumeSlices& vs1, const std::vector<BoundingBox>& bboxes1,
+                                const VolumeSlices& vs2, const std::vector<BoundingBox>& bboxes2)
 {
     if (vs1.volume_id == vs2.volume_id) return true;
     // two volumes in the same object should have same number of layers, otherwise the slicing is incorrect.
@@ -540,28 +627,17 @@ bool doesVolumeIntersect(VolumeSlices& vs1, VolumeSlices& vs2)
 
     auto& vs1s = vs1.slices;
     auto& vs2s = vs2.slices;
-    bool is_intersect = false;
+    auto layers_overlap = [&](size_t i, size_t j) {
+        return bboxes1[i].defined && bboxes2[j].defined && bboxes1[i].overlap(bboxes2[j]) && overlaps(vs1s[i], vs2s[j]);
+    };
 
-    tbb::parallel_for(tbb::blocked_range<int>(0, vs1s.size()),
-        [&vs1s, &vs2s, &is_intersect](const tbb::blocked_range<int>& range) {
-            for (auto i = range.begin(); i != range.end(); ++i) {
-                if (vs1s[i].empty()) continue;
-
-                if (overlaps(vs1s[i], vs2s[i])) {
-                    is_intersect = true;
-                    break;
-                }
-                if (i + 1 != vs2s.size() && overlaps(vs1s[i], vs2s[i + 1])) {
-                    is_intersect = true;
-                    break;
-                }
-                if (i - 1 >= 0 && overlaps(vs1s[i], vs2s[i - 1])) {
-                    is_intersect = true;
-                    break;
-                }
-            }
-        });
-    return is_intersect;
+    for (size_t i = 0; i < vs1s.size(); ++i) {
+        if (layers_overlap(i, i) ||
+            (i + 1 < vs2s.size() && layers_overlap(i, i + 1)) ||
+            (i > 0 && layers_overlap(i, i - 1)))
+            return true;
+    }
+    return false;
 }
 
 //BBS: grouping the volumes of an object according to their connection relationship
@@ -571,7 +647,10 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
     double offsetValue = 0.05 / SCALING_FACTOR;
 
     std::vector<std::vector<int>> osvIndex;
+    // Extents of each volume's offset slices per layer, for the prefilter in doesVolumeIntersect().
+    std::vector<std::vector<BoundingBox>> bboxes(objSliceByVolume.size());
     for (int i = 0; i != objSliceByVolume.size(); ++i) {
+        bboxes[i].resize(objSliceByVolume[i].slices.size());
         for (int j = 0; j != objSliceByVolume[i].slices.size(); ++j) {
             osvIndex.push_back({ i,j });
         }
@@ -586,9 +665,10 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
         });
 
     tbb::parallel_for(tbb::blocked_range<int>(0, osvIndex.size()),
-        [&osvIndex, &objSliceByVolume,&offsetValue](const tbb::blocked_range<int>& range) {
+        [&osvIndex, &objSliceByVolume,&offsetValue, &bboxes](const tbb::blocked_range<int>& range) {
             for (auto k = range.begin(); k != range.end(); ++k) {
                 objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]] = offset_ex(objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]], offsetValue);
+                bboxes[osvIndex[k][0]][osvIndex[k][1]] = get_extents(objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]]);
             }
         });
 
@@ -597,7 +677,7 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
             groupIndex[i] = i;
         }
         for (int j = i + 1; j != objSliceByVolume.size(); ++j) {
-            if (doesVolumeIntersect(objSliceByVolume[i], objSliceByVolume[j])) {
+            if (doesVolumeIntersect(objSliceByVolume[i], bboxes[i], objSliceByVolume[j], bboxes[j])) {
                 if (groupIndex[j] < 0) groupIndex[j] = groupIndex[i];
                 if (groupIndex[j] != groupIndex[i]) {
                     int retain = std::min(groupIndex[i], groupIndex[j]);
@@ -840,6 +920,9 @@ std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const std
 
 void groupingVolumesForBrim(PrintObject* object, LayerPtrs& layers, int firstLayerReplacedBy)
 {
+    if (layers.empty())
+        return;
+
     const auto           scaled_resolution = scaled<double>(object->print()->config().resolution.value);
     auto partsObjSliceByVolume = findPartVolumes(object->firstLayerObjSliceMod(), object->model_object()->volumes);
     groupingVolumes(partsObjSliceByVolume, object->firstLayerObjGroupsMod(), scaled_resolution, firstLayerReplacedBy);
@@ -867,8 +950,16 @@ void PrintObject::slice()
     this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile, this);
     m_print->throw_if_canceled();
     m_typed_slices = false;
+    // The belt state below is only written while belt mode is on (and the min-Z
+    // lift only when there is a rotation or remap). Start every slice from zero,
+    // or a project switched from a belt printer to a normal one, or whose tilt
+    // axis was set to None, keeps the previous offsets: the adaptive infill octree
+    // and the organic support layers (PrintObject.cpp) would still be shifted by
+    // them.
+    m_belt_min_z              = 0.;
+    m_belt_global_z_offset    = 0.;
     this->clear_layers();
-    m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value));
+    m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile, this->precise_z_height()));
     if (has_surface_emboss_mixed_volume(*this)) {
         reset_surface_emboss_mixed_debug_file(*this);
         BOOST_LOG_TRIVIAL(warning) << "Surface emboss mixed debug enabled"
@@ -877,6 +968,20 @@ void PrintObject::slice()
     }
     this->slice_volumes();
     m_print->throw_if_canceled();
+
+    // Belt floor Z-shift: where is the belt surface in final slicer space?
+    //
+    // The belt surface is the model's Z=0 plane.  After the belt rotation and the
+    // Z-shift it is the plane Z_belt = shear_factor * from_axis + z_shift_val in
+    // slicer space, with z_shift_val = max(0, -m_belt_min_z), the lift that starts
+    // the slicing frame at the belt below the footprint.
+    if (std::abs(m_slicing_params.belt_floor_shear_factor) > EPSILON) {
+        double z_shift_val = (m_belt_min_z < 0.) ? -m_belt_min_z : 0.;
+        // The belt surface is at Z=0 in centered slicer space and bb.min.z() is
+        // already folded into m_belt_min_z.
+        m_slicing_params.belt_floor_z_shift = z_shift_val;
+    }
+
     int firstLayerReplacedBy = 0;
 
 #if 1
@@ -917,7 +1022,106 @@ void PrintObject::slice()
             }
         });
     if (m_layers.empty())
-        throw Slic3r::SlicingError(L("No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n"));
+        throw Slic3r::SlicingError(L("No layers were detected. You might want to repair the model or check its size or thickness and retry.\n"));
+
+    // Belt printer: offset all layer Z values so objects at different positions
+    // along the belt print at different heights on the tilted belt.  This is a
+    // post-slicing adjustment: the sliced geometry is the same, only the output Z
+    // coordinates change.
+    {
+        const auto &pcfg = this->print()->config();
+        BOOST_LOG_TRIVIAL(trace) << "Belt global check: belt_printer=" << pcfg.belt_printer.value
+            << " belt_slice_rotation=" << int(pcfg.belt_slice_rotation.value)
+            << " object=" << this->model_object()->name;
+        if (pcfg.belt_printer.value) {
+
+            Point inst_shift = this->instances().empty() ? Point(0, 0)
+                : this->instances().front().shift - this->center_offset();
+            BOOST_LOG_TRIVIAL(trace) << "Belt global: object " << this->model_object()->name
+                << " instances=" << this->instances().size()
+                << " shift=(" << unscale<double>(inst_shift.x()) << ", " << unscale<double>(inst_shift.y()) << ")";
+
+            // Per-object Z-shift compensation, applied regardless of global mode.
+            //
+            // BeltSliceStrategy::apply_preslice_transforms lifts the mesh by max(0, -m_belt_min_z)
+            // so the slicer can slice with slicer_z >= 0.  BeltBackTransform inverts
+            // build_forward_transform() which DOES NOT include this per-object
+            // Z-shift (it's not known until vertex scan time).  Result: G-code
+            // coords emerge offset by the un-undone Z-shift — the inverse rotation
+            // couples slicer_z back into both machine_y and machine_z.  Compensating
+            // layer.print_z by belt_z_shift here makes the back-transform produce
+            // correct machine-frame coordinates whether or not a global mode is active.
+            // The compensation must mirror the Z-shift actually applied, which
+            // is max(0, -m_belt_min_z): when the transformed mesh starts ABOVE
+            // slicer Z=0 (m_belt_min_z > 0 — possible for counter-rotated or
+            // asymmetric geometry whose centered-frame minimum lands positive)
+            // no lift was applied, and an unclamped m_belt_min_z here would
+            // leak straight into the layer Z values, floating the whole object
+            // off the belt by exactly that amount.
+            double belt_z_shift = std::min(m_belt_min_z, 0.);   // the belt surface is Z=0 in centered slicer space
+            double global_z_offset = belt_z_shift;
+
+            // Centering correction: trafo_centered pretranslates by
+            // -m_center_offset.{x,y}.  Under the belt forward transform, the
+            // Y component of that pretranslate couples into slicer-Z (shear:
+            // tan*c.y, rotation: sin*c.y).  BeltBackTransform inverts the
+            // rotation/shear but doesn't undo centering, so this Z component
+            // leaks into machine output as a position offset whenever
+            // m_center_offset != 0.  When a user moves a volume within an
+            // assembly such that the combined bbox center shifts, this shows
+            // up as a small Z translation in the print.  Compensate by adding
+            // the Z component of the centering through the forward transform.
+            {
+                Transform3d T_fwd = BeltTransformPipeline::build_forward_transform(pcfg);
+                Vec3d c_off(unscale<double>(m_center_offset.x()),
+                            unscale<double>(m_center_offset.y()),
+                            0.);
+                double centering_z_corr = (T_fwd.linear() * c_off).z();
+                global_z_offset += centering_z_corr;
+            }
+
+            {
+                // Global pre-slice mode: compute full correction c = (T.linear() - I) * d
+                // where T is the belt forward transform and d is the bed position, so
+                // objects at different bed positions print at different machine Z values
+                // along the inclined belt.
+                Transform3d T = BeltTransformPipeline::build_forward_transform(pcfg);
+                Vec3d d(unscale<double>(inst_shift.x()), unscale<double>(inst_shift.y()), 0.);
+                Vec3d c = T.linear() * d - d;
+                global_z_offset += c.z();
+
+                BOOST_LOG_TRIVIAL(trace) << "Belt preslice_global: correction=("
+                    << c.x() << ", " << c.y() << ", " << c.z() << ")"
+                    << " belt_z_shift=" << belt_z_shift << " (m_belt_min_z=" << m_belt_min_z << ")";
+            }
+
+            BOOST_LOG_TRIVIAL(trace) << "Belt global: z_offset=" << global_z_offset
+                << " (" << this->print()->objects().size() << " objects on the plate)";
+            m_belt_global_z_offset = global_z_offset;
+            if (std::abs(global_z_offset) > EPSILON) {
+                for (Layer *layer : m_layers)
+                    layer->print_z += global_z_offset;
+                // Keep belt floor clipping in sync with the shifted print_z
+                // values — the support generator sees globally-offset object
+                // layer print_z, so belt_floor_z_shift must match.
+                m_slicing_params.belt_floor_z_shift += global_z_offset;
+            }
+            if (!m_layers.empty()) {
+                BOOST_LOG_TRIVIAL(trace) << "Belt global: first_layer_z=" << m_layers.front()->print_z
+                    << " last_layer_z=" << m_layers.back()->print_z
+                    << " num_layers=" << m_layers.size()
+                    << " center_offset=(" << unscale<double>(m_center_offset.x())
+                    << ", " << unscale<double>(m_center_offset.y()) << ")";
+            }
+
+            // Cache the final patched belt_floor_z_shift so a later support-only
+            // invalidation can rebuild m_slicing_params without losing this exact
+            // (vertex-scan-derived) value.  update_slicing_parameters() will
+            // restore it after create_from_config() seeds the bbox approximation.
+            m_belt_floor_z_shift_cached      = m_slicing_params.belt_floor_z_shift;
+            m_belt_floor_z_shift_cache_valid = true;
+        }
+    }
 
     // BBS
     this->set_done(posSlice);
@@ -1861,7 +2065,7 @@ static bool apply_mixed_surface_indentation(PrintObject &print_object, std::vect
     if (std::abs(indentation_mm) <= EPSILON)
         return false;
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     const size_t num_channels = segmentation.front().size();
     if (num_channels <= num_physical)
         return false;
@@ -1994,7 +2198,7 @@ static bool apply_mixed_component_surface_offsets(PrintObject &print_object, std
     if (!bool_from_full_config(full_cfg, "mixed_filament_component_bias_enabled", print_cfg.mixed_filament_component_bias_enabled.value))
         return false;
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     const size_t num_channels = segmentation.front().size();
     if (num_channels <= num_physical + 1)
         return false;
@@ -2231,8 +2435,10 @@ static inline void compute_local_z_gradient_component_heights(int mix_b_percent,
     const double pct_a = 1.0 - pct_b;
     const double lo    = std::max<double>(0.01, lower_bound);
     const double hi    = std::max<double>(lo, upper_bound);
-    h_a = lo + pct_a * (hi - lo);
-    h_b = lo + pct_b * (hi - lo);
+    // Preserve the requested ratio at the target cycle height. The pass planner
+    // applies the height bounds later; adding lo to each component biases the mix toward 50/50.
+    h_a = pct_a * (lo + hi);
+    h_b = pct_b * (lo + hi);
 }
 
 static bool choose_local_z_start_with_component_a(const std::vector<double> &pass_heights,
@@ -2240,14 +2446,19 @@ static bool choose_local_z_start_with_component_a(const std::vector<double> &pas
                                                   double                     expected_h_b,
                                                   size_t                     cadence_index)
 {
-    double err_ab = 0.0;
-    double err_ba = 0.0;
+    // Match component fractions, since fitting to the nominal layer can change
+    // the absolute pass heights. Absolute errors can tie and swap unequal components.
+    double even_height  = 0.0;
+    double total_height = 0.0;
     for (size_t pass_i = 0; pass_i < pass_heights.size(); ++pass_i) {
-        const double expected_ab = (pass_i % 2) == 0 ? expected_h_a : expected_h_b;
-        const double expected_ba = (pass_i % 2) == 0 ? expected_h_b : expected_h_a;
-        err_ab += std::abs(pass_heights[pass_i] - expected_ab);
-        err_ba += std::abs(pass_heights[pass_i] - expected_ba);
+        total_height += pass_heights[pass_i];
+        if ((pass_i % 2) == 0)
+            even_height += pass_heights[pass_i];
     }
+    const double ratio_a    = expected_h_a / std::max<double>(EPSILON, expected_h_a + expected_h_b);
+    const double ratio_even = even_height / std::max<double>(EPSILON, total_height);
+    const double err_ab     = std::abs(ratio_even - ratio_a);
+    const double err_ba     = std::abs((1.0 - ratio_even) - ratio_a);
 
     if (err_ab + 1e-6 < err_ba)
         return true;
@@ -2344,7 +2555,7 @@ static std::vector<double> build_local_z_alternating_pass_heights(double base_he
         if (h_a_min > h_a_max + EPSILON)
             continue;
 
-        const double h_a = std::clamp(pair_h * ratio_a, h_a_min, h_a_max);
+        const double h_a = std::clamp(pair_h * ratio_a, h_a_min, std::max(h_a_min, h_a_max));
         const double h_b = pair_h - h_a;
 
         std::vector<double> out;
@@ -2407,7 +2618,7 @@ static std::vector<double> build_local_z_two_pass_heights(double base_height,
     if (h_a_min > h_a_max + EPSILON)
         return { base_height };
 
-    const double h_a = std::clamp(base_height * ratio_a, h_a_min, h_a_max);
+    const double h_a = std::clamp(base_height * ratio_a, h_a_min, std::max(h_a_min, h_a_max));
     const double h_b = base_height - h_a;
 
     std::vector<double> out { h_a, h_b };
@@ -2961,7 +3172,7 @@ static std::vector<double> build_local_z_direct_multicolor_pass_heights(const Mi
         const double value = *it;
         if (value < 2.0 * lo - EPSILON)
             break;
-        double first = std::clamp(value * 0.5, lo, value - lo);
+        double first = std::clamp(value * 0.5, lo, std::max(lo, value - lo));
         double second = value - first;
         if (first < lo - EPSILON || second < lo - EPSILON)
             break;
@@ -3218,7 +3429,7 @@ static bool apply_pointillism_mixed_segmentation(PrintObject &print_object, std:
         return false;
 
     const PrintConfig &print_cfg = print->config();
-    const size_t       num_physical = print_cfg.filament_colour.size();
+    const size_t       num_physical = print_cfg.filament_diameter.size();
     if (num_physical < 2)
         return false;
 
@@ -3656,7 +3867,7 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
     if (print == nullptr || print_object.layer_count() == 0)
         return segmentation;
 
-    const size_t num_physical = print->config().filament_colour.size();
+    const size_t num_physical = print->config().filament_diameter.size();
     const size_t num_total    = print->mixed_filament_manager().total_filaments(num_physical);
     if (num_total <= num_physical)
         return segmentation;
@@ -3723,7 +3934,7 @@ static std::vector<std::vector<ExPolygons>> local_z_planner_segmentation_with_wh
     if (augmented.empty())
         return paint_segmentation;
 
-    const size_t num_physical           = print->config().filament_colour.size();
+    const size_t num_physical           = print->config().filament_diameter.size();
     const MixedFilamentManager &mixed_mgr = print->mixed_filament_manager();
     size_t overlay_layers              = 0;
     size_t overlay_mixed_channels      = 0;
@@ -3958,7 +4169,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
     preferred_a = std::max<coordf_t>(0.f, preferred_a);
     preferred_b = std::max<coordf_t>(0.f, preferred_b);
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     if (num_physical == 0) {
         BOOST_LOG_TRIVIAL(warning) << "Local-Z plan skipped: no physical filaments"
                                    << " object=" << object_name;
@@ -4377,7 +4588,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         std::vector<double> pass_heights;
         if (interval.has_mixed_paint && !isolated_multi_row_mode) {
             // Local-Z mode should emit an A/B/A/B pattern for mixed regions and
-            // derive relative heights from mixed-filament gradient bounds.
+            // derive relative heights from the requested component ratio within the height bounds.
             if (preferred_a <= EPSILON && preferred_b <= EPSILON) {
                 if (dominant_mixed_idx < mixed_rows.size() &&
                            row_uses_direct_multicolor_solver[dominant_mixed_idx] != 0) {
@@ -4428,16 +4639,15 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
                 pass_heights = build_uniform_local_z_pass_heights(interval.base_height, mixed_lower, mixed_upper);
         }
 
-        // Keep auto local-Z 2-pass cadence order stable across layers even if the
-        // dominant mixed row changes. Per-row phase assignment still controls
-        // which filament gets pass-0 vs pass-1.
-        // Skip for gradient rows, whose pass[0]/pass[1] assignment is intentional.
-        if (!dominant_is_gradient &&
-            interval.has_mixed_paint &&
-            preferred_a <= EPSILON &&
-            preferred_b <= EPSILON &&
-            pass_heights.size() == 2 &&
-            pass_heights[0] > pass_heights[1]) {
+        // Ordinary two-color rows keep the planner's A/B order, just like isolated
+        // rows. Sorting only single-row layers by height reverses their cadence
+        // when a neighboring mixed region starts or ends.
+        // Retain the existing height ordering for multicolor and pair-cycle rows.
+        const bool uses_multicolor_order = dominant_mixed_idx < mixed_rows.size() &&
+                                           (row_uses_direct_multicolor_solver[dominant_mixed_idx] != 0 ||
+                                            row_active_pairs[dominant_mixed_idx].uses_layer_cycle_sequence);
+        if (uses_multicolor_order && !dominant_is_gradient && interval.has_mixed_paint && preferred_a <= EPSILON &&
+            preferred_b <= EPSILON && pass_heights.size() == 2 && pass_heights[0] > pass_heights[1]) {
             std::swap(pass_heights[0], pass_heights[1]);
         }
 
@@ -5207,6 +5417,14 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                     default_bbox = get_extents(default_segmentation);
                     layer_split  = true;
                 }
+                auto append_to_extruder = [&by_extruder, &layer_split](size_t extruder_idx, ExPolygons masks) {
+                    if (masks.empty())
+                        return;
+                    ByExtruder& region = by_extruder[extruder_idx];
+                    append(region.expolygons, std::move(masks));
+                    region.bbox = get_extents(region.expolygons);
+                    layer_split = true;
+                };
                 for (size_t channel_idx = 1; channel_idx < num_channels; ++ channel_idx) {
                     const unsigned int channel_id = unsigned(channel_idx);
                     const size_t local_layer_slot = mixed_zone_phase_slot(layer_id, channel_idx);
@@ -5223,6 +5441,37 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                             collapse_this_channel = false;
                     }
                     ExPolygons &state_masks = segmentation[layer_id][channel_idx];
+                    if (state_masks.empty())
+                        continue;
+
+                    // Same-mix painting must retain the parent's virtual filament identity.
+                    // Resolving it to a physical tool here would split an otherwise continuous
+                    // region and could restart its cadence at the painted zone's first layer.
+                    ExPolygons matching_parent_masks;
+                    if (collapse_this_channel && mixed_mgr.is_mixed(channel_id, num_physical)) {
+                        for (const LayerRegion* parent_region : layer.regions()) {
+                            const PrintRegionConfig& parent_config = parent_region->region().config();
+                            if (parent_config.outer_wall_filament_id.value == int(channel_id) &&
+                                parent_config.inner_wall_filament_id.value == int(channel_id) &&
+                                parent_config.internal_solid_filament_id.value == int(channel_id) &&
+                                parent_config.top_surface_filament_id.value == int(channel_id) &&
+                                parent_config.bottom_surface_filament_id.value == int(channel_id) &&
+                                parent_config.sparse_infill_filament_id.value == int(channel_id))
+                                append(matching_parent_masks, to_expolygons(parent_region->slices.surfaces));
+                        }
+                        if (matching_parent_masks.size() > 1)
+                            matching_parent_masks = union_ex(matching_parent_masks);
+                    }
+                    auto append_channel_masks = [&](ExPolygons masks, unsigned int effective_filament_id) {
+                        if (effective_filament_id != channel_id && !matching_parent_masks.empty()) {
+                            append_to_extruder(channel_idx - 1, intersection_ex(masks, matching_parent_masks));
+                            masks = diff_ex(masks, matching_parent_masks);
+                        }
+                        const size_t effective_idx = effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
+                                                         size_t(effective_filament_id - 1) :
+                                                         channel_idx - 1;
+                        append_to_extruder(effective_idx, std::move(masks));
+                    };
                     const bool split_by_zone_phase =
                         collapse_this_channel &&
                         component_local_indices != nullptr &&
@@ -5246,14 +5495,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                                                                                float(preferred_a),
                                                                                float(preferred_b),
                                                                                float(base_height));
-                            const size_t effective_idx =
-                                effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
-                                    size_t(effective_filament_id - 1) :
-                                    size_t(channel_idx - 1);
-                            ByExtruder &region = by_extruder[effective_idx];
-                            region.expolygons.emplace_back(std::move(state_masks[component_idx]));
-                            region.bbox = get_extents(region.expolygons);
-                            layer_split = true;
+                            ExPolygons component_masks;
+                            component_masks.emplace_back(std::move(state_masks[component_idx]));
+                            append_channel_masks(std::move(component_masks), effective_filament_id);
 
                             if (bias_mode_enabled &&
                                 std::abs(mixed_mgr.component_surface_offset(channel_id,
@@ -5279,19 +5523,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                                                                            float(preferred_b),
                                                                            float(base_height)) :
                             channel_id;
-                        const size_t effective_idx =
-                            effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
-                                size_t(effective_filament_id - 1) :
-                                size_t(channel_idx - 1);
-                        ByExtruder &region = by_extruder[effective_idx];
-                        append(region.expolygons, std::move(state_masks));
-                        if (! region.expolygons.empty()) {
-                            region.bbox = get_extents(region.expolygons);
-                            layer_split = true;
-                        }
+                        append_channel_masks(std::move(state_masks), effective_filament_id);
 
-                        if (!region.expolygons.empty() &&
-                            bias_mode_enabled &&
+                        if (bias_mode_enabled &&
                             mixed_mgr.is_mixed(channel_id, num_physical) &&
                             std::abs(mixed_mgr.component_surface_offset(channel_id,
                                                                        num_physical,
@@ -6084,6 +6318,7 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
     }); // end of parallel_for
 }
 
+
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
 // 3) Slices the object meshes
@@ -6120,7 +6355,14 @@ void PrintObject::slice_volumes()
     if (!slice_zs.empty()) {
         objSliceByVolume = slice_volumes_inner(
             print->config(), this->config(), this->trafo_centered(),
-            this->model_object()->volumes, m_shared_regions->layer_ranges, slice_zs, throw_on_cancel_callback);
+            this->model_object()->volumes, m_shared_regions->layer_ranges, slice_zs, throw_on_cancel_callback,
+            &m_belt_min_z);
+        // A painted modifier was sliced as its whole host, keep only what its paint covers.
+        for (const ModelVolume *model_volume : this->model_object()->volumes)
+            if (model_volume->is_painted_modifier())
+                if (auto it = std::find_if(objSliceByVolume.begin(), objSliceByVolume.end(), [model_volume](const VolumeSlices &vs) { return vs.volume_id == model_volume->id(); });
+                    it != objSliceByVolume.end())
+                    it->slices = painted_modifier_segmentation(*this, *model_volume, it->slices, throw_on_cancel_callback);
     }
 
     //BBS: "model_part" volumes are grouded according to their connections
@@ -6131,7 +6373,7 @@ void PrintObject::slice_volumes()
     firstLayerObjSliceByVolume = objSliceByVolume;
 
     std::vector<std::vector<ExPolygons>> region_slices =
-        slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
+        slices_to_regions(print->config(), print->config().enable_overlap_area_carving, *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
                           std::move(objSliceByVolume), PrintObject::clip_multipart_objects, throw_on_cancel_callback);
 
     for (size_t region_id = 0; region_id < region_slices.size(); ++ region_id) {
@@ -6308,7 +6550,7 @@ void PrintObject::slice_volumes()
                         if (min_growth < 0.f || elfoot > 0.f) {
                             // Apply the negative XY compensation. (the ones that is <0)
                             ExPolygons trimming;
-                            static const float eps = float(scale_(m_config.slice_closing_radius.value) * 1.5);
+                            const float eps = float(scale_(m_config.slice_closing_radius.value) * 1.5);
                             if (elfoot > 0.f) {
                                 ExPolygons expolygons_to_compensate = offset_ex(layer->merged(eps), -eps);
                                 lslices_elfoot_uncompensated[layer_id] = expolygons_to_compensate;
@@ -6511,48 +6753,49 @@ ExPolygons PrintObject::_shrink_contour_holes(double contour_delta, double hole_
     return union_ex(new_ex_polys);
 }
 
-std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType model_volume_type) const
+Transform3d PrintObject::trafo_sliced() const
 {
-    // Supports merge every matching volume; Precise Seam calls the shared slicer one volume at a time.
-    std::vector<const ModelVolume*> volumes;
-    for (const ModelVolume *volume : this->model_object()->volumes)
-        if (volume->type() == model_volume_type)
-            volumes.push_back(volume);
-    return this->slice_modifier_volumes(volumes);
+    Transform3d trafo = this->trafo_centered();
+    BeltSliceStrategy::apply_preslice_transforms(trafo, this->print()->config(), this->model_object()->volumes);
+    return trafo;
 }
 
-std::vector<Polygons> PrintObject::slice_modifier_volumes(const std::vector<const ModelVolume*> &volumes) const
+std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType model_volume_type) const
 {
+    auto it_volume     = this->model_object()->volumes.begin();
+    auto it_volume_end = this->model_object()->volumes.end();
+    for (; it_volume != it_volume_end && (*it_volume)->type() != model_volume_type; ++ it_volume) ;
     std::vector<Polygons> slices;
-    if (!volumes.empty()) {
-        // Share layer heights, transforms and cancellation handling across the selected volumes.
+    if (it_volume != it_volume_end) {
+        // Found at least a single support volume of model_volume_type.
         std::vector<float> zs = zs_from_layers(this->layers());
         std::vector<char>  merge_layers;
         bool               merge = false;
         const Print       *print = this->print();
         auto               throw_on_cancel_callback = std::function<void()>([print](){ print->throw_if_canceled(); });
         MeshSlicingParamsEx params;
-        params.trafo = this->trafo_centered();
-        for (const ModelVolume *volume : volumes) {
-            std::vector<ExPolygons> slices2 = slice_volume(*volume, zs, params, throw_on_cancel_callback);
-            if (slices.empty()) {
-                slices.reserve(slices2.size());
-                for (ExPolygons &src : slices2)
-                    slices.emplace_back(to_polygons(std::move(src)));
-            } else if (!slices2.empty()) {
-                if (merge_layers.empty())
-                    merge_layers.assign(zs.size(), false);
-                for (size_t i = 0; i < zs.size(); ++ i) {
-                    if (slices[i].empty())
-                        slices[i] = to_polygons(std::move(slices2[i]));
-                    else if (! slices2[i].empty()) {
-                        append(slices[i], to_polygons(std::move(slices2[i])));
-                        merge_layers[i] = true;
-                        merge = true;
+        params.trafo = this->trafo_sliced();
+        for (; it_volume != it_volume_end; ++ it_volume)
+            if ((*it_volume)->type() == model_volume_type) {
+                std::vector<ExPolygons> slices2 = slice_volume(*(*it_volume), zs, params, throw_on_cancel_callback);
+                if (slices.empty()) {
+                    slices.reserve(slices2.size());
+                    for (ExPolygons &src : slices2)
+                        slices.emplace_back(to_polygons(std::move(src)));
+                } else if (!slices2.empty()) {
+                    if (merge_layers.empty())
+                        merge_layers.assign(zs.size(), false);
+                    for (size_t i = 0; i < zs.size(); ++ i) {
+                        if (slices[i].empty())
+                            slices[i] = to_polygons(std::move(slices2[i]));
+                        else if (! slices2[i].empty()) {
+                            append(slices[i], to_polygons(std::move(slices2[i])));
+                            merge_layers[i] = true;
+                            merge = true;
+                        }
                     }
                 }
             }
-        }
         if (merge) {
             std::vector<Polygons*> to_merge;
             to_merge.reserve(zs.size());
@@ -6568,6 +6811,19 @@ std::vector<Polygons> PrintObject::slice_modifier_volumes(const std::vector<cons
         }
     }
     return slices;
+}
+
+std::vector<ExPolygons> PrintObject::slice_single_volume_regions(const ModelVolume* volume) const
+{
+    if (volume == nullptr)
+        return {};
+    // Match the existing slicing heights and the frame the layers were sliced in (belt
+    // pre-slice transforms included) without flattening holes.
+    const std::vector<float> zs = zs_from_layers(this->layers());
+    MeshSlicingParamsEx params;
+    params.trafo = this->trafo_sliced();
+    const Print *print = this->print();
+    return slice_volume(*volume, zs, params, [print]() { print->throw_if_canceled(); });
 }
 
 } // namespace Slic3r

@@ -1,13 +1,27 @@
 
 #include "CutUtils.hpp"
+#include "Config.hpp"
 #include "Geometry.hpp"
+#include "Point.hpp"
+#include "TriangleMesh.hpp"
 #include "libslic3r.h"
 #include "Model.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "TriangleSelector.hpp"
 #include "ObjectID.hpp"
 
+#include <algorithm>
 #include <boost/log/trivial.hpp>
+#include <cassert>
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstddef>
+#include <optional>
+#include <math.h>
+#include <cmath>
+#include <limits>
+#include "BoundingBox.hpp"
 
 namespace Slic3r {
 
@@ -21,28 +35,27 @@ static void apply_tolerance(ModelVolume* vol)
     if (!cut_info.is_processed)
         return;
 
+    // The connector mesh is a unit shape, so the scaling factor is its size.
     Vec3d sf = vol->get_scaling_factor();
 
     // make a "hole" wider
     sf[X] += double(cut_info.radius_tolerance);
     sf[Y] += double(cut_info.radius_tolerance);
 
-    // make a "hole" dipper
+    // make a "hole" deeper
     sf[Z] += double(cut_info.height_tolerance);
 
+    // A dowel is centered on the cut plane and stays there, so each of its holes gets half the extra depth.
+    // A plug or snap sits on one side of the plane: its hole grows by the tolerance away from the cut face
+    // and by the overlap through it, so its center moves by half the difference.
+    if (cut_info.connector_type == CutConnectorType::Plug ||
+        cut_info.connector_type == CutConnectorType::Snap) {
+        sf[Z] += CONNECTOR_HOLE_OVERLAP;
+        const double z_offset = 0.5 * (static_cast<double>(cut_info.height_tolerance) - CONNECTOR_HOLE_OVERLAP);
+        vol->set_offset(vol->get_offset() + rotation_transform(vol->get_rotation()) * (z_offset * Vec3d::UnitZ()));
+    }
+
     vol->set_scaling_factor(sf);
-
-    // correct offset in respect to the new depth
-    Vec3d rot_norm = rotation_transform(vol->get_rotation()) * Vec3d::UnitZ();
-    if (rot_norm.norm() != 0.0)
-        rot_norm.normalize();
-
-    double z_offset = 0.5 * static_cast<double>(cut_info.height_tolerance);
-    if (cut_info.connector_type == CutConnectorType::Plug || 
-        cut_info.connector_type == CutConnectorType::Snap)
-        z_offset -= 0.05; // add small Z offset to better preview
-
-    vol->set_offset(vol->get_offset() + rot_norm * z_offset);
 }
 
 static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelVolume* src_volume, const Transform3d& cut_matrix, const std::string& suffix = {}, ModelVolumeType type = ModelVolumeType::MODEL_PART)
@@ -59,12 +72,17 @@ static void add_cut_volume(TriangleMesh& mesh, ModelObject* object, const ModelV
     vol->config.assign_config(src_volume->config);
     assert(vol->config.id().valid());
     assert(vol->config.id() != src_volume->config.id());
-    vol->set_material(src_volume->material_id(), *src_volume->material());
+    // The id is all that needs carrying: the cut model carries no material settings, and the id resolves
+    // against the material of the model the result is added to. Copying the material here would replace
+    // the source object's own entry, which Model::add_material deletes before copying from it.
+    vol->set_material_id(src_volume->material_id());
     vol->cut_info = src_volume->cut_info;
 }
 
+// Cuts the volume at cut_z above the cut plane; the result stays in the cut plane's coordinates.
 static void process_volume_cut( const ModelVolume* volume, const Transform3d& instance_matrix, const Transform3d& cut_matrix,
-                                ModelObjectCutAttributes attributes, TriangleMesh& upper_mesh, TriangleMesh& lower_mesh)
+                                ModelObjectCutAttributes attributes, TriangleMesh& upper_mesh, TriangleMesh& lower_mesh,
+                                float cut_z = 0.f)
 {
     const auto volume_matrix = volume->get_matrix();
 
@@ -77,7 +95,7 @@ static void process_volume_cut( const ModelVolume* volume, const Transform3d& in
     mesh.transform(invert_cut_matrix * instance_matrix * volume_matrix, true);
 
     indexed_triangle_set upper_its, lower_its;
-    cut_mesh(mesh.its, 0.0f, &upper_its, &lower_its);
+    cut_mesh(mesh.its, cut_z, &upper_its, &lower_its);
     if (attributes.has(ModelObjectCutAttribute::KeepUpper))
         upper_mesh = TriangleMesh(upper_its);
     if (attributes.has(ModelObjectCutAttribute::KeepLower))
@@ -141,13 +159,11 @@ static void process_connector_cut(  ModelVolume* volume, const Transform3d& inst
         // Cut the dowel
         apply_tolerance(volume);
 
-        // Perform cut
-        TriangleMesh upper_mesh, lower_mesh;
-        process_volume_cut(volume, Transform3d::Identity(), cut_matrix, attributes, upper_mesh, lower_mesh);
-
-        // add small Z offset to better preview
-        upper_mesh.translate((-0.05 * Vec3d::UnitZ()).cast<float>());
-        lower_mesh.translate((0.05 * Vec3d::UnitZ()).cast<float>());
+        // Cut each hole just past the plane, so it breaks through its cut face without getting shorter.
+        const float  overlap = static_cast<float>(CONNECTOR_HOLE_OVERLAP);
+        TriangleMesh upper_mesh, lower_mesh, discarded;
+        process_volume_cut(volume, Transform3d::Identity(), cut_matrix, attributes, upper_mesh, discarded, -overlap);
+        process_volume_cut(volume, Transform3d::Identity(), cut_matrix, attributes, discarded, lower_mesh, overlap);
 
         // Add cut parts to the related objects
         add_cut_volume(upper_mesh, upper, volume, cut_matrix, "_A", volume->type());
@@ -426,30 +442,97 @@ static void distribute_modifiers_from_object(ModelObject* from_obj, const int in
         }
 }
 
+// The identity that decides how a solid part is sliced and colored: filament, material and the
+// per-part process overrides. A part inherits the object's config, so a value is read from the volume
+// when it sets it and from the object otherwise: restating the object's value does not split the part.
+static std::string part_group_key(const ModelVolume& mv)
+{
+    // The material id and the serialized values are length-prefixed, so a value containing ';' or '='
+    // cannot make two different parts share a key.
+    // A part set to filament 1 does not restate an object on "Default" (0), so 0 is not folded into 1.
+    std::string key = std::to_string(mv.extruder_id()) + "|";
+    key += std::to_string(mv.material_id().size()) + ":" + mv.material_id() + "|";
+    const ModelObject&   object   = *mv.get_object();
+    t_config_option_keys opt_keys = object.config.keys();
+    for (const std::string& opt_key : mv.config.keys())
+        if (!object.config.has(opt_key))
+            opt_keys.push_back(opt_key);
+    std::sort(opt_keys.begin(), opt_keys.end());
+    for (const std::string& opt_key : opt_keys) {
+        if (opt_key == "extruder")
+            continue;
+        const std::string value = mv.config.has(opt_key) ? mv.config.opt_serialize(opt_key) : object.config.opt_serialize(opt_key);
+        key += opt_key + "=" + std::to_string(value.size()) + ":" + value + ";";
+    }
+    return key;
+}
+
 static void merge_solid_parts_inside_object(ModelObjectPtrs& objects)
 {
+    struct Group
+    {
+        std::string        key;
+        TriangleMesh       mesh;
+        const ModelVolume* representative = nullptr;
+    };
+
     for (ModelObject* mo : objects) {
-        TriangleMesh mesh;
-        // Merge all SolidPart but not Connectors
-        for (const ModelVolume* mv : mo->volumes) {
-            if (mv->is_model_part() && !mv->is_cut_connector()) {
-                TriangleMesh m = mv->mesh();
-                m.transform(mv->get_matrix());
-                mesh.merge(m);
+        // Merge all SolidPart but not Connectors, keeping parts with a different slicing identity apart.
+        std::vector<ModelVolume*> originals;
+        std::vector<Group>        groups;
+        for (ModelVolume* mv : mo->volumes) {
+            if (!mv->is_model_part() || mv->is_cut_connector())
+                continue;
+            originals.push_back(mv);
+            const std::string key = part_group_key(*mv);
+            auto group = std::find_if(groups.begin(), groups.end(), [&key](const Group& g) { return g.key == key; });
+            if (group == groups.end()) {
+                groups.push_back({key, TriangleMesh(), mv});
+                group = groups.end() - 1;
             }
+            TriangleMesh m = mv->mesh();
+            m.transform(mv->get_matrix());
+            group->mesh.merge(m);
         }
-        if (!mesh.empty()) {
-            ModelVolume* new_volume = mo->add_volume(mesh);
-            new_volume->name = mo->name;
-            // Delete all merged SolidPart but not Connectors
-            for (int i = int(mo->volumes.size()) - 2; i >= 0; --i) {
-                const ModelVolume* mv = mo->volumes[i];
-                if (mv->is_model_part() && !mv->is_cut_connector())
-                    mo->delete_volume(i);
+
+        bool created = false;
+        for (Group& group : groups) {
+            if (group.mesh.empty())
+                continue;
+
+            ModelVolume* new_volume = mo->add_volume(std::move(group.mesh));
+            if (!created) {
+                new_volume->name = mo->name;
+            } else {
+                // Number the extra parts as splitting a mesh into parts does; the first part keeps the object's name.
+                const auto name_taken = [mo](const std::string& n) {
+                    return std::any_of(mo->volumes.begin(), mo->volumes.end(), [&n](const ModelVolume* v) { return v->name == n; });
+                };
+                std::string name;
+                int         suffix = 2;
+                do
+                    name = mo->name + "_" + std::to_string(suffix++);
+                while (name_taken(name));
+                new_volume->name = name;
             }
-            // Ensuring that volumes start with solid parts for proper slicing
-            mo->sort_volumes(true);
+            // Don't copy the config's ID.
+            new_volume->config.assign_config(group.representative->config);
+            // Only the material id is carried; the cut model has no material table for its settings.
+            new_volume->set_material_id(group.representative->material_id());
+            created = true;
         }
+
+        if (!created)
+            continue;
+
+        // Delete the merged SolidPart but not Connectors, matched by pointer.
+        for (size_t i = mo->volumes.size(); i > 0; --i) {
+            const ModelVolume* mv = mo->volumes[i - 1];
+            if (std::find(originals.begin(), originals.end(), mv) != originals.end())
+                mo->delete_volume(i - 1);
+        }
+        // Ensuring that volumes start with solid parts for proper slicing
+        mo->sort_volumes(true);
     }
 }
 
@@ -558,10 +641,18 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
                                                 const Transform3d&  rotation_m,
                                                 const int           groove_count,
                                                 const float         groove_gap,
-                                                const float         m_radius,
-                                                bool                keep_as_parts /* = false*/)
+                                                const float         radius,
+                                                bool                keep_as_parts/* = false*/)
 {
     ModelObject* cut_mo = m_model.objects.front();
+    // sanitize the multi-groove parameters: clamp the count to the UI range (1..100) and
+    // replace non-finite / out-of-range gap and radius with safe defaults
+    // max_groove_gap is a defensive upper bound (in mm), far above any plate size reachable
+    // from the UI; it only keeps gap + groove_width finite and never applies to valid input
+    constexpr float max_groove_gap  = 100000.f;
+    const int       valid_groove_count = std::min(std::max(groove_count, 1), 100);
+    const float     valid_groove_gap   = std::isfinite(groove_gap) && groove_gap >= 0.f ? std::min(groove_gap, max_groove_gap) : 0.f;
+    const float     valid_radius       = std::isfinite(radius) && radius > 0.f ? radius : 1.f;
 
     // Clone the object to duplicate instances, materials etc.
     ModelObject* upper{ nullptr };
@@ -637,42 +728,51 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
     }
 
     // Compute same slot outer width used in preview plane
-    const float  groove_width     = calculate_groove_width(groove, m_radius);
-
-    ModelObject* groove_object{nullptr};
+    const float groove_width = calculate_groove_width(groove, valid_radius);
 
     // multiple cuts
-    for (int i = 0; i < groove_count; i++) {
-        bool is_first_groove = i == 0; 
-        bool is_last_groove = i == groove_count - 1; 
+    for (int i = 0; i < valid_groove_count; ++i)
+    {
+        bool is_first_groove = i == 0;
+        bool is_last_groove  = i == valid_groove_count - 1;
 
         // Calculate the x-axis offset for this dovetail
-        float groove_offset_factor_start = -.5 * ((groove_count - 1));
-        float groove_offset_factor       = groove_offset_factor_start + i;
+        float groove_offset_factor_start = -0.5f * static_cast<float>(valid_groove_count - 1);
+        float groove_offset_factor       = groove_offset_factor_start + static_cast<float>(i);
 
-        float offset_x = groove_offset_factor * (groove_gap + groove_width);
+        // spacing between adjacent groove centers: guard the sum and the product against
+        // overflow from extreme inputs so the cut transforms always stay finite
+        float groove_spacing = valid_groove_gap + groove_width;
+        if (!std::isfinite(groove_spacing))
+            groove_spacing = groove_width;
+        float offset_x = groove_offset_factor * groove_spacing;
+        if (!std::isfinite(offset_x))
+            offset_x = 0.f;
 
-
-        tmp_object->clone_for_cut(&groove_object);
-        for (ModelVolume* volume : tmp_object->volumes) {
-            ModelVolume* new_vol = groove_object->add_volume(*volume);
-            new_vol->reset_from_upper();
-        }
+        // each groove works on its own temporary model copy: the repeated angle/tolerance
+        // cuts would otherwise pollute the state of the other grooves cut from tmp_object
+        Model        groove_model;
+        ModelObject* groove_object = groove_model.add_object(*tmp_object);
+        // add_object() already deep-copied all volumes of tmp_object, only the cut state needs resetting
+        for (ModelVolume* volume : groove_object->volumes)
+            volume->reset_from_upper();
 
         // isolate area of current groove
-        if (!is_first_groove) {
-            float left_cut_position = (-groove_gap / 2.f) - (groove_width / 2.f) + offset_x;
+        if (!is_first_groove)
+        {
+            float left_cut_position = (-valid_groove_gap / 2.f) - (groove_width / 2.f) + offset_x;
 
             const Transform3d cut_matrix_left = translation_transform(rotation_m * (left_cut_position * Vec3d::UnitX())) *
-                                                m_cut_matrix * rotation_transform(Vec3d(0, M_PI / 2.0, 0));
+                                                m_cut_matrix * rotation_transform(Vec3d(0, PI / 2.0, 0));
 
             cut(groove_object, cut_matrix_left, ModelObjectCutAttribute::KeepUpper, tmp_model_for_cut);
         }
-        if (!is_last_groove) {
-            float right_cut_position = (groove_gap / 2.f) + (groove_width / 2.f) + offset_x;
+        if (!is_last_groove)
+        {
+            float right_cut_position = (valid_groove_gap / 2.f) + (groove_width / 2.f) + offset_x;
 
             const Transform3d cut_matrix_right = translation_transform(rotation_m * (right_cut_position * Vec3d::UnitX())) *
-                                                 m_cut_matrix * rotation_transform(Vec3d(0, M_PI / 2.0, 0));
+                                                 m_cut_matrix * rotation_transform(Vec3d(0, PI / 2.0, 0));
             cut(groove_object, cut_matrix_right, ModelObjectCutAttribute::KeepLower, tmp_model_for_cut);
         }
 
@@ -700,7 +800,7 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
 
         // apply tolerance to the middle part
         {
-            const double h_groove_shift_tolerance = groove_half_depth - (double)groove.depth_tolerance;
+            const double h_groove_shift_tolerance = groove_half_depth - static_cast<double>(groove.depth_tolerance);
 
             const Transform3d cut_matrix_lower_tolerance = groove_translation * translation_transform(rotation_m * (-h_groove_shift_tolerance * Vec3d::UnitZ())) *
                                                            m_cut_matrix;
@@ -718,8 +818,6 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
         }
 
         add_volumes_from_cut(upper, ModelObjectCutAttribute::KeepLower, tmp_model_for_cut);
-
-        groove_object->clear_volumes();
     }
 
     ModelObjectPtrs cut_object_ptrs;
@@ -765,18 +863,42 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
     return m_model.objects;
 }
 
-float Cut::calculate_groove_width (const Cut::Groove& groove, const float m_radius)
+const ModelObjectPtrs& Cut::perform_with_groove(const Groove&      groove,
+                                                const Transform3d& rotation_m,
+                                                bool               keep_as_parts/* = false*/)
+{
+    // Legacy single-groove entry point: with groove_count == 1 the spacing width (and therefore
+    // the radius) has no effect on the result, so this stays equivalent to the old behavior.
+    return perform_with_groove(groove, rotation_m, 1, 0.f, 1.f, keep_as_parts);
+}
+
+float Cut::calculate_groove_width(const Cut::Groove& groove, const float radius)
 {
     // Compute same slot outer width used in preview plane
-    const double flap_width             = is_approx(groove.flaps_angle, 0.f) ? groove.depth : groove.depth / sin(groove.flaps_angle);
-    const double total_flap_width       = 2.0 * flap_width * cos(groove.flaps_angle);
-    const double slot_neck_half_width   = 0.5f * (groove.width);
-    const double slot_mouth_half_width  = 0.5 * (groove.width + total_flap_width);
-    const double plane_half_height      = 0.5f* (1.5f * (1.5f *m_radius));
-    const double flap_taper_offset      = plane_half_height * tan(groove.angle);
-    const double slot_outer_x_max       = std::max(slot_mouth_half_width + flap_taper_offset, slot_neck_half_width + flap_taper_offset);
+    const float valid_radius = std::isfinite(radius) && radius > 0.f ? radius : 1.f;
 
-    return float(2.0 * slot_outer_x_max);
+    // Conservative finite fallback: the neck half width only
+    const double slot_neck_half_width = std::isfinite(groove.width) ? 0.5f * groove.width : 0.0;
+    double       slot_outer_x_max     = slot_neck_half_width;
+
+    if (std::isfinite(groove.depth) && std::isfinite(groove.width) &&
+        std::isfinite(groove.flaps_angle) && std::isfinite(groove.angle))
+    {
+        const double flap_width            = is_approx(groove.flaps_angle, 0.f) ? groove.depth : groove.depth / sin(groove.flaps_angle);
+        const double total_flap_width      = 2.0 * flap_width * cos(groove.flaps_angle);
+        const double slot_mouth_half_width = 0.5 * (groove.width + total_flap_width);
+        const double plane_half_height     = 0.5f * (1.5f * (1.5f * valid_radius));
+        const double flap_taper_offset     = plane_half_height * tan(groove.angle);
+
+        const double slot_outer_x_full = std::max(slot_mouth_half_width + flap_taper_offset, slot_neck_half_width + flap_taper_offset);
+        // tan() is singular near +-90 degrees: keep the conservative width when the full one is not finite
+        if (std::isfinite(slot_outer_x_full))
+            slot_outer_x_max = slot_outer_x_full;
+    }
+
+    const float groove_width = static_cast<float>(2.0 * slot_outer_x_max);
+    // guard the double-to-float conversion against overflow for extreme inputs
+    return std::isfinite(groove_width) ? groove_width : std::numeric_limits<float>::max();
 }
 
 } // namespace Slic3r

@@ -1,4 +1,9 @@
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/Config.hpp"
 #include "ExtrusionEntity.hpp"
+#include "libslic3r/ObjectID.hpp"
+#include "libslic3r/FilamentGroup.hpp"
 #include "Print.hpp"
 #include "ToolOrdering.hpp"
 #include "Layer.hpp"
@@ -9,11 +14,24 @@
 #include "MultiNozzleUtils.hpp"
 #include "FilamentMixer.hpp"
 #include "LocalesUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "Utils.hpp"
 #include "format.hpp"
 #include "I18N.hpp"
+#include "../BeltBrim.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <vector>
+#include <string>
+#include <utility>
+#include <cmath>
+#include <cstdlib>
+#include <optional>
+#include <functional>
+#include <exception>
+#include <memory>
+#include <tuple>
+#include <iostream>
 
 // #define SLIC3R_DEBUG
 
@@ -28,7 +46,6 @@
 #include <cstdio>
 #include <limits>
 #include <algorithm>
-#include <cmath>
 #include <map>
 #include <numeric>
 #include <queue>
@@ -36,6 +53,11 @@
 #include <unordered_map>
 
 #include <libslic3r.h>
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/SurfaceCollection.hpp"
 
 namespace Slic3r {
 
@@ -110,6 +132,9 @@ unsigned int sparse_infill_filament_id_1based(const PrintRegion &region)
 
 bool perimeter_entity_uses_outer_wall_filament(const ExtrusionEntity &entity)
 {
+    // Wall index first: a fully overhanging inner wall stays an inner wall.
+    if (entity.inset_idx >= 0)
+        return entity.inset_idx == 0;
     // Chaining may put an overhang path first and fully overhanging loops have no plain
     // perimeter path: classify by scanning every path (must match the mixed-perimeter split
     // in GCode::process_layer()).
@@ -402,6 +427,14 @@ static double calc_max_layer_height(const PrintConfig &config, double max_object
     return std::max(max_layer_height, max_object_layer_height);
 }
 
+static double calc_min_layer_height(const PrintConfig &config)
+{
+    double min_layer_height = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i)
+        min_layer_height = std::min(min_layer_height, config.min_layer_height.get_at(i));
+    return config.nozzle_diameter.values.empty() ? 0. : min_layer_height;
+}
+
 //calculate the flush weight (first value) and filament change count(second value)
 // Nozzle-aware flush-stat calculator. Resolves each
 // filament in the print sequence to its physical nozzle via the grouping result and tracks a
@@ -641,6 +674,10 @@ bool ToolOrdering::insert_wipe_tower_extruder()
 {
     if (!m_print_config_ptr || !m_print_config_ptr->enable_prime_tower)
         return false;
+    // Belt mode has no classic wipe tower; the dedicated wipe tower filament
+    // must not inject extra toolchanges into the purge prism planning.
+    if (m_print_config_ptr->belt_printer)
+        return false;
     if (m_print_config_ptr->wipe_tower_filament == 0)
         return false;
 
@@ -755,6 +792,11 @@ ToolOrdering::ToolOrdering(const PrintObject &object, unsigned int first_extrude
             zs.emplace_back(layer->print_z);
         for (auto layer : object.support_layers())
             zs.emplace_back(layer->print_z);
+        // Belt brim apron bands sit below the object's first layer and have no
+        // layer of their own, but tools_for_layer() asserts an exact Z match, so
+        // their print_z must be part of the ordering.
+        for (const BeltBrimBand &band : object.belt_brim_prologue())
+            zs.emplace_back(band.print_z);
         this->initialize_layers(zs);
         for (auto layer : object.layers())
             this->tools_for_layer(layer->print_z).on_object_grid = true;
@@ -808,6 +850,10 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
                 zs.emplace_back(layer->print_z);
             for (auto layer : object->support_layers())
                 zs.emplace_back(layer->print_z);
+            // See the single-object ctor: belt brim apron bands need their own
+            // ordering entries or tools_for_layer() will assert.
+            for (const BeltBrimBand &band : object->belt_brim_prologue())
+                zs.emplace_back(band.print_z);
 
             max_layer_height = std::max(max_layer_height, object->config().layer_height.value);
         }
@@ -1197,13 +1243,17 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     emplace_wall_filament((extruder_override == 0) ? region.config().outer_wall_filament_id.value : extruder_override, true);
                     // alternate_extra_wall should add an inner loop on odd layers (mirrors
                     // PerimeterGenerator's loop_number and the spiral gate of
-                    // LayerRegion::make_perimeters()); layers dropping the loop again
-                    // (only_one_wall_top / only_one_wall_first_layer) may reserve the filament
-                    // unused, which merely costs a toolchange.
+                    // LayerRegion::make_perimeters()).
                     const bool spiral_vase_layer = object.print()->config().spiral_mode.value &&
                         layer->id() >= size_t(region.config().bottom_shell_layers.value) &&
                         layer->print_z >= region.config().bottom_shell_thickness - EPSILON;
-                    if (extruder_override == 0 &&
+                    const bool has_inner_wall = std::any_of(layerm->perimeters.entities.begin(), layerm->perimeters.entities.end(),
+                        [](const ExtrusionEntity *island) {
+                            bool any_outer = false, any_inner = false;
+                            classify_wall_filaments(*static_cast<const ExtrusionEntityCollection *>(island), any_outer, any_inner);
+                            return any_inner;
+                        });
+                    if (extruder_override == 0 && has_inner_wall &&
                         (region.config().wall_loops.value > 1 ||
                          (region.config().alternate_extra_wall.value && layer->id() % 2 == 1 &&
                           region.config().sparse_infill_density.value > 0 && !spiral_vase_layer)))
@@ -1331,6 +1381,11 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     sort_remove_duplicates(firstLayerExtruders);
     const_cast<PrintObject&>(object).object_first_layer_wall_extruders = firstLayerExtruders;
 
+    // A chosen brim filament prints the plate brim on the object's first layer.
+    if (object.config().brim_filament_id.value > 0 && object.has_brim() && !object.print()->config().belt_printer.value &&
+        !object.layers().empty())
+        this->tools_for_layer(object.layers().front()->print_z).extruders.push_back(object.config().brim_filament_id.value);
+
     // Collect the support extruders.
     for (auto support_layer : object.support_layers()) {
         LayerTools   &layer_tools   = this->tools_for_layer(support_layer->print_z);
@@ -1441,6 +1496,42 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
         }
     }
 
+    // Belt brim apron bands own their layers outright: they print below the
+    // object's first layer, so no object or support layer claims an extruder there
+    // and process_layer() would bail out at "Nothing to extrude".  Claim the
+    // object's outer wall filament, in the same raw 1-based domain the loops above
+    // push.  Deliberately not layer_tools.has_object, which drives skirt marking
+    // and wiping overrides.
+    if (! object.belt_brim_prologue().empty()) {
+        // 1-based, same domain the object/support pushes above use; reindexed to 0-based
+        // with the rest of the list later.
+        const unsigned int brim_filament = object.belt_brim_filament();
+        for (const BeltBrimBand &band : object.belt_brim_prologue()) {
+            if (band.fills.empty())
+                continue;
+            LayerTools &layer_tools = this->tools_for_layer(band.print_z);
+            layer_tools.extruders.push_back(brim_filament);
+        }
+    }
+
+    // Coincident brim bands (belt_brim_by_layer) print ON an object layer rather than
+    // below it, but that layer can produce no InstanceVisit in process_layer - a
+    // zero-extrusion lead-in slice with no coinciding support - and the band would then
+    // be silently dropped.  Register the brim filament on every layer that carries a
+    // coincident band, in the same 1-based domain as the prologue push above, so a brim
+    // pass always exists there.
+    if (object.has_belt_brim()) {
+        const unsigned int brim_filament = object.belt_brim_filament();
+        const auto        &by_layer      = object.belt_brim_by_layer();
+        const size_t       n             = std::min(by_layer.size(), object.layers().size());
+        for (size_t i = 0; i < n; ++ i) {
+            if (by_layer[i].empty())
+                continue;
+            LayerTools &layer_tools = this->tools_for_layer(object.layers()[i]->print_z);
+            layer_tools.extruders.push_back(brim_filament);
+        }
+    }
+
     for (auto& layer : m_layer_tools) {
         // Sort and remove duplicates
         if (layer.preserve_extruder_order)
@@ -1540,16 +1631,33 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
     }
 
     //FIXME this is a hack to get the ball rolling.
+    // The `print_z < object_bottom_z` clause reads "below the object" as "raft
+    // gap".  On a belt printer that is wrong: the brim apron legitimately prints
+    // below the object's first layer, and treating those layers as raft would put a
+    // wipe tower at negative Z.  A belt printer never prints the classic
+    // prime tower (Print::has_wipe_tower()), so simply drop the clause there.
+    //
+    // Gate on config.belt_printer, NOT on has_belt_brim: every layer below the
+    // object bottom on a belt printer is legitimately a sub-object stream - brim
+    // apron, belt support printed below Z0, or the object's own lead-in - and none of
+    // them is ever raft, because Print::validate() rejects raft_layers>0 on a belt
+    // printer outright.  Narrowing this to has_belt_brim would reclassify
+    // belt-support-below-floor layers as raft on brim-less belt prints and reintroduce
+    // the negative-Z wipe tower, so the broad belt_printer gate is correct.
+    const bool belt_no_raft_gap = config.belt_printer.value;
     for (LayerTools &lt : m_layer_tools)
         lt.has_wipe_tower |= ((lt.has_object || lt.has_support) && !support_only_off_grid(lt) &&
                               (config.timelapse_type == TimelapseType::tlSmooth || lt.wipe_tower_partitions > 0))
             // Below the object bottom the tower needs its base: on every raft layer, and on the
             // object-grid layers under a floating part. Fractional support-only layers there are
             // left slab-less like anywhere else, so the slabs stay whole grid steps.
-            || (lt.print_z < object_bottom_z + EPSILON && (lt.print_z < raft_top_z + EPSILON || !tower_skippable(lt)));
+            || (! belt_no_raft_gap && lt.print_z < object_bottom_z + EPSILON &&
+                (lt.print_z < raft_top_z + EPSILON || !tower_skippable(lt)));
 
     // Test for a raft, insert additional wipe tower layer to fill in the raft separation gap.
-    for (size_t i = 0; i + 1 < m_layer_tools.size(); ++ i) {
+    // Skipped on belt printers for the same reason as the clause above: layers
+    // below the object are brim apron, not raft.
+    for (size_t i = 0; ! belt_no_raft_gap && i + 1 < m_layer_tools.size(); ++ i) {
         const LayerTools &lt      = m_layer_tools[i];
         const LayerTools &lt_next = m_layer_tools[i + 1];
         if (lt.print_z < object_bottom_z + EPSILON && lt_next.print_z >= object_bottom_z + EPSILON) {
@@ -1775,13 +1883,63 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
         }
     }
 
-    // Calculate the wipe_tower_layer_height values.
-    coordf_t wipe_tower_print_z_last = 0.;
-    for (LayerTools &lt : m_layer_tools)
-        if (lt.has_wipe_tower) {
+    // Calculate the wipe_tower_layer_height values. Precise Z height ends each object at its exact
+    // top, so another object's layers can sit above these by less than the printer's minimum layer
+    // height. A tower layer that thin cannot be printed, and a purge sized for it runs up to hundreds
+    // of mm long, so it joins the tower layer below. The floor matches the towers' own WT_EPSILON
+    // merge, which would otherwise size the joined tool changes with the sliver's height. The EPSILON
+    // margin keeps layers sliced at exactly the minimum height, whose sums round below it, apart.
+    const double min_tower_layer_height = std::max(calc_min_layer_height(config), 1e-3);
+    // Local-Z passes change tools off the chain below.
+    const bool   chain_complete          = std::none_of(m_layer_tools.begin(), m_layer_tools.end(),
+                                                        [](const LayerTools &lt) { return lt.has_local_z_subdivision; });
+    // A join must keep the next tower layer within the maximum layer height.
+    auto         next_tower_layer_fits   = [this, max_layer_height](const LayerTools &lt, coordf_t tower_z) {
+        const auto next = std::find_if(m_layer_tools.begin() + (&lt - m_layer_tools.data()) + 1, m_layer_tools.end(),
+                                       [](const LayerTools &above) { return above.has_wipe_tower; });
+        return next == m_layer_tools.end() || next->print_z - tower_z <= max_layer_height + EPSILON;
+    };
+    coordf_t     wipe_tower_print_z_last = 0.;
+    // The layer that finishes the current tower layer, and whether any layer of it changes tools.
+    LayerTools  *tower_layer_end         = nullptr;
+    bool         tower_layer_changes     = false;
+    unsigned int current_extruder        = (unsigned int) -1;
+    for (LayerTools &lt : m_layer_tools) {
+        lt.wipe_tower_layer_ends = true;
+        // The G-code takes one tower result per tool change, so a layer that changes tools always
+        // takes one; a layer that does not takes one only when it finishes the tower layer.
+        const std::vector<unsigned int> chain = rotate_extruders_to_start_with(lt.extruders, current_extruder);
+        const bool changes = ! chain.empty() &&
+            (current_extruder == (unsigned int) -1 || chain.size() > 1 || chain.front() != current_extruder);
+        if (! chain.empty())
+            current_extruder = chain.back();
+        if (! lt.has_wipe_tower)
+            continue;
+        // The towers merge plan layers within 1e-3 mm, compared in float.
+        const bool merged_by_tower = lt.print_z - wipe_tower_print_z_last <= 1e-3 ||
+                                     float(lt.print_z) <= float(wipe_tower_print_z_last) + 1e-3f;
+        // Only a layer that prints joins, so the tower layer is always finished by a printing layer.
+        if (tower_layer_end != nullptr && ! lt.extruders.empty() && lt.print_z - wipe_tower_print_z_last + EPSILON < min_tower_layer_height &&
+            (merged_by_tower || (chain_complete && next_tower_layer_fits(lt, wipe_tower_print_z_last)))) {
+            lt.wipe_tower_print_z      = tower_layer_end->wipe_tower_print_z;
+            lt.wipe_tower_layer_height = tower_layer_end->wipe_tower_layer_height;
+            // The finish rides on the last tool change of the joined layers, as it does on its own
+            // layer: one that takes over after the last result is gone has nothing left to print.
+            // With Local-Z the last joined layer finishes, taking a result only if one is left.
+            if (changes || ! tower_layer_changes || ! chain_complete) {
+                tower_layer_end->wipe_tower_layer_ends = false;
+                tower_layer_end                        = &lt;
+            } else
+                lt.wipe_tower_layer_ends = false;
+            tower_layer_changes |= changes;
+        } else {
+            lt.wipe_tower_print_z      = lt.print_z;
             lt.wipe_tower_layer_height = lt.print_z - wipe_tower_print_z_last;
-            wipe_tower_print_z_last = lt.print_z;
+            wipe_tower_print_z_last    = lt.print_z;
+            tower_layer_end            = &lt;
+            tower_layer_changes        = changes;
         }
+    }
 }
 
 void ToolOrdering::collect_extruder_statistics(bool prime_multi_material)
@@ -1805,6 +1963,48 @@ void ToolOrdering::collect_extruder_statistics(bool prime_multi_material)
         append(m_all_printing_extruders, lt.extruders);
         sort_remove_duplicates(m_all_printing_extruders);
     }
+
+    m_last_layer_per_extruder.clear();
+    for (const LayerTools& lt : m_layer_tools) {
+        for (unsigned int ext : lt.extruders) {
+            m_last_layer_per_extruder[ext] = lt.print_z;
+        }
+    }
+    // Local-Z passes may print filaments missing from LayerTools::extruders.
+    auto mark_used = [this](unsigned int ext, coordf_t print_z) {
+        coordf_t &last_z = m_last_layer_per_extruder.emplace(ext, print_z).first->second;
+        last_z = std::max(last_z, print_z);
+    };
+    auto mark_local_z_passes = [&mark_used](const PrintObject &object) {
+        const std::vector<LocalZInterval> &intervals = object.local_z_intervals();
+        const std::vector<SubLayerPlan>   &plans     = object.local_z_sublayer_plan();
+        if (intervals.empty() || plans.empty())
+            return;
+        for (const Layer *layer : object.layers()) {
+            const auto interval = std::find_if(intervals.begin(), intervals.end(),
+                                               [layer](const LocalZInterval &candidate) { return candidate.layer_id == size_t(layer->id()); });
+            if (interval == intervals.end() || !interval->has_mixed_paint || interval->sublayer_count <= 1 ||
+                interval->first_sublayer_idx >= plans.size())
+                continue;
+            const size_t end = std::min(plans.size(), interval->first_sublayer_idx + interval->sublayer_count);
+            for (size_t plan_idx = interval->first_sublayer_idx; plan_idx < end; ++plan_idx) {
+                const SubLayerPlan &plan = plans[plan_idx];
+                if (!plan.split_interval)
+                    continue;
+                for (size_t ext = 0; ext < plan.painted_masks_by_extruder.size(); ++ext)
+                    if (!plan.painted_masks_by_extruder[ext].empty())
+                        mark_used(unsigned(ext), layer->print_z);
+                for (size_t ext = 0; ext < plan.fixed_painted_masks_by_extruder.size(); ++ext)
+                    if (!plan.fixed_painted_masks_by_extruder[ext].empty())
+                        mark_used(unsigned(ext), layer->print_z);
+            }
+        }
+    };
+    if (m_print_object_ptr != nullptr)
+        mark_local_z_passes(*m_print_object_ptr);
+    else if (m_print != nullptr)
+        for (const PrintObject *object : m_print->objects())
+            mark_local_z_passes(*object);
 
     if (prime_multi_material && ! m_all_printing_extruders.empty()) {
         // Reorder m_all_printing_extruders in the sequence they will be primed, the last one will be m_first_printing_extruder.
@@ -1848,18 +2048,21 @@ void ToolOrdering::cal_most_used_extruder(const PrintConfig &config)
 
 float ToolOrdering::cal_max_additional_fan(const PrintConfig &config)
 {
-    // record
+    std::set<unsigned int> used_filaments;
+    for (const LayerTools &layer_tools : m_layer_tools)
+        used_filaments.insert(layer_tools.extruders.begin(), layer_tools.extruders.end());
+    if (used_filaments.empty())
+        return 0;
+
+    // Orca: additional_cooling_fan_speed can hold one value per extruder variant a filament prints with;
+    // filament_self_index maps such a column to its filament.
+    const std::vector<int> &self_index = config.filament_self_index.values;
+    const size_t columns = std::max(config.additional_cooling_fan_speed.size(), size_t(*used_filaments.rbegin()) + 1);
     float max_fan = 0;
-    for (LayerTools &layer_tools : m_layer_tools) {
-        std::vector<unsigned int> filaments = layer_tools.extruders;
-        std::set<int>             layer_extruder_count;
-        // count once only
-        // The fan speed holds one value per filament variant column.
-        for (unsigned int &filament : filaments) {
-            const float fan = float(config.additional_cooling_fan_speed.get_at(first_filament_variant_column(config.filament_self_index.values, filament)));
-            if (max_fan < fan)
-                max_fan = fan;
-        }
+    for (size_t column = 0; column < columns; ++column) {
+        const unsigned int filament_id = self_index.size() == columns ? self_index[column] - 1 : column;
+        if (used_filaments.count(filament_id) && max_fan < config.additional_cooling_fan_speed.get_at(column))
+            max_fan = config.additional_cooling_fan_speed.get_at(column);
     }
     return max_fan;
 }
@@ -2075,7 +2278,6 @@ static FilamentGroupContext build_filament_group_context(
     FilamentMapMode                                  mode,
     const std::unordered_map<int, int>&              nozzle_status)
 {
-    using namespace MultiNozzleUtils;
     using namespace FilamentGroupUtils;
 
     FilamentGroupContext context;
@@ -2174,7 +2376,7 @@ static FilamentGroupContext build_filament_group_context(
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
 
     if (context.nozzle_info.nozzle_list.empty())
-        throw Slic3r::RuntimeError("No valid nozzle found. Please check nozzle count.");
+        throw Slic3r::RuntimeError(_L("No valid nozzle found. Please check nozzle count."));
 
     if (!nozzle_status.empty())
         context.nozzle_info.nozzle_status = nozzle_status;
@@ -2205,13 +2407,13 @@ static FilamentGroupContext build_filament_group_context(
     return context;
 }
 
-// Orca: restore the master-extruder preference. Orca historically ran
-// optimize_group_for_master_extruder / can_swap_groups after grouping so a light-filament print stays
-// on the primary/master extruder. A weak in-enum penalty alone cannot overcome a pre-existing
-// non-zero right-extruder self-flush term in the flush matrix (which otherwise pulls a lone filament
-// onto the non-master extruder and changes H2D/H2C g-code). We re-apply the preference ONLY in this
-// slicing wrapper — never in the FilamentGroup engine or the test harness — so existing prints keep
-// their extruder assignment while the new engine's genuine multi-filament grouping deltas still land.
+// Orca: the master-extruder preference for flush-mode grouping on two-extruder machines. It keeps a
+// light-filament print on the master extruder, which the engine's own in-enum penalty is too weak to
+// do against a non-zero right-extruder self-flush term in the flush matrix (that term pulls a lone
+// filament onto the non-master extruder). It lives in this slicing wrapper, not in the FilamentGroup
+// engine, so the engine and its golden tests stay comparable with BambuStudio's. It only breaks ties
+// against the filaments loaded in the printer: get_recommended_filament_maps keeps the engine's
+// grouping when that matches them better.
 static bool can_swap_extruder_groups(int extruder_id_0, const std::set<int>& group_0, int extruder_id_1, const std::set<int>& group_1, const FilamentGroupContext& ctx)
 {
     using namespace FilamentGroupUtils;
@@ -2284,7 +2486,6 @@ static std::vector<int> apply_master_extruder_preference(const FilamentGroupCont
 // multi-nozzle (H2C/A2L) resolves to a nozzle-granular result.
 MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filament_maps(const std::vector<std::vector<unsigned int>>& layer_filaments, const Print* print, const FilamentMapMode mode, const std::vector<std::set<int>>& physical_unprintables, const std::vector<std::set<int>>& geometric_unprintables, const std::map<int, std::set<NozzleVolumeType>>& unprintable_volumes, const std::unordered_map<int, int>& nozzle_status)
 {
-    using namespace FilamentGroupUtils;
     using namespace MultiNozzleUtils;
 
     if (!print || layer_filaments.empty())
@@ -2385,11 +2586,20 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
                 if (!has_multiple_nozzle)
                     fg.get_custom_seq = get_custom_seq;
                 ret = fg.calc_filament_group();
-                // Flush-mode auto grouping: restore the master-extruder preference
-                // (optimize_group_for_master_extruder). Match mode assigns by AMS colour and never had
-                // it. Kept out of the FilamentGroup engine so the test harness is unaffected.
-                if (context.group_info.mode == FGMode::FlushMode)
-                    ret = apply_master_extruder_preference(context, used_filaments, ret);
+                // Flush mode prefers the master extruder; match mode groups by the AMS colours alone.
+                // select_best_group_for_ams keeps the first candidate on a tie and when the printer
+                // reports no filaments, so the preferred grouping loses only to one that matches the
+                // loaded filaments strictly better.
+                if (context.group_info.mode == FGMode::FlushMode) {
+                    std::vector<int> preferred = apply_master_extruder_preference(context, used_filaments, ret);
+                    std::vector<FilamentGroupUtils::FilamentInfo> used_filament_info;
+                    for (auto f : used_filaments)
+                        used_filament_info.emplace_back(context.model_info.filament_info[f]);
+                    // The context's nozzle list, which the nozzle ids in ret index (one entry per
+                    // physical nozzle), not the one-per-extruder nozzle_list above.
+                    ret = select_best_group_for_ams({preferred, ret}, context.nozzle_info.nozzle_list, used_filaments, used_filament_info,
+                                                    context.machine_info.machine_filament_info, context.group_info.has_filament_switcher);
+                }
             }
         }
 
@@ -4330,4 +4540,11 @@ unsigned int ToolOrdering::resolve_mixed(unsigned int filament_id_1based,
                                             current_object);
 }
 
+bool ToolOrdering::is_last_extrusion_layer(coordf_t print_z, unsigned int extruder_id) const
+{
+    auto it = m_last_layer_per_extruder.find(extruder_id);
+    if (it == m_last_layer_per_extruder.end())
+        return true;
+    return print_z >= it->second - EPSILON;
+}
 } // namespace Slic3r

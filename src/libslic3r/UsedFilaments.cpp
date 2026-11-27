@@ -156,7 +156,7 @@ void append_model_object_filaments(const ModelObject &object, const ConfigBase &
     for (const ModelVolume *volume : object.volumes) {
         const std::vector<int> volume_filaments = volume->get_extruders();
         filaments.insert(filaments.end(), volume_filaments.begin(), volume_filaments.end());
-        if (volume->is_model_part() || volume->is_modifier())
+        if (volume->is_model_part() || volume->is_region_modifier())
             append_role_filaments(ScopedLookup({ &volume->config.get(), &object_config }, print_config), filaments);
     }
 

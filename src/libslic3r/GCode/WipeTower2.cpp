@@ -1,26 +1,47 @@
 // Orca: WipeTower2 for all non bbl printers, support all MMU device and toolchanger.
 #include "WipeTower2.hpp"
 
+#include <algorithm>
+#include <Eigen/Geometry>
 #include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <cstddef>
+#include <cstdio>
 #include <iostream>
+#include <map>
+#include <string>
+#include <math.h>
+#include <limits>
+#include <utility>
 #include <vector>
 #include <numeric>
 #include <memory>
-#include <limits>
 #include <sstream>
 #include <iomanip>
 
+#include "libslic3r/Circle.hpp"
+#include "libslic3r/ArcFitter.hpp"
 #include "ClipperUtils.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Fill/FillBase.hpp"
 #include "GCodeProcessor.hpp"
 #include "BoundingBox.hpp"
+#include "libslic3r/Line.hpp"
 #include "LocalesUtils.hpp"
 #include "Geometry.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polyline.hpp"
 #include "PrintConfig.hpp"
 #include "Surface.hpp"
-#include "Fill/FillRectilinear.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
+#include "libslic3r/Config.hpp"
 
 namespace Slic3r {
 
@@ -335,9 +356,6 @@ public:
         , m_filpar(filament_parameters)
         , m_printer_model(printer_model)
     {
-        // ORCA: This class is only used by non BBL printers, so set the parameter appropriately.
-        // This fixes an issue where the wipe tower was using BBL tags resulting in statistics for purging in the purge tower not being displayed.
-        GCodeProcessor::s_IsBBLPrinter = false;
         // adds tag for analyzer:
         std::ostringstream str;
         str << ";" << GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) << m_layer_height
@@ -426,7 +444,7 @@ public:
     }
 
     WipeTowerWriter2& switch_filament_monitoring(bool enable) {
-        flush_planner_queue();
+        m_gcode += flush_planner_queue_command(m_gcode_flavor);
         m_gcode += enable ? "M591 R\n" : "M591 S0\n";
         return *this;
     }
@@ -675,9 +693,10 @@ public:
     }
 
     // Set extruder temperature, don't wait by default.
-    WipeTowerWriter2& set_extruder_temp(int temperature, bool wait = false, const std::string& comment = std::string())
+    WipeTowerWriter2& set_extruder_temp(int temperature, bool wait = false, const std::string& comment = std::string(), bool sync = true)
     {
-        flush_planner_queue();
+        if (sync) // sync the temperature change with motion
+            m_gcode += flush_planner_queue_command(m_gcode_flavor);
         m_gcode += "M" + std::to_string(wait ? 109 : 104) + " S" + std::to_string(temperature);
         if (!comment.empty())
             m_gcode += " " + comment;
@@ -737,7 +756,9 @@ public:
 
     WipeTowerWriter2& flush_planner_queue()
     {
-        m_gcode += flush_planner_queue_command(m_gcode_flavor);
+        // Toolchange boundaries: on Klipper M400 here only stalls the toolhead over the tower.
+        if (m_gcode_flavor != gcfKlipper)
+            m_gcode += flush_planner_queue_command(m_gcode_flavor);
         return *this;
     }
 
@@ -1098,12 +1119,14 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
     m_gcode_flavor(config.gcode_flavor),
     m_head_infill_speed(default_region_config.sparse_infill_speed.values),
     m_head_perimeter_speed(default_region_config.inner_wall_speed.values),
+    m_head_infill_volumetric_flow(default_region_config.sparse_infill_volumetric_flow.values),
+    m_head_perimeter_volumetric_flow(default_region_config.inner_wall_volumetric_flow.values),
     m_current_tool(initial_tool),
     wipe_volumes(wiping_matrix), m_wipe_tower_max_purge_speed(float(config.wipe_tower_max_purge_speed)),
     m_change_pressure(config.enable_change_pressure_when_wiping),
     m_change_pressure_value(config.ramming_pressure_advance_value),
     m_ramming_width_ratio(config.ramming_line_width_ratio),
-    m_enable_arc_fitting(config.enable_arc_fitting),
+    m_enable_arc_fitting(config.enable_arc_fitting.value == ArcFittingMode::Enabled),
     m_used_fillet(config.wipe_tower_fillet_wall),
     m_rib_width(config.wipe_tower_rib_width),
     m_extra_rib_length(config.wipe_tower_extra_rib_length),
@@ -1186,6 +1209,15 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
         m_filpar[idx].perimeter_speed = value_at(m_head_perimeter_speed, head);
         if (m_filpar[idx].perimeter_speed == 0.f)
             m_filpar[idx].perimeter_speed = 80.f;
+        if (config.enable_volumetric_speeds) {
+            const double max_volumetric_speed = config.filament_max_volumetric_speed.get_at(variant_column);
+            auto         flow_at              = [&](const std::vector<FloatOrPercent> &values) {
+                return values.empty() ? 0.f : float(values[head < values.size() ? head : 0].get_abs_value(max_volumetric_speed));
+            };
+            m_filpar[idx].infill_volumetric_flow      = flow_at(m_head_infill_volumetric_flow);
+            m_filpar[idx].perimeter_volumetric_flow   = flow_at(m_head_perimeter_volumetric_flow);
+            m_filpar[idx].first_layer_volumetric_flow = float(config.initial_layer_volumetric_flow.get_at(head).get_abs_value(max_volumetric_speed));
+        }
     }
     if (m_wipe_tower_filament > 0)
         m_filpar[idx].is_soluble = (idx != size_t(m_wipe_tower_filament - 1));
@@ -1342,11 +1374,8 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
         toolchange_Load(writer, cleaning_box); // Prime the tool.
         if (idx_tool + 1 == tools.size()) {
             // Last tool should not be unloaded, but it should be wiped enough to become of a pure color.
-            // Snapmaker: guard idx_tool == 0 so tools[idx_tool - 1] cannot index out of bounds.
-            if (idx_tool == 0)
-                toolchange_Wipe(writer, cleaning_box, wipe_volumes[tools[idx_tool]][tool], false, true);
-            else
-                toolchange_Wipe(writer, cleaning_box, wipe_volumes[tools[idx_tool - 1]][tool], false, true);
+            const float wipe_volume = idx_tool == 0 ? 0.f : wipe_volumes[tools[idx_tool - 1]][tool];
+            toolchange_Wipe(writer, cleaning_box, wipe_volume, false, true);
         } else {
             // Ram the hot material out of the melt zone, retract the filament into the cooling tubes and let it cool.
             //writer.travel(writer.x(), writer.y() + m_perimeter_width, 7200);
@@ -1481,7 +1510,7 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
             if (interface_temp > 0 && interface_temp != base_temp && !m_wait_for_temp_on_wipe_tower)
                 writer.set_extruder_temp(interface_temp, true);
             if (m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false);
+                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
             float pre_dist = m_filpar[tool].tower_interface_pre_extrusion_dist;
             float pre_len = m_filpar[tool].tower_interface_pre_extrusion_length;
             if (pre_dist > 0.f && pre_len > 0.f) {
@@ -1494,7 +1523,7 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false);
+                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
         ++m_num_tool_changes;
@@ -1526,6 +1555,12 @@ WipeTower::ToolChangeResult WipeTower2::emit_planned_tool_change(const WipeTower
 
 WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
 {
+    // Snapmaker: no final unload on a tower that never changes tools.
+    if (is_no_tool_sentinel(tool) && std::none_of(m_plan.begin(), m_plan.end(), [](const WipeTowerInfo &layer) {
+            return !layer.tool_changes.empty() || !layer.local_z_tool_changes.empty();
+        }))
+        return {};
+
     const WipeTowerInfo::ToolChange *planned_tool_change = nullptr;
     if (!is_no_tool_sentinel(tool)) {
         for (const WipeTowerInfo::ToolChange &entry : m_layer_info->tool_changes) {
@@ -1648,7 +1683,7 @@ void WipeTower2::toolchange_Unload(WipeTowerWriter2&                 writer,
     float e_done    = 0;       // measures E move done from each segment
 
     // Do ramming when SEMM and ramming is enabled or when multi tool head when ramming is enabled on the multi tool.
-    const bool do_ramming = tool_ramming_enabled(m_current_tool);
+    const bool do_ramming = tool_ramming_enabled(m_current_tool) && xr - xl > float(EPSILON);
     const bool cold_ramming = m_is_mk4mmu3;
     // Snapmaker: the ramming pressure advance (enable_change_pressure_when_wiping) is set on the old
     // tool, still active until toolchange_Change(), and restored after the ram to its filament's value.
@@ -1893,7 +1928,8 @@ void WipeTower2::toolchange_Unload(WipeTowerWriter2&                 writer,
             cleaning_box.ld.y() + m_depth_traversed + wipe_start_offset_after_ram(0.f, new_tool, is_first_layer()) + m_perimeter_width));
     }
 
-    writer.resume_preview().flush_planner_queue();
+    // Sync even on Klipper: [change_filament_gcode] and Tn must not run while the unload is still queued.
+    writer.resume_preview().append(flush_planner_queue_command(m_gcode_flavor));
 }
 
 // Change the tool, set a speed override for soluble and flex materials.
@@ -1910,7 +1946,9 @@ void WipeTower2::toolchange_Change(
 
     // This is where we want to place the custom gcodes. We will use placeholders for this.
     // These will be substituted by the actual gcodes when the gcode is generated.
-    // writer.append("[end_filament_gcode]\n");
+    //writer.append("[end_filament_gcode]\n");
+    // Lift to the layer Z so change_filament_gcode can't hit taller printed parts.
+    writer.append("[restore_layer_z_before_toolchange]\n");
     writer.append("[change_filament_gcode]\n");
 
     // Snapmaker Orca: the Tn is issued above, so the park move and the repositioning travel below
@@ -2018,7 +2056,7 @@ void WipeTower2::toolchange_Change(
     if (wait_for_temp_here && !wait_beside_tower)
         writer.set_extruder_temp(wait_for_temp, true, wait_for_temp_tag());
 
-    writer.append("[deretraction_from_wipe_tower_generator]");
+    writer.append("[deretraction_from_wipe_tower_generator]\n");
 
     // The toolchange Tn command will be inserted later, only in case that the user does
     // not provide a custom toolchange gcode.
@@ -2502,17 +2540,22 @@ WipeTower2::ToolChangeDepth WipeTower2::toolchange_depth(const ToolChangeGeometr
     // The ram uses the OLD tool's own line width and the wipe the NEW tool's; the planned depths
     // must match the widths toolchange_Unload() / toolchange_Wipe() will actually use.
     const float ramming_lw        = g.old_line_width * g.ramming_line_width_multiplicator;
-    const float width             = g.tower_width - g.widest_line_width - 2.f * ramming_lw;
+    const float row_width         = g.tower_width - g.widest_line_width - 2.f * ramming_lw;
+    out.narrow                    = !(row_width > g.new_line_width);
+    const float width             = out.narrow ? g.new_line_width : row_width;
+    // toolchange_Unload() rams 1.5 wall lines in from each side.
+    const float ram_width         = std::min(width, g.tower_width - 3.f * g.widest_line_width);
+    const bool  ramming           = g.ramming && ram_width > float(EPSILON);
     const float length_to_extrude = volume_to_length(g.ramming_volume, ramming_lw, g.layer_height);
     // Orca: ramming depth only when toolchange_Unload() will actually ram, otherwise the unprinted
     // reservation leaves blank bands between the purge boxes.
-    const float num_lines = g.ramming ? std::max(1.0f, std::ceil(length_to_extrude / width)) : 0.f;
+    const float num_lines = ramming ? std::max(1.0f, std::ceil(length_to_extrude / ram_width)) : 0.f;
     out.ramming_depth     = num_lines * ramming_lw * g.ramming_step_multiplicator * g.extra_spacing_ramming;
     // first_wipe_line rides for free on the last (partially used) ramming row, which is already
     // covered by ramming_depth. Without ramming that row does not exist (and with a boundary wipe
     // start the ram band is quantized to whole rows), so the whole wipe volume needs reserved depth.
-    out.first_wipe_line = (g.ramming && !g.boundary_wipe_start) ?
-        -(width * ((length_to_extrude / width) - int(length_to_extrude / width)) - width) : 0.f;
+    out.first_wipe_line = (ramming && !g.boundary_wipe_start) ?
+        -(ram_width * ((length_to_extrude / ram_width) - int(length_to_extrude / ram_width)) - ram_width) : 0.f;
     const float first_wipe_volume = length_to_volume(out.first_wipe_line, g.new_line_width * g.extra_flow, g.layer_height);
     out.wiping_depth = get_wipe_depth(g.wipe_volume - first_wipe_volume, g.layer_height, g.new_line_width, g.new_line_width,
                                       g.extra_flow, g.extra_spacing_wipe, width);
@@ -2890,10 +2933,19 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>>&
         // already include the extra-spacing factors, so sqrt(depth * width) preserves the
         // purge area. Replan every toolchange for the new width, then re-derive the depths.
         float max_depth = 0.f;
-        for (const auto& current_plan : m_plan)
+        bool  rams      = false;
+        for (const auto& current_plan : m_plan) {
             max_depth = std::max(max_depth, current_plan.depth);
+            for (const auto& toolchange : current_plan.tool_changes)
+                rams = rams || tool_ramming_enabled(toolchange.old_tool);
+            for (const auto& toolchange : current_plan.local_z_tool_changes)
+                rams = rams || tool_ramming_enabled(toolchange.old_tool);
+        }
         if (max_depth > EPSILON) {
             m_wipe_tower_width = align_ceil(std::sqrt(max_depth * m_wipe_tower_width), m_perimeter_width);
+            // toolchange_Unload() rams 1.5 wall lines in from each side; keep one line between them.
+            if (rams)
+                m_wipe_tower_width = std::max(m_wipe_tower_width, 4.f * m_perimeter_width);
             for (size_t idx = 0; idx < m_plan.size(); ++idx) {
                 for (auto& toolchange : m_plan[idx].tool_changes)
                     toolchange = set_toolchange(toolchange.old_tool, toolchange.new_tool,

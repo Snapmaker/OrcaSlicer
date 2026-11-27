@@ -24,7 +24,7 @@ BUILD_CONFIG="${2:-}"
 # Install it with the uv staged beside that runtime -- the tool the app installs plugin
 # dependencies with -- straight into the interpreter's own site-packages: no pip needed
 # in the runtime, no PYTHONPATH. Re-checked every run because a rebuild of the test
-# target re-copies the runtime; needs network whenever it installs. Pinned so a numpy
+# target can re-copy the runtime; needs network whenever it installs. Pinned so a numpy
 # release cannot change results on its own.
 NUMPY_VERSION="2.5.3"
 
@@ -53,12 +53,12 @@ python_exe="$(find "${find_args[@]}" -print -quit 2>/dev/null)"
 if [ -z "${python_exe}" ]; then
     numpy_unavailable "no bundled Python under ${TEST_DIR}"
 elif ! has_pinned_numpy; then
+    # Git Bash resolves this to uv.exe on Windows. Never fall back to a uv on PATH:
+    # the app only runs its bundled uv, so the tests must too.
     uv_exe="${python_exe%/python/*}/tools/uv/uv"
-    # Builds that bundle no uv (Windows arm64) fall back to one on PATH.
-    [ -x "${uv_exe}" ] || uv_exe="$(command -v uv)"
     echo "Installing numpy ${NUMPY_VERSION} into the embedded test interpreter (${python_exe})..."
-    if [ -z "${uv_exe}" ]; then
-        numpy_unavailable "no uv staged beside the tests or on PATH"
+    if [ ! -x "${uv_exe}" ]; then
+        numpy_unavailable "no uv staged beside the tests"
     elif ! "${uv_exe}" pip install --python "${python_exe}" --only-binary :all: "numpy==${NUMPY_VERSION}" \
             || ! has_pinned_numpy; then
         numpy_unavailable "could not install numpy ${NUMPY_VERSION} into ${python_exe}"

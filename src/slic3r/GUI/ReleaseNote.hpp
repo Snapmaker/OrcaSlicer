@@ -1,13 +1,24 @@
 #ifndef slic3r_GUI_ReleaseNote_hpp_
 #define slic3r_GUI_ReleaseNote_hpp_
 
+#include "slic3r/GUI/Plater.hpp"
+#include <string>
+#include <vector>
+#include <wx/simplebook.h>
+#include <wx/toplevel.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <wx/webrequest.h>
+#include <map>
+#include <memory>
+#include "slic3r/GUI/Widgets/TextInput.hpp"
+#include <wx/timer.h>
+#include "slic3r/GUI/BBLStatusBarSend.hpp"
 #include <wx/wx.h>
 #include <wx/intl.h>
 #include <wx/collpane.h>
 #include <wx/dataview.h>
 #include <wx/artprov.h>
 #include <wx/xrc/xmlres.h>
-#include <wx/dataview.h>
 #include <wx/gdicmn.h>
 #include <wx/font.h>
 #include <wx/colour.h>
@@ -20,10 +31,8 @@
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
 #include <wx/spinctrl.h>
-#include <wx/artprov.h>
 #include <wx/wrapsizer.h>
 #include <wx/event.h>
-#include <wx/hyperlink.h>
 #include <wx/richtext/richtextctrl.h>
 
 #include "AmsMappingPopup.hpp"
@@ -32,7 +41,7 @@
 #include "DeviceManager.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
-#include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/ScrolledWindow.hpp"
 #include "Widgets/HyperLink.hpp"
@@ -51,7 +60,6 @@ wxDECLARE_EVENT(EVT_SECONDARY_CHECK_RESUME, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_NOZZLE, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPDATE_TEXT_MSG, wxCommandEvent);
 wxDECLARE_EVENT(EVT_ERROR_DIALOG_BTN_CLICKED, wxCommandEvent);
-wxDECLARE_EVENT(EVT_DOWN_URL_PACK, wxCommandEvent);
 
 class ReleaseNoteDialog : public DPIDialog
 {
@@ -109,7 +117,7 @@ public:
     Label *           m_staticText_release_note{nullptr};
     wxStaticBitmap*   m_bitmap_open_in_browser;
     Button*           m_button_skip_version;
-    CheckBox*         m_cb_stable_only;
+    LabeledCheckBox*  m_cb_stable_only;
     Button*           m_button_download;
     Button*           m_button_cancel;
     std::string       url_line;
@@ -163,7 +171,7 @@ public:
     Button* m_button_cancel { nullptr };
     Button* m_button_fn { nullptr };
     Button* m_button_resume { nullptr };
-    wxCheckBox* m_show_again_checkbox;
+    LabeledCheckBox* m_show_again_checkbox;
     VisibleButtons m_button_style; // ORCA VisibleButtons instead ButtonStyle 
     bool not_show_again = false;
     std::string show_again_config_text = "";
@@ -288,7 +296,7 @@ protected:
     Button* m_button_ok;
     Button* m_button_cancel;
     Button* m_button_update_nozzle;
-    wxCheckBox* m_show_again_checkbox;
+    LabeledCheckBox* m_show_again_checkbox;
     bool not_show_again = false;
     std::string show_again_config_text = "";
 };
@@ -350,18 +358,21 @@ public:
     std::map<std::string, std::string> m_models_map;// display_name -> model_id
 
     void switch_input_panel(int index);
+    void clamp_to_work_area();
     void on_cancel();
     void update_title(wxString title);
     void set_machine_obj(MachineObject* obj);
     void update_test_msg(wxString msg, bool connected);
-    bool isIp(std::string ipstr);
+    bool isValidEndpoint(std::string endpoint);
     void check_ip_address_failed(int result);
     void on_check_ip_address_failed(wxCommandEvent& evt);
     void on_ok(wxMouseEvent& evt);
     void on_send_retry();
     void update_test_msg_event(wxCommandEvent &evt);
     void post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w, wxString text, bool beconnect);
-    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name);
+    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file);
+    bool is_bbl_agent() const;
+    void init_cafile_input();
     void OnTimer(wxTimerEvent& event);
     void on_text(wxCommandEvent& evt);
     void on_dpi_changed(const wxRect& suggested_rect) override;

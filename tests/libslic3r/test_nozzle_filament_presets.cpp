@@ -38,10 +38,10 @@ const char *const U1_08 = "Snapmaker U1 (0.8 nozzle)";
 const char *const U1_PROCESS_04 = "0.20mm Standard @Snapmaker U1 (0.4 nozzle)";
 
 const char *const PLA_02 = "Generic PLA @U1 0.2 nozzle";
-const char *const PLA_04 = "Generic PLA";
+const char *const PLA_04 = "Generic PLA @U1 0.4 nozzle";
 const char *const PLA_06 = "Generic PLA @U1 0.6 nozzle";
 const char *const PLA_08 = "Generic PLA @U1 0.8 nozzle";
-const char *const TPU_04 = "Generic TPU";
+const char *const TPU_04 = "Generic TPU @U1 0.4 nozzle";
 
 // Every case loads its own bundle, so no case depends on what another one selected.
 std::unique_ptr<PresetBundle> load_snapmaker_bundle()
@@ -130,8 +130,8 @@ TEST_CASE("The U1 filaments come as one preset per nozzle size and family", "[No
         CHECK_FALSE(preset.alias.empty());
         families[{ preset.system_inherits, preset.alias }][list->values.front()].push_back(preset.name);
     }
-    CHECK(presets == 129);
-    CHECK(families.size() == 43);
+    CHECK(presets == 152);
+    CHECK(families.size() == 48);
 
     std::map<std::string, size_t> coverage;
     for (const auto &[family, members] : families) {
@@ -146,9 +146,9 @@ TEST_CASE("The U1 filaments come as one preset per nozzle size and family", "[No
         }
         ++coverage[pattern];
     }
-    CHECK(coverage["XXXX"] == 18);
-    CHECK(coverage[".XXX"] == 15);
-    CHECK(coverage[".X.."] == 9);
+    CHECK(coverage["XXXX"] == 20);
+    CHECK(coverage[".XXX"] == 21);
+    CHECK(coverage[".X.."] == 6);
     CHECK(coverage["XXX."] == 1);
     CHECK(coverage.size() == 4);
 }
@@ -168,13 +168,13 @@ TEST_CASE("version_for finds the preset of a family for a machine preset", "[Noz
     CHECK(version_name(PLA_02, U1_08) == PLA_08);
     CHECK(version_name(PLA_06, U1_06) == PLA_06);
 
-    CHECK(version_name("Snapmaker PLA SnapSpeed @U1", U1_06) == "Snapmaker PLA SnapSpeed @U1 0.6 nozzle");
-    CHECK(version_name("Snapmaker PLA SnapSpeed @U1 0.6 nozzle", U1_04) == "Snapmaker PLA SnapSpeed @U1");
+    CHECK(version_name("Snapmaker PLA SnapSpeed @U1 0.4 nozzle", U1_06) == "Snapmaker PLA SnapSpeed @U1 0.6 nozzle");
+    CHECK(version_name("Snapmaker PLA SnapSpeed @U1 0.6 nozzle", U1_04) == "Snapmaker PLA SnapSpeed @U1 0.4 nozzle");
     // The A250 preset shares the alias, not the parent: no version of the U1 family, and the U1
     // presets are no versions of it.
-    CHECK(system_filament(*bundle, "Snapmaker PLA SnapSpeed").alias == system_filament(*bundle, "Snapmaker PLA SnapSpeed @U1").alias);
+    CHECK(system_filament(*bundle, "Snapmaker PLA SnapSpeed").alias == system_filament(*bundle, "Snapmaker PLA SnapSpeed @U1 0.4 nozzle").alias);
     CHECK(version_name("Snapmaker PLA SnapSpeed", U1_04).empty());
-    CHECK(version_name("Snapmaker PLA SnapSpeed @U1", "Snapmaker A250 (0.4 nozzle)").empty());
+    CHECK(version_name("Snapmaker PLA SnapSpeed @U1 0.4 nozzle", "Snapmaker A250 (0.4 nozzle)").empty());
 
     // No 0.2 version of the TPU.
     CHECK(version_name(TPU_04, U1_02).empty());
@@ -665,7 +665,7 @@ TEST_CASE("update_compatible keeps and repairs the slots per tool head", "[Nozzl
         select_reference_mix(*bundle, { PLA_04, PLA_02, "Generic TPU @U1 0.8 nozzle", "Snapmaker PLA SnapSpeed @U1 0.6 nozzle" });
         const std::vector<std::string> before = aliases(*bundle);
         bundle->update_compatible(PresetSelectCompatibleType::Always);
-        CHECK(bundle->filament_presets == std::vector<std::string>{ PLA_02, PLA_04, TPU_04, "Snapmaker PLA SnapSpeed @U1" });
+        CHECK(bundle->filament_presets == std::vector<std::string>{ PLA_02, PLA_04, TPU_04, "Snapmaker PLA SnapSpeed @U1 0.4 nozzle" });
         CHECK(aliases(*bundle) == before);
     }
     SECTION("Never touches nothing") {
@@ -796,7 +796,7 @@ TEST_CASE("After a printer preset change the kept names yield the versions of th
             continue;
         families.emplace_back(preset.name, NozzleFilament::version_for(bundle->filaments, preset, machine(*bundle, U1_02)) != nullptr);
     }
-    REQUIRE(families.size() == 43);
+    REQUIRE(families.size() == 48);
 
     // Tab::select_preset restores the filament names after the printer preset changed; every head
     // is on the size of the new printer preset, so nothing is mixed and the rule alone moves the slots.
@@ -824,8 +824,8 @@ TEST_CASE("After a printer preset change the kept names yield the versions of th
         }
         CHECK(bundle->apply_nozzle_filament_targets(targets) == size_t(std::count_if(targets.begin(), targets.end(), [](const auto &t) { return t.switches(); })));
     }
-    CHECK(switched == 19);
-    CHECK(no_version == 24);
+    CHECK(switched == 21);
+    CHECK(no_version == 27);
 }
 
 TEST_CASE("Broken slots are repaired per tool head", "[NozzleFilament][nozzle_filament_repair]")
@@ -1145,7 +1145,7 @@ namespace {
 
 const char *const USER_U1  = "Snapmaker U1";
 const char *const MATTE_02 = "Snapmaker PLA Matte @U1 0.2 nozzle";
-const char *const MATTE_04 = "Snapmaker PLA Matte @U1";
+const char *const MATTE_04 = "Snapmaker PLA Matte @U1 0.4 nozzle";
 const char *const MATTE_06 = "Snapmaker PLA Matte @U1 0.6 nozzle";
 const char *const MATTE_08 = "Snapmaker PLA Matte @U1 0.8 nozzle";
 
@@ -1425,7 +1425,7 @@ TEST_CASE("The log line of a slot names the trigger, the tool head, its size and
     target.head_size   = 0.4;
     target.preset_size = 0.4;
     CHECK(NozzleFilament::describe_target(target, "FlowType", { int(nvtStandard), int(nvtHighFlow) }) ==
-          "NozzleFilament: trigger=FlowType filament=2 head=2 size=0.4 flow=High Flow from=\"Generic PLA\" to=\"Generic PLA\" reason=Unchanged preset_size=0.4");
+          "NozzleFilament: trigger=FlowType filament=2 head=2 size=0.4 flow=High Flow from=\"Generic PLA @U1 0.4 nozzle\" to=\"Generic PLA @U1 0.4 nozzle\" reason=Unchanged preset_size=0.4");
     // A tool head beyond the flow types counts as Standard; a kept user preset names the version for the size.
     target.head        = 3;
     target.head_size   = 0.2;
@@ -1464,7 +1464,7 @@ TEST_CASE("Repro: a printer sync sets sizes and flow types, and every slot takes
 
 // Snapmaker Orca: adopt_extruder_values_from_size_preset() on a nozzle size change. The U1 sizes
 // differ in retraction length (0.4 / 1.5 / 1.4 / 1.5), minimum travel (1 / 1 / 3 / 1), wipe distance
-// (2 / 2 / 1 / 2) and nozzle type (0.6: stainless steel); the 0.4 preset has two columns per head.
+// (2 / 2 / 1 / 2) and nozzle type (0.4: stainless steel); the 0.4 preset has two columns per head.
 TEST_CASE("A tool head adopts the per-extruder machine values of its size preset", "[NozzleFilament][SizeChange]")
 {
     auto          bundle = load_snapmaker_bundle();
@@ -1477,11 +1477,16 @@ TEST_CASE("A tool head adopts the per-extruder machine values of its size preset
     DynamicPrintConfig config = p04->config;
     const auto values_of = [&config](const char *key) { return static_cast<const ConfigOptionVectorBase *>(config.option(key))->vserialize(); };
 
-    SECTION("0.4 to 0.2 on head 1: the retraction length of both variant columns of the head")
+    SECTION("0.4 to 0.2 on head 1: the retraction length and nozzle type of both variant columns of the head")
     {
         const std::vector<std::string> changed = adopt_extruder_values_from_size_preset(config, p02->config, &p04->config, 0, nozzle_size_extruder_options());
-        CHECK(changed == std::vector<std::string>{"retraction_length"});
+        CHECK(changed == std::vector<std::string>{"nozzle_type", "retraction_length"});
         CHECK(extruder_option_columns(config, "retraction_length", 0) == std::vector<size_t>{0, 1});
+        const std::vector<std::string> type = values_of("nozzle_type");
+        REQUIRE(type.size() == 8);
+        CHECK(type[0] == "hardened_steel");
+        CHECK(type[1] == "hardened_steel");
+        CHECK(type[2] == "stainless_steel");
         const std::vector<std::string> retraction = values_of("retraction_length");
         REQUIRE(retraction.size() == 8);
         CHECK(retraction[0] == "0.4");
@@ -1495,10 +1500,10 @@ TEST_CASE("A tool head adopts the per-extruder machine values of its size preset
         CHECK(changed == std::vector<std::string>{"nozzle_type", "retraction_length", "retraction_minimum_travel", "wipe_distance"});
         const std::vector<std::string> type = values_of("nozzle_type");
         REQUIRE(type.size() == 8);
-        CHECK(type[4] == "stainless_steel");
-        CHECK(type[5] == "stainless_steel");
-        CHECK(type[0] == "hardened_steel");
-        CHECK(type[7] == "hardened_steel");
+        CHECK(type[4] == "hardened_steel");
+        CHECK(type[5] == "hardened_steel");
+        CHECK(type[0] == "stainless_steel");
+        CHECK(type[7] == "stainless_steel");
         CHECK(values_of("retraction_length")[4] == "1.4");
         CHECK(values_of("retraction_minimum_travel")[5] == "3");
         CHECK(values_of("wipe_distance")[4] == "1");
@@ -1510,7 +1515,7 @@ TEST_CASE("A tool head adopts the per-extruder machine values of its size preset
         REQUIRE(z_hop != nullptr);
         z_hop->values[0] = 0.9;
         const std::vector<std::string> changed = adopt_extruder_values_from_size_preset(config, p02->config, &p04->config, 0, nozzle_size_extruder_options());
-        CHECK(changed == std::vector<std::string>{"retraction_length"});
+        CHECK(changed == std::vector<std::string>{"nozzle_type", "retraction_length"});
         CHECK(values_of("z_hop")[0] == "0.9");
     }
     SECTION("without the preset of the previous size every value the size preset differs in is adopted")
@@ -1519,7 +1524,7 @@ TEST_CASE("A tool head adopts the per-extruder machine values of its size preset
         REQUIRE(z_hop != nullptr);
         z_hop->values[0] = 0.9;
         const std::vector<std::string> changed = adopt_extruder_values_from_size_preset(config, p02->config, nullptr, 0, nozzle_size_extruder_options());
-        CHECK(changed == std::vector<std::string>{"retraction_length", "z_hop"});
+        CHECK(changed == std::vector<std::string>{"nozzle_type", "retraction_length", "z_hop"});
         CHECK(values_of("z_hop")[0] == "0.4");
         CHECK(values_of("z_hop")[1] == "0.4");
     }
@@ -1532,7 +1537,7 @@ TEST_CASE("A tool head adopts the per-extruder machine values of its size preset
 TEST_CASE("A user filament saved from a slot is pinned to the machine preset of the slot's extruder", "[NozzleFilament][FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const char *const PETG_04 = "Generic PETG";
+    const char *const PETG_04 = "Generic PETG @U1 0.4 nozzle";
     const char *const PETG_06 = "Generic PETG @U1 0.6 nozzle";
     // The 0.6 mm printer preset with a 0.4 mm nozzle on extruder 2.
     select_u1(*bundle, { 0.6, 0.4, 0.6, 0.6 }, { PETG_06, PETG_04, PETG_06, PETG_06 }, U1_06);
@@ -1545,7 +1550,7 @@ TEST_CASE("A user filament saved from a slot is pinned to the machine preset of 
 TEST_CASE("A second user preset of a material keeps a user preset of another size where it is", "[NozzleFilament][FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const char *const PETG_04 = "Generic PETG";
+    const char *const PETG_04 = "Generic PETG @U1 0.4 nozzle";
     const char *const PETG_06 = "Generic PETG @U1 0.6 nozzle";
     add_user_filament(*bundle, "My PETG @0.6", PETG_06);
     add_user_filament(*bundle, "My PETG", PETG_04);
@@ -1568,7 +1573,7 @@ TEST_CASE("A second user preset of a material keeps a user preset of another siz
 TEST_CASE("A user filament saved from a slot is pinned to the machine preset of the slot's extruder with the nozzle size rule off", "[NozzleFilament][FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const char *const PETG_04 = "Generic PETG";
+    const char *const PETG_04 = "Generic PETG @U1 0.4 nozzle";
     const char *const PETG_06 = "Generic PETG @U1 0.6 nozzle";
     select_u1(*bundle, { 0.6, 0.4, 0.6, 0.6 }, { PETG_06, PETG_04, PETG_06, PETG_06 }, U1_06);
     bundle->nozzle_filament_enabled = false;
@@ -1579,7 +1584,7 @@ TEST_CASE("A user filament saved from a slot is pinned to the machine preset of 
 TEST_CASE("A filament saved under a new name takes over only the slots whose extruder it fits", "[NozzleFilament][FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const char *const PETG_04 = "Generic PETG";
+    const char *const PETG_04 = "Generic PETG @U1 0.4 nozzle";
     const char *const PETG_06 = "Generic PETG @U1 0.6 nozzle";
     const char *const COPY    = "Generic PETG - Copy";
     // Slot 1 on a 0.6 mm extruder and slot 2 on a 0.4 mm one hold the same preset.
@@ -1605,7 +1610,7 @@ TEST_CASE("A filament saved under a new name takes over only the slots whose ext
 TEST_CASE("High Flow values are offered for a filament a High Flow extruder may print", "[NozzleFilament][FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const char *const PETG_04 = "Generic PETG";
+    const char *const PETG_04 = "Generic PETG @U1 0.4 nozzle";
     const char *const PETG_06 = "Generic PETG @U1 0.6 nozzle";
     // The 0.6 mm printer preset with a 0.4 mm High Flow nozzle on extruder 2.
     select_u1(*bundle, { 0.6, 0.4, 0.6, 0.6 }, { PETG_06, PETG_04, PETG_06, PETG_06 }, U1_06);

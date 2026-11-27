@@ -20,6 +20,7 @@ inline const std::vector<std::string> &mixed_filament_feature_keys()
         "bottom_surface_filament_id",
         "support_filament",
         "support_interface_filament",
+        "brim_filament_id",
     };
     return keys;
 }
@@ -45,9 +46,11 @@ inline unsigned int remap_filament_config_id(int old_id,
 /// `extruder` uses explicit zero for the default filament, matching the existing
 /// mixed-filament cleanup convention. Feature-filament overrides are erased when
 /// their old filament is gone so the corresponding global default takes effect.
+/// Support and brim overrides mapped past a non-zero `num_physical` are erased too.
 inline void remap_model_config_filament_ids(ModelConfig &config,
                                              const std::vector<unsigned int> &id_remap,
-                                             size_t total_filaments)
+                                             size_t total_filaments,
+                                             size_t num_physical = 0)
 {
     if (config.has("extruder")) {
         const int old_id = config.extruder();
@@ -65,7 +68,10 @@ inline void remap_model_config_filament_ids(ModelConfig &config,
             continue;
 
         const int old_id = config.opt_int(key);
-        const unsigned int mapped_id = remap_filament_config_id(old_id, id_remap, total_filaments);
+        unsigned int mapped_id = remap_filament_config_id(old_id, id_remap, total_filaments);
+        const bool physical_only = key == "support_filament" || key == "support_interface_filament" || key == "brim_filament_id";
+        if (physical_only && num_physical > 0 && mapped_id > num_physical)
+            mapped_id = 0;
         if (mapped_id == 0) {
             if (old_id > 0)
                 config.erase(key);

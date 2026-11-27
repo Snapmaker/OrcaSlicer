@@ -32,12 +32,16 @@ jobs:
           # resources/profiles (PROFILES_DIR) by baked-in absolute path, plus
           # resources/info (nozzle data) via resources_dir() during a real slice.
           # Check out all of resources/ so no test hits a missing-file path.
+          # Snapmaker profiles come from the sync step; main.dart.js from the test artifact.
           sparse-checkout: |
             .github
+            cmake
             scripts
+            submodules
             tests
             resources
             src/slic3r/GUI
+          submodules: recursive
       - name: Apt-Install Dependencies
         if: runner.os == 'Linux' && !vars.SELF_HOSTED
         uses: ./.github/actions/apt-install-deps
@@ -45,25 +49,33 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact }}
-      # run_unit_tests.sh installs the plugin tests' numpy with the uv the build stages
-      # beside them; the Windows arm64 build bundles none and a failed download leaves
-      # x64 without one, so Windows gets one on PATH as the fallback.
-      - name: Install uv
-        if: runner.os == 'Windows'
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          version: "0.11.21"  # ORCA_UV_VERSION in CMakeLists.txt
-          enable-cache: false
       - uses: lukka/get-cmake@latest
         with:
           cmakeVersion: "~4.3.0"  # use most recent 4.3.x version
           useLocalCache: true
           useCloudCache: true
+      - name: Sync Snapmaker profiles
+        shell: bash
+        run: |
+          cmake -DSUB=submodules/Profiles \
+                -DDST=resources/profiles \
+                -DVERSION_STAMP="$RUNNER_TEMP/profiles-revision.txt" \
+                -P cmake/SyncSnapmakerProfiles.cmake
+      # Skips self-hosted runners, where this machine-wide setting would stay after the job ends.
+      - name: Enable Crash Dumps
+        if: runner.os == 'Windows' && !vars.SELF_HOSTED
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\crash-dumps" -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
       - name: Unpackage and Run Unit Tests
         timeout-minutes: 20
         shell: bash
         run: |
-          tar -xvf build_tests.tar
+          tar -xf build_tests.tar
           # Every platform builds with a multi-config generator (build_linux.sh uses Ninja
           # Multi-Config), so ctest needs the config: without it, plain add_test() tests
           # lose their labels and report "Not Run".
@@ -74,6 +86,14 @@ jobs:
         with:
           name: unit-test-logs-${{ inputs.artifact }}
           path: ${{ inputs.test-dir }}/**/*.log
+      - name: Upload Crash Dumps
+        if: ${{ failure() && runner.os == 'Windows' && !vars.SELF_HOSTED }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-dumps-${{ inputs.artifact }}
+          path: ${{ runner.temp }}/crash-dumps
+          retention-days: 5
+          if-no-files-found: ignore
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@v7

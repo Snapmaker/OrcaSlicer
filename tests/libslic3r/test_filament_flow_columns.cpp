@@ -197,7 +197,7 @@ TEST_CASE("Every per-column filament key keeps both columns through save and loa
     ScopedTemporaryDir dir("orca_filament_columns");
 
     SECTION("a user preset of a one-column preset, given High Flow values") {
-        const Preset *parent = bundle->filaments.find_preset("Generic PETG", false, true);
+        const Preset *parent = bundle->filaments.find_preset("Generic PETG @U1 0.4 nozzle", false, true);
         REQUIRE(parent != nullptr);
         REQUIRE(texts_of(parent->config, "filament_extruder_variant") == std::vector<std::string>{STANDARD});
         DynamicPrintConfig child = parent->config;
@@ -207,7 +207,7 @@ TEST_CASE("Every per-column filament key keeps both columns through save and loa
         check_round_trip(child, loaded.config);
     }
     SECTION("a user preset of a two-column Snapmaker preset") {
-        const Preset *parent = bundle->filaments.find_preset("Snapmaker PLA SnapSpeed @U1", false, true);
+        const Preset *parent = bundle->filaments.find_preset("Snapmaker PLA SnapSpeed @U1 0.4 nozzle", false, true);
         REQUIRE(parent != nullptr);
         REQUIRE(texts_of(parent->config, "filament_extruder_variant") == std::vector<std::string>{STANDARD, HIGH_FLOW});
         DynamicPrintConfig child = parent->config;
@@ -220,7 +220,7 @@ TEST_CASE("Every per-column filament key keeps both columns through save and loa
 TEST_CASE("A saved filament preset writes its columns in full and without nil", "[FilamentFlow]")
 {
     auto bundle = load_snapmaker_bundle();
-    const Preset *parent = bundle->filaments.find_preset("Generic PETG", false, true);
+    const Preset *parent = bundle->filaments.find_preset("Generic PETG @U1 0.4 nozzle", false, true);
     REQUIRE(parent != nullptr);
     REQUIRE(texts_of(parent->config, "filament_extruder_variant") == std::vector<std::string>{STANDARD});
     REQUIRE(texts_of(parent->config, "filament_flow_ratio") == std::vector<std::string>{"0.95"});
@@ -392,7 +392,7 @@ namespace {
 
 const char *const U1_MACHINE = "Snapmaker U1 (0.4 nozzle)";
 const char *const U1_PROCESS = "0.20mm Standard @Snapmaker U1 (0.4 nozzle)";
-const char *const PETG       = "Generic PETG";
+const char *const PETG       = "Generic PETG @U1 0.4 nozzle";
 
 void select_plate_with_high_flow_petg(PresetBundle &bundle, const std::vector<std::string> &slots)
 {
@@ -698,12 +698,13 @@ TEST_CASE("Opening a project with High Flow values leaves the system filament un
     project.option<ConfigOptionFloats>("filament_max_volumetric_speed")->values[1] = 22.;
     const std::set<std::string> different{"filament_max_volumetric_speed"};
 
+    const bool user_preset = GENERATE(true, false);
+    CAPTURE(user_preset);
     std::string original_name;
-    SECTION("a user preset made from Generic PETG") {
+    if (user_preset) {
         project.option<ConfigOptionString>("inherits", true)->value = PETG;
         original_name                                                = "My PETG from the project";
-    }
-    SECTION("Generic PETG itself with changes") {
+    } else {
         project.option<ConfigOptionString>("inherits", true)->value.clear();
         original_name = PETG;
     }
@@ -799,11 +800,7 @@ TEST_CASE("Standard changes the High Flow column does not follow are found again
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Limits of the High Flow column (doc/speeds-per-tool-head.md, "High Flow values for any filament").
-// ---------------------------------------------------------------------------------------------
-
-TEST_CASE("A retraction override switched off under High Flow only follows the parent again after loading", "[FilamentFlow]")
+TEST_CASE("A retraction override switched off under High Flow only stays off after loading", "[FilamentFlow]")
 {
     ScopedTemporaryDir dir("orca_filament_override_off");
     Preset base(Preset::TYPE_FILAMENT, "My Base PETG", false);
@@ -823,13 +820,17 @@ TEST_CASE("A retraction override switched off under High Flow only follows the p
     REQUIRE(j["filament_retraction_length"].size() == 2);
     CHECK(j["filament_retraction_length"][1].get<std::string>() == "nil");
 
-    // Loaded again, nil takes the parent's value: the override is on again.
+    // Loaded again, nil stays: the override is still off.
     child.reload(base);
     const auto *retraction = child.config.option<ConfigOptionFloatsNullable>("filament_retraction_length");
     REQUIRE(retraction->values.size() == 2);
-    CHECK_FALSE(retraction->is_nil(1));
-    CHECK_THAT(retraction->values[1], Catch::Matchers::WithinAbs(0.8, 1e-9));
+    CHECK(retraction->is_nil(1));
+    CHECK_THAT(retraction->values[0], Catch::Matchers::WithinAbs(0.8, 1e-9));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Limits of the High Flow column (doc/speeds-per-tool-head.md, "High Flow values for any filament").
+// ---------------------------------------------------------------------------------------------
 
 TEST_CASE("A user filament preset re-saved without its column list loads with its Standard values only", "[FilamentFlow]")
 {

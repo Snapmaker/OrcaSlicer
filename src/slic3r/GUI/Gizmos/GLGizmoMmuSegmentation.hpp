@@ -4,6 +4,18 @@
 #include "GLGizmoPainterBase.hpp"
 #include "libslic3r/MixedFilament.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include <cstddef>
+#include <cassert>
+#include <vector>
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include <string>
+#include "libslic3r/TriangleSelector.hpp"
+#include "libslic3r/Color.hpp"
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <set>
+#include <map>
+#include <utility>
 
 namespace Slic3r::GUI {
 
@@ -73,6 +85,10 @@ public:
     void render_painter_gizmo() override;
 
     void data_changed(bool is_serializing) override;
+
+    // Re-sync the in-memory painting session from the model after an external
+    // rewrite of mmu_segmentation_facets (e.g. batch color-match apply).
+    void refresh_from_model();
 
     // The paint material limit follows EnforcerBlockerType::ExtruderMax: TriangleSelector
     // serialization covers the extended (17..32) range through an escape nibble. Mixed-color

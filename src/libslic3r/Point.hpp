@@ -2,7 +2,18 @@
 #define slic3r_Point_hpp_
 
 #include "libslic3r.h"
+#include <Eigen/Core>
+#include <algorithm>
+#include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <iterator>
+#include <ostream>
+#include <utility>
+#include <limits>
+#include <optional>
+#include <functional>
 #include <vector>
 #include <cmath>
 #include <string>
@@ -713,6 +724,10 @@ unscaled(const Eigen::Matrix<Tin, N, EigenArgs...> &v) noexcept
 // Align a coordinate to a grid. The coordinate may be negative,
 // the aligned value will never be bigger than the original one.
 inline coord_t align_to_grid(const coord_t coord, const coord_t spacing) {
+    // Degenerate input (e.g. support_base_pattern_spacing = 0 reaching the honeycomb
+    // filler): zero spacing must not divide by zero, so leave the coordinate as is.
+    if (spacing <= 0)
+        return coord;
     // Current C++ standard defines the result of integer division to be rounded to zero,
     // for both positive and negative numbers. Here we want to round down for negative
     // numbers as well.
@@ -782,7 +797,8 @@ namespace std {
 
 // start Boost
 #include <boost/version.hpp>
-#include <boost/polygon/polygon.hpp>
+#include <boost/polygon/isotropy.hpp>
+#include <boost/polygon/point_concept.hpp>
 namespace boost { namespace polygon {
     template <>
     struct geometry_concept<Slic3r::Point> { using type = point_concept; };

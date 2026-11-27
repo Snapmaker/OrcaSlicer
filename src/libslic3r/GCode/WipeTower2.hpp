@@ -4,14 +4,20 @@
 #define WipeTower2_
 
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <math.h>
 #include <string>
 #include <sstream>
 #include <utility>
 #include <algorithm>
+#include <vector>
 
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "WipeTower.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/PrintConfig.hpp"
 namespace Slic3r
 {
 
@@ -78,6 +84,7 @@ public:
         float ramming_depth   = 0.f;
         float first_wipe_line = 0.f;
         float wiping_depth    = 0.f; // whole rows of the purging tool
+        bool  narrow          = false; // at most one purge line beside the ramming lines: rows of one line
         float total() const { return ramming_depth + wiping_depth; }
     };
     static ToolChangeDepth toolchange_depth(const ToolChangeGeometry &geometry);
@@ -165,6 +172,18 @@ public:
 		
 		// Calculate extrusion flow from desired line width, nozzle diameter, filament diameter and layer_height:
 		m_extrusion_flow = extrusion_flow(layer_height);
+
+        // Orca: with volumetric speeds, a speed is its flow divided by this layer's line cross section.
+        for (size_t tool = 0; tool < m_filpar.size(); ++tool) {
+            FilamentParameters &filpar     = m_filpar[tool];
+            const float         mm3_per_mm = layer_height * (tool_perimeter_width(tool) - layer_height * (1.f - float(M_PI) / 4.f));
+            if (filpar.infill_volumetric_flow > 0.f)
+                filpar.infill_speed = filpar.infill_volumetric_flow / mm3_per_mm;
+            if (filpar.perimeter_volumetric_flow > 0.f)
+                filpar.perimeter_speed = filpar.perimeter_volumetric_flow / mm3_per_mm;
+            if (filpar.first_layer_volumetric_flow > 0.f)
+                filpar.first_layer_speed = filpar.first_layer_volumetric_flow / mm3_per_mm;
+        }
 	}
 
 	// Return the wipe tower position.
@@ -250,6 +269,10 @@ public:
         float               infill_speed = 0.f;
         float               perimeter_speed = 0.f;
         float               first_layer_speed = 0.f;
+        // Volumetric flows (mm³/s) set_layer() derives the speeds above from, 0 without volumetric speeds.
+        float               infill_volumetric_flow = 0.f;
+        float               perimeter_volumetric_flow = 0.f;
+        float               first_layer_volumetric_flow = 0.f;
         // Tallest layer this filament's nozzle can lay down; caps the sparse layer combination.
         float               max_layer_height = 0.f;
     };
@@ -300,11 +323,13 @@ private:
 	float  m_layer_height 		= 0.f; 	// Current layer height.
 	size_t m_max_color_changes 	= 0; 	// Maximum number of color changes per layer.
     int    m_old_temperature    = -1;   // To keep track of what was the last temp that we set (so we don't issue the command when not neccessary)
-    // Snapmaker Orca: the region config's sparse infill and inner wall speeds, one slot per tool
-    // head, read per filament by set_extruder(). The speeds themselves live in m_filpar and are
-    // read through the accessors below for the tool the tower prints with at that point.
+    // Snapmaker Orca: the region config's sparse infill and inner wall speeds and volumetric flows,
+    // one slot per tool head, read per filament by set_extruder(). The speeds themselves live in
+    // m_filpar and are read through the accessors below for the tool the tower prints with at that point.
     std::vector<double> m_head_infill_speed;
     std::vector<double> m_head_perimeter_speed;
+    std::vector<FloatOrPercent> m_head_infill_volumetric_flow;
+    std::vector<FloatOrPercent> m_head_perimeter_volumetric_flow;
     std::vector<size_t> m_filament_slot;
     float  m_wipe_tower_max_purge_speed   = 90.f;
     float  travel_speed() const      { return m_current_tool < m_filpar.size() ? m_filpar[m_current_tool].travel_speed : 0.f; }

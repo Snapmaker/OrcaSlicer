@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-16 21:34+0100\n"
+"POT-Creation-Date: 2026-11-27 10:14+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -826,6 +826,12 @@ msgid "Drop"
 msgstr ""
 
 msgid "Move the selection along Z so that its lowest point touches the bed."
+msgstr ""
+
+msgid "Center"
+msgstr ""
+
+msgid "Move the selection in X and Y to the center of the current plate, even if it is on another plate."
 msgstr ""
 
 msgid "Absolute"
@@ -2504,12 +2510,6 @@ msgstr ""
 msgid "Unknown error"
 msgstr ""
 
-msgid "Select plugin package"
-msgstr ""
-
-msgid "Plugin files (*.py;*.whl)|*.py;*.whl"
-msgstr ""
-
 msgid "Plugin Terminal"
 msgstr ""
 
@@ -2733,6 +2733,7 @@ msgid ""
 "No  - Do not change these settings for me"
 msgstr ""
 
+#. TRN Read by a screen reader for one entry of the code editor's list of suggestions.
 msgid "Suggestion"
 msgstr ""
 
@@ -3093,9 +3094,6 @@ msgstr ""
 msgid "(Lost color)"
 msgstr ""
 
-msgid "Center"
-msgstr ""
-
 msgid "Align/Distribute"
 msgstr ""
 
@@ -3184,6 +3182,9 @@ msgid "Click the icon to edit color painting for the object"
 msgstr ""
 
 msgid "Click the icon to shift this object to the bed"
+msgstr ""
+
+msgid "default"
 msgstr ""
 
 msgid "Rename Object"
@@ -3378,6 +3379,9 @@ msgstr ""
 msgid "Choose part type"
 msgstr ""
 
+msgid "A text or SVG part can only be a part, a negative part or a modifier."
+msgstr ""
+
 msgid "Instances to Separated Objects"
 msgstr ""
 
@@ -3415,6 +3419,29 @@ msgid "\"%s\" part's mesh contains errors. Please repair it first."
 msgstr ""
 
 msgid "Change Filaments"
+msgstr ""
+
+msgid "The project has no objects."
+msgstr ""
+
+#. TRN %1% is the object index asked for, %2% the last object's.
+#, possible-boost-format
+msgid "Object %1% does not exist: the project has objects 0 to %2%."
+msgstr ""
+
+#. TRN %1% is an object's index, %2% a plate's.
+#, possible-boost-format
+msgid "Object %1% is not on plate %2%."
+msgstr ""
+
+#. TRN %1% is an object's index.
+#, possible-boost-format
+msgid "The order names object %1% twice."
+msgstr ""
+
+#. TRN %1% is a plate's index, %2% the indices of the objects left out, separated by commas.
+#, possible-boost-format
+msgid "The order leaves out objects of plate %1%: %2%. Name each of its objects once."
 msgstr ""
 
 msgid "Additional process preset"
@@ -4297,10 +4324,667 @@ msgstr ""
 msgid "Multi-device"
 msgstr ""
 
-msgid "AMS Materials Setting"
+msgid "Replay files"
+msgstr ""
+
+msgid "All files"
+msgstr ""
+
+msgid "Current plate"
+msgstr ""
+
+msgid "All plates"
+msgstr ""
+
+#. TRN %1% is a plate number, counted from 1.
+#, possible-boost-format
+msgid "Plate %1%"
+msgstr ""
+
+#. TRN A step that runs another replay; %1% is how many steps that replay has.
+#, possible-boost-format
+msgid "A replay of %1% step"
+msgid_plural "A replay of %1% steps"
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid "Checks that %1% is %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is not %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is more than %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is at least %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is less than %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is at most %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% contains %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% matches %2%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is missing."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is there."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is not empty."
+msgstr ""
+
+#, possible-boost-format
+msgid "Checks that %1% is empty."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was missing."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was there, which the replay did not expect."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, which the replay did not expect."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not more than %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not at least %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not less than %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not at most %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, which does not contain %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, which does not match %3%."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was %2%, not empty."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step finished, but %1% was empty."
+msgstr ""
+
+msgid "Writes a file"
+msgstr ""
+
+msgid "Changes presets"
+msgstr ""
+
+msgid "Replaces the project"
+msgstr ""
+
+msgid "Sends to a printer"
+msgstr ""
+
+msgid "Can run a program"
+msgstr ""
+
+msgid "The script was stopped."
+msgstr ""
+
+msgid "The script ran out of time."
+msgstr ""
+
+msgid "Python is not available in this Snapmaker Orca."
+msgstr ""
+
+msgid "The script could not run."
+msgstr ""
+
+msgid "The script raised an exception."
+msgstr ""
+
+msgid "Action Replay"
+msgstr ""
+
+msgid "Open replay…"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+#. TRN Saves a new replay file: the button opens a file dialog.
+msgid "Save…"
+msgstr ""
+
+msgid "Save as…"
+msgstr ""
+
+#. TRN Shown for a moment after a replay file is saved.
+msgid "Saved"
+msgstr ""
+
+msgid "(edited)"
+msgstr ""
+
+#. TRN The name a new replay starts with, in the editor of the Action Replay window.
+msgid "Untitled replay"
+msgstr ""
+
+msgid "Steps"
+msgstr ""
+
+msgid "Steps appear here as you write them."
+msgstr ""
+
+msgid "Replay file"
+msgstr ""
+
+msgid "Write a replay here, or open one."
+msgstr ""
+
+#. TRN The first comment line a new replay starts with. MCP is the protocol AI agents use to drive OrcaSlicer.
+msgid "A replay file runs Snapmaker Orca's tools in order, the way an AI agent does through MCP."
+msgstr ""
+
+#. TRN A comment line a new replay starts with. "tool", "args" and "expect" are the file's keys and stay in English.
+msgid "Each step names a \"tool\" and its \"args\"; \"expect\" checks the result before the next step."
+msgstr ""
+
+#. TRN %s is the placeholder ${out_dir}, written as is in the replay file.
+#, possible-c-format, possible-boost-format
+msgid "%s is this run's output folder."
+msgstr ""
+
+#. TRN The first %s is a key such as Ctrl+Space, the second one such as Ctrl+Enter.
+#, possible-c-format, possible-boost-format
+msgid "%s shows suggestions, %s replays the file."
+msgstr ""
+
+msgid "Replay"
+msgstr ""
+
+msgid "Replay again"
+msgstr ""
+
+msgid "Stop"
 msgstr ""
 
 msgid "Close"
+msgstr ""
+
+msgid "Open output folder"
+msgstr ""
+
+msgid "Run this step"
+msgstr ""
+
+msgid "Show raw result"
+msgstr ""
+
+msgid "Hide raw result"
+msgstr ""
+
+msgid "Show in folder"
+msgstr ""
+
+msgid "Skipped"
+msgstr ""
+
+msgid "Checks the result"
+msgstr ""
+
+#. TRN A duration; %s is a number of seconds such as 0.8.
+#. TRN A duration under a minute. %s is the seconds, with one decimal under ten.
+#. TRN A duration; %s is a number of seconds such as 0.8.
+#, possible-c-format, possible-boost-format
+msgid "%s s"
+msgstr ""
+
+#. TRN %s is the number of the step that is running.
+#, possible-c-format, possible-boost-format
+msgid "Running step %s"
+msgstr ""
+
+#. TRN The first %s is the number of the step that is running, the second how many steps there are.
+#, possible-c-format, possible-boost-format
+msgid "Running step %s of %s"
+msgstr ""
+
+msgid "Don't use Snapmaker Orca until the replay finishes."
+msgstr ""
+
+msgid "Snapmaker Orca is still starting…"
+msgstr ""
+
+msgid "Open a replay file"
+msgstr ""
+
+#, possible-boost-format
+msgid "Can't read %1%."
+msgstr ""
+
+#. TRN %1% is a file name.
+#, possible-boost-format
+msgid "%1% is a Python script. Python scripts run in the Run Script panel."
+msgstr ""
+
+msgid "Open in Run Script"
+msgstr ""
+
+msgid "Save the replay file"
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"The file %s already exists.\n"
+"Do you want to replace it?"
+msgstr ""
+
+msgid "Confirm Save As"
+msgstr ""
+
+#, possible-boost-format
+msgid "Can't save %1%."
+msgstr ""
+
+msgid ""
+"Save this replay file?\n"
+"If you don't, your changes are lost."
+msgstr ""
+
+#. TRN %1% is a replay file's name.
+#. TRN %1% is a script's file name.
+#, possible-boost-format
+msgid ""
+"Save the changes to %1%?\n"
+"If you don't, your changes are lost."
+msgstr ""
+
+msgid "Don't save"
+msgstr ""
+
+msgid "Replays can't run while Snapmaker Orca is starting or closing."
+msgstr ""
+
+#. TRN %1% is a step number, %2% the name of the tool the replay asks for.
+#, possible-boost-format
+msgid "Step %1% uses a tool this version of Snapmaker Orca doesn't have: %2%"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% step"
+msgid_plural "%1% steps"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "The replay could not run."
+msgstr ""
+
+msgid "This replay replaces the current project, which has unsaved changes. Save them before replaying it?"
+msgstr ""
+
+#. TRN %1% is the step the run stopped at, %2% how many steps the replay has.
+msgid "Stopped."
+msgstr ""
+
+#, possible-boost-format
+msgid "The step didn't finish within %1% second."
+msgid_plural "The step didn't finish within %1% seconds."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "The step's result was not what the replay expected."
+msgstr ""
+
+msgid "The replay's check of this step's result isn't valid."
+msgstr ""
+
+#. TRN %1% is a placeholder such as ${vars.model} that the replay uses.
+#, possible-boost-format
+msgid "The replay refers to %1%, which has no value."
+msgstr ""
+
+#. TRN %1% is the number of the step that saves the job this step needs.
+#, possible-boost-format
+msgid "This step needs the job saved by step %1%. Run that step first."
+msgstr ""
+
+msgid "This step needs a job that no step of this replay saves."
+msgstr ""
+
+msgid "This step failed."
+msgstr ""
+
+#. TRN %1% is how many more lines of a script's output there are.
+#, possible-boost-format
+msgid "(%1% more line)"
+msgid_plural "(%1% more lines)"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRN %1% is the value a Python script returned, as JSON.
+#, possible-boost-format
+msgid "Result: %1%"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% object"
+msgid_plural "%1% objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid "%1% plate sliced"
+msgid_plural "%1% plates sliced"
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid "%1% plate did not slice"
+msgid_plural "%1% plates did not slice"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRN %1% is the number of the step of the nested replay that failed.
+#, possible-boost-format
+msgid "The nested replay failed at step %1%."
+msgstr ""
+
+#, possible-boost-format
+msgid "Stopped at step %1% of %2%"
+msgstr ""
+
+#. TRN %1% is the step that failed, %2% how many steps the replay has.
+msgid "The step failed."
+msgstr ""
+
+#, possible-boost-format
+msgid "Failed at step %1% of %2%"
+msgstr ""
+
+msgid "Finished, but a nested replay failed."
+msgstr ""
+
+msgid "The step passed."
+msgstr ""
+
+#, possible-boost-format
+msgid "Passed, %1% step in %2% s"
+msgid_plural "Passed, %1% steps in %2% s"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "A replay is running. Stop it and close this window?"
+msgstr ""
+
+msgid "Agent Activity"
+msgstr ""
+
+#. TRN A button of the Agent Activity pane: it empties the list of calls.
+msgid "Clear list"
+msgstr ""
+
+#. TRN Agent Activity pane: show every call, reads included.
+msgid "Everything"
+msgstr ""
+
+#. TRN Agent Activity pane: show only the calls that change something.
+msgid "Changes"
+msgstr ""
+
+#. TRN Agent Activity pane: show only the calls that failed.
+msgid "Failures"
+msgstr ""
+
+#. TRN Agent Activity pane, before who made the calls listed, such as "Everyone" or "Claude Code".
+msgid "From:"
+msgstr ""
+
+msgid "Everyone"
+msgstr ""
+
+msgid "Find a call"
+msgstr ""
+
+msgid "Calls from agents, Action Replay, Run Script and plugins appear here as they run."
+msgstr ""
+
+msgid "No call matches."
+msgstr ""
+
+#. TRN Agent Activity pane, while a call runs. %s is who made it, such as "Claude Code" or "Action Replay".
+#, possible-c-format, possible-boost-format
+msgid "%s is working"
+msgstr ""
+
+msgid "Nothing yet"
+msgstr ""
+
+#. TRN Agent Activity pane: how many calls are listed. %s is the number.
+#, possible-c-format, possible-boost-format
+msgid "Calls: %s"
+msgstr ""
+
+#. TRN Agent Activity pane: how many listed calls failed. %s is the number.
+#, possible-c-format, possible-boost-format
+msgid "Failed: %s"
+msgstr ""
+
+#. TRN Agent Activity pane: a button that scrolls to calls that came while the person read further up. %s is their number.
+#, possible-c-format, possible-boost-format
+msgid "New calls: %s"
+msgstr ""
+
+#. TRN A duration of a minute or more: the minutes, then the seconds.
+#, possible-c-format, possible-boost-format
+msgid "%s min %s s"
+msgstr ""
+
+#. TRN Agent Activity pane, after a running call. %s is its job, such as "j4".
+#, possible-c-format, possible-boost-format
+msgid "running as job %s"
+msgstr ""
+
+msgid "A call that only reads"
+msgstr ""
+
+msgid "A call that changes something"
+msgstr ""
+
+msgid "A dialog a rule answered"
+msgstr ""
+
+msgid "Request"
+msgstr ""
+
+msgid "Response"
+msgstr ""
+
+msgid "Copy request"
+msgstr ""
+
+msgid "Copy response"
+msgstr ""
+
+msgid "Copied"
+msgstr ""
+
+#. TRN Agent Activity pane: a call that has no response yet.
+msgid "Nothing yet."
+msgstr ""
+
+#. TRN Agent Activity pane: a request or response left out for its size. %s is its size in bytes.
+#, possible-c-format, possible-boost-format
+msgid "Too large to show here (%s bytes)."
+msgstr ""
+
+#. TRN Agent Activity pane, beside an agent's request. The first %s is the agent, such as "Claude Code"; the second the time.
+#, possible-c-format, possible-boost-format
+msgid "tools/call from %s at %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside an agent's request sent through tool_call (keep both names). The first %s is the agent; the second the time.
+#, possible-c-format, possible-boost-format
+msgid "tools/call from %s through tool_call, at %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a step's request. %s is the title of the run that made it, such as "Run a replay".
+#, possible-c-format, possible-boost-format
+msgid "made by %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside the code of a cell or console line. %s is the time.
+#, possible-c-format, possible-boost-format
+msgid "run in the Run Script panel at %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a request. %s is the time.
+#, possible-c-format, possible-boost-format
+msgid "sent at %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a response. %s is a duration.
+#, possible-c-format, possible-boost-format
+msgid "answered in %s"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a response. The first %s is the job, such as "j4"; the second a duration.
+#, possible-c-format, possible-boost-format
+msgid "ran as job %s; finished after %s"
+msgstr ""
+
+#. TRN Agent Activity pane, while a call runs. %s is its job, such as "j4".
+#, possible-c-format, possible-boost-format
+msgid "running as job %s; no result yet"
+msgstr ""
+
+msgid "waiting for the reply"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a failed call's response. %s is a duration.
+#, possible-c-format, possible-boost-format
+msgid "failed after %s"
+msgstr ""
+
+#. TRN Agent Activity pane: a dialog an auto-answer rule answered.
+msgid "Dialog"
+msgstr ""
+
+msgid "Title"
+msgstr ""
+
+msgid "Message"
+msgstr ""
+
+#. TRN Agent Activity pane: the button an auto-answer rule pressed in a dialog.
+msgid "Pressed"
+msgstr ""
+
+#. TRN Agent Activity pane: the auto-answer rule that answered a dialog.
+msgid "Rule"
+msgstr ""
+
+#. TRN Agent Activity pane, beside a rule. The first %s is the number of the call that set it; the second its title.
+#, possible-c-format, possible-boost-format
+msgid "set by call %s, %s"
+msgstr ""
+
+msgid "Show that call"
+msgstr ""
+
+#. TRN Agent Activity pane, beside the rule that answered a dialog, when the call that set it isn't in the list.
+msgid "the call that set it isn't listed"
+msgstr ""
+
+#. TRN Agent Activity pane: in place of a response that repeats an earlier call's result the pane can't mask.
+msgid "Can't be shown: it repeats a call whose record the pane no longer has."
+msgstr ""
+
+#. TRN Agent Activity pane: an AI agent whose name the app doesn't know.
+msgid "Agent"
+msgstr ""
+
+msgid "Run Script"
+msgstr ""
+
+#. TRN Agent Activity pane: a replay or script OrcaSlicer was started with (--run).
+msgid "Command line"
+msgstr ""
+
+#. TRN Agent Activity pane: automation whose source the app doesn't know.
+msgid "Automation"
+msgstr ""
+
+#. TRN Agent Activity pane: the title of a step where an auto-answer rule answered a dialog.
+msgid "Answered a dialog"
+msgstr ""
+
+msgid "Run all"
+msgstr ""
+
+#. TRN Agent Activity pane: the title of a step where a person ran a line in the Run Script panel's console.
+msgid "Run a console line"
+msgstr ""
+
+#. TRN Agent Activity pane: the title of a step where a person ran a cell in the Run Script panel.
+msgid "Run a cell"
+msgstr ""
+
+#. TRN Agent Activity pane: the cell a person ran. %1% is the script's file name, %2% the cell's number, %3% its title.
+#, possible-boost-format
+msgid "%1%, cell %2%"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1%, cell %2%: %3%"
+msgstr ""
+
+#. TRN Agent Activity pane: why a replay failed. %1% is the number of the step that failed, %2% that step's
+#. error, in English.
+#, possible-boost-format
+msgid "Step %1% failed"
+msgstr ""
+
+#, possible-boost-format
+msgid "Step %1% failed: %2%"
+msgstr ""
+
+#. TRN Agent Activity pane: a replay failed without saying which step.
+msgid "The replay failed."
+msgstr ""
+
+msgid "AMS Materials Setting"
 msgstr ""
 
 msgid ""
@@ -4407,9 +5091,6 @@ msgid "Next"
 msgstr ""
 
 msgid "Calibration completed. Please find the most uniform extrusion line on your hot bed like the picture below, and fill the value on its left side into the factor K input box."
-msgstr ""
-
-msgid "Save"
 msgstr ""
 
 msgctxt "Navigation"
@@ -4982,6 +5663,9 @@ msgstr ""
 msgid "Select Gyroid infill with nonzero sparse infill density and disable adaptive density to use this setting."
 msgstr ""
 
+msgid "Select the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic or Support Cubic sparse infill pattern with nonzero sparse infill density to use this setting."
+msgstr ""
+
 msgid "The selected sparse infill pattern does not support multiline infill."
 msgstr ""
 
@@ -5018,7 +5702,7 @@ msgstr ""
 msgid "Set bottom shell layers above zero to use this setting."
 msgstr ""
 
-msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
+msgid "Use nonzero sparse infill density and an infill pattern, multiline and strategy setting that support infill smoothing."
 msgstr ""
 
 msgid "Set top surface expansion above zero to use this setting."
@@ -5043,6 +5727,12 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr ""
 
 msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+msgstr ""
+
+msgid "Disable volumetric speeds to use this setting."
+msgstr ""
+
+msgid "Enable volumetric speeds to use this setting."
 msgstr ""
 
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
@@ -5239,6 +5929,9 @@ msgid "Select Cyclic tool change ordering to use this setting."
 msgstr ""
 
 msgid "Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."
+msgstr ""
+
+msgid "The Type 1 prime tower takes the prime volume from each filament, on its Multimaterial page."
 msgstr ""
 
 msgid "Enable the prime tower to use this setting."
@@ -5885,9 +6578,6 @@ msgid "Unknown error."
 msgstr ""
 
 msgid "Loading ..."
-msgstr ""
-
-msgid "default"
 msgstr ""
 
 #, possible-boost-format
@@ -7015,6 +7705,24 @@ msgstr ""
 msgid "Measure how fast the 3D scene renders in Prepare and Preview"
 msgstr ""
 
+msgid "Take Screenshot"
+msgstr ""
+
+msgid "Save a picture of the main window"
+msgstr ""
+
+msgid "Start Recording"
+msgstr ""
+
+msgid "Record a video of the main window"
+msgstr ""
+
+msgid "Stop Recording"
+msgstr ""
+
+msgid "Stop the recording and save it"
+msgstr ""
+
 msgid "Show Tip of the Day"
 msgstr ""
 
@@ -7161,6 +7869,12 @@ msgstr ""
 msgid "Export"
 msgstr ""
 
+msgid "Show or hide the Run Script panel"
+msgstr ""
+
+msgid "Open a replay file and replay its steps"
+msgstr ""
+
 msgid "Quit"
 msgstr ""
 
@@ -7249,6 +7963,9 @@ msgid "Show IDEX/IQEX Toolhead"
 msgstr ""
 
 msgid "Show the IDEX/IQEX toolhead representation around each active nozzle in the G-code preview."
+msgstr ""
+
+msgid "Show or hide the Agent Activity pane, which lists what automation does in the app"
 msgstr ""
 
 msgid "Reset Window Layout"
@@ -7484,6 +8201,1052 @@ msgid ""
 msgstr ""
 
 msgid "Synchronization"
+msgstr ""
+
+#. TRN %1% is the title of a command a person started, which ran on in the background.
+#, possible-boost-format
+msgid "Finished: %1%"
+msgstr ""
+
+#. TRN %1% is the title of a command a person started, which runs on in the background.
+#, possible-boost-format
+msgid "Started: %1%"
+msgstr ""
+
+msgid "Get app state"
+msgstr ""
+
+msgid "Wait for a condition"
+msgstr ""
+
+msgid "Read the log"
+msgstr ""
+
+msgid "Commands"
+msgstr ""
+
+msgid "Open a web page"
+msgstr ""
+
+msgid "Open Wiki"
+msgstr ""
+
+msgid "Open YouTube Channel"
+msgstr ""
+
+msgid "Install Plugin"
+msgstr ""
+
+msgid "Read preferences"
+msgstr ""
+
+msgid "Change preferences"
+msgstr ""
+
+msgid "Cancel a job"
+msgstr ""
+
+msgid "List more tools"
+msgstr ""
+
+msgid "Describe a tool"
+msgstr ""
+
+msgid "Call a tool or plugin operation"
+msgstr ""
+
+msgid "List Speed Dial actions"
+msgstr ""
+
+msgid "Run a Speed Dial action"
+msgstr ""
+
+msgid "Axis"
+msgstr ""
+
+msgid "Coordinate system"
+msgstr ""
+
+msgctxt "Design"
+msgid "Plane"
+msgstr ""
+
+msgid "Helix"
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid "Face %d"
+msgstr ""
+
+msgctxt "Design"
+msgid "Project"
+msgstr ""
+
+msgid "Chamfer"
+msgstr ""
+
+msgid "Fillet"
+msgstr ""
+
+msgctxt "Design"
+msgid "Hole"
+msgstr ""
+
+msgid "Boolean"
+msgstr ""
+
+msgctxt "Design"
+msgid "Pattern"
+msgstr ""
+
+msgctxt "Design"
+msgid "Shell"
+msgstr ""
+
+msgctxt "Design"
+msgid "Rib"
+msgstr ""
+
+msgid "Draft"
+msgstr ""
+
+msgctxt "Design"
+msgid "Extrude"
+msgstr ""
+
+msgid "Sketch"
+msgstr ""
+
+msgid "Revolve"
+msgstr ""
+
+msgctxt "Design"
+msgid "Mirror"
+msgstr ""
+
+msgid "Thicken Surface"
+msgstr ""
+
+msgid "Thicken"
+msgstr ""
+
+msgctxt "Design"
+msgid "Split"
+msgstr ""
+
+msgctxt "Design"
+msgid "Cut"
+msgstr ""
+
+msgid "Delete Face"
+msgstr ""
+
+msgid "Thread"
+msgstr ""
+
+msgid "Sweep"
+msgstr ""
+
+msgid "Loft"
+msgstr ""
+
+msgid "Mate"
+msgstr ""
+
+msgid "Surface Extrude"
+msgstr ""
+
+msgid "Surface Revolve"
+msgstr ""
+
+msgid "Surface Offset"
+msgstr ""
+
+msgid "Surface Loft"
+msgstr ""
+
+msgid "Surface Fill"
+msgstr ""
+
+msgid "Rebuilding model…"
+msgstr ""
+
+msgid "Mesh"
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid "Variable '%s' could not be removed (likely still referenced by a feature expression): %s"
+msgstr ""
+
+msgid "Commit to Plate"
+msgstr ""
+
+#. TRN Refusal of a Design tab tool picked for a selection its right-click menu item is greyed for (Constrain
+#. sketch with a face selected).
+msgid "This tool does not apply to what is selected"
+msgstr ""
+
+#. TRN Refusal of a Design tab tool picked outside a sketch, when it is a sketch tool (a line, a rectangle).
+msgid "This tool works in a sketch: open a sketch first"
+msgstr ""
+
+#. TRN Refusal of a Design tab tool picked while a sketch is open, when it works on the model (Extrude, Shell).
+msgid "This tool works on the model: finish or cancel the sketch first"
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Added filament slot %1%."
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Deleted filament slot %1%."
+msgstr ""
+
+msgid "List the filaments"
+msgstr ""
+
+msgid "Add Filament Slot"
+msgstr ""
+
+msgid "Delete Filament Slot"
+msgstr ""
+
+msgid "Add Mixed Filament"
+msgstr ""
+
+msgid "Edit Mixed Filament"
+msgstr ""
+
+msgid "Set a filament's colour"
+msgstr ""
+
+msgid "Set the flushing"
+msgstr ""
+
+msgid "Synchronize Filament List from AMS"
+msgstr ""
+
+msgid "Install system filaments"
+msgstr ""
+
+msgid "Uninstall system filaments"
+msgstr ""
+
+msgid "List the widgets"
+msgstr ""
+
+msgid "Click an element"
+msgstr ""
+
+msgid "Set a widget's value"
+msgstr ""
+
+msgid "Press keys"
+msgstr ""
+
+msgid "Mouse gesture on a 3D view or page element"
+msgstr ""
+
+msgid "Load or save the open gizmo's SVG or texture file"
+msgstr ""
+
+msgid "Answer a dialog"
+msgstr ""
+
+msgid "Answer dialogs automatically"
+msgstr ""
+
+msgid "Run JavaScript in a web view"
+msgstr ""
+
+msgid "Add a primitive"
+msgstr ""
+
+msgid "Add a handy model"
+msgstr ""
+
+msgid "Delete objects"
+msgstr ""
+
+msgid "Delete All Objects"
+msgstr ""
+
+msgid "Set the number of instances"
+msgstr ""
+
+msgid "Set Number of Instances"
+msgstr ""
+
+msgid "Increase Instances"
+msgstr ""
+
+msgid "Decrease Instances"
+msgstr ""
+
+msgid "Split an object"
+msgstr ""
+
+msgid "Split to Objects"
+msgstr ""
+
+msgid "Split to Parts"
+msgstr ""
+
+msgid "Order by Name"
+msgstr ""
+
+msgid "Order by Filament"
+msgstr ""
+
+msgid "Order by Height"
+msgstr ""
+
+msgid "Order by Size"
+msgstr ""
+
+msgid "Order objects"
+msgstr ""
+
+msgid "Drop to Bed"
+msgstr ""
+
+msgid "Mirror objects"
+msgstr ""
+
+msgid "Mirror X"
+msgstr ""
+
+msgid "Mirror Y"
+msgstr ""
+
+msgid "Mirror Z"
+msgstr ""
+
+msgid "Center Selected on Plate"
+msgstr ""
+
+msgid "Scale to Fit Print Volume"
+msgstr ""
+
+msgid "Auto-Orient"
+msgstr ""
+
+msgid "Change Type to Part"
+msgstr ""
+
+msgid "Change Type to Negative Part"
+msgstr ""
+
+msgid "Change Type to Modifier"
+msgstr ""
+
+msgid "Change Type to Support Blocker"
+msgstr ""
+
+msgid "Change Type to Support Enforcer"
+msgstr ""
+
+msgid "Change Type to Precise Seam"
+msgstr ""
+
+msgid "Change a part's type"
+msgstr ""
+
+msgid "Set printable"
+msgstr ""
+
+msgid "Set Auto Drop"
+msgstr ""
+
+msgid "A cut needs its plane: give z or plane with keep, upper, lower or to_parts."
+msgstr ""
+
+msgid "Laying an object on a face needs the face's direction: give normal with frame."
+msgstr ""
+
+msgid "List objects"
+msgstr ""
+
+msgid "Select objects"
+msgstr ""
+
+msgid "Select All Objects"
+msgstr ""
+
+msgid "Move, rotate or scale an instance or a part"
+msgstr ""
+
+msgid "Add a part or modifier to an object"
+msgstr ""
+
+msgid "Arrange objects or fill the bed"
+msgstr ""
+
+msgid "Auto-Arrange"
+msgstr ""
+
+msgid "Paint on an object"
+msgstr ""
+
+msgid "Mesh Boolean"
+msgstr ""
+
+msgid "Lay on face"
+msgstr ""
+
+msgid "Brim ears"
+msgstr ""
+
+msgid "Set height range modifiers"
+msgstr ""
+
+msgid "Set a variable layer height profile"
+msgstr ""
+
+msgid "Generate a calibration test"
+msgstr ""
+
+msgid "Max Volumetric Speed Calibration"
+msgstr ""
+
+msgid "Pressure Advance Calibration"
+msgstr ""
+
+msgid "Flow Ratio Calibration"
+msgstr ""
+
+msgid "Retraction Calibration"
+msgstr ""
+
+msgid "Cornering Calibration"
+msgstr ""
+
+msgid "Input Shaping Frequency Calibration"
+msgstr ""
+
+msgid "Input Shaping Damping Calibration"
+msgstr ""
+
+msgid "VFA Calibration"
+msgstr ""
+
+msgid "Read a plate's settings"
+msgstr ""
+
+msgid "Change a plate's settings"
+msgstr ""
+
+msgid "List plates"
+msgstr ""
+
+msgid "Add Plate"
+msgstr ""
+
+msgid "Duplicate Plate"
+msgstr ""
+
+msgid "Rename Plate"
+msgstr ""
+
+msgid "Toggle Plate Lock"
+msgstr ""
+
+msgid "Slice and Preview"
+msgstr ""
+
+msgid "Slice & Export"
+msgstr ""
+
+msgid "Slice All Plates"
+msgstr ""
+
+msgid "Set custom G-code at a layer"
+msgstr ""
+
+msgid "Get slice statistics"
+msgstr ""
+
+msgid "List plugins"
+msgstr ""
+
+msgid "Install Local Plugin"
+msgstr ""
+
+msgid "Enable or disable a plugin"
+msgstr ""
+
+msgid "Reload a plugin"
+msgstr ""
+
+msgid "Uninstall a plugin"
+msgstr ""
+
+msgid "Refresh Plugins"
+msgstr ""
+
+msgid "List presets"
+msgstr ""
+
+msgid "Select a preset"
+msgstr ""
+
+msgid "Save a preset"
+msgstr ""
+
+msgid "Delete a preset"
+msgstr ""
+
+msgid "List settings"
+msgstr ""
+
+msgid "List settings pages"
+msgstr ""
+
+msgid "Read settings"
+msgstr ""
+
+msgid "Change settings"
+msgstr ""
+
+msgid "Mode: Simple"
+msgstr ""
+
+msgid "Mode: Advanced"
+msgstr ""
+
+msgid "Mode: Expert"
+msgstr ""
+
+msgid "Set the settings mode"
+msgstr ""
+
+msgid "Toggle Developer Mode"
+msgstr ""
+
+msgid "List printer models"
+msgstr ""
+
+msgid "Install printer models"
+msgstr ""
+
+msgid "Uninstall printer models"
+msgstr ""
+
+msgid "Send G-code to printer host"
+msgstr ""
+
+msgid "Test the print host"
+msgstr ""
+
+msgid "Printer status"
+msgstr ""
+
+msgid "Pause the print"
+msgstr ""
+
+msgid "Resume the print"
+msgstr ""
+
+msgid "Stop the print"
+msgstr ""
+
+msgid "Open a project"
+msgstr ""
+
+msgid "Load Project"
+msgstr ""
+
+msgid "Import models"
+msgstr ""
+
+msgid "Save Project As"
+msgstr ""
+
+msgid "Export Sliced File"
+msgstr ""
+
+msgid "Export All Sliced Files"
+msgstr ""
+
+msgid "Export 3MF"
+msgstr ""
+
+msgid "Export STL"
+msgstr ""
+
+msgid "Export All Objects as STLs"
+msgstr ""
+
+msgid "Export All Objects as DRC (one file)"
+msgstr ""
+
+msgid "Export All Objects as DRCs"
+msgstr ""
+
+msgid "Export Toolpaths as OBJ"
+msgstr ""
+
+msgid "Read the project's settings"
+msgstr ""
+
+msgid "Change the project's settings"
+msgstr ""
+
+msgid "Take a screenshot"
+msgstr ""
+
+msgid "Run a replay"
+msgstr ""
+
+msgid "Export this session as a replay"
+msgstr ""
+
+msgid "Run a Python script"
+msgstr ""
+
+msgid "List the Python API"
+msgstr ""
+
+msgid "Describe a Python API entry"
+msgstr ""
+
+msgid "Encode a recording"
+msgstr ""
+
+msgid "The Design tab has no bed to fit the view to."
+msgstr ""
+
+#. TRN %1% is the tab id the command was given, such as "preview".
+#, possible-boost-format
+msgid "No tab has the id \"%1%\"."
+msgstr ""
+
+#. TRN %1% is the id of the tab that could not be opened, such as "monitor".
+#, possible-boost-format
+msgid "The \"%1%\" tab could not be opened."
+msgstr ""
+
+msgid "Set up the view"
+msgstr ""
+
+msgid "View: Top"
+msgstr ""
+
+msgid "View: Bottom"
+msgstr ""
+
+msgid "View: Front"
+msgstr ""
+
+msgid "View: Rear"
+msgstr ""
+
+msgid "View: Left"
+msgstr ""
+
+msgid "View: Right"
+msgstr ""
+
+msgid "View: Isometric"
+msgstr ""
+
+msgid "View: Default"
+msgstr ""
+
+msgid "Fit Bed to View"
+msgstr ""
+
+msgid "Toggle Perspective"
+msgstr ""
+
+msgid "Go to tab..."
+msgstr ""
+
+msgid "Go to layer (percent)"
+msgstr ""
+
+msgid "Open Plugins"
+msgstr ""
+
+msgid "Open Preset Bundle"
+msgstr ""
+
+msgid "About Snapmaker Orca"
+msgstr ""
+
+msgid "Open a window"
+msgstr ""
+
+msgid "List the windows"
+msgstr ""
+
+msgid "Size, move or raise a window"
+msgstr ""
+
+msgid "Python scripts"
+msgstr ""
+
+msgid "Python scripts are subject to the same permission checks as plugins: the scripts you run in the Run Script panel or with --run, and the ones AI agents send through the MCP server. When this option is on, they bypass the permission checks, which is useful for fully automated workflows."
+msgstr ""
+
+msgid "Run Python scripts unrestricted"
+msgstr ""
+
+#. TRN Python scripts window. --unrestricted-scripts is a command line option: keep it as it is.
+msgid "Snapmaker Orca was started with --unrestricted-scripts, so scripts run unrestricted until it closes, whatever this setting says."
+msgstr ""
+
+msgid "Small file"
+msgstr ""
+
+msgid "Balanced"
+msgstr ""
+
+msgid "High quality"
+msgstr ""
+
+msgid "Most compatible"
+msgstr ""
+
+msgid "Record"
+msgstr ""
+
+msgid "MJPEG in .mkv"
+msgstr ""
+
+msgid "Each frame is kept as a JPEG while you work, so recording stays light on the app."
+msgstr ""
+
+msgid "JPEG quality"
+msgstr ""
+
+msgid "30 to 95. Higher is sharper and makes a larger file."
+msgstr ""
+
+msgid "Highlight the pointer"
+msgstr ""
+
+msgid "A ring follows the pointer, and its clicks ripple."
+msgstr ""
+
+msgid "Caption each step"
+msgstr ""
+
+msgid "Names each step an agent or script takes, at the bottom."
+msgstr ""
+
+msgid "Encode to MP4"
+msgstr ""
+
+msgid "When the recording ends, ffmpeg turns it into an MP4 that is easy to share."
+msgstr ""
+
+msgid "ffmpeg wasn't found, so recordings can't be encoded. Install ffmpeg with libx265 and libx264, or set ORCA_FFMPEG to one, then open this dialog again."
+msgstr ""
+
+msgid "Preset"
+msgstr ""
+
+msgid "Codec"
+msgstr ""
+
+msgid "Profile"
+msgstr ""
+
+msgid "Quality (CRF), lower is sharper"
+msgstr ""
+
+msgid "Speed, slower is smaller"
+msgstr ""
+
+msgid "Keep the raw video file"
+msgstr ""
+
+msgid "The .mkv stays beside the MP4; off, it is deleted once encoded."
+msgstr ""
+
+#, possible-boost-format
+msgid "Uses %1%"
+msgstr ""
+
+msgid "Change..."
+msgstr ""
+
+msgid "Use the default folder"
+msgstr ""
+
+msgid "Recordings, their MP4s and screenshots are saved here."
+msgstr ""
+
+msgid "Save in"
+msgstr ""
+
+msgid "Start recording"
+msgstr ""
+
+msgid "Choose where recordings and screenshots are saved"
+msgstr ""
+
+#. TRN %1% is a codec's name, such as H.265.
+#, possible-boost-format
+msgid "%1% in .mp4"
+msgstr ""
+
+#. TRN Short label of the indicator the main window shows while a recording runs, as on a camera.
+msgid "REC"
+msgstr ""
+
+msgid "Recording. Click to stop."
+msgstr ""
+
+#. TRN The title of the one cell a new script starts with, which lists the objects of the project.
+msgid "List the objects"
+msgstr ""
+
+#. TRN A comment line of a new script in the Run Script panel. orca.host is the name of OrcaSlicer's Python API.
+msgid "Run Script runs Python with Snapmaker Orca's tools and the orca.host API."
+msgstr ""
+
+#. TRN A comment line of a new script. %1% is the cell marker "# %%", written as is; %2% and %3% are keys, such as
+#. Shift+Enter and Ctrl+Enter.
+#, possible-boost-format
+msgid "A line that starts with %1% starts a cell. %2% runs the cell at the cursor, %3% all of them."
+msgstr ""
+
+#. TRN A button of the Run Script panel that starts a new script.
+msgctxt "Script"
+msgid "New"
+msgstr ""
+
+msgid "Start a new script"
+msgstr ""
+
+msgid "Open…"
+msgstr ""
+
+msgid "Open a Python script"
+msgstr ""
+
+msgid "Recent scripts"
+msgstr ""
+
+msgid "No recent scripts"
+msgstr ""
+
+msgid "Close script"
+msgstr ""
+
+#. TRN %s is a key, such as Ctrl+S.
+#, possible-c-format, possible-boost-format
+msgid "Save the script (%s)"
+msgstr ""
+
+#. TRN %s is a key, such as Ctrl+Enter.
+#, possible-c-format, possible-boost-format
+msgid "Restart the session and run every cell (%s)"
+msgstr ""
+
+msgid "Run cell"
+msgstr ""
+
+#. TRN %s is a key, such as Shift+Enter.
+#, possible-c-format, possible-boost-format
+msgid "Run the cell at the cursor (%s)"
+msgstr ""
+
+msgid "Interrupt the code that runs now and the threads the session started"
+msgstr ""
+
+msgid "Restart session"
+msgstr ""
+
+msgid "End the session: its variables, imports and threads go"
+msgstr ""
+
+msgid "Untitled script"
+msgstr ""
+
+#. TRN The first item of the Run Script panel's session line, before the number of cells run and of variables.
+msgid "Session"
+msgstr ""
+
+msgid "No session yet"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Threads are running"
+msgstr ""
+
+msgid "Ending the session…"
+msgstr ""
+
+#. TRN The first %s is the number of the cell that runs, the second how many cells the file has.
+#, possible-c-format, possible-boost-format
+msgid "Running cell %s of %s"
+msgstr ""
+
+msgid "Running the file"
+msgstr ""
+
+msgid "Don't use Snapmaker Orca until the script finishes."
+msgstr ""
+
+#. TRN The heading of the console's block for a cell; %s is its number.
+#, possible-c-format, possible-boost-format
+msgid "Cell %s"
+msgstr ""
+
+msgid "(no output)"
+msgstr ""
+
+#. TRN A link in the heading of Run all's block in the Run Script console: opens every cell's row to show its output.
+msgid "Expand all"
+msgstr ""
+
+#. TRN A link in the heading of Run all's block in the Run Script console: folds every cell's row to its heading.
+msgid "Collapse all"
+msgstr ""
+
+#. TRN The + below the last line of the Run Script editor, which adds a "# %%" cell at the end of the script.
+msgid "Add a cell"
+msgstr ""
+
+msgid "Add a cell at the end of the script"
+msgstr ""
+
+msgid "Python, run in the session"
+msgstr ""
+
+#. TRN Hypertext of the notice: clears the line widths set for the tool head
+msgid "Clear"
+msgstr ""
+
+msgid "Clear the console: the session and its variables stay"
+msgstr ""
+
+#. TRN A menu of the Run Script panel: how the editor shows the script's cells, the parts that start with "# %%".
+msgid "Cells"
+msgstr ""
+
+msgid "How the editor shows the script's cells"
+msgstr ""
+
+#. TRN The heading of the Run Script panel's Cells menu, above its styles: Margin bars only, Dividers, Header bands...
+msgid "Show cells with"
+msgstr ""
+
+#. TRN A style of the Run Script panel's Cells menu: only the coloured bar beside each cell's line numbers.
+msgid "Margin bars only"
+msgstr ""
+
+#. TRN A style of the Run Script panel's Cells menu: a line across the editor above each cell.
+msgid "Dividers"
+msgstr ""
+
+#. TRN A style of the Run Script panel's Cells menu: each cell's first line, "# %% title", drawn as a shaded band.
+msgid "Header bands"
+msgstr ""
+
+#. TRN A style of the Run Script panel's Cells menu: every other cell has a shaded background.
+msgid "Shaded cells"
+msgstr ""
+
+msgid "Highlight the cell at the cursor"
+msgstr ""
+
+#. TRN For a screen reader: the divider between the Run Script panel's editor and its console, whose value is the
+#. editor's share of the panel's width.
+msgid "Width of the editor"
+msgstr ""
+
+msgid "Drag to share the width between the editor and the console. Double-click to reset it."
+msgstr ""
+
+#. TRN The arrows on the divider between the Run Script panel's editor and console, and the strip a hidden side leaves at
+#. the panel's edge.
+msgid "Hide the editor"
+msgstr ""
+
+msgid "Hide the console"
+msgstr ""
+
+msgid "Show the editor"
+msgstr ""
+
+msgid "Show the console"
+msgstr ""
+
+#. TRN The strip a hidden console leaves at the Run Script panel's edge, while a script runs or after one ran.
+msgid "Show the console: a script is running"
+msgstr ""
+
+msgid "Show the console: it has new output"
+msgstr ""
+
+msgid "Show the console: the last run failed"
+msgstr ""
+
+#. TRN The label of the strip a hidden console leaves at the Run Script panel's edge.
+msgid "Console"
+msgstr ""
+
+msgid "New script"
+msgstr ""
+
+msgid "Open a script…"
+msgstr ""
+
+msgid "Open a script, or start a new one."
+msgstr ""
+
+msgid "Start a script"
+msgstr ""
+
+#. TRN %s is the cell marker "# %%", written as is. orca.host is the name of OrcaSlicer's Python API.
+#, possible-c-format, possible-boost-format
+msgid "A Python script runs inside Snapmaker Orca and can call every tool an AI agent can, plus the whole orca.host API. Split it into cells with %s and try one cell at a time."
+msgstr ""
+
+#. TRN A line in the console of the Run Script panel, where Run all started a new session.
+msgid "Session restarted for Run all"
+msgstr ""
+
+#. TRN The session line of the Run Script panel: how many cells ran in the session.
+#, possible-boost-format
+msgid "%1% cell run"
+msgid_plural "%1% cells run"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRN The session line of the Run Script panel: how many variables the session holds.
+#, possible-boost-format
+msgid "%1% variable"
+msgid_plural "%1% variables"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid ""
+"Save this script?\n"
+"If you don't, your changes are lost."
+msgstr ""
+
+msgid "Save the script"
+msgstr ""
+
+#. TRN %1% is a file name, %2% the text encoding it is in (such as cp1252), %3% why the text doesn't fit it.
+#, possible-boost-format
+msgid "Can't save %1% in its encoding, %2%: %3%"
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% can't be read as Python source: %2%"
+msgstr ""
+
+msgid "Scripts can't run while Snapmaker Orca is starting or closing."
 msgstr ""
 
 msgid "The device cannot handle more conversations. Please retry later."
@@ -7865,17 +9628,10 @@ msgstr ""
 msgid "Parts Skip"
 msgstr ""
 
-msgid "Stop"
-msgstr ""
-
 msgid "Layer: N/A"
 msgstr ""
 
 msgid "Click to view thermal preconditioning explanation"
-msgstr ""
-
-#. TRN Hypertext of the notice: clears the line widths set for the tool head
-msgid "Clear"
 msgstr ""
 
 msgid ""
@@ -8282,40 +10038,63 @@ msgstr ""
 msgid "Open the 3D view first."
 msgstr ""
 
-msgid "Select an object first."
+#. TRN %1% is why, in English.
+#, possible-boost-format
+msgid "The recording was saved, but could not be encoded: %1%"
 msgstr ""
 
-msgid "Slice and Preview"
+msgid "Recording encoded"
 msgstr ""
 
-msgid "Slice & Export"
+msgid "A recording is already running."
 msgstr ""
 
-msgid "Go to layer (percent)"
+msgid "Recording cancelled."
 msgstr ""
 
-msgid "Commands"
+msgid "Recording saved. Encoding it to MP4..."
 msgstr ""
 
-msgid "Go to tab..."
+msgid "Recording saved"
 msgstr ""
 
-msgid "Load Project"
+#. TRN %1% is why, in English.
+#, possible-boost-format
+msgid "The recording could not start: %1%"
 msgstr ""
 
-msgid "Save Project As"
+#. TRN "Stop Recording" is the command that ends the recording.
+msgid "Recording started. Stop Recording saves it."
 msgstr ""
 
-msgid "Mode: Simple"
+msgid "No recording is running."
 msgstr ""
 
-msgid "Mode: Advanced"
+#. TRN %1% is a comma-separated list of preset names.
+#, possible-boost-format
+msgid "Imported presets: %1%."
 msgstr ""
 
-msgid "Mode: Expert"
+#. TRN %1% is a comma-separated list of preset names.
+#, possible-boost-format
+msgid "Replaced presets: %1%."
 msgstr ""
 
-msgid "Toggle Developer Mode"
+#. TRN %1% is a comma-separated list of preset names.
+#, possible-boost-format
+msgid "Kept the existing presets: %1%."
+msgstr ""
+
+msgid "The SVG file could not be added."
+msgstr ""
+
+msgid "Cannot add another plate (maximum reached)."
+msgstr ""
+
+msgid "The configuration was not loaded."
+msgstr ""
+
+msgid "Nothing was exported."
 msgstr ""
 
 msgid "Developer mode enabled."
@@ -8324,178 +10103,24 @@ msgstr ""
 msgid "Developer mode disabled."
 msgstr ""
 
-msgid "Export STL"
+#. TRN %1% is why, in English.
+#, possible-boost-format
+msgid "The screenshot could not be taken: %1%"
 msgstr ""
 
-msgid "Export 3MF"
+msgid "The screenshot could not be saved."
 msgstr ""
 
-msgid "Export Sliced File"
+msgid "Screenshot saved"
 msgstr ""
 
-msgid "Export All Sliced Files"
+msgid "Select plugin package"
 msgstr ""
 
-msgid "Max Volumetric Speed Calibration"
+msgid "Plugin files (*.py;*.whl)|*.py;*.whl"
 msgstr ""
 
-msgid "Pressure Advance Calibration"
-msgstr ""
-
-msgid "Flow Ratio Calibration"
-msgstr ""
-
-msgid "Retraction Calibration"
-msgstr ""
-
-msgid "Cornering Calibration"
-msgstr ""
-
-msgid "Input Shaping Frequency Calibration"
-msgstr ""
-
-msgid "Input Shaping Damping Calibration"
-msgstr ""
-
-msgid "VFA Calibration"
-msgstr ""
-
-msgid "View: Top"
-msgstr ""
-
-msgid "View: Bottom"
-msgstr ""
-
-msgid "View: Front"
-msgstr ""
-
-msgid "View: Rear"
-msgstr ""
-
-msgid "View: Left"
-msgstr ""
-
-msgid "View: Right"
-msgstr ""
-
-msgid "View: Isometric"
-msgstr ""
-
-msgid "View: Default"
-msgstr ""
-
-msgid "Fit Bed to View"
-msgstr ""
-
-msgid "Toggle Perspective"
-msgstr ""
-
-msgid "Delete All Objects"
-msgstr ""
-
-msgid "Mirror X"
-msgstr ""
-
-msgid "Mirror Y"
-msgstr ""
-
-msgid "Mirror Z"
-msgstr ""
-
-msgid "Split to Objects"
-msgstr ""
-
-msgid "Split to Parts"
-msgstr ""
-
-msgid "Center Selected on Plate"
-msgstr ""
-
-msgid "Drop to Bed"
-msgstr ""
-
-msgid "Scale to Fit Print Volume"
-msgstr ""
-
-msgid "Increase Instances"
-msgstr ""
-
-msgid "Decrease Instances"
-msgstr ""
-
-msgid "Auto-Arrange"
-msgstr ""
-
-msgid "Auto-Orient"
-msgstr ""
-
-msgid "Add Plate"
-msgstr ""
-
-msgid "Cannot add another plate (maximum reached)."
-msgstr ""
-
-msgid "Duplicate Plate"
-msgstr ""
-
-msgid "Cannot duplicate a plate (maximum reached)."
-msgstr ""
-
-msgid "Cannot delete the only plate."
-msgstr ""
-
-msgid "Rename Plate"
-msgstr ""
-
-msgid "Toggle Plate Lock"
-msgstr ""
-
-msgid "No plates available."
-msgstr ""
-
-msgid "Synchronize Filament List from AMS"
-msgstr ""
-
-msgid "Connect a printer to synchronize the AMS filament list."
-msgstr ""
-
-msgid "Open Preset Bundle"
-msgstr ""
-
-msgid "Sign in to sync presets."
-msgstr ""
-
-msgid "Export All Objects as STLs"
-msgstr ""
-
-msgid "Export All Objects as DRC (one file)"
-msgstr ""
-
-msgid "Export All Objects as DRCs"
-msgstr ""
-
-msgid "Export Toolpaths as OBJ"
-msgstr ""
-
-msgid "About Snapmaker Orca"
-msgstr ""
-
-msgid "Open Wiki"
-msgstr ""
-
-msgid "Open YouTube Channel"
-msgstr ""
-
-msgid "Open Plugins"
-msgstr ""
-
-msgid "Refresh Plugins"
-msgstr ""
-
-msgid "Install Plugin"
-msgstr ""
-
-msgid "Install Local Plugin"
+msgid "The plugin was not installed."
 msgstr ""
 
 msgid "Unknown command."
@@ -8689,6 +10314,1528 @@ msgid "If the computer has more than one graphics card, connecting the monitor t
 msgstr ""
 
 msgid "If the problem remains, close any overlay or screen capture software and try again."
+msgstr ""
+
+msgid "The file was not written."
+msgstr ""
+
+msgid "Another export job is running."
+msgstr ""
+
+msgid "Slicing is in progress. Wait for it to finish and export again."
+msgstr ""
+
+msgid "The plate's slice ended with an error. Fix what it reports and slice again before exporting."
+msgstr ""
+
+msgid "The plate is not sliced. Slice it first."
+msgstr ""
+
+msgid "The export did not start."
+msgstr ""
+
+msgid "The sliced file was not written. Slice first and check for slicing errors."
+msgstr ""
+
+#. TRN %1% is a file format, as project_export names it: gcode, sliced_3mf, 3mf or toolpaths_obj.
+#, possible-boost-format
+msgid "Only an STL or a DRC export takes objects, not %1%."
+msgstr ""
+
+#. TRN %1% is the object index asked for, %2% the index of the project's last object.
+#, possible-boost-format
+msgid "Object %1% does not exist (the project has objects 0..%2%)"
+msgstr ""
+
+msgid "The Preview shows no toolpaths. Slice the plate and show it in the Preview first."
+msgstr ""
+
+#, possible-boost-format
+msgid "No printer vendor is called \"%1%\"."
+msgstr ""
+
+msgid "The presets have unsaved changes, which reloading the presets would drop."
+msgstr ""
+
+msgid "The printer profiles could not be installed, so the installed printers are as they were, but the presets' unsaved changes were discarded. Vendor profiles copied before the failure stay in the configuration folder."
+msgstr ""
+
+msgid "The printer profiles could not be installed, so the installed printers are as they were. Vendor profiles copied before the failure stay in the configuration folder."
+msgstr ""
+
+#. TRN %1% is the error's own text.
+#, possible-boost-format
+msgid "The installed printers were changed, but reloading the presets failed: %1%"
+msgstr ""
+
+msgid "No printer profiles were found."
+msgstr ""
+
+msgid "Reading the printer profiles was cancelled."
+msgstr ""
+
+#, possible-boost-format
+msgid "These printer vendors could not be loaded: %1%."
+msgstr ""
+
+#. TRN %1% is the error's own text.
+#, possible-boost-format
+msgid "The printer profiles could not be read: %1%"
+msgstr ""
+
+msgid "At least one printer model must stay installed."
+msgstr ""
+
+#, possible-boost-format
+msgid "No printer model is called \"%1%\"."
+msgstr ""
+
+#. TRN %1% is a printer vendor, %2% the printer model asked for.
+#, possible-boost-format
+msgid "%1% has no printer model called \"%2%\"."
+msgstr ""
+
+#, possible-boost-format
+msgid "\"%1%\" is a printer model of several vendors: name its vendor."
+msgstr ""
+
+#. TRN %1% is a printer model, %2% the nozzle asked for ("0.4").
+#, possible-boost-format
+msgid "%1% has no nozzle \"%2%\"."
+msgstr ""
+
+msgid "The configuration package is changed in previous Config Guide"
+msgstr ""
+
+msgid "Configuration package changed"
+msgstr ""
+
+msgid "The question about the unsaved changes was cancelled."
+msgstr ""
+
+msgid "The printer profiles could not be installed."
+msgstr ""
+
+#, possible-boost-format
+msgid "No system filament is of the vendor \"%1%\"."
+msgstr ""
+
+#. TRN %1% is a filament vendor ("Bambu Lab"), %2% a filament type ("PLA").
+#, possible-boost-format
+msgid "No system filament of %1% of type %2% fits an installed printer."
+msgstr ""
+
+#, possible-boost-format
+msgid "No installed printer fits the filament \"%1%\"."
+msgstr ""
+
+#, possible-boost-format
+msgid "No system filament is called \"%1%\"."
+msgstr ""
+
+#. TRN %1% is a filament slot's number, %2% the filament preset it uses.
+#, possible-boost-format
+msgid "Filament slot %1% uses %2%."
+msgstr ""
+
+msgid "Close the variable layer height editing first: the Cut gizmo does not open while it is on."
+msgstr ""
+
+msgid "A cut object left as a single dowel connector cannot be cut: the Cut gizmo does not open on it."
+msgstr ""
+
+msgid "Painting on the model is for FFF printers only."
+msgstr ""
+
+msgid "Color Painting needs at least two filaments."
+msgstr ""
+
+msgid "Select a single instance or a single part to paint in color."
+msgstr ""
+
+msgid "Mesh Boolean needs an object of two parts or more."
+msgstr ""
+
+msgid "Select an object or a part to measure."
+msgstr ""
+
+msgid "Select a single instance of one object: the gizmo opens on one instance."
+msgstr ""
+
+#. TRN %1% is an object's name, %2% an instance's index.
+#, possible-boost-format
+msgid "\"%1%\" has no instance %2%."
+msgstr ""
+
+msgid "The gizmo did not open."
+msgstr ""
+
+msgid "The object has cut connectors, which only the Cut gizmo cuts: cut it there."
+msgstr ""
+
+msgid "The cut plane does not cross the object: all of it lies on one side of the plane."
+msgstr ""
+
+msgid "The normal is zero: give the direction the face to lay on the bed points to."
+msgstr ""
+
+#. TRN %1% and %2% are the smallest and the largest radius of a brim ear, in mm.
+#, possible-boost-format
+msgid "A brim ear's radius is from %1% to %2% mm."
+msgstr ""
+
+msgid "The Brim Ears gizmo is not available."
+msgstr ""
+
+msgid "Set brim ears"
+msgstr ""
+
+msgid ""
+"You are trying to delete an object which is a part of a cut object.\n"
+"This action will break a cut correspondence.\n"
+"After that, model consistency can't be guaranteed."
+msgstr ""
+
+msgid "The object list does not show this part, so it cannot be renamed."
+msgstr ""
+
+msgid "Unable to replace with more than one volume"
+msgstr ""
+
+msgid "Nothing is selected: name the objects, or select them first."
+msgstr ""
+
+msgid "This does not act on what is selected: name its targets, or select them first."
+msgstr ""
+
+msgid "This acts on one object or part at a time: name one, or select only one."
+msgstr ""
+
+msgid "Close the open gizmo first: while it is open, Select All selects nothing."
+msgstr ""
+
+msgid "There are no objects to delete."
+msgstr ""
+
+msgid "Nothing was deleted."
+msgstr ""
+
+msgid "The name cannot be empty."
+msgstr ""
+
+#. TRN %1% is the characters a name cannot hold.
+#, possible-boost-format
+msgid "Invalid name, the following characters are not allowed: %1%"
+msgstr ""
+
+msgid "Select one object or part first."
+msgstr ""
+
+#. TRN %1% is an object's name.
+#, possible-boost-format
+msgid "\"%1%\" has one instance: there are no instances to separate."
+msgstr ""
+
+#. TRN %1% is an object's or a part's name.
+#, possible-boost-format
+msgid "\"%1%\" is one piece: its mesh has one shell, so it cannot be split."
+msgstr ""
+
+msgid "The selected object couldn't be split."
+msgstr ""
+
+msgid "Object with floating parts was detected: disable Auto-Drop to preserve Z positioning?"
+msgstr ""
+
+#. TRN %1% is an object's name.
+#, possible-boost-format
+msgid "\"%1%\" has several parts: select the part to split into parts."
+msgstr ""
+
+msgid "Select two or more objects first."
+msgstr ""
+
+msgid "Cut objects can't be assembled."
+msgstr ""
+
+#. TRN "precise_seam" is a value of the command's type argument: keep it as it is.
+msgid "A subtype is a precise seam's: give it with the type precise_seam."
+msgstr ""
+
+msgid "Select a part first."
+msgstr ""
+
+msgid "The parts kept their type: the object list refused the change."
+msgstr ""
+
+msgid "There are no objects to order."
+msgstr ""
+
+msgid "Cut objects can't be mirrored."
+msgstr ""
+
+msgid "Mirror takes one instance, or parts of one: select only one."
+msgstr ""
+
+msgid "Cut objects can't be scaled to fit the print volume."
+msgstr ""
+
+msgid "Scale to fit needs a rectangular or circular bed."
+msgstr ""
+
+msgid "Nothing to drop: it already rests on the bed."
+msgstr ""
+
+msgid "There are no objects to orient."
+msgstr ""
+
+#. TRN %1% is a plate index.
+#, possible-boost-format
+msgid "Plate %1% has no objects to orient."
+msgstr ""
+
+msgid "Auto-Orient can turn none of these objects: they are not printable, or stand on a locked plate."
+msgstr ""
+
+msgid "Deselect all objects to add a primitive object. To add a shape to the selected object, use its Add Part menu."
+msgstr ""
+
+msgid "No object was added."
+msgstr ""
+
+msgid "There are no objects to repair."
+msgstr ""
+
+msgid "Cloning was cancelled: the copies were taken back."
+msgstr ""
+
+msgid "There are no objects to reload."
+msgstr ""
+
+msgid "Cut objects can't be reloaded from disk."
+msgstr ""
+
+msgid "None of these parts was loaded from a file, so none can be reloaded."
+msgstr ""
+
+#. TRN %1% is an object's name.
+#, possible-boost-format
+msgid "\"%1%\" has several parts: name the part to replace."
+msgstr ""
+
+msgid "A part of a cut object can't be replaced."
+msgstr ""
+
+#. TRN %1% is a file's path.
+#, possible-boost-format
+msgid "%1% could not be loaded."
+msgstr ""
+
+msgid "The STEP file's mesh options were cancelled, so nothing was replaced."
+msgstr ""
+
+#, possible-boost-format
+msgid "Plate %1% could not be selected."
+msgstr ""
+
+msgid "The preview has no layers. Slice the plate first."
+msgstr ""
+
+#. TRN %1% is the plate index asked for.
+#, possible-boost-format
+msgid "Plate %1% does not exist (the project has plate 0 only)"
+msgstr ""
+
+#. TRN %1% is the plate index asked for, %2% the last plate's index.
+#, possible-boost-format
+msgid "Plate %1% does not exist (the project has plates 0..%2%)"
+msgstr ""
+
+msgid "Wait for the running background job to finish."
+msgstr ""
+
+msgid "Cannot delete the only plate."
+msgstr ""
+
+msgid "Cannot duplicate a plate (maximum reached)."
+msgstr ""
+
+msgid "Wait for the slicing to finish."
+msgstr ""
+
+msgid "The plate was not renamed."
+msgstr ""
+
+msgid "There are no objects to arrange."
+msgstr ""
+
+#. TRN %1% is what a call named a plugin by.
+#, possible-boost-format
+msgid "No plugin is named \"%1%\"."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is loading; try again when its load has ended."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "Several plugins are named \"%1%\": name one by its key."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is not enabled, so its capabilities are not loaded: enable it first."
+msgstr ""
+
+#. TRN %1% is a capability's name, %2% a plugin's.
+#, possible-boost-format
+msgid "\"%2%\" has no capability named \"%1%\"."
+msgstr ""
+
+#. TRN %1% is a capability's name.
+#, possible-boost-format
+msgid "Several capabilities are named \"%1%\"."
+msgstr ""
+
+msgid "Failed to unload plugin."
+msgstr ""
+
+msgid "Unauthorized cloud plugins cannot be installed."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is no longer available from the cloud, and it is not installed."
+msgstr ""
+
+msgid "Plugin manifest was not found."
+msgstr ""
+
+msgid "Plugin download failed."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is not installed, and no subscription keeps it listed."
+msgstr ""
+
+msgid "Failed to unsubscribe plugin."
+msgstr ""
+
+msgid "Failed to delete plugin."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is a cloud plugin, which is installed again with its cache; leave clear_cache out."
+msgstr ""
+
+#. TRN %1% is a plugin's name.
+#, possible-boost-format
+msgid "\"%1%\" is no longer available from the cloud, so it cannot be installed or loaded again."
+msgstr ""
+
+msgid "Plugin failed to load."
+msgstr ""
+
+msgid "Plugin not found."
+msgstr ""
+
+msgid "Refusing to clear a plugin cache outside the local plugin directory."
+msgstr ""
+
+msgid "Plugin reloaded, but failed to restore the inactive state."
+msgstr ""
+
+msgid "Language"
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: changing the language restarts Snapmaker Orca."
+msgstr ""
+
+msgid "Units"
+msgstr ""
+
+msgid "Default page"
+msgstr ""
+
+msgid "Home"
+msgstr ""
+
+msgid "Set the page opened on startup."
+msgstr ""
+
+msgid "Enable dark Mode"
+msgstr ""
+
+msgid "Allow only one Snapmaker Orca instance"
+msgstr ""
+
+msgid "On OSX there is always only one instance of app running by default. However it is allowed to run multiple instances of same app from the command line. In such case this settings will allow only one instance."
+msgstr ""
+
+msgid "If this is enabled, when starting Snapmaker Orca and another instance of the same Snapmaker Orca is already running, that instance will be reactivated instead."
+msgstr ""
+
+msgid "Show splash screen"
+msgstr ""
+
+msgid "Show the splash screen during startup."
+msgstr ""
+
+msgid "Use window buttons on left side"
+msgstr ""
+
+msgid "(Requires restart)"
+msgstr ""
+
+#. TRN "GPU" is the graphics card; the option only matters on computers that have two of them.
+msgid "Render on the discrete GPU"
+msgstr ""
+
+#. TRN DRI_PRIME is an environment variable name and must stay as it is.
+msgid "On a computer with two GPUs, run Snapmaker Orca on the discrete GPU instead of the one that drives the display. Some Wayland systems cannot show frames rendered on the other GPU, or fail to open the window at all. Turn this off if the 3D view stays empty; if Snapmaker Orca no longer starts, start it once with DRI_PRIME=0 in the environment to get back here."
+msgstr ""
+
+msgid "Features"
+msgstr ""
+
+msgid "Multi device management"
+msgstr ""
+
+msgid "With this option enabled, you can send a task to multiple devices at the same time and manage multiple devices."
+msgstr ""
+
+msgid "CAD feature (experimental)"
+msgstr ""
+
+msgid "With this option enabled, the Design tab is shown, where models can be built and edited parametrically. This feature is experimental and still under development."
+msgstr ""
+
+msgid "AI features"
+msgstr ""
+
+msgid "MCP server"
+msgstr ""
+
+msgid "Run a local server that AI agents connect to through the Model Context Protocol (MCP)."
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: turning the MCP server off ends the connection of the agents that use it."
+msgstr ""
+
+msgid "Server port"
+msgstr ""
+
+msgid "Local port of the MCP server."
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: changing the port moves the MCP server the agents connect to."
+msgstr ""
+
+msgid "Load behavior"
+msgstr ""
+
+msgid "Load All"
+msgstr ""
+
+msgid "Ask When Relevant"
+msgstr ""
+
+msgid "Always Ask"
+msgstr ""
+
+msgid "Load Geometry Only"
+msgstr ""
+
+msgid "Should printer/filament/process settings be loaded when opening a 3MF file?"
+msgstr ""
+
+msgid "Auto backup"
+msgstr ""
+
+msgid "Backup your project periodically to help with restoring from an occasional crash."
+msgstr ""
+
+msgid "The period of backup in seconds."
+msgstr ""
+
+msgid "sec"
+msgstr ""
+
+msgid "Store full source file paths in projects"
+msgstr ""
+
+msgid "If enabled, saved projects store the absolute path to imported source files (STEP/STL/...), so \"Reload from disk\" still works when the source file is kept in a different folder than the project. If disabled, only the filename is stored, which keeps projects portable and avoids embedding absolute paths."
+msgstr ""
+
+msgid "Recent files"
+msgstr ""
+
+msgid "Maximum recent files"
+msgstr ""
+
+msgid "Maximum count of recent files"
+msgstr ""
+
+msgid "Add STL/STEP files to recent files list"
+msgstr ""
+
+msgid "Folder paths"
+msgstr ""
+
+msgid "Downloads folder"
+msgstr ""
+
+msgid "Target folder for downloaded items"
+msgstr ""
+
+msgid "File import"
+msgstr ""
+
+msgid "Ask how to handle unsupported characters in imported names"
+msgstr ""
+
+msgid "Show the removal or replacement choices when original names contain unsupported characters."
+msgstr ""
+
+msgid "3MF import"
+msgstr ""
+
+msgid "Show options when importing"
+msgstr ""
+
+msgid "Show original-name and sorting options when importing a 3MF without project settings into the current project."
+msgstr ""
+
+msgid "Keep original names"
+msgstr ""
+
+msgid "Use the body names stored in the imported file when it contains them."
+msgstr ""
+
+msgid "Don't warn when loading 3MF with modified G-code"
+msgstr ""
+
+msgid "STEP import"
+msgstr ""
+
+msgid "If enabled, a parameter settings dialog will appear during STEP file import."
+msgstr ""
+
+msgid "Linear deflection"
+msgstr ""
+
+msgid ""
+"Linear deflection used when meshing imported STEP files.\n"
+"Smaller values produce higher-quality meshes but increase processing time.\n"
+"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
+"Default: 0.003 mm."
+msgstr ""
+
+msgid "Angle deflection"
+msgstr ""
+
+msgid ""
+"Angle deflection used when meshing imported STEP files.\n"
+"Smaller values produce higher-quality meshes but increase processing time.\n"
+"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
+"Default: 0.5."
+msgstr ""
+
+msgid "Split into multiple objects"
+msgstr ""
+
+msgid ""
+"If enabled, compound and compsolid shapes in imported STEP files are split into multiple objects.\n"
+"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
+"Default: enabled."
+msgstr ""
+
+msgid "AMF import"
+msgstr ""
+
+msgid "Show body grouping, original-name and sorting options when importing geometry into the current project."
+msgstr ""
+
+msgid "DRC export"
+msgstr ""
+
+msgid "Quality level for Draco export"
+msgstr ""
+
+msgid ""
+"Controls the quantization bit depth used when compressing the mesh to Draco format.\n"
+"0 = lossless compression (geometry is preserved at full precision). Valid lossy values range from 8 to 30.\n"
+"Lower values produce smaller files but lose more geometric detail; higher values preserve more detail at the cost of larger files."
+msgstr ""
+
+msgid "bits"
+msgstr ""
+
+msgid "Associate files to Snapmaker Orca"
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: a file association is a setting of Windows."
+msgstr ""
+
+msgid "Associate 3MF files to Snapmaker Orca"
+msgstr ""
+
+msgid "If enabled, this sets Snapmaker Orca as the default application to open 3MF files."
+msgstr ""
+
+msgid "Associate DRC files to Snapmaker Orca"
+msgstr ""
+
+msgid "If enabled, sets Snapmaker Orca as default application to open DRC files."
+msgstr ""
+
+msgid "Associate STL files to Snapmaker Orca"
+msgstr ""
+
+msgid "If enabled, this sets Snapmaker Orca as the default application to open STL files."
+msgstr ""
+
+msgid "Associate STEP files to Snapmaker Orca"
+msgstr ""
+
+msgid "If enabled, this sets Snapmaker Orca as the default application to open STEP files."
+msgstr ""
+
+msgid "Auto flush after changing..."
+msgstr ""
+
+msgid "Auto calculate flushing volumes when selected values changed"
+msgstr ""
+
+msgid "Auto arrange plate after cloning"
+msgstr ""
+
+msgid "Auto slice after changes"
+msgstr ""
+
+msgid "If enabled, Snapmaker Orca will re-slice automatically whenever slicing-related settings change."
+msgstr ""
+
+msgid "Delay in seconds before auto slicing starts, allowing multiple edits to be grouped. Use 0 to slice immediately."
+msgstr ""
+
+msgid "Show options when adding a primitive"
+msgstr ""
+
+msgid "If enabled, a dialog asks for the dimensions of a primitive shape before it is added."
+msgstr ""
+
+msgid "Remove mixed temperature restriction"
+msgstr ""
+
+msgid "With this option enabled, you can print materials with a large temperature difference together."
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: turning it on asks to confirm a warning first."
+msgstr ""
+
+msgid "Remember last print action"
+msgstr ""
+
+msgid "If enabled, Snapmaker Orca will remember the last selected option in the print button's dropdown (e.g. Print, Export plate sliced file, Export G-code file) and use it as the default on next startup."
+msgstr ""
+
+msgid "Default view type"
+msgstr ""
+
+msgid ""
+"The color scheme the sliced preview opens with.\n"
+"Automatic: Filament for multi material prints, Line Type for single material ones.\n"
+"Last used: the view type you selected last.\n"
+"Any other value always opens that view type.\n"
+"You can still switch the view type in the preview afterwards."
+msgstr ""
+
+msgid "Simplify preview while dragging"
+msgstr ""
+
+msgid "Solid model"
+msgstr ""
+
+msgid "Shell only"
+msgstr ""
+
+msgid ""
+"What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large prints stay responsive. The full toolpaths are restored as soon as you let go.\n"
+"Off: the full toolpaths.\n"
+"Solid model: the sliced objects and the prime tower as solid shapes in the colors of the current view, cut to the visible layer range, with its bottom and top layers and the supports drawn as toolpaths. Negative volumes are not cut out. A print made object by object, or one on a belt printer, keeps its full toolpaths.\n"
+"Shell only: every layer without its sparse infill, internal solid infill, internal bridges and gap fill, which lie under the walls and skins. Walls, top and bottom surfaces, bridges, supports and the prime tower are drawn whole, so the print looks the same from outside.\n"
+"The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill combination, takes the layers down to the nearest one with infill along."
+msgstr ""
+
+msgid "Dim lower layers"
+msgstr ""
+
+msgid "When scrubbing the layer slider in the sliced preview, render the layers below the current one darkened so that only the layer being viewed is shown at full brightness."
+msgstr ""
+
+msgid "Dimmed layer brightness"
+msgstr ""
+
+msgid ""
+"How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n"
+"99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option."
+msgstr ""
+
+msgid "Remember printer configuration"
+msgstr ""
+
+msgid "If enabled, Snapmaker Orca will remember and switch filament/process configuration for each printer automatically."
+msgstr ""
+
+msgid "Group user filament presets"
+msgstr ""
+
+msgid "By type"
+msgstr ""
+
+msgid "By vendor"
+msgstr ""
+
+msgid "Group user filament presets based on selection"
+msgstr ""
+
+msgid "Optimize filaments area height for..."
+msgstr ""
+
+msgid "Optimizes filament area maximum height by chosen filament count."
+msgstr ""
+
+msgid "filaments"
+msgstr ""
+
+msgid "Show shared profiles notification"
+msgstr ""
+
+msgid "Show a notification with a link to browse shared profiles when the selected printer is changed."
+msgstr ""
+
+msgid "Visible plugin pages"
+msgstr ""
+
+msgid "Number of plugin pages shown as fixed tabs before the remaining pages collapse into a dropdown on the last tab."
+msgstr ""
+
+msgid "pages"
+msgstr ""
+
+msgid "Draw mate connectors as a face"
+msgstr ""
+
+msgid "In the Design tab, draw a mate connector as a small face instead of the conventional disc with a roll quadrant. A face shows its orientation at a glance, without learning the disc convention. Turn this off for the conventional CAD representation."
+msgstr ""
+
+msgid "Auto-close sketch loops"
+msgstr ""
+
+msgid "Treat sketch endpoints within 0.001 mm as one joint and weld the loop shut. Off: only exactly coincident endpoints join, so a loop with a tiny gap is shown as open instead of being closed for you. Saved with each design; applies to designs started after the change."
+msgstr ""
+
+msgid "Speed dial"
+msgstr ""
+
+msgid "Open the Speed Dial from the keyboard"
+msgstr ""
+
+msgid "When enabled, the Speed Dial keyboard shortcut (Space by default) opens the action search from any page."
+msgstr ""
+
+msgid "Recent actions"
+msgstr ""
+
+msgid "How many recently launched actions to show at the top of the Speed Dial. Set to 0 to hide recent actions."
+msgstr ""
+
+#. TRN Unit shown after the number of recent actions, as in "5 actions".
+msgid "actions"
+msgstr ""
+
+msgid "Camera"
+msgstr ""
+
+msgid "Camera style"
+msgstr ""
+
+msgid "Touchpad"
+msgstr ""
+
+msgid ""
+"Select camera navigation style.\n"
+"Default: LMB+move for rotation, RMB/MMB+move for panning.\n"
+"Touchpad: Alt+move for rotation, Shift+move for panning."
+msgstr ""
+
+msgid "Orbit speed multiplier"
+msgstr ""
+
+msgid "Multiplies the orbit speed for finer or coarser camera movement."
+msgstr ""
+
+msgid "Zoom to mouse position"
+msgstr ""
+
+msgid "Zoom in towards the mouse pointer's position in the 3D view, rather than the 2D window center."
+msgstr ""
+
+msgid "Use free camera"
+msgstr ""
+
+msgid "If enabled, use free camera. If not enabled, use constrained camera."
+msgstr ""
+
+msgid "Reverse mouse zoom"
+msgstr ""
+
+msgid "If enabled, reverses the direction of zoom with mouse wheel."
+msgstr ""
+
+msgid "Pan"
+msgstr ""
+
+msgid "Left Mouse Drag"
+msgstr ""
+
+msgid "Set the action that dragging the left mouse button should perform."
+msgstr ""
+
+msgid "Middle Mouse Drag"
+msgstr ""
+
+msgid "Set the action that dragging the middle mouse button should perform."
+msgstr ""
+
+msgid "Right Mouse Drag"
+msgstr ""
+
+msgid "Set the action that dragging the right mouse button should perform."
+msgstr ""
+
+msgid "General"
+msgstr ""
+
+msgid "Smooth normals"
+msgstr ""
+
+msgid ""
+"Applies smooth normals to the model.\n"
+"\n"
+"Requires manual scene reload to take effect (right-click on 3D view → \"Reload All\")."
+msgstr ""
+
+msgid "Translucent filaments"
+msgstr ""
+
+msgid "Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. Turn it off to draw every filament opaque."
+msgstr ""
+
+msgid "Phong shading"
+msgstr ""
+
+msgid "Uses Phong shading inside realistic view."
+msgstr ""
+
+msgid "Enable in Preview"
+msgstr ""
+
+msgid ""
+"Also applies realistic view to the Preview canvas, not just Prepare.\n"
+"Preview draws the full toolpath geometry, so shadows and SSAO cost considerably more there than on a plain model."
+msgstr ""
+
+msgid "SSAO ambient occlusion"
+msgstr ""
+
+msgid "Applies SSAO in realistic view."
+msgstr ""
+
+msgid "Shadows"
+msgstr ""
+
+#. TRN Realistic-view shadow mode: the light stays fixed in the scene.
+msgid "Static"
+msgstr ""
+
+#. TRN Realistic-view shadow mode: the light turns with the camera.
+msgid "Orbit"
+msgstr ""
+
+msgid ""
+"Renders cast shadows on the plate, other objects, and each object onto itself in realistic view.\n"
+"Static: the light stays fixed in the world, so the shadows are only recomputed when the scene changes.\n"
+"Orbit: the light turns with the camera, recomputing the shadows every frame the camera moves."
+msgstr ""
+
+msgid "Glossy toolpaths"
+msgstr ""
+
+msgid ""
+"Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
+"Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view."
+msgstr ""
+
+msgid "Persistent"
+msgstr ""
+
+msgid "When Outline is enabled in the 3D canvas menu, outlines visible objects even when they are not selected."
+msgstr ""
+
+msgid "Anti-aliasing"
+msgstr ""
+
+msgid "MSAA Multiplier"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid ""
+"Set the Multi-Sample Anti-Aliasing level.\n"
+"Higher values result in smoother edges, but the impact on performance is exponential.\n"
+"Lower values improve performance, at the cost of jagged edges.\n"
+"If disabled, its recommended to enable FXAA to reduce jagged edges with minimal performance impact.\n"
+"\n"
+"Requires application restart."
+msgstr ""
+
+msgid "FXAA post-processing"
+msgstr ""
+
+msgid ""
+"Applies Fast Approximate Anti-Aliasing as a screen-space pass.\n"
+"Useful for disabling or reducing the MSAA setting to improve performance.\n"
+"\n"
+"Takes effect immediately."
+msgstr ""
+
+msgid "FPS"
+msgstr ""
+
+msgid "FPS cap"
+msgstr ""
+
+msgid ""
+"Limits viewport frame rate to reduce GPU load and power usage.\n"
+"Set to 0 for unlimited frame rate."
+msgstr ""
+
+msgid "(0 = unlimited)"
+msgstr ""
+
+msgid "Reuse the 3D scene while idle"
+msgstr ""
+
+msgid ""
+"Skips redrawing the 3D scene when only the mouse cursor moves over the viewport, and reuses the previous frame's scene instead. Reduces GPU load.\n"
+"Disable it if the viewport shows stale or missing contents.\n"
+"\n"
+"Takes effect immediately."
+msgstr ""
+
+msgid "Skip unchanged frames"
+msgstr ""
+
+msgid ""
+"Skips drawing a frame altogether when it would be identical to the one already on screen.\n"
+"Only applies to frames that reuse the 3D scene, so it needs Reuse the 3D scene while idle.\n"
+"Disable it if a hover highlight, tooltip or animation stops updating.\n"
+"\n"
+"Takes effect immediately."
+msgstr ""
+
+msgid "Show FPS overlay"
+msgstr ""
+
+msgid "Displays rendering counts in the top-right corner of the viewport."
+msgstr ""
+
+msgid "FPS: frames presented to the screen per second."
+msgstr ""
+
+msgid "3D: frames per second that redrew the 3D scene."
+msgstr ""
+
+msgid "Show render timings"
+msgstr ""
+
+msgid "Displays how many milliseconds each part of a frame that redraws the 3D scene takes, in the top-right corner of the viewport."
+msgstr ""
+
+msgid "CPU: time spent issuing the drawing commands."
+msgstr ""
+
+msgid "GPU: time the graphics card spent running them."
+msgstr ""
+
+msgid "Adds a small overhead to each frame while enabled."
+msgstr ""
+
+msgid "Connection"
+msgstr ""
+
+msgid "Login region"
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: changing the login region signs out of the cloud account."
+msgstr ""
+
+msgid "Stealth mode"
+msgstr ""
+
+msgid ""
+"This disables all cloud features, including Orca Cloud profile syncing. Users who prefer to work entirely offline can enable this option.\n"
+"\n"
+"Note: When Stealth Mode is enabled, your user profiles will not be backed up to Orca Cloud."
+msgstr ""
+
+msgid "Hide login side panel"
+msgstr ""
+
+msgid "Hide the login side panel on the home page."
+msgstr ""
+
+msgid "Update & sync"
+msgstr ""
+
+msgid "Check for stable updates only"
+msgstr ""
+
+msgid "Snapmaker Orca checks for stable releases only. This setting cannot be changed."
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: this setting cannot be changed."
+msgstr ""
+
+msgid "Auto sync user presets (Printer/Filament/Process)"
+msgstr ""
+
+msgid "Filament sync mode"
+msgstr ""
+
+msgid "Filament & Color"
+msgstr ""
+
+msgid "Color only"
+msgstr ""
+
+msgid "Choose whether sync updates both filament preset and color, or only color."
+msgstr ""
+
+msgid "Update built-in presets automatically."
+msgstr ""
+
+msgid "Use encrypted file for token storage"
+msgstr ""
+
+msgid "Store authentication tokens in an encrypted file instead of the system keychain. (Requires restart)"
+msgstr ""
+
+msgid "Bambu network plug-in"
+msgstr ""
+
+msgid "Enable Bambu network plug-in"
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: enabling the Bambu network plug-in downloads and installs it."
+msgstr ""
+
+msgid "Network plug-in version"
+msgstr ""
+
+msgid "Select the network plug-in version to use"
+msgstr ""
+
+#. TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+#, possible-boost-format
+msgid "%1%: switching the version downloads or reloads the network plug-in."
+msgstr ""
+
+msgid "Skip AMS blacklist check"
+msgstr ""
+
+msgid "Show unsupported presets"
+msgstr ""
+
+msgid "Show incompatible/unsupported presets in the printer and filament dropdown lists. These presets cannot be selected."
+msgstr ""
+
+msgid "Export statistics with G-code"
+msgstr ""
+
+msgid "If enabled, exporting a G-code file also writes its statistics as JSON next to it, as <name>.statistics.json, and an exported sliced 3MF file holds them inside: print time, filament and feature totals, and the same per layer and per object."
+msgstr ""
+
+msgid "Experimental Features"
+msgstr ""
+
+msgid "Keep painted feature after mesh change"
+msgstr ""
+
+msgid ""
+"Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\n"
+"Highly experimental! Slow and may create artifact."
+msgstr ""
+
+msgid "Use printer agents instead of print hosts"
+msgstr ""
+
+msgid ""
+"Route print jobs for non-Bambu printers through printer plug-in agents instead of the classic print-host upload flow.\n"
+"When disabled, Snapmaker Orca uses the legacy print-host behavior."
+msgstr ""
+
+msgid "Allow Abnormal Storage"
+msgstr ""
+
+msgid ""
+"This allows the use of Storage that is marked as abnormal by the Printer.\n"
+"Use at your own risk, can cause issues!"
+msgstr ""
+
+msgid "Log Level"
+msgstr ""
+
+msgid "fatal"
+msgstr ""
+
+msgid "error"
+msgstr ""
+
+msgid "warning"
+msgstr ""
+
+msgid "debug"
+msgstr ""
+
+msgid "trace"
+msgstr ""
+
+#. TRN %1% is a preference's key.
+#, possible-boost-format
+msgid "%1% is a checkbox: give true or false."
+msgstr ""
+
+#. TRN %1% is a preference's key, %2% the value a call gave it.
+#, possible-boost-format
+msgid "%1% has no choice \"%2%\"."
+msgstr ""
+
+#. TRN %1% is a preference's key.
+#, possible-boost-format
+msgid "%1% takes a number."
+msgstr ""
+
+#. TRN %1% is a preference's key.
+#, possible-boost-format
+msgid "%1% takes a whole number."
+msgstr ""
+
+#. TRN %1% is a preference's key, %2% and %3% the lowest and highest numbers it takes.
+#, possible-boost-format
+msgid "%1% takes a number from %2% to %3%."
+msgstr ""
+
+#. TRN %1% is a preference's key, %2% the lowest number it takes.
+#, possible-boost-format
+msgid "%1% takes a number of at least %2%."
+msgstr ""
+
+#. TRN %1% is a preference's key, %2% the highest number it takes.
+#, possible-boost-format
+msgid "%1% takes a number of at most %2%."
+msgstr ""
+
+#. TRN %1% is a preference's key.
+#, possible-boost-format
+msgid "%1% takes a text."
+msgstr ""
+
+#. TRN %1% is a preference's key, %2% the text a call gave it.
+#, possible-boost-format
+msgid "%1% takes the absolute path of an existing folder, which \"%2%\" is not."
+msgstr ""
+
+#. TRN %1% is the name of a setting a call asked for.
+#, possible-boost-format
+msgid "%1% is not a setting of the Preferences dialog."
+msgstr ""
+
+#. TRN %1% is the name of a setting that the Preferences dialog shows only in some cases.
+#, possible-boost-format
+msgid "The Preferences dialog does not show %1% now."
+msgstr ""
+
+#, possible-boost-format
+msgid "\"%1%\" names several hidden presets. Use the preset's internal name."
+msgstr ""
+
+#, possible-boost-format
+msgid "\"%1%\" is not compatible with the selected printer."
+msgstr ""
+
+#. TRN %1% is a preset name, %2% a filament slot number.
+#, possible-boost-format
+msgid "The selector of filament slot %2% does not offer \"%1%\"."
+msgstr ""
+
+#, possible-boost-format
+msgid "The preset selector does not offer \"%1%\"."
+msgstr ""
+
+#, possible-boost-format
+msgid "The name \"%1%\" is ambiguous in the selector of filament slot %2%. Use the preset's internal name."
+msgstr ""
+
+#, possible-boost-format
+msgid "The name \"%1%\" is ambiguous in the preset selector. Use the preset's internal name."
+msgstr ""
+
+msgid "The settings tab is not available."
+msgstr ""
+
+#. TRN %1% is the filament slot number asked for, %2% the last slot's number.
+#, possible-boost-format
+msgid "Filament slot %1% does not exist (the slots are 1..%2%)"
+msgstr ""
+
+msgid "The unsaved changes cannot be transferred: a printer's changes stay with it."
+msgstr ""
+
+#, possible-boost-format
+msgid "The unsaved changes cannot be transferred: \"%1%\" is a filament of another type."
+msgstr ""
+
+#, possible-boost-format
+msgid "Filament slot %1% is a mixed-color virtual slot, which has no filament preset of its own."
+msgstr ""
+
+#, possible-boost-format
+msgid "Selecting \"%1%\" was cancelled."
+msgstr ""
+
+#. TRN %1% is the preset asked for, %2% the one that is selected.
+#, possible-boost-format
+msgid "\"%2%\" was selected instead of \"%1%\"."
+msgstr ""
+
+msgid ""
+"No presets were imported.\n"
+"Hint: Make sure you have added the corresponding printer before importing the configs."
+msgstr ""
+
+msgid "Sign in to sync presets."
+msgstr ""
+
+msgid "Filament slots belong to a filament (FFF) project, not to a G-code file."
+msgstr ""
+
+msgid "This printer has one filament per extruder; change the number of extruders in the printer settings."
+msgstr ""
+
+msgid "No more filament slots can be added."
+msgstr ""
+
+msgid "The only filament slot cannot be deleted."
+msgstr ""
+
+msgid "Give the filaments and their ratios together, or neither for the dialog."
+msgstr ""
+
+msgid "The mixed filament dialog opens from the sidebar only: give the filaments and their ratios."
+msgstr ""
+
+msgid "No filament slot was added."
+msgstr ""
+
+#. TRN %1% is the number of the last filament slot.
+#, possible-boost-format
+msgid "Filament slot must be 1 to %1%."
+msgstr ""
+
+#. TRN %1% is the number of the last filament slot.
+#, possible-boost-format
+msgid "The slot to merge into must be 1 to %1%."
+msgstr ""
+
+msgid "A filament slot cannot be merged into itself."
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Filament slot %1% is a mixed filament, which can be deleted but not merged."
+msgstr ""
+
+msgid "With one physical filament the mixed filaments are hidden and cannot be deleted; add a filament slot first."
+msgstr ""
+
+#. TRN %1% is a filament slot number, %2% the slot of the mixed filament that mixes it.
+#, possible-boost-format
+msgid "Merging filament slot %1% into the mixed filament of slot %2% removes a filament that mixed filament mixes."
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Merging filament slot %1% was cancelled."
+msgstr ""
+
+msgid "The filament slot was not deleted."
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Filament %1% is named twice: a mixed filament mixes each filament once."
+msgstr ""
+
+msgid "A mixed filament mixes two filaments or more."
+msgstr ""
+
+#. TRN %1% is the filament slot asked for, %2% the number of the last filament that can be mixed.
+#, possible-boost-format
+msgid "Filament %1% does not exist: the filaments that mix are 1 to %2%."
+msgstr ""
+
+msgid "Cannot mix different filament types"
+msgstr ""
+
+msgid "Give one ratio per filament, as percentages that add up to 100."
+msgstr ""
+
+msgid "No mixed filament was added."
+msgstr ""
+
+#. TRN %1% is a filament slot number.
+#, possible-boost-format
+msgid "Filament slot %1% is not a mixed filament."
+msgstr ""
+
+msgid "Connect a printer to synchronize the AMS filament list."
+msgstr ""
+
+#. TRN %s is the connected printer's name.
+#, possible-c-format, possible-boost-format
+msgid "%s is connected, but no filament system (AMS, CFS or other multi-material unit) was found on it, so there are no filaments to synchronize."
+msgstr ""
+
+#. TRN %s is the printer's name.
+#, possible-c-format, possible-boost-format
+msgid "Snapmaker Orca can't connect to %s. Please check if the printer is powered on and connected to the network."
+msgstr ""
+
+msgid "There are no filaments on the printer. Please load the filaments on the printer first."
+msgstr ""
+
+msgid "The filaments on the printer are all unknown types. Please go to the printer screen or software device page to set the filament type."
+msgstr ""
+
+#. TRN Both %s are the printer selected in the printer selector.
+#, possible-c-format, possible-boost-format
+msgid "The currently connected printer on the device page is not %s. Please switch to %s before syncing."
+msgstr ""
+
+msgid "Map takes a project with objects on a plate; with none, the filament list is overwritten."
+msgstr ""
+
+msgid "There are no compatible filaments, and sync is not performed."
+msgstr ""
+
+msgid "This printer has no print host. Set one in the printer's connection settings."
+msgstr ""
+
+msgid "Not every plate is sliced and ready to print. Slice all plates first."
+msgstr ""
+
+msgid "The plate is not sliced and ready to print. Slice it first."
+msgstr ""
+
+msgid "For this printer the Print button offers no action on all plates. Name one plate."
+msgstr ""
+
+msgid "This printer's kind of print host has no connection test."
+msgstr ""
+
+msgid "No printer is connected. Connect one on the Device tab."
+msgstr ""
+
+#, possible-boost-format
+msgid "The printer's state is %1%, in which its print cannot be paused."
+msgstr ""
+
+#, possible-boost-format
+msgid "The printer's state is %1%, in which no print is paused to resume."
+msgstr ""
+
+#, possible-boost-format
+msgid "The printer's state is %1%, in which no print runs to stop."
+msgstr ""
+
+msgid "The printer does not support this command."
+msgstr ""
+
+#, possible-boost-format
+msgid "The command was not sent to the printer (error %1%)."
+msgstr ""
+
+msgid "A cut object keeps its number of instances."
+msgstr ""
+
+msgid "The project has unsaved changes."
+msgstr ""
+
+#. TRN %1% is a file's path inside a ZIP archive.
+#, possible-boost-format
+msgid "The archive holds no model file %1%."
+msgstr ""
+
+#. TRN %1% is a file's path.
+#, possible-boost-format
+msgid "%1% could not be read as a ZIP archive."
+msgstr ""
+
+msgid "Nothing was imported."
+msgstr ""
+
+msgid "A project is saved without G-code, so its file name cannot end in .gcode.3mf. Export the sliced file instead."
+msgstr ""
+
+msgid "The project was not saved."
+msgstr ""
+
+msgid "Make every instance of the object printable first."
+msgstr ""
+
+#. TRN %1% is an object's name.
+#, possible-boost-format
+msgid "\"%1%\" has one instance, and an object keeps at least one."
+msgstr ""
+
+msgid "The number of instances is a whole number from 1 to 1000."
+msgstr ""
+
+msgid "Close the gizmo that is editing the object first."
 msgstr ""
 
 msgctxt "Layers"
@@ -8972,7 +12119,7 @@ msgctxt "IDEX/IQEX role"
 msgid "Span"
 msgstr ""
 
-msgid "Drives every sliced path. Always tool 0 — use Tool 0 Position above to choose which corner of the bed it occupies. It cannot be moved from the grid."
+msgid "Drives every sliced path. Always tool 1 — use Tool 1 Position above to choose which corner of the bed it occupies. It cannot be moved from the grid."
 msgstr ""
 
 msgid "Follows the Primary at the firmware level, printing the same paths offset into its own zone."
@@ -9611,15 +12758,12 @@ msgstr ""
 msgid "After completing your operation, %s project will be closed and create a new project."
 msgstr ""
 
-msgid "There are no compatible filaments, and sync is not performed."
-msgstr ""
-
-msgid "Sync filaments with AMS"
-msgstr ""
-
 msgid ""
 "There are some unknown or incompatible filaments mapped to generic preset.\n"
 "Please update Snapmaker Orca or restart Snapmaker Orca to check if there is an update to system presets."
+msgstr ""
+
+msgid "Sync filaments with AMS"
 msgstr ""
 
 msgid "Only filament color information has been synchronized from printer."
@@ -9824,31 +12968,13 @@ msgstr ""
 msgid "Export OBJ file:"
 msgstr ""
 
-#, possible-c-format, possible-boost-format
-msgid ""
-"The file %s already exists.\n"
-"Do you want to replace it?"
-msgstr ""
-
-msgid "Confirm Save As"
-msgstr ""
-
 msgid "Delete object which is a part of cut object"
-msgstr ""
-
-msgid ""
-"You are trying to delete an object which is a part of a cut object.\n"
-"This action will break a cut correspondence.\n"
-"After that, model consistency can't be guaranteed."
 msgstr ""
 
 msgid "Delete Object"
 msgstr ""
 
 msgid "Reset Project"
-msgstr ""
-
-msgid "The selected object couldn't be split."
 msgstr ""
 
 msgid "Disable Auto-Drop to preserve Z positioning?\n"
@@ -9907,25 +13033,19 @@ msgstr ""
 msgid "Cannot slice: the prime tower overlaps an area reserved for IDEX/IQEX parallel printing (a secondary zone, or a carriage clearance strip inside the primary zone)."
 msgstr ""
 
-msgid "Another export job is running."
-msgstr ""
-
-msgid "Unable to replace with more than one volume"
-msgstr ""
-
 msgid "Error during replacement"
 msgstr ""
 
 msgid "Replace from:"
 msgstr ""
 
+msgid "Replace with 3D file"
+msgstr ""
+
 msgid "Select a new file"
 msgstr ""
 
 msgid "File for the replacement wasn't selected"
-msgstr ""
-
-msgid "Replace with 3D file"
 msgstr ""
 
 msgid "Select folder to replace from"
@@ -9960,9 +13080,6 @@ msgid "Please select a file"
 msgstr ""
 
 msgid "Do you want to replace it?"
-msgstr ""
-
-msgid "Message"
 msgstr ""
 
 msgid "Reload from:"
@@ -10458,25 +13575,6 @@ msgstr ""
 msgid "Printer not connected. Please go to the device page to connect %s before syncing."
 msgstr ""
 
-#, possible-c-format, possible-boost-format
-msgid "Snapmaker Orca can't connect to %s. Please check if the printer is powered on and connected to the network."
-msgstr ""
-
-#, possible-c-format, possible-boost-format
-msgid "The currently connected printer on the device page is not %s. Please switch to %s before syncing."
-msgstr ""
-
-msgid "There are no filaments on the printer. Please load the filaments on the printer first."
-msgstr ""
-
-msgid "The filaments on the printer are all unknown types. Please go to the printer screen or software device page to set the filament type."
-msgstr ""
-
-#. TRN %s is the connected printer's name.
-#, possible-c-format, possible-boost-format
-msgid "%s is connected, but no filament system (AMS, CFS or other multi-material unit) was found on it, so there are no filaments to synchronize."
-msgstr ""
-
 msgid "Device Page"
 msgstr ""
 
@@ -10698,12 +13796,6 @@ msgstr ""
 msgid "Change Region"
 msgstr ""
 
-msgid "sec"
-msgstr ""
-
-msgid "The period of backup in seconds."
-msgstr ""
-
 msgid "Bed Temperature Difference Warning"
 msgstr ""
 
@@ -10726,6 +13818,53 @@ msgid "Choose folder for downloaded items"
 msgstr ""
 
 msgid "Choose Download Directory"
+msgstr ""
+
+msgid "Another Snapmaker Orca window is serving agents. This window takes over when it closes."
+msgstr ""
+
+msgid "Not running"
+msgstr ""
+
+msgid "The port must be between 1024 and 65535"
+msgstr ""
+
+msgid "The agent connects to the open Snapmaker Orca while the MCP server is on. The setup holds the access token, so don't share it."
+msgstr ""
+
+msgid "The agent starts this copy of Snapmaker Orca when it isn't open, so set the agent up again after Snapmaker Orca moves."
+msgstr ""
+
+msgid "Run the copied command in a terminal, then start a new Claude Code session."
+msgstr ""
+
+msgid "Add the copied lines to config.toml in the .codex folder of your home folder, then start a new Codex session."
+msgstr ""
+
+msgid "Add the copied setting to opencode.json in the .config/opencode folder of your home folder, then restart opencode."
+msgstr ""
+
+msgid "Add the copied entry to cordis.patch.yml in the .dsh folder of your home folder, then restart DeepSeek Harness."
+msgstr ""
+
+msgid "Other apps"
+msgstr ""
+
+msgid "Add the copied settings to the app's MCP configuration file. For an app that can't connect over HTTP, choose stdio."
+msgstr ""
+
+#. TRN Preferences, after a setting that a command line option turned on until OrcaSlicer closes. The row
+#. shows the saved setting, which the option does not change.
+msgid "(on for this run by the command line)"
+msgstr ""
+
+msgid "Unrestricted"
+msgstr ""
+
+msgid "Restricted"
+msgstr ""
+
+msgid "Change"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -10770,60 +13909,10 @@ msgstr ""
 msgid "Current Instance Path: "
 msgstr ""
 
-msgid "General"
-msgstr ""
-
-msgid "Language"
-msgstr ""
-
 msgid "Metric"
 msgstr ""
 
 msgid "Imperial"
-msgstr ""
-
-msgid "Units"
-msgstr ""
-
-msgid "Home"
-msgstr ""
-
-msgid "Default page"
-msgstr ""
-
-msgid "Set the page opened on startup."
-msgstr ""
-
-msgid "Enable dark Mode"
-msgstr ""
-
-msgid "Allow only one Snapmaker Orca instance"
-msgstr ""
-
-msgid "On OSX there is always only one instance of app running by default. However it is allowed to run multiple instances of same app from the command line. In such case this settings will allow only one instance."
-msgstr ""
-
-msgid "If this is enabled, when starting Snapmaker Orca and another instance of the same Snapmaker Orca is already running, that instance will be reactivated instead."
-msgstr ""
-
-msgid "Show splash screen"
-msgstr ""
-
-msgid "Show the splash screen during startup."
-msgstr ""
-
-msgid "Use window buttons on left side"
-msgstr ""
-
-msgid "(Requires restart)"
-msgstr ""
-
-#. TRN "GPU" is the graphics card; the option only matters on computers that have two of them.
-msgid "Render on the discrete GPU"
-msgstr ""
-
-#. TRN DRI_PRIME is an environment variable name and must stay as it is.
-msgid "On a computer with two GPUs, run Snapmaker Orca on the discrete GPU instead of the one that drives the display. Some Wayland systems cannot show frames rendered on the other GPU, or fail to open the window at all. Turn this off if the 3D view stays empty; if Snapmaker Orca no longer starts, start it once with DRI_PRIME=0 in the environment to get back here."
 msgstr ""
 
 msgid "Show \"Tip of the day\" notification after start"
@@ -10832,19 +13921,28 @@ msgstr ""
 msgid "If enabled, useful hints are displayed at startup."
 msgstr ""
 
-msgid "Features"
+msgid "Let AI agents such as Claude Code and Codex open and slice models, change settings and take screenshots while Snapmaker Orca is open. Only programs on this computer can connect."
 msgstr ""
 
-msgid "Multi device management"
+msgid "Server address"
 msgstr ""
 
-msgid "With this option enabled, you can send a task to multiple devices at the same time and manage multiple devices."
+msgid "The address agents connect to over HTTP, with the access token."
 msgstr ""
 
-msgid "CAD feature (experimental)"
+msgid "Connection type"
 msgstr ""
 
-msgid "With this option enabled, the Design tab is shown, where models can be built and edited parametrically. This feature is experimental and still under development."
+msgid "How the agent you set up below connects to Snapmaker Orca."
+msgstr ""
+
+msgid "Add to an agent"
+msgstr ""
+
+msgid "Copy the setup that connects the chosen agent to Snapmaker Orca."
+msgstr ""
+
+msgid "Whether Python scripts are subject to the same permission checks as plugins, or bypass them."
 msgstr ""
 
 msgid "Pop up to select filament grouping mode"
@@ -10874,207 +13972,16 @@ msgstr ""
 msgid "Files"
 msgstr ""
 
-msgid "Load All"
-msgstr ""
-
-msgid "Ask When Relevant"
-msgstr ""
-
-msgid "Always Ask"
-msgstr ""
-
-msgid "Load Geometry Only"
-msgstr ""
-
-msgid "Load behavior"
-msgstr ""
-
-msgid "Should printer/filament/process settings be loaded when opening a 3MF file?"
-msgstr ""
-
-msgid "Auto backup"
-msgstr ""
-
-msgid "Backup your project periodically to help with restoring from an occasional crash."
-msgstr ""
-
-msgid "Store full source file paths in projects"
-msgstr ""
-
-msgid "If enabled, saved projects store the absolute path to imported source files (STEP/STL/...), so \"Reload from disk\" still works when the source file is kept in a different folder than the project. If disabled, only the filename is stored, which keeps projects portable and avoids embedding absolute paths."
-msgstr ""
-
-msgid "Recent files"
-msgstr ""
-
-msgid "Maximum recent files"
-msgstr ""
-
-msgid "Maximum count of recent files"
-msgstr ""
-
-msgid "Add STL/STEP files to recent files list"
-msgstr ""
-
-msgid "Folder paths"
-msgstr ""
-
-msgid "Downloads folder"
-msgstr ""
-
-msgid "Target folder for downloaded items"
-msgstr ""
-
-msgid "File import"
-msgstr ""
-
-msgid "Ask how to handle unsupported characters in imported names"
-msgstr ""
-
-msgid "Show the removal or replacement choices when original names contain unsupported characters."
-msgstr ""
-
-msgid "3MF import"
-msgstr ""
-
-msgid "Show options when importing"
-msgstr ""
-
-msgid "Show original-name and sorting options when importing a 3MF without project settings into the current project."
-msgstr ""
-
-msgid "Keep original names"
-msgstr ""
-
-msgid "Use the body names stored in the imported file when it contains them."
-msgstr ""
-
-msgid "Don't warn when loading 3MF with modified G-code"
-msgstr ""
-
-msgid "STEP import"
-msgstr ""
-
-msgid "If enabled, a parameter settings dialog will appear during STEP file import."
-msgstr ""
-
-msgid "Linear deflection"
-msgstr ""
-
-msgid ""
-"Linear deflection used when meshing imported STEP files.\n"
-"Smaller values produce higher-quality meshes but increase processing time.\n"
-"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
-"Default: 0.003 mm."
-msgstr ""
-
-msgid "Angle deflection"
-msgstr ""
-
-msgid ""
-"Angle deflection used when meshing imported STEP files.\n"
-"Smaller values produce higher-quality meshes but increase processing time.\n"
-"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
-"Default: 0.5."
-msgstr ""
-
-msgid "Split into multiple objects"
-msgstr ""
-
-msgid ""
-"If enabled, compound and compsolid shapes in imported STEP files are split into multiple objects.\n"
-"Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
-"Default: enabled."
-msgstr ""
-
-msgid "AMF import"
-msgstr ""
-
-msgid "Show body grouping, original-name and sorting options when importing geometry into the current project."
-msgstr ""
-
-msgid "DRC export"
-msgstr ""
-
-msgid "Quality level for Draco export"
-msgstr ""
-
-msgid "bits"
-msgstr ""
-
-msgid ""
-"Controls the quantization bit depth used when compressing the mesh to Draco format.\n"
-"0 = lossless compression (geometry is preserved at full precision). Valid lossy values range from 8 to 30.\n"
-"Lower values produce smaller files but lose more geometric detail; higher values preserve more detail at the cost of larger files."
-msgstr ""
-
-msgid "Associate files to Snapmaker Orca"
-msgstr ""
-
 msgid "File associations for the Microsoft Store version are managed by Windows Settings."
 msgstr ""
 
 msgid "Open Windows Default Apps Settings"
 msgstr ""
 
-msgid "Associate 3MF files to Snapmaker Orca"
-msgstr ""
-
-msgid "If enabled, this sets Snapmaker Orca as the default application to open 3MF files."
-msgstr ""
-
-msgid "Associate DRC files to Snapmaker Orca"
-msgstr ""
-
-msgid "If enabled, sets Snapmaker Orca as default application to open DRC files."
-msgstr ""
-
-msgid "Associate STL files to Snapmaker Orca"
-msgstr ""
-
-msgid "If enabled, this sets Snapmaker Orca as the default application to open STL files."
-msgstr ""
-
-msgid "Associate STEP files to Snapmaker Orca"
-msgstr ""
-
-msgid "If enabled, this sets Snapmaker Orca as the default application to open STEP files."
-msgstr ""
-
 msgid "Associate web links to Snapmaker Orca"
 msgstr ""
 
 msgid "Behaviour"
-msgstr ""
-
-msgid "Auto flush after changing..."
-msgstr ""
-
-msgid "Auto calculate flushing volumes when selected values changed"
-msgstr ""
-
-msgid "Auto arrange plate after cloning"
-msgstr ""
-
-msgid "Auto slice after changes"
-msgstr ""
-
-msgid "If enabled, Snapmaker Orca will re-slice automatically whenever slicing-related settings change."
-msgstr ""
-
-msgid "Delay in seconds before auto slicing starts, allowing multiple edits to be grouped. Use 0 to slice immediately."
-msgstr ""
-
-msgid "Show options when adding a primitive"
-msgstr ""
-
-msgid "If enabled, a dialog asks for the dimensions of a primitive shape before it is added."
-msgstr ""
-
-msgid "Remove mixed temperature restriction"
-msgstr ""
-
-msgid "With this option enabled, you can print materials with a large temperature difference together."
 msgstr ""
 
 msgid "Allow high/low temperature filament mixing"
@@ -11095,64 +14002,7 @@ msgstr ""
 msgid "High and Low Temperature Material Mixing Risk"
 msgstr ""
 
-msgid "Remember last print action"
-msgstr ""
-
-msgid "If enabled, Snapmaker Orca will remember the last selected option in the print button's dropdown (e.g. Print, Export plate sliced file, Export G-code file) and use it as the default on next startup."
-msgstr ""
-
 msgid "Show a dialog asking whether to continue slicing when memory is low"
-msgstr ""
-
-msgid "Default view type"
-msgstr ""
-
-msgid ""
-"The color scheme the sliced preview opens with.\n"
-"Automatic: Filament for multi material prints, Line Type for single material ones.\n"
-"Last used: the view type you selected last.\n"
-"Any other value always opens that view type.\n"
-"You can still switch the view type in the preview afterwards."
-msgstr ""
-
-msgid "Simplify preview while dragging"
-msgstr ""
-
-msgid ""
-"What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large prints stay responsive. The full toolpaths are restored as soon as you let go.\n"
-"Off: the full toolpaths.\n"
-"Solid model: the sliced objects and the prime tower as solid shapes in the colors of the current view, cut to the visible layer range, with its bottom and top layers and the supports drawn as toolpaths. Negative volumes are not cut out. A print made object by object, or one on a belt printer, keeps its full toolpaths.\n"
-"Shell only: every layer without its sparse infill, internal solid infill, internal bridges and gap fill, which lie under the walls and skins. Walls, top and bottom surfaces, bridges, supports and the prime tower are drawn whole, so the print looks the same from outside.\n"
-"The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill combination, takes the layers down to the nearest one with infill along."
-msgstr ""
-
-msgid "Solid model"
-msgstr ""
-
-msgid "Shell only"
-msgstr ""
-
-msgid "Dim lower layers"
-msgstr ""
-
-msgid "When scrubbing the layer slider in the sliced preview, render the layers below the current one darkened so that only the layer being viewed is shown at full brightness."
-msgstr ""
-
-msgid "Dimmed layer brightness"
-msgstr ""
-
-msgid ""
-"How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n"
-"99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option."
-msgstr ""
-
-msgid "Preset"
-msgstr ""
-
-msgid "Remember printer configuration"
-msgstr ""
-
-msgid "If enabled, Snapmaker Orca will remember and switch filament/process configuration for each printer automatically."
 msgstr ""
 
 msgid "Filament presets follow the nozzle size"
@@ -11167,121 +14017,6 @@ msgstr ""
 msgid "If enabled, an extruder whose nozzle size differs from the printer preset prints with the speeds, accelerations, jerk and line widths of the process preset of the same quality as the selected preset made for its size, at the nearest layer height. Walls, infill and every other setting stay those of the selected process preset, and values you changed in it are kept on every extruder. Values set for one extruder on the Speed or Quality page, and a process preset chosen for an extruder there, apply to that extruder whether this is on or off."
 msgstr ""
 
-msgid "Optimize filaments area height for..."
-msgstr ""
-
-msgid "filaments"
-msgstr ""
-
-msgid "Optimizes filament area maximum height by chosen filament count."
-msgstr ""
-
-msgid "Show shared profiles notification"
-msgstr ""
-
-msgid "Show a notification with a link to browse shared profiles when the selected printer is changed."
-msgstr ""
-
-msgid "Visible plugin pages"
-msgstr ""
-
-msgid "pages"
-msgstr ""
-
-msgid "Number of plugin pages shown as fixed tabs before the remaining pages collapse into a dropdown on the last tab."
-msgstr ""
-
-msgid "Draw mate connectors as a face"
-msgstr ""
-
-msgid "In the Design tab, draw a mate connector as a small face instead of the conventional disc with a roll quadrant. A face shows its orientation at a glance, without learning the disc convention. Turn this off for the conventional CAD representation."
-msgstr ""
-
-msgid "Auto-close sketch loops"
-msgstr ""
-
-msgid "Treat sketch endpoints within 0.001 mm as one joint and weld the loop shut. Off: only exactly coincident endpoints join, so a loop with a tiny gap is shown as open instead of being closed for you. Saved with each design; applies to designs started after the change."
-msgstr ""
-
-msgid "Speed dial"
-msgstr ""
-
-msgid "Open the Speed Dial from the keyboard"
-msgstr ""
-
-msgid "When enabled, the Speed Dial keyboard shortcut (Space by default) opens the action search from any page."
-msgstr ""
-
-msgid "Recent actions"
-msgstr ""
-
-#. TRN Unit shown after the number of recent actions, as in "5 actions".
-msgid "actions"
-msgstr ""
-
-msgid "How many recently launched actions to show at the top of the Speed Dial. Set to 0 to hide recent actions."
-msgstr ""
-
-msgid "Camera"
-msgstr ""
-
-msgid "Touchpad"
-msgstr ""
-
-msgid "Camera style"
-msgstr ""
-
-msgid ""
-"Select camera navigation style.\n"
-"Default: LMB+move for rotation, RMB/MMB+move for panning.\n"
-"Touchpad: Alt+move for rotation, Shift+move for panning."
-msgstr ""
-
-msgid "Orbit speed multiplier"
-msgstr ""
-
-msgid "Multiplies the orbit speed for finer or coarser camera movement."
-msgstr ""
-
-msgid "Zoom to mouse position"
-msgstr ""
-
-msgid "Zoom in towards the mouse pointer's position in the 3D view, rather than the 2D window center."
-msgstr ""
-
-msgid "Use free camera"
-msgstr ""
-
-msgid "If enabled, use free camera. If not enabled, use constrained camera."
-msgstr ""
-
-msgid "Reverse mouse zoom"
-msgstr ""
-
-msgid "If enabled, reverses the direction of zoom with mouse wheel."
-msgstr ""
-
-msgid "Pan"
-msgstr ""
-
-msgid "Left Mouse Drag"
-msgstr ""
-
-msgid "Set the action that dragging the left mouse button should perform."
-msgstr ""
-
-msgid "Middle Mouse Drag"
-msgstr ""
-
-msgid "Set the action that dragging the middle mouse button should perform."
-msgstr ""
-
-msgid "Right Mouse Drag"
-msgstr ""
-
-msgid "Set the action that dragging the right mouse button should perform."
-msgstr ""
-
 msgid "Keyboard"
 msgstr ""
 
@@ -11294,15 +14029,6 @@ msgstr ""
 msgid "Graphics"
 msgstr ""
 
-msgid "Smooth normals"
-msgstr ""
-
-msgid ""
-"Applies smooth normals to the model.\n"
-"\n"
-"Requires manual scene reload to take effect (right-click on 3D view → \"Reload All\")."
-msgstr ""
-
 msgid "Simplify distant objects"
 msgstr ""
 
@@ -11313,63 +14039,6 @@ msgid "Enable model shadows"
 msgstr ""
 
 msgid "Render soft shadows of objects on the build plate in the Prepare view. Requires OpenGL 3.3 or later."
-msgstr ""
-
-msgid "Translucent filaments"
-msgstr ""
-
-msgid "Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. Turn it off to draw every filament opaque."
-msgstr ""
-
-msgid "Phong shading"
-msgstr ""
-
-msgid "Uses Phong shading inside realistic view."
-msgstr ""
-
-msgid "Enable in Preview"
-msgstr ""
-
-msgid ""
-"Also applies realistic view to the Preview canvas, not just Prepare.\n"
-"Preview draws the full toolpath geometry, so shadows and SSAO cost considerably more there than on a plain model."
-msgstr ""
-
-msgid "SSAO ambient occlusion"
-msgstr ""
-
-msgid "Applies SSAO in realistic view."
-msgstr ""
-
-#. TRN Realistic-view shadow mode: the light stays fixed in the scene.
-msgid "Static"
-msgstr ""
-
-#. TRN Realistic-view shadow mode: the light turns with the camera.
-msgid "Orbit"
-msgstr ""
-
-msgid "Shadows"
-msgstr ""
-
-msgid ""
-"Renders cast shadows on the plate, other objects, and each object onto itself in realistic view.\n"
-"Static: the light stays fixed in the world, so the shadows are only recomputed when the scene changes.\n"
-"Orbit: the light turns with the camera, recomputing the shadows every frame the camera moves."
-msgstr ""
-
-msgid "Glossy toolpaths"
-msgstr ""
-
-msgid ""
-"Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
-"Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view."
-msgstr ""
-
-msgid "Persistent"
-msgstr ""
-
-msgid "When Outline is enabled in the 3D canvas menu, outlines visible objects even when they are not selected."
 msgstr ""
 
 msgid "The configured outline color is invalid."
@@ -11387,97 +14056,7 @@ msgstr ""
 msgid "Choose the color of the outlines of selected objects."
 msgstr ""
 
-msgid "Anti-aliasing"
-msgstr ""
-
-msgid "MSAA Multiplier"
-msgstr ""
-
-msgid ""
-"Set the Multi-Sample Anti-Aliasing level.\n"
-"Higher values result in smoother edges, but the impact on performance is exponential.\n"
-"Lower values improve performance, at the cost of jagged edges.\n"
-"If disabled, its recommended to enable FXAA to reduce jagged edges with minimal performance impact.\n"
-"\n"
-"Requires application restart."
-msgstr ""
-
-msgid "Disabled"
-msgstr ""
-
-msgid "FXAA post-processing"
-msgstr ""
-
-msgid ""
-"Applies Fast Approximate Anti-Aliasing as a screen-space pass.\n"
-"Useful for disabling or reducing the MSAA setting to improve performance.\n"
-"\n"
-"Takes effect immediately."
-msgstr ""
-
-msgid "FPS"
-msgstr ""
-
-msgid "FPS cap"
-msgstr ""
-
-msgid "(0 = unlimited)"
-msgstr ""
-
-msgid ""
-"Limits viewport frame rate to reduce GPU load and power usage.\n"
-"Set to 0 for unlimited frame rate."
-msgstr ""
-
-msgid "Reuse the 3D scene while idle"
-msgstr ""
-
-msgid ""
-"Skips redrawing the 3D scene when only the mouse cursor moves over the viewport, and reuses the previous frame's scene instead. Reduces GPU load.\n"
-"Disable it if the viewport shows stale or missing contents.\n"
-"\n"
-"Takes effect immediately."
-msgstr ""
-
-msgid "Skip unchanged frames"
-msgstr ""
-
-msgid ""
-"Skips drawing a frame altogether when it would be identical to the one already on screen.\n"
-"Only applies to frames that reuse the 3D scene, so it needs Reuse the 3D scene while idle.\n"
-"Disable it if a hover highlight, tooltip or animation stops updating.\n"
-"\n"
-"Takes effect immediately."
-msgstr ""
-
-msgid "Show FPS overlay"
-msgstr ""
-
-msgid "Displays rendering counts in the top-right corner of the viewport."
-msgstr ""
-
-msgid "FPS: frames presented to the screen per second."
-msgstr ""
-
-msgid "3D: frames per second that redrew the 3D scene."
-msgstr ""
-
 msgid "LOD: objects drawn at full / medium / small detail, see Simplify distant objects. (cached) marks a frame that reuses the 3D scene."
-msgstr ""
-
-msgid "Show render timings"
-msgstr ""
-
-msgid "Displays how many milliseconds each part of a frame that redraws the 3D scene takes, in the top-right corner of the viewport."
-msgstr ""
-
-msgid "CPU: time spent issuing the drawing commands."
-msgstr ""
-
-msgid "GPU: time the graphics card spent running them."
-msgstr ""
-
-msgid "Adds a small overhead to each frame while enabled."
 msgstr ""
 
 msgid "3D scene benchmark"
@@ -11487,18 +14066,6 @@ msgid "Run"
 msgstr ""
 
 msgid "Replaces the current project with the OrcaSliced Combo, then measures the frame rate and render timings while the camera turns around it in Prepare and Preview, and while the layer slider moves through the sliced layers."
-msgstr ""
-
-msgid "Connection"
-msgstr ""
-
-msgid "Login region"
-msgstr ""
-
-msgid "Hide login side panel"
-msgstr ""
-
-msgid "Hide the login side panel on the home page."
 msgstr ""
 
 msgid "Enable Snapmaker Space"
@@ -11511,36 +14078,6 @@ msgid "Network test"
 msgstr ""
 
 msgid "Test"
-msgstr ""
-
-msgid "Update & sync"
-msgstr ""
-
-msgid "Check for stable updates only"
-msgstr ""
-
-msgid "Snapmaker Orca checks for stable releases only. This setting cannot be changed."
-msgstr ""
-
-msgid "Filament sync mode"
-msgstr ""
-
-msgid "Choose whether sync updates both filament preset and color, or only color."
-msgstr ""
-
-msgid "Filament & Color"
-msgstr ""
-
-msgid "Color only"
-msgstr ""
-
-msgid "Update built-in presets automatically."
-msgstr ""
-
-msgid "Use encrypted file for token storage"
-msgstr ""
-
-msgid "Store authentication tokens in an encrypted file instead of the system keychain. (Requires restart)"
 msgstr ""
 
 msgid "User Experience"
@@ -11559,66 +14096,6 @@ msgid "Sends slicing results, printer connection steps and error messages to the
 msgstr ""
 
 msgid "Developer"
-msgstr ""
-
-msgid "Skip AMS blacklist check"
-msgstr ""
-
-msgid "Show unsupported presets"
-msgstr ""
-
-msgid "Show incompatible/unsupported presets in the printer and filament dropdown lists. These presets cannot be selected."
-msgstr ""
-
-msgid "Export statistics with G-code"
-msgstr ""
-
-msgid "If enabled, exporting a G-code file also writes its statistics as JSON next to it, as <name>.statistics.json, and an exported sliced 3MF file holds them inside: print time, filament and feature totals, and the same per layer and per object."
-msgstr ""
-
-msgid "Experimental Features"
-msgstr ""
-
-msgid "Keep painted feature after mesh change"
-msgstr ""
-
-msgid ""
-"Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\n"
-"Highly experimental! Slow and may create artifact."
-msgstr ""
-
-msgid "Use printer agents instead of print hosts"
-msgstr ""
-
-msgid ""
-"Route print jobs for non-Bambu printers through printer plug-in agents instead of the classic print-host upload flow.\n"
-"When disabled, Snapmaker Orca uses the legacy print-host behavior."
-msgstr ""
-
-msgid "Allow Abnormal Storage"
-msgstr ""
-
-msgid ""
-"This allows the use of Storage that is marked as abnormal by the Printer.\n"
-"Use at your own risk, can cause issues!"
-msgstr ""
-
-msgid "Log Level"
-msgstr ""
-
-msgid "fatal"
-msgstr ""
-
-msgid "error"
-msgstr ""
-
-msgid "warning"
-msgstr ""
-
-msgid "debug"
-msgstr ""
-
-msgid "trace"
 msgstr ""
 
 msgid "Debug"
@@ -12961,6 +15438,9 @@ msgstr ""
 msgid "Top/bottom shells"
 msgstr ""
 
+msgid "Speed definition"
+msgstr ""
+
 msgid "First layer speed"
 msgstr ""
 
@@ -12974,6 +15454,9 @@ msgid "This is the speed for various overhang degrees. Overhang degrees are expr
 msgstr ""
 
 msgid "Set speed for external and internal bridges"
+msgstr ""
+
+msgid "Set volumetric speed for external and internal bridges"
 msgstr ""
 
 msgid "Travel speed"
@@ -13313,6 +15796,9 @@ msgstr ""
 msgid "Wipe tower parameters"
 msgstr ""
 
+msgid "Prime volume"
+msgstr ""
+
 msgid "Multi Filament"
 msgstr ""
 
@@ -13377,6 +15863,12 @@ msgid "The selected printer does not support chamber temperature control."
 msgstr ""
 
 msgid "Set nonzero volumetric speed coefficients before enabling adaptive volumetric speed."
+msgstr ""
+
+msgid "Select wipe tower Type 1 in the printer settings to use this setting."
+msgstr ""
+
+msgid "Select wipe tower Type 1 on a printer whose extruder holds more than one nozzle to use this setting."
 msgstr ""
 
 msgid "Enable multitool ramming to edit this setting."
@@ -13985,9 +16477,6 @@ msgstr ""
 msgid "Transfer"
 msgstr ""
 
-msgid "Don't save"
-msgstr ""
-
 msgid "Discard"
 msgstr ""
 
@@ -14542,12 +17031,6 @@ msgid "Printer update service is unavailable."
 msgstr ""
 
 msgid "Failed to check for new printers."
-msgstr ""
-
-msgid "The configuration package is changed in previous Config Guide"
-msgstr ""
-
-msgid "Configuration package changed"
 msgstr ""
 
 msgid "Pan View"
@@ -15227,12 +17710,12 @@ msgstr ""
 msgid "Multi-color prints in IDEX/IQEX parallel modes require a Span tool on the primary's gantry — without one, the mode doesn't declare a within-gantry multicolor partner. Either reduce the print to a single filament, switch to Primary mode, or open the printer settings IDEX/IQEX Modes editor and mark a tool on the primary's gantry as Span."
 msgstr ""
 
-#. TRN %1% is a list of tools such as "T0/T1", %2% a filament number.
+#. TRN %1% is a list of tools such as "T1/T2", %2% a filament number.
 #, possible-boost-format
 msgid "In this Span mode, colors are printed only by %1%, but filament %2% isn't routed to any tool. Use filaments routed to %1%, or switch this plate to Primary mode."
 msgstr ""
 
-#. TRN %1% is a list of tools such as "T0/T1", %2% a filament number, %3% a tool number.
+#. TRN %1% is a list of tools such as "T1/T2", %2% a filament number, %3% a tool number.
 #, possible-boost-format
 msgid "In this Span mode, colors are printed only by %1%, but filament %2% is routed to T%3%. Use filaments routed to %1%, or switch this plate to Primary mode."
 msgstr ""
@@ -15421,6 +17904,11 @@ msgstr ""
 msgid "Spiral vase mode needs no sparse infill, one wall loop and no top shell layers, but the object %1% uses other values, so it will not print as a continuous spiral."
 msgstr ""
 
+#. TRN %1% is the object name.
+#, possible-boost-format
+msgid "The sparse infill of the object %1% uses the Crossing strategy with more than 3 lines. Its walls overlap over a large area at every crossing, which can over-extrude there and make the nozzle scrape the infill. Use the Non-crossing strategy or fewer lines."
+msgstr ""
+
 #, possible-boost-format
 msgid "While the object %1% itself fits the build volume, it exceeds the maximum build volume height because of material shrinkage compensation."
 msgstr ""
@@ -15437,6 +17925,9 @@ msgid "The object %1% exceeds the maximum build volume height."
 msgstr ""
 
 msgid "Variable layer height is not supported with Organic supports."
+msgstr ""
+
+msgid "The brim filament cannot be a mixed filament."
 msgstr ""
 
 msgid "The wipe tower filament cannot be a mixed filament."
@@ -16364,10 +18855,15 @@ msgstr ""
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
-"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
+"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
 msgstr ""
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This is the distance from the model to the outermost brim line."
@@ -16439,7 +18935,9 @@ msgstr ""
 msgid "Combine multiple brims into one when they are close to each other. This can improve brim adhesion."
 msgstr ""
 
-msgid "Brim ears"
+msgid ""
+"Filament to print the brim.\n"
+"\"Default\" prints it with the first filament that prints the object on the first layer."
 msgstr ""
 
 msgid "Only draw brim over the sharp edges of the model."
@@ -16847,13 +19345,19 @@ msgstr ""
 msgid "Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
+msgid ""
+"This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Small perimeters"
 msgstr ""
 
-msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
+msgid ""
+"This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Small perimeters threshold"
@@ -16865,13 +19369,91 @@ msgstr ""
 msgid "Small support perimeters"
 msgstr ""
 
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Small support perimeters threshold"
 msgstr ""
 
 msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr ""
+
+msgid "Volumetric speeds"
+msgstr ""
+
+msgid ""
+"Set the speed of each feature as a volumetric flow (mm³/s) instead of a linear speed (mm/s). Each line is then printed at its feature's flow divided by the line's cross section, so lines of different width or height extrude the same flow. A volumetric speed expressed as a percentage is calculated on the filament's \"Max volumetric speed\", which still limits every speed, as \"Max external volumetric speed\" does for the visible features.\n"
+"\n"
+"Small perimeter, overhang, ironing and travel speeds keep their own settings, applied over the resulting speeds. Calibration prints ignore this option."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid "First layer volumetric speed"
+msgstr ""
+
+msgid "mm³/s or %"
+msgstr ""
+
+msgid "First layer infill"
+msgstr ""
+
+msgid "First layer infill volumetric speed"
+msgstr ""
+
+msgid "Outer wall volumetric speed"
+msgstr ""
+
+msgid "Inner wall volumetric speed"
+msgstr ""
+
+msgid "Sparse infill volumetric speed"
+msgstr ""
+
+msgid "Internal solid infill volumetric speed"
+msgstr ""
+
+msgid "Top surface volumetric speed"
+msgstr ""
+
+msgid "Gap infill volumetric speed"
+msgstr ""
+
+msgid "Support volumetric speed"
+msgstr ""
+
+msgid "Support interface volumetric speed"
+msgstr ""
+
+msgid "External bridge volumetric speed"
+msgstr ""
+
+msgid "Internal bridge volumetric speed"
 msgstr ""
 
 msgid "Walls printing order"
@@ -17174,6 +19756,15 @@ msgid "Volumetric speed when flushing filament. 0 indicates the max volumetric s
 msgstr ""
 
 msgid "This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero."
+msgstr ""
+
+msgid "Max external volumetric speed"
+msgstr ""
+
+msgid ""
+"Lower volumetric speed limit for the visible external features: outer walls, external bridges and overhang walls, and top surfaces that are not ironed. It applies on top of the max volumetric speed. 0 means no extra limit.\n"
+"\n"
+"Set it to the highest flow at which this material still prints glossy, to keep the surface finish while the rest of the print runs at the max volumetric speed."
 msgstr ""
 
 msgid "Filament load time"
@@ -17555,6 +20146,22 @@ msgstr ""
 msgid "Using multiple lines for the infill pattern, if supported by infill pattern."
 msgstr ""
 
+msgid "Sparse infill strategy"
+msgstr ""
+
+msgid ""
+"How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and Support Cubic patterns meet.\n"
+" - Default: crossing with a single line, non-crossing with multiline infill.\n"
+" - Crossing: the lines run straight across each other. With multiline infill, the lines of two walls overlap where they cross.\n"
+" - Non-crossing: the lines turn back where they meet instead of crossing, so the walls touch without overlapping."
+msgstr ""
+
+msgid "Crossing"
+msgstr ""
+
+msgid "Non-crossing"
+msgstr ""
+
 msgid "Adaptive density (experimental)"
 msgstr ""
 
@@ -17759,13 +20366,16 @@ msgstr ""
 msgid "Height of the first layer. Making the first layer height thicker can improve build plate adhesion."
 msgstr ""
 
-msgid "This is the speed for the walls and brim of the first layer."
+msgid ""
+"This is the speed for the walls and brim of the first layer.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
 msgstr ""
 
-msgid "First layer infill"
-msgstr ""
-
-msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
+msgid ""
+"This is the speed for the first layer except for walls and brim, such as infill, gap fill and support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "First layer travel speed"
@@ -18000,7 +20610,10 @@ msgstr ""
 msgid "Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, bottom and solid infill and, if using the classic perimeter generator, to wall gap fill."
 msgstr ""
 
-msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
+msgid ""
+"This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Precise Z height"
@@ -18443,7 +21056,10 @@ msgstr ""
 msgid "This parameter grows the top/bottom/solid layers by the specified mm to anchor them into the sparse infill and support the perimeters above. Can be a %% of the width of the perimeters."
 msgstr ""
 
-msgid "This is the speed for internal sparse infill."
+msgid ""
+"This is the speed for internal sparse infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Inherits profile"
@@ -18539,7 +21155,10 @@ msgstr ""
 msgid "The distance to keep from the edges. A value of 0 sets this to half of the nozzle diameter."
 msgstr ""
 
-msgid "This is the print speed for ironing lines."
+msgid ""
+"This is the print speed for ironing lines.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Ironing angle offset"
@@ -19094,7 +21713,10 @@ msgstr ""
 msgid "Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for inner walls."
+msgid ""
+"This is the speed for inner walls.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This is the number of walls per layer."
@@ -19807,7 +22429,10 @@ msgstr ""
 msgid "Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for internal solid infill, not including the top or bottom surface."
+msgid ""
+"This is the speed for internal solid infill, not including the top or bottom surface.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam."
@@ -19928,10 +22553,10 @@ msgstr ""
 msgid "Number of independent toolheads per gantry along X. 2 for IDEX-style."
 msgstr ""
 
-msgid "Tool 0 Position"
+msgid "Tool 1 Position"
 msgstr ""
 
-msgid "Physical position on the bed where tool T0 (index 0) is located. Determines how tool indices map to bed zones. For single-gantry setups (IDEX) only left/right matters; for dual-gantry setups (IQEX) all four corners are selectable (front = lower Y / near the operator, rear = higher Y / back of machine)."
+msgid "Physical position on the bed where tool T1 is located. Determines how tool indices map to bed zones. For single-gantry setups (IDEX) only left/right matters; for dual-gantry setups (IQEX) all four corners are selectable (front = lower Y / near the operator, rear = higher Y / back of machine)."
 msgstr ""
 
 msgid "Nozzle Clearance X"
@@ -20299,7 +22924,10 @@ msgstr ""
 msgid "This is the spacing of bottom interface lines. 0 means solid interface."
 msgstr ""
 
-msgid "This is the speed for support interfaces."
+msgid ""
+"This is the speed for support interfaces.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Base pattern"
@@ -20340,7 +22968,10 @@ msgstr ""
 msgid "Expand (+) or shrink (-) the horizontal span of normal support."
 msgstr ""
 
-msgid "This is the speed for support."
+msgid ""
+"This is the speed for support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid ""
@@ -20699,7 +23330,10 @@ msgstr ""
 msgid "Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for solid top surface infill."
+msgid ""
+"This is the speed for solid top surface infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Top shell layers"
@@ -20796,9 +23430,6 @@ msgid "Flush multiplier (Fast mode)"
 msgstr ""
 
 msgid "The flush multiplier used in fast purge mode."
-msgstr ""
-
-msgid "Prime volume"
 msgstr ""
 
 msgid "This is the volume of material to prime the extruder with on the tower."
@@ -21444,10 +24075,43 @@ msgstr ""
 msgid "Load and store settings at the given directory. This is useful for maintaining different profiles or including configurations from a network storage."
 msgstr ""
 
+msgid "Start the MCP server for AI agents on 127.0.0.1 for this run, whatever the preference says."
+msgstr ""
+
+msgid "MCP server port"
+msgstr ""
+
+msgid "Start the MCP server for this run on this port, as --mcp does. 0 takes the port from the preference, or 13619."
+msgstr ""
+
+msgid "MCP stdio bridge"
+msgstr ""
+
+msgid "Act as an MCP server on standard input and output for clients that cannot use HTTP, forwarding to the running Snapmaker Orca (started with --mcp when none answers)."
+msgstr ""
+
+msgid "Run a replay or script"
+msgstr ""
+
+msgid "Run a replay (.json) or a Python script (.py) once the GUI is ready, then exit: 0 when it passed or finished, 1 when a step failed or the script did not finish, 2 when the file is invalid or cannot be read."
+msgstr ""
+
+msgid "Unrestricted Python scripts"
+msgstr ""
+
+msgid "Let Python scripts bypass the permission checks for this run, whatever the preference says."
+msgstr ""
+
+msgid "Design tab"
+msgstr ""
+
+msgid "Show the Design tab and offer its commands for this run, whatever the CAD feature preference says."
+msgstr ""
+
 msgid "Output directory"
 msgstr ""
 
-msgid "This is the output directory for exported files."
+msgid "This is the output directory for exported files. With --run, it is where the run's files go: a replay's result.json and screenshots, and the files saved without a path."
 msgstr ""
 
 msgid "Export statistics"
@@ -22107,9 +24771,6 @@ msgid "New extruder retracted length"
 msgstr ""
 
 msgid "Retraction length still applied to the incoming extruder from when it was parked."
-msgstr ""
-
-msgid "Outer wall volumetric speed"
 msgstr ""
 
 msgid "Volumetric speed used for the outer wall."
@@ -22825,9 +25486,6 @@ msgid ""
 "Value step: >= %.3f"
 msgstr ""
 
-msgid "The name cannot be empty."
-msgstr ""
-
 #, possible-c-format, possible-boost-format
 msgid "The selected preset: %s was not found."
 msgstr ""
@@ -23063,9 +25721,6 @@ msgstr ""
 msgid "Fine Calibration based on flow ratio"
 msgstr ""
 
-msgid "Title"
-msgstr ""
-
 msgid "A test model will be printed. Please clear the build plate and place it back to the hot bed before calibration."
 msgstr ""
 
@@ -23239,6 +25894,14 @@ msgid ""
 "Turn scaling off only if you wish to print the reference model exactly as-is."
 msgstr ""
 
+msgid "Filament: "
+msgstr ""
+
+#. TRN %1% is a filament preset name, %2% the number of the extruder that prints it.
+#, possible-boost-format
+msgid "%1% (Extruder %2%)"
+msgstr ""
+
 msgid "PA Calibration"
 msgstr ""
 
@@ -23297,27 +25960,6 @@ msgid "Not enabled yet on belt printers — use the PA Tower method instead."
 msgstr ""
 
 msgid "Temperature calibration"
-msgstr ""
-
-msgid "PLA"
-msgstr ""
-
-msgid "ABS/ASA"
-msgstr ""
-
-msgid "PETG"
-msgstr ""
-
-msgid "PCTG"
-msgstr ""
-
-msgid "TPU"
-msgstr ""
-
-msgid "PA-CF"
-msgstr ""
-
-msgid "PET-CF"
 msgstr ""
 
 msgid "Test model"
@@ -23572,9 +26214,6 @@ msgstr ""
 msgid "Only materials of the same type can be selected."
 msgstr ""
 
-msgid "Send G-code to printer host"
-msgstr ""
-
 msgid "Upload to Printer Host with the following filename:"
 msgstr ""
 
@@ -23608,6 +26247,9 @@ msgid "Time-lapse"
 msgstr ""
 
 msgid "Enable IFS"
+msgstr ""
+
+msgid "Flow calibration"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -23725,9 +26367,6 @@ msgid "The printer did not report any filament slots, so the print will use the 
 msgstr ""
 
 msgid "Unable to perform boolean operation on selected parts"
-msgstr ""
-
-msgid "Mesh Boolean"
 msgstr ""
 
 msgid "Union"
@@ -25389,9 +28028,6 @@ msgstr ""
 msgid "Export Presets"
 msgstr ""
 
-msgid "Show in folder"
-msgstr ""
-
 msgid "Delete bundle"
 msgstr ""
 
@@ -25958,17 +28594,10 @@ msgstr ""
 msgid "Add material (extrude / revolve / sweep / loft / thicken / rib)"
 msgstr ""
 
-msgctxt "Design"
-msgid "Extrude"
-msgstr ""
-
 msgid "Extrude a sketch profile, or push/pull a picked face"
 msgstr ""
 
 msgid "Create a sketch, or pick a solid face, first"
-msgstr ""
-
-msgid "Revolve"
 msgstr ""
 
 msgid "Revolve a profile about an axis"
@@ -25977,25 +28606,16 @@ msgstr ""
 msgid "Create a sketch profile to revolve first"
 msgstr ""
 
-msgid "Sweep"
-msgstr ""
-
 msgid "Sweep a profile along a path"
 msgstr ""
 
 msgid "Create a profile sketch to sweep first"
 msgstr ""
 
-msgid "Loft"
-msgstr ""
-
 msgid "Loft (skin) between two or more profiles"
 msgstr ""
 
 msgid "Create at least two profile sketches to loft"
-msgstr ""
-
-msgid "Thicken"
 msgstr ""
 
 msgid "Offset a solid face into a thin plate (new body)"
@@ -26008,10 +28628,6 @@ msgstr ""
 msgid "Body %zu"
 msgstr ""
 
-msgctxt "Design"
-msgid "Rib"
-msgstr ""
-
 msgid "Grow a thin wall from an open sketch line, fused to a body"
 msgstr ""
 
@@ -26019,10 +28635,6 @@ msgid "Rib needs a solid body — add or import one first"
 msgstr ""
 
 msgid "Create a sketch with an open line first"
-msgstr ""
-
-msgctxt "Design"
-msgid "Pattern"
 msgstr ""
 
 msgid "Create a solid body to pattern first"
@@ -26034,28 +28646,16 @@ msgstr ""
 msgid "Surface (extrude / revolve / loft / fill / offset / thicken)"
 msgstr ""
 
-msgid "Surface Extrude"
-msgstr ""
-
 msgid "Extrude a sketch into a sheet body (no end caps)"
 msgstr ""
 
 msgid "Create a sketch first"
 msgstr ""
 
-msgid "Surface Revolve"
-msgstr ""
-
 msgid "Revolve a sketch profile into a sheet body"
 msgstr ""
 
-msgid "Surface Loft"
-msgstr ""
-
 msgid "Loft (skin) between 2+ profiles, open (no end caps)"
-msgstr ""
-
-msgid "Surface Fill"
 msgstr ""
 
 msgid "Fill a sketch boundary with a smooth face"
@@ -26064,16 +28664,10 @@ msgstr ""
 msgid "Create a sketch profile to fill first"
 msgstr ""
 
-msgid "Surface Offset"
-msgstr ""
-
 msgid "Offset a sheet body's shell by a signed distance"
 msgstr ""
 
 msgid "No sheet body to offset — create a surface feature first"
-msgstr ""
-
-msgid "Thicken Surface"
 msgstr ""
 
 msgid "Thicken a sheet body into a solid"
@@ -26085,43 +28679,22 @@ msgstr ""
 msgid "Datum / Curve (plane / axis / coord sys / helix / project)"
 msgstr ""
 
-msgctxt "Design"
-msgid "Plane"
-msgstr ""
-
 msgid "Reference plane (offset / tilt / midplane / tangent / two edges / coincident)"
-msgstr ""
-
-msgid "Axis"
 msgstr ""
 
 msgid "Datum axis (two points, face normal, cylinder centerline, two planes, along edge)"
 msgstr ""
 
-msgid "Coordinate system"
-msgstr ""
-
 msgid "Datum coordinate system (world point, or face + direction edge)"
 msgstr ""
 
-msgid "Helix"
-msgstr ""
-
 msgid "Helical curve (spring path) — use as a sweep path for coils / springs / augers"
-msgstr ""
-
-msgctxt "Design"
-msgid "Project"
 msgstr ""
 
 msgid "Project body edges onto a plane as sketch entities"
 msgstr ""
 
 msgid "Project needs a body — add or import one first"
-msgstr ""
-
-#, possible-c-format, possible-boost-format
-msgid "Face %d"
 msgstr ""
 
 msgid "(all edges)"
@@ -26136,17 +28709,10 @@ msgstr ""
 msgid "Transform needs a body — add or import one first"
 msgstr ""
 
-msgctxt "Design"
-msgid "Mirror"
-msgstr ""
-
 msgid "Reflect a body about a plane"
 msgstr ""
 
 msgid "Mirror needs a body — add or import one first"
-msgstr ""
-
-msgid "Mate"
 msgstr ""
 
 msgid "Assembly: align two coordinate systems (fastened, planar, revolute, slider, cylindrical)"
@@ -26188,14 +28754,7 @@ msgstr ""
 msgid "Tilt a picked face by a draft angle"
 msgstr ""
 
-msgctxt "Design"
-msgid "Shell"
-msgstr ""
-
 msgid "Hollow the body to a wall thickness, opening a picked face"
-msgstr ""
-
-msgid "Delete Face"
 msgstr ""
 
 msgid "Remove faces from a body and heal the solid"
@@ -26210,17 +28769,10 @@ msgstr ""
 msgid "Hole / thread"
 msgstr ""
 
-msgctxt "Design"
-msgid "Hole"
-msgstr ""
-
 msgid "Drill a hole, centered on a picked face or placed on a plane"
 msgstr ""
 
 msgid "Pick a face or a plane to drill into"
-msgstr ""
-
-msgid "Thread"
 msgstr ""
 
 msgid "Thread a cylindrical surface (inner bore / outer) or a circular edge"
@@ -26371,13 +28923,7 @@ msgstr ""
 msgid "Fillet / chamfer"
 msgstr ""
 
-msgid "Fillet"
-msgstr ""
-
 msgid "Pick two lines, then drag the arrow or click the radius to set it"
-msgstr ""
-
-msgid "Chamfer"
 msgstr ""
 
 msgid "Pick two lines, then drag the arrow or click the distance to set it"
@@ -26574,9 +29120,6 @@ msgstr ""
 msgid "Choose how Commit to Plate sends the bodies"
 msgstr ""
 
-msgid "Commit to Plate"
-msgstr ""
-
 msgid "All bodies become one object with a part per body, keeping their relative positions"
 msgstr ""
 
@@ -26590,9 +29133,6 @@ msgid "Width / X"
 msgstr ""
 
 msgid "Height / Y"
-msgstr ""
-
-msgid "Sketch"
 msgstr ""
 
 msgid "Distance X"
@@ -26754,9 +29294,6 @@ msgstr ""
 msgid "Total angle (°)"
 msgstr ""
 
-msgid "Boolean"
-msgstr ""
-
 msgid "Subtract"
 msgstr ""
 
@@ -26764,10 +29301,6 @@ msgid "Target (kept)"
 msgstr ""
 
 msgid "Keep tool body"
-msgstr ""
-
-msgctxt "Design"
-msgid "Cut"
 msgstr ""
 
 msgid "Body"
@@ -26861,9 +29394,6 @@ msgid "(pick a side face)"
 msgstr ""
 
 msgid "Face"
-msgstr ""
-
-msgid "Draft"
 msgstr ""
 
 msgid "Pick a side face, then set the draft angle. The face pivots about the body base."
@@ -27152,6 +29682,12 @@ msgstr ""
 msgid "Sketch updated"
 msgstr ""
 
+#. TRN Design tab status after Confirm on a sketch re-opened for editing. %1% is why the model could
+#. not be rebuilt with the edited sketch, such as a fillet that no longer fits.
+#, possible-boost-format
+msgid "The sketch could not be replaced: %1%"
+msgstr ""
+
 #, possible-c-format
 msgid "Sketch created (%zu driving dim) — select it, then right-click to Extrude"
 msgid_plural "Sketch created (%zu driving dims) — select it, then right-click to Extrude"
@@ -27308,9 +29844,6 @@ msgstr ""
 msgid "STEP import failed: %s"
 msgstr ""
 
-msgid "Rebuilding model…"
-msgstr ""
-
 #, possible-c-format, possible-boost-format
 msgid "Imported %d solid — pick a face or edge, then Fillet / Cut / Shell to modify"
 msgid_plural "Imported %d solids — pick a face or edge, then Fillet / Cut / Shell to modify"
@@ -27356,9 +29889,6 @@ msgid "Mesh conversion failed: %s"
 msgstr ""
 
 msgid "Mesh conversion produced no geometry"
-msgstr ""
-
-msgid "Mesh"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -27884,21 +30414,6 @@ msgstr ""
 msgid "Click a solid EDGE in the viewport"
 msgstr ""
 
-msgid "An angled plane needs an edge to tilt about — pick Edge A"
-msgstr ""
-
-msgid "A midplane needs two faces — pick Face A and Face B"
-msgstr ""
-
-msgid "Face A and Face B are the same face — a midplane needs two different faces"
-msgstr ""
-
-msgid "A tangent plane needs a cylindrical face — pick Face A"
-msgstr ""
-
-msgid "This plane needs two edges — pick Edge A and Edge B"
-msgstr ""
-
 msgid "Plane added — pick it as a sketch plane"
 msgstr ""
 
@@ -28287,13 +30802,13 @@ msgstr ""
 msgid "On a stored face"
 msgstr ""
 
-msgid "Editing sketch — drag a handle or double-click a dimension to edit it"
-msgstr ""
-
 msgid "An imported solid has no parameters — use Transform to move or rotate it"
 msgstr ""
 
 msgid "This feature type can't be edited yet"
+msgstr ""
+
+msgid "Editing sketch — drag a handle or double-click a dimension to edit it"
 msgstr ""
 
 msgid "Nothing to export — add a feature first"
@@ -28328,10 +30843,10 @@ msgstr ""
 msgid "All bodies hidden — show one before committing"
 msgstr ""
 
-msgid "Design Assembly"
+msgid "Design Body"
 msgstr ""
 
-msgid "Design Body"
+msgid "Design Assembly"
 msgstr ""
 
 #, possible-c-format
@@ -28443,10 +30958,6 @@ msgid "Select a variable first"
 msgstr ""
 
 msgid "Edit Variable"
-msgstr ""
-
-#, possible-c-format, possible-boost-format
-msgid "Variable '%s' could not be removed (likely still referenced by a feature expression): %s"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -28673,16 +31184,6 @@ msgid "Trim the body with a plane — drag the offset arrow; keep one half or bo
 msgstr ""
 
 msgctxt "Design"
-msgid "Split"
-msgstr ""
-
-msgid "Split needs a solid body — add or import one first"
-msgstr ""
-
-msgid "Split the body along a picked face into two solids"
-msgstr ""
-
-msgctxt "Design"
 msgid "Fillet"
 msgstr ""
 
@@ -28805,7 +31306,7 @@ msgstr ""
 msgid "Select a feature, or a body, to rename it"
 msgstr ""
 
-msgid "Give this feature a name you will recognise in the tree (a body takes its name from the feature that makes it)"
+msgid "Give the selected feature, or the selected body, a name you will recognise in its list"
 msgstr ""
 
 msgctxt "Design"
@@ -29079,6 +31580,146 @@ msgid "Angle / distance…"
 msgstr ""
 
 msgid "Type the angle between two lines, or the distance between the two picks"
+msgstr ""
+
+msgctxt "Design"
+msgid "Describe design"
+msgstr ""
+
+msgctxt "Design"
+msgid "Feature describe"
+msgstr ""
+
+msgctxt "Design"
+msgid "Body describe"
+msgstr ""
+
+msgctxt "Design"
+msgid "Body section"
+msgstr ""
+
+msgctxt "Design"
+msgid "Body compare"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch describe"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch validate"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch list constraints"
+msgstr ""
+
+msgctxt "Design"
+msgid "Import step"
+msgstr ""
+
+msgctxt "Design"
+msgid "Import mesh"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch blend curve"
+msgstr ""
+
+msgctxt "Design"
+msgid "Set variable"
+msgstr ""
+
+msgctxt "Design"
+msgid "Feature set expression"
+msgstr ""
+
+msgctxt "Design"
+msgid "Feature move"
+msgstr ""
+
+msgctxt "Design"
+msgid "Feature suppress"
+msgstr ""
+
+msgctxt "Design"
+msgid "Feature rename"
+msgstr ""
+
+msgctxt "Design"
+msgid "Body set"
+msgstr ""
+
+msgctxt "Design"
+msgid "Commit to plate"
+msgstr ""
+
+msgctxt "Design"
+msgid "New design"
+msgstr ""
+
+msgctxt "Design"
+msgid "Export step"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch finish"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch cancel"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch edit"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch draw"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch select"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch repair"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch set value"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch transform"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch pattern"
+msgstr ""
+
+msgctxt "Design"
+msgid "Sketch delete constraint"
+msgstr ""
+
+msgctxt "Design"
+msgid "Align types"
+msgstr ""
+
+msgctxt "Design"
+msgid "Select geometry"
+msgstr ""
+
+msgctxt "Design"
+msgid "Confirm tool"
+msgstr ""
+
+msgctxt "Design"
+msgid "Cancel tool"
+msgstr ""
+
+msgctxt "Design"
+msgid "Place body"
 msgstr ""
 
 msgid "Type the text to insert"
@@ -29433,6 +32074,24 @@ msgstr ""
 
 #, possible-boost-format
 msgid "needs a cylindrical face at both ends — connector %1% is on a curved face"
+msgstr ""
+
+msgid "A picked face or edge is no longer on the model — pick it again"
+msgstr ""
+
+msgid "An angled plane needs an edge to tilt about — pick Edge A"
+msgstr ""
+
+msgid "A midplane needs two faces — pick Face A and Face B"
+msgstr ""
+
+msgid "Face A and Face B are the same face — a midplane needs two different faces"
+msgstr ""
+
+msgid "A tangent plane needs a cylindrical face — pick Face A"
+msgstr ""
+
+msgid "This plane needs two edges — pick Edge A and Edge B"
 msgstr ""
 
 #. TRN Datum plane entry in the reference plane list. %1% is the plane name.
@@ -32248,9 +34907,6 @@ msgid_plural "Preview: %1% triangles"
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "Steps"
-msgstr ""
-
 msgid "Splits every triangle of the model into four, this many times over. Each step quadruples the count - 3 turns 100 k triangles into 6.4 M - so prefer refining only the painted area unless you need the whole model finer."
 msgstr ""
 
@@ -32475,9 +35131,6 @@ msgid "Import model only"
 msgstr ""
 
 msgid "Accurate"
-msgstr ""
-
-msgid "Balanced"
 msgstr ""
 
 msgid "Quick"
@@ -32714,6 +35367,11 @@ msgstr ""
 msgid "Failed to install plugin package. See the log for details."
 msgstr ""
 
+#, possible-boost-format
+msgid "Plugin installation failed: %1%"
+msgstr ""
+
+#. TRN %s is a plugin's name.
 #, possible-c-format, possible-boost-format
 msgid ""
 "Plugin \"%s\" is already installed.\n"
@@ -32831,9 +35489,6 @@ msgstr ""
 msgid "Date"
 msgstr ""
 
-msgid "Changes"
-msgstr ""
-
 msgid "No changelog available"
 msgstr ""
 
@@ -32919,7 +35574,43 @@ msgctxt "Permission category"
 msgid "Events"
 msgstr ""
 
-msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
+msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but does not cover create or delete events such as os.mkdir and os.remove."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Create"
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Delete"
+msgstr ""
+
+msgid "File system: Create"
+msgstr ""
+
+msgid "File system: Delete"
+msgstr ""
+
+msgid "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "None"
+msgstr ""
+
+msgid "Selected folders"
+msgstr ""
+
+msgid "All folders"
+msgstr ""
+
+msgid "Absolute folder path"
+msgstr ""
+
+msgid "Add a folder to save selected-folder access. No selected folders are saved until you add one."
+msgstr ""
+
+msgid "The wildcard is ignored when combined with folder paths. Remove it or choose all folders."
 msgstr ""
 
 msgid "C:\\path\\to\\directory\\*"
@@ -32931,13 +35622,20 @@ msgstr ""
 msgid "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access."
 msgstr ""
 
-msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
+msgid "Executable grants cover all arguments. CommandLine: entries cover only the exact command line."
 msgstr ""
 
-msgid "Exact audited value"
+msgid "Executable or command name"
 msgstr ""
 
 msgid "Allow this plugin to create threads."
+msgstr ""
+
+#. TRN The name of a plugin permission: calling OrcaSlicer's tools, the commands AI agents call (MCP tools).
+msgid "Snapmaker Orca tools"
+msgstr ""
+
+msgid "Allow this plugin to call Snapmaker Orca's tools, as AI agents do: change your project, presets and files, run post-processing scripts, and answer dialogs, permission requests included."
 msgstr ""
 
 msgid "Enter a category and event separated by a colon, such as Socket:socket.__new__."
@@ -33131,7 +35829,7 @@ msgstr ""
 msgid ""
 "Enable full access for \"%s\"?\n"
 "\n"
-"Full access turns off permission auditing for this plugin: its file system, network, process, thread and event permissions are no longer checked. The plugin can read and write most files your user account can access, including startup scripts, SSH keys and a writable OrcaSlicer installation. Modifying startup or application files can let code run outside these checks. Direct Python access to OrcaSlicer's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted. Full access is not a sandbox.\n"
+"Full access turns off permission auditing for this plugin: its file system, network, process, thread, event and Snapmaker Orca tools permissions are no longer checked. The plugin can read and write most files your user account can access, including startup scripts, SSH keys and a writable Snapmaker Orca installation. Modifying startup or application files can let code run outside these checks. Direct Python access to Snapmaker Orca's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted. Full access is not a sandbox.\n"
 "\n"
 "Only enable this for a plugin you trust."
 msgstr ""
@@ -33139,28 +35837,50 @@ msgstr ""
 msgid "Invalid permission save request."
 msgstr ""
 
+#, possible-c-format, possible-boost-format
+msgid ""
+"Allow \"%s\" to delete entries in all folders?\n"
+"\n"
+"This includes deleting existing files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Allow \"%s\" to create entries in all folders?\n"
+"\n"
+"This includes creating files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+msgid "Failed to save permissions."
+msgstr ""
+
 #, possible-boost-format
 msgid "Cannot save \"%1%\": %2%"
 msgstr ""
 
-msgid "Failed to save permissions."
+#, possible-boost-format
+msgid ""
+"Allow \"%1%\" to delete entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including existing files and folders in nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Allow \"%1%\" to create entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
 msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Permissions saved for \"%s\"."
 msgstr ""
 
-msgid "Failed to unload plugin."
+msgid "Downloading plugin"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Deactivated \"%s\"."
-msgstr ""
-
-msgid "Unauthorized cloud plugins cannot be installed."
-msgstr ""
-
-msgid "Plugin manifest was not found."
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -33173,12 +35893,6 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Disabled \"%s\"."
-msgstr ""
-
-msgid "Downloading plugin"
-msgstr ""
-
-msgid "Plugin download failed."
 msgstr ""
 
 msgid "Configuration saved."
@@ -33224,9 +35938,6 @@ msgid ""
 "This permanently removes the plugin folder."
 msgstr ""
 
-msgid "Failed to delete plugin."
-msgstr ""
-
 #, possible-c-format, possible-boost-format
 msgid "Deleted \"%s\"."
 msgstr ""
@@ -33244,9 +35955,6 @@ msgid ""
 "This will stop tracking the plugin and delete any local plugin files."
 msgstr ""
 
-msgid "Failed to unsubscribe plugin."
-msgstr ""
-
 #, possible-c-format, possible-boost-format
 msgid "Unsubscribed \"%s\"."
 msgstr ""
@@ -33257,20 +35965,8 @@ msgstr ""
 msgid "Deleting local files and unsubscribing plugin..."
 msgstr ""
 
-msgid "Plugin not found."
-msgstr ""
-
-msgid "Refusing to clear a plugin cache outside the local plugin directory."
-msgstr ""
-
-#, possible-boost-format
-msgid "Failed to clear plugin cache: %1%"
-msgstr ""
-
-msgid "Plugin failed to load."
-msgstr ""
-
-msgid "Plugin reloaded, but failed to restore the inactive state."
+#, possible-c-format, possible-boost-format
+msgid "Reloaded \"%s\"."
 msgstr ""
 
 msgid "Reloading plugin"
@@ -33280,10 +35976,6 @@ msgid "Unknown plugin reload error."
 msgstr ""
 
 msgid "Failed to reload plugin."
-msgstr ""
-
-#, possible-c-format, possible-boost-format
-msgid "Reloaded \"%s\"."
 msgstr ""
 
 msgid "Printer Connection"
@@ -33719,9 +36411,6 @@ msgstr ""
 msgid "Edit Mode"
 msgstr ""
 
-msgid "Run Script"
-msgstr ""
-
 msgid "Add user script"
 msgstr ""
 
@@ -33805,10 +36494,80 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
+"Plugin \"%s\" is requesting to create files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
 "Plugin \"%s\" is requesting permission for the Python audit event \"%s\".\n"
 "\n"
 "This operation does not expose a target the audit hook can display."
 msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
@@ -33832,29 +36591,29 @@ msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to create the following file:\n"
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to create the following files:\n"
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
 msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to delete the following file:\n"
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to delete the following files:\n"
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -33876,11 +36635,43 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to run the following command:\n"
-"%s"
+"Plugin \"%s\" is requesting to run the following exact command line:\n"
+"%s\n"
+"\n"
+"Approval is saved for this exact command line, including its arguments, and covers only it. A different command line, including different arguments, asks again. The full command line is shown and saved, so it may contain sensitive values."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following exact command lines:\n"
+"%s\n"
+"\n"
+"Approval is saved for each exact command line, including its arguments, and covers only that line. A different command line, including different arguments, asks again. The full command lines are shown and saved, so they may contain sensitive values."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. A listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
 msgid_plural ""
 "Plugin \"%s\" is requesting to run the following commands:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. Each listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following command:\n"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -33888,15 +36679,61 @@ msgstr[1] ""
 msgid "Plugin \"%s\" is requesting permission to create a thread."
 msgstr ""
 
+#. TRN %s is the plugin's name. "OrcaSlicer's tools" are the commands AI agents call (MCP tools).
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" asks to call Snapmaker Orca's tools, as AI agents do. With them it can change your project, presets and files, run post-processing scripts and other programs, work in Snapmaker Orca's window while you use it, and answer dialogs, permission requests included, so it can also give itself any other permission.\n"
+"\n"
+"Allow it only for a plugin you trust."
+msgstr ""
+
 #, possible-c-format, possible-boost-format
 msgid ""
 "Plugin \"%s\" is requesting to replace the running application with:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Plugin \"%s\" is requesting permission for the Python audit event \"%s\"."
 msgstr ""
+
+#. TRN %1% is the path the plugin tried to create or delete; %2% is the folder saved as a
+#. grant if the user approves.
+#, possible-boost-format
+msgid ""
+"Target: %1%\n"
+"Saved folder: %2%"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to create the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers creating entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to create the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers creating entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to delete the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers deleting entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to delete the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers deleting entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Plugin permission request"
 msgstr ""
@@ -33904,42 +36741,36 @@ msgstr ""
 msgid "Plugin permissions"
 msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to create the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to create the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-msgstr[1] ""
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to delete the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to delete the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-msgstr[1] ""
+"Approval covers deleting the entries in this folder and everything inside it, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-msgid "Plugin operation denied"
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
+"\n"
+"Approval covers deleting the entries in this folder and everything inside it while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
 
 msgid "The preset stores invalid plugin capability configuration JSON."
@@ -33989,10 +36820,6 @@ msgid "The plugin could not supply a default configuration (%1%). Nothing was ch
 msgstr ""
 
 msgid "The configuration could not be written to disk. Nothing was changed."
-msgstr ""
-
-#, possible-boost-format
-msgid "Plugin installation failed: %1%"
 msgstr ""
 
 #. TRN %1% is the plugin's cloud ID.
@@ -34108,6 +36935,11 @@ msgstr ""
 msgid "Resource texture directory could not be read"
 msgstr ""
 
+#. TRN %1% is the system error message.
+#, possible-boost-format
+msgid "Failed to clear plugin cache: %1%"
+msgstr ""
+
 #, possible-boost-format
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr ""
@@ -34131,6 +36963,11 @@ msgstr ""
 
 #, possible-boost-format
 msgid "Plugin manifest is invalid: %1%"
+msgstr ""
+
+#. TRN %1% is the uv/installation error detail.
+#, possible-boost-format
+msgid "Failed to install plugin wheel: %1%"
 msgstr ""
 
 #, possible-boost-format
@@ -34181,6 +37018,13 @@ msgstr ""
 msgid "Failed to create plugin directory %1%: %2%"
 msgstr ""
 
+#. TRN %1% is the name of a TOML table, %2% an example of the comment block that holds it.
+#, possible-boost-format
+msgid ""
+"The plugin has no name. Its PEP 723 block needs a %1% table with a name, as in:\n"
+"%2%"
+msgstr ""
+
 #. TRN %1% is a folder path, %2% the system error message.
 #, possible-boost-format
 msgid "Failed to back up existing plugin %1%: %2%"
@@ -34211,6 +37055,9 @@ msgstr ""
 msgid "Plugin load is still in progress"
 msgstr ""
 
+msgid "Plugin update is in progress."
+msgstr ""
+
 #, possible-boost-format
 msgid "Plugin is invalid: %1%"
 msgstr ""
@@ -34230,6 +37077,9 @@ msgstr ""
 msgid "Plugin manifest not found: %1%"
 msgstr ""
 
+msgid "Plugin discovery is still running"
+msgstr ""
+
 msgid "Failed to fetch plugins from the cloud. See logs for details."
 msgstr ""
 
@@ -34239,19 +37089,43 @@ msgstr ""
 msgid "Subscribed cloud plugin was not returned by OrcaCloud."
 msgstr ""
 
-msgid "Failed to download cloud plugin."
+msgid "Failed to install cloud plugin."
 msgstr ""
 
-msgid "Failed to install cloud plugin."
+msgid "Failed to download cloud plugin."
 msgstr ""
 
 msgid "Only cloud plugins can be updated."
 msgstr ""
 
+msgid "A plugin update is already in progress."
+msgstr ""
+
 msgid "No update is available for this plugin."
 msgstr ""
 
+msgid "Sign in to OrcaCloud to update this plugin."
+msgstr ""
+
+#, possible-boost-format
+msgid "Failed to read plugin install state: %1%"
+msgstr ""
+
+msgid "The cloud account changed while the plugin was updating. Please try again."
+msgstr ""
+
 msgid "Refusing to delete a plugin outside the known plugin directories."
+msgstr ""
+
+#, possible-boost-format
+msgid "The previous version also failed to reload: %1%"
+msgstr ""
+
+msgid "The previous plugin files could not be restored."
+msgstr ""
+
+#, possible-boost-format
+msgid "Updated the plugin, but failed to reload it: %1%"
 msgstr ""
 
 msgid "Refusing to update a plugin outside the known plugin directories."
@@ -34259,10 +37133,6 @@ msgstr ""
 
 #, possible-boost-format
 msgid "Cannot keep plugin local: local plugin key already exists: %1%"
-msgstr ""
-
-#, possible-boost-format
-msgid "Failed to read plugin install state: %1%"
 msgstr ""
 
 #, possible-boost-format
@@ -34604,6 +37474,92 @@ msgid "Estimated time:"
 msgstr ""
 
 msgid "Remaining time:"
+msgstr ""
+
+msgid "Suggestions"
+msgstr ""
+
+#. TRN Read by a screen reader for the line numbers beside the code editor.
+msgid "Line numbers. Press Enter to use the fold buttons with the arrow keys, and Escape to leave them."
+msgstr ""
+
+msgid "Line numbers"
+msgstr ""
+
+#. TRN Read by a screen reader for the code editor's text.
+msgid "Code. Press Enter to start editing, and Escape to leave the editor."
+msgstr ""
+
+msgid "Code editor"
+msgstr ""
+
+#. TRN Shown when a person types in the code editor while a script runs.
+msgid "You can edit once the run ends."
+msgstr ""
+
+#. TRN The two %s are line numbers.
+#, possible-c-format, possible-boost-format
+msgid "Unfold lines %s to %s"
+msgstr ""
+
+#. TRN A button beside the code editor's line numbers that shows lines it hid.
+msgctxt "Code editor"
+msgid "Unfold"
+msgstr ""
+
+#. TRN %s is a line number.
+#, possible-c-format, possible-boost-format
+msgid "Fold the lines from line %s"
+msgstr ""
+
+#. TRN A button beside the code editor's line numbers that hides the lines of a block.
+msgctxt "Code editor"
+msgid "Fold"
+msgstr ""
+
+#. TRN The two %s are line numbers.
+#, possible-c-format, possible-boost-format
+msgid "Fold or unfold lines %s to %s"
+msgstr ""
+
+msgid "Find all"
+msgstr ""
+
+msgid "Search for"
+msgstr ""
+
+msgid "Replace all"
+msgstr ""
+
+#. TRN A button of the code editor's search box that replaces the next match.
+msgctxt "Code editor"
+msgid "Replace"
+msgstr ""
+
+msgid "Replace with"
+msgstr ""
+
+#. TRN The code editor's search box: the first %s is the match the cursor is on, the second how many there are.
+#, possible-c-format, possible-boost-format
+msgid "%s of %s"
+msgstr ""
+
+msgid "Search in the selection"
+msgstr ""
+
+msgid "Use a regular expression"
+msgstr ""
+
+#. TRN Shows or hides the replace field of the code editor's search box.
+msgid "Show or hide Replace"
+msgstr ""
+
+msgid "Match whole words"
+msgstr ""
+
+#. TRN Read by a screen reader as the cursor moves in the code editor; %s is a line number.
+#, possible-c-format, possible-boost-format
+msgid "Cursor on line %s"
 msgstr ""
 
 #: resources/data/hints.ini: [hint:Precise wall]

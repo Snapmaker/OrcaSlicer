@@ -52,6 +52,7 @@ namespace pt = boost::property_tree;
 #include <Eigen/Dense>
 #include "miniz_extension.hpp"
 #include "U1EntryConversion.hpp"
+#include "u1c/error.hpp"
 #include "nlohmann/json.hpp"
 
 #include "TextConfiguration.hpp"
@@ -1907,6 +1908,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 if (boost::algorithm::iequals(name, BBS_PROJECT_CONFIG_FILE)) {
                     // extract slic3r print config file
                     project_config_loaded = _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
+                    if (m_u1_conversion_active && !project_config_loaded) {
+                        return false;
+                    }
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
@@ -2662,6 +2666,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         if (ret) {
             add_error("Error load config from json:" + reason);
+            if (m_u1_conversion_active) {
+                U1EntryConversion::instance().record_error(
+                    U1EntryConversionError("Could not load converted 3MF entry " + std::string(stat.m_filename) + ": " + reason,
+                                           u1c::ErrorCode::InvariantViolation));
+            }
             return false;
         }
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") % stat.m_filename;

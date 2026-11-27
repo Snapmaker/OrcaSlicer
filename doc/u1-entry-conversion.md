@@ -207,6 +207,9 @@ are never thrown. The collector retains the first failure.
 Readers distinguish failures from supplied bytes and a standard ZIP read, so
 failed conversion cannot fall back to unconverted source bytes. Probe,
 preparation and entry failures stop both interactive and direct BBS imports.
+Failure to read or deserialize project settings also stops an active U1 import;
+deserialization diagnostics are retained in its conversion error. Standard imports
+keep their existing handling of project configuration failures.
 Unexpected standard exceptions at the conversion boundary are also recorded.
 
 BBS returns `false` on conversion failure. `Model::read_from_archive` keeps its

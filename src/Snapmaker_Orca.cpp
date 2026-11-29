@@ -5502,6 +5502,13 @@ int CLI::run(int argc, char **argv)
                 glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
 #endif
 
+#ifdef __linux__
+                // The bundled GLEW resolves GL entry points with eglGetProcAddress, so it only initialises on an
+                // EGL context. GLFW 3.4 creates GLX contexts on X11 by default, which leaves glewInit() with
+                // "Missing GL version"; asking for EGL works on both X11 and Wayland.
+                glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+#endif
+
                 GLFWwindow* window = glfwCreateWindow(640, 480, "base_window", NULL, NULL);
 #ifndef __WXMAC__
                 if (window == NULL) {

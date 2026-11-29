@@ -6884,3 +6884,15 @@ TEST_CASE("GCodeProcessor layer endpoints compatible flavour z tag", "[MixedFila
     CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
     CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1);
 }
+
+TEST_CASE("A preset bundle builds its full config while it has no filament presets", "[Preset]")
+{
+    // Ported from upstream OrcaSlicer #17873: before the presets load, or after set_num_filaments(0),
+    // filament_presets is empty and full_fff_config() read filament_presets[0].
+    PresetBundle bundle;
+    bundle.filament_presets.clear();
+
+    REQUIRE(bundle.printers.get_edited_preset().printer_technology() == ptFFF); // full_config() -> full_fff_config()
+    const DynamicPrintConfig config = bundle.full_config();
+    CHECK(config.option<ConfigOptionStrings>("filament_settings_id") != nullptr);
+}

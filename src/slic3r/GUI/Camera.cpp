@@ -55,6 +55,9 @@ void Camera::select_next_type()
 
 void Camera::auto_type(EType preferred_type)
 {
+    // The CLI renders plate thumbnails through a Camera without a GUI_App or app_config (upstream OrcaSlicer guard).
+    if (wxApp::GetInstance() == nullptr || wxGetApp().app_config == nullptr)
+        return;
     if (!wxGetApp().app_config->get_bool("auto_perspective")) return;
     if (preferred_type == EType::Perspective) {
         if (!m_prevent_auto_type) {

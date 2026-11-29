@@ -395,8 +395,11 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
       m_bed_type_choice->Append(to_bed_type_name(i));
     }
 
-    if (!wxGetApp().preset_bundle->is_bbl_vendor())
-      m_bed_type_choice->Disable();
+    // Printers with several bed types (U1) need this too: a plate that keeps its own bed type
+    // can only be reset to "Same as Global Plate Type" here.
+    auto &preset_bundle = *wxGetApp().preset_bundle;
+    m_bed_type_choice->Enable(preset_bundle.is_bbl_vendor() ||
+                              preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types"));
 
     wxStaticText* m_bed_type_txt = new wxStaticText(this, wxID_ANY, _L("Bed type"));
     m_bed_type_txt->SetFont(Label::Body_14);

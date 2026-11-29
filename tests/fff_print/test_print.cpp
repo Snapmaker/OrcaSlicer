@@ -156,6 +156,8 @@ TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked 
         { "skin_infill_line_width",     "100%" },
         { "skeleton_infill_line_width", "100%" },
         { "sparse_infill_pattern",      pattern },
+        // The bare full config has relative E without a G92 E0 in the layer change G-code, which validate rejects first.
+        { "use_relative_e_distances",   "0" },
     });
 
     Slic3r::Print print;

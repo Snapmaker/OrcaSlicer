@@ -3,8 +3,14 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/BoundingBox.hpp"
 
 #include <boost/filesystem/operations.hpp>
+
+#include <cmath>
+#include <utility>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -129,3 +135,51 @@ SCENARIO("2D convex hull of sinking object", "[3mf]") {
     }
 }
 
+
+TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
+{
+    // The importer centers a mesh on its first use and shares it with every later component that uses it, so each
+    // of those volumes has to apply the same centering shift before its component transform.
+    // One box mesh (x 10..12, y 0..4, z 0..1) used by four components: rotated 90 degrees about X (its first use),
+    // rotated the same way and moved 20 mm along X, scaled 2x along X and moved 40 mm, moved 80 mm.
+    // Ported from upstream OrcaSlicer #17942 (test data shared_mesh_components.3mf comes from there).
+    const boost::filesystem::path backup_dir = boost::filesystem::temp_directory_path() /
+                                               boost::filesystem::unique_path("orca_shared_mesh_%%%%-%%%%");
+    boost::filesystem::create_directories(backup_dir);
+    Model model;
+    model.set_backup_path(backup_dir.string());
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      project_presets;
+    bool                      is_bbl_3mf = false;
+    Semver                    file_version;
+    const std::string path = std::string(TEST_DATA_DIR) + "/test_3mf/shared_mesh_components.3mf";
+    const bool loaded = load_bbs_3mf(path.c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf,
+                                     &file_version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    REQUIRE(loaded);
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolumePtrs& volumes = model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 4);
+
+    // Where each component puts the box, in object coordinates.
+    const std::vector<std::pair<Vec3d, Vec3d>> expected = {
+        { { 10., -1., 0. }, { 12., 0., 4. } },
+        { { 30., -1., 0. }, { 32., 0., 4. } },
+        { { 60., 0., 0. }, { 64., 4., 1. } },
+        { { 90., 0., 0. }, { 92., 4., 1. } },
+    };
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        INFO("volume " << i);
+        REQUIRE(volumes[i]->mesh_ptr() == volumes.front()->mesh_ptr());
+        const BoundingBoxf3 box = volumes[i]->mesh().transformed_bounding_box(volumes[i]->get_matrix());
+        for (int axis = 0; axis < 3; ++axis) {
+            INFO("axis " << axis << " min " << box.min(axis) << " max " << box.max(axis));
+            CHECK(std::abs(box.min(axis) - expected[i].first(axis)) < 1e-6);
+            CHECK(std::abs(box.max(axis) - expected[i].second(axis)) < 1e-6);
+        }
+    }
+    boost::system::error_code ec;
+    boost::filesystem::remove_all(backup_dir, ec);
+}

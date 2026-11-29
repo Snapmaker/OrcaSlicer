@@ -162,6 +162,7 @@ TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked 
     Slic3r::Model model;
     Slic3r::Test::init_print({ TestMesh::cube_20x20x20 }, print, model, config);
     const StringObjectException err = print.validate();
+    INFO("validate: " << err.string << " (" << err.opt_key << ")");
 
     if (rejected)
         CHECK(err.opt_key == "skin_infill_line_width");

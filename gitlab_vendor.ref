@@ -10,4 +10,3 @@
 # Add later pins as new key=value lines. Unknown keys are ignored.
 
 branch=feat/opencv_share_libjpeg
-commitid=78dbe862d459e1571423d66903a4268a4c0f4d83

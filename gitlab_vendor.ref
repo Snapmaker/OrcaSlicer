@@ -9,5 +9,5 @@
 #           branch=main with a commitid checks out that commit on main.
 # Add later pins as new key=value lines. Unknown keys are ignored.
 
-branch=main
-commitid=
+branch=feat/opencv_share_libjpeg
+commitid=33067f0436b54c0c61e713e71ae58fb78adaea40

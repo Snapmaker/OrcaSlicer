@@ -932,23 +932,18 @@ std::string WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
 
         Polyline detour = detour_around_wipe_tower(start_obj, target_obj, tower_bbx);
 
-        bool use_avoid = true;
         // Detour points are in gcode/world coords (include plate origin), so shift the bed window to the current plate.
         BoundingBoxf bed_bbx(gcodegen.config().printable_area.values);
         bed_bbx.translate(plate_origin_2d.cast<double>());
+        // A tower near the bed edge puts a detour corner just off the bed. Clamp that corner instead of
+        // dropping the whole return travel: without it the layer Z below is restored at the dock and the
+        // tower G-code's first move crosses the plate at layer height (#1168).
         for (size_t i = 0; i < detour.points.size(); ++i) {
             Vec2d pt = gcodegen.point_to_gcode(detour.points[i]);
-            if (!bed_bbx.contains(pt)) {
-                use_avoid = false;
-                break;
-            }
-        }
-        if (use_avoid) {
-            for (size_t i = 0; i < detour.points.size(); ++i) {
-                gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
-                toolchange_gcode_str += gcodegen.writer().travel_to_xy(
-                    gcodegen.point_to_gcode(detour.points[i]), "Return to wipe tower");
-            }
+            pt.x() = std::clamp(pt.x(), bed_bbx.min.x(), bed_bbx.max.x());
+            pt.y() = std::clamp(pt.y(), bed_bbx.min.y(), bed_bbx.max.y());
+            gcodegen.m_avoid_crossing_perimeters.use_external_mp_once();
+            toolchange_gcode_str += gcodegen.writer().travel_to_xy(pt, "Return to wipe tower");
         }
         gcodegen.set_last_pos(target_obj);
     }

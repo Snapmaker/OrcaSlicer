@@ -1,6 +1,12 @@
- set(GRFMT_LIBS "")
+diff --git a/modules/imgcodecs/CMakeLists.txt b/modules/imgcodecs/CMakeLists.txt
+--- a/modules/imgcodecs/CMakeLists.txt
++++ b/modules/imgcodecs/CMakeLists.txt
+@@ -14,6 +14,7 @@ if(HAVE_WINRT_CX AND NOT WINRT)
+ endif()
+
  if(HAVE_JPEG)
 +  include_directories(BEFORE "${JPEG_INCLUDE_DIR}")
    ocv_include_directories(${JPEG_INCLUDE_DIR} ${${JPEG_LIBRARY}_BINARY_DIR})
    list(APPEND GRFMT_LIBS ${JPEG_LIBRARIES})
  endif()
+ 

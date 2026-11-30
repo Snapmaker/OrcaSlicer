@@ -1284,8 +1284,16 @@ static std::vector<LocalZRow> prepare_local_z_rows(const Print& print, const Loc
 // What one independent Local-Z row printed on a layer, for the rows that take its place on the next layer.
 struct LocalZIndependentRowFootprint
 {
+    // All islands of the row.
     ExPolygons masks;
-    double     top{0.0};
+    // Where the stack of the row stops, at or below the top of the layer.
+    double top{0.0};
+    // The islands that end on this layer. Their stack was closed at the top of the layer instead.
+    ExPolygons closed;
+    // The other islands, if some are closed.
+    ExPolygons open;
+
+    const ExPolygons& open_masks() const { return closed.empty() ? masks : open; }
 };
 
 // Independent Local-Z rows each advance their own Z cursor, which may lag below the bottom of the current layer.
@@ -1339,8 +1347,10 @@ static LocalZTakenOverArea local_z_area_taken_over_by_resuming_row(const LocalZI
     ExPolygons other_zones;
     for (size_t other_idx = 0; other_idx < previous_rows.size(); ++other_idx) {
         const LocalZIndependentRowFootprint& other = previous_rows[other_idx];
-        if (other_idx != row_idx && other.top > row_z_cursor + EPSILON)
-            append(other_zones, other.masks);
+        if (other_idx == row_idx)
+            continue;
+        // Closed islands reach the top of the previous layer, which is above the cursor.
+        append(other_zones, other.top > row_z_cursor + EPSILON ? other.masks : other.closed);
     }
     for (const LocalZNominalZone& nominal : nominal_zones)
         append(other_zones, nominal.islands);
@@ -1398,8 +1408,11 @@ static std::vector<LocalZZoneSteps> local_z_zone_steps_under_resuming_row(const 
     };
     for (size_t other_idx = 0; other_idx < previous_rows.size(); ++other_idx) {
         const LocalZIndependentRowFootprint& other = previous_rows[other_idx];
-        if (other_idx != row_idx && other.top > row_z_cursor + EPSILON)
-            collect(other.top, other.masks);
+        if (other_idx == row_idx)
+            continue;
+        if (other.top > row_z_cursor + EPSILON)
+            collect(other.top, other.open_masks());
+        collect(previous_layer_top, other.closed);
     }
     for (const LocalZNominalZone& nominal : previous_nominal_zones)
         collect(previous_layer_top, nominal.islands);
@@ -1419,7 +1432,6 @@ static std::vector<LocalZZoneSteps> local_z_zone_steps_under_resuming_row(const 
 static void cut_local_z_zones_under_resuming_row(std::vector<SubLayerPlan>&             plans,
                                                  std::vector<LocalZInterval>&           intervals,
                                                  const LocalZTakenOverArea&             taken,
-                                                 size_t                                 row_idx,
                                                  size_t                                 row_count,
                                                  double                                 row_z_cursor,
                                                  const std::vector<double>&             nozzle_min_layer_heights,
@@ -1434,7 +1446,6 @@ static void cut_local_z_zones_under_resuming_row(std::vector<SubLayerPlan>&     
 
     const size_t             num_physical = nozzle_min_layer_heights.size();
     const LocalZNominalZones no_zones;
-    const size_t             own_group = row_idx + 1;
     // Nominal zones cut down to a pass share the dependency group of the fixed-colour passes.
     const size_t nominal_group = row_count + 1;
     for (size_t layer_idx = intervals.size(); layer_idx-- > 0;) {
@@ -1448,14 +1459,14 @@ static void cut_local_z_zones_under_resuming_row(std::vector<SubLayerPlan>&     
         std::vector<SubLayerPlan> cut_plans;
         bool                      layer_changed = false;
 
-        // Passes of the other rows.
+        // Passes of the other rows. Of the row's own passes, only those that closed one of its islands on an
+        // earlier layer reach above its cursor.
         for (size_t plan_idx = first_idx; plan_idx < end_idx;) {
             SubLayerPlan& plan     = plans[plan_idx];
             const auto    masks_it = std::find_if(plan.painted_masks_by_extruder.begin(), plan.painted_masks_by_extruder.end(),
                                                   [](const ExPolygons& masks) { return !masks.empty(); });
             if (!plan.split_interval || plan.dependency_group == 0 || plan.dependency_group > row_count ||
-                plan.dependency_group == own_group || plan.print_z <= row_z_cursor + EPSILON ||
-                masks_it == plan.painted_masks_by_extruder.end()) {
+                plan.print_z <= row_z_cursor + EPSILON || masks_it == plan.painted_masks_by_extruder.end()) {
                 ++plan_idx;
                 continue;
             }
@@ -1810,31 +1821,61 @@ static void build_local_z_plan(PrintObject&                                print
 
     // Keep cadence through moving paint boundaries. Only a physical ledge, or an entire
     // island losing this recipe, needs a terminal pass at the nominal plane.
-    std::optional<std::vector<Polygons>> horizontal_interfaces;
-    auto                                 row_continues_above = [&](size_t row, size_t layer) {
+    //
+    // The islands of a row that end on a layer, with nothing of the row above them. They are closed at the top of
+    // that layer on their own, while the rest of the row keeps its cadence. No value: the whole row is closed there,
+    // because nothing of it continues, a ledge cuts into an island that does, or the row cannot be closed island
+    // by island (a gradient, or a row made of several zones).
+    std::optional<std::vector<Polygons>>                           horizontal_interfaces;
+    std::map<std::pair<size_t, size_t>, std::optional<ExPolygons>> row_endings;
+    auto row_ending_islands = [&](size_t row, size_t layer) -> const std::optional<ExPolygons>& {
         throw_on_cancel();
-        const auto& here  = segmentation[layer];
-        const auto& above = segmentation[layer + 1];
+        const auto key = std::make_pair(row, layer);
+        if (const auto found = row_endings.find(key); found != row_endings.end())
+            return found->second;
+
+        std::optional<ExPolygons>& ending = row_endings[key];
+        const auto&                here   = segmentation[layer];
+        const auto&                above  = segmentation[layer + 1];
+        size_t                     zones  = 0;
+        for (size_t c = 0; c < here.size(); ++c)
+            if (mixed_rows[c] == int(row) && !here[c].empty())
+                ++zones;
+        const bool by_island = rows[row].is_gradient == 0 && zones == 1;
+        ExPolygons ended;
+        bool       continues = zones == 0;
         for (size_t c = 0; c < here.size(); ++c) {
             if (mixed_rows[c] != int(row) || here[c].empty())
                 continue;
             if (c >= above.size() || above[c].empty())
-                return false;
-            if (here[c] == above[c])
+                return ending;
+            if (here[c] == above[c]) {
+                continues = true;
                 continue;
+            }
 
             if (!horizontal_interfaces)
                 horizontal_interfaces = local_z_horizontal_interfaces(print_object, throw_on_cancel);
-            const Polygons& faces = (*horizontal_interfaces)[layer];
-            if (!faces.empty() && !intersection_ex(diff_ex(here[c], above[c]), faces).empty())
-                return false;
+            const Polygons&  faces  = (*horizontal_interfaces)[layer];
+            const ExPolygons ledges = faces.empty() ? ExPolygons() : intersection_ex(diff_ex(here[c], above[c]), faces);
+            if (!by_island && !ledges.empty())
+                return ending;
 
             for (const ExPolygon& island : here[c])
-                if (intersection_ex(above[c], island).empty())
-                    return false;
+                if (intersection_ex(above[c], island).empty()) {
+                    if (!by_island)
+                        return ending;
+                    ended.emplace_back(island);
+                } else if (!ledges.empty() && !intersection_ex(ledges, island).empty())
+                    return ending;
+                else
+                    continues = true;
         }
-        return true;
+        if (continues)
+            ending = std::move(ended);
+        return ending;
     };
+    auto row_continues_above = [&](size_t row, size_t layer) { return row_ending_islands(row, layer).has_value(); };
 
     // Only immutable geometry is prepared in parallel. Cadence, gradient state,
     // error accumulation, dependency IDs and plan emission remain ordered below.
@@ -1999,6 +2040,9 @@ static void build_local_z_plan(PrintObject&                                print
             // not run a stack of its own here.
             std::vector<double> row_resume_z(rows.size(), 0.);
             std::vector<double> row_lag(rows.size(), -1.);
+            // The first pass of every row on this layer, as an index into independent_plans, and the first pass over
+            // the islands that are closed here if that is a pass of its own. -1: none.
+            std::vector<size_t> row_first_plan(rows.size(), size_t(-1)), row_first_closing_plan(rows.size(), size_t(-1));
             for (size_t row_idx = 0; row_idx < row_active_this_layer.size(); ++row_idx) {
                 if (row_active_this_layer[row_idx] == 0 || row_state_masks[row_idx].empty())
                     continue;
@@ -2026,27 +2070,47 @@ static void build_local_z_plan(PrintObject&                                print
                 row_resume_z[row_idx] = state.z_cursor;
                 row_lag[row_idx]      = std::max(0., interval.z_lo - state.z_cursor);
 
-                auto append_independent_pass = [&](double z_hi, double flow_height, unsigned int target_extruder) {
-                    if (flow_height <= EPSILON || target_extruder == 0 || target_extruder > num_physical)
-                        return;
+                // The islands that end on this layer while the row continues on others are closed at the top of
+                // this layer. The others keep the cadence.
+                ExPolygons closing_masks, open_masks;
+                if (!gradient_row && interval.z_hi < state.z_end - EPSILON)
+                    if (const std::optional<ExPolygons>& ending = row_ending_islands(row_idx, layer_id); ending && !ending->empty())
+                        for (const ExPolygon& island : row_state_masks[row_idx])
+                            (intersection_ex(*ending, island).empty() ? open_masks : closing_masks).emplace_back(island);
+                const size_t first_cadence_index = state.cadence_index;
+
+                struct RowPass
+                {
+                    double       z_hi;
+                    double       height;
+                    unsigned int extruder_id;
+                };
+                // The passes of the row on this layer, and those of the islands that are closed here.
+                std::vector<RowPass> row_passes, closing_passes;
+
+                // Returns the index of the pass in independent_plans, or -1 if there is nothing to print.
+                auto append_independent_pass = [&](const RowPass& pass, const ExPolygons& masks) {
+                    if (pass.height <= EPSILON || pass.extruder_id == 0 || pass.extruder_id > num_physical || masks.empty())
+                        return size_t(-1);
 
                     SubLayerPlan plan;
                     plan.layer_id         = interval.layer_id;
                     plan.pass_index       = independent_plans.size();
                     plan.split_interval   = true;
-                    plan.z_lo             = z_hi - flow_height;
-                    plan.z_hi             = z_hi;
-                    plan.print_z          = z_hi;
-                    plan.flow_height      = flow_height;
+                    plan.z_lo             = pass.z_hi - pass.height;
+                    plan.z_hi             = pass.z_hi;
+                    plan.print_z          = pass.z_hi;
+                    plan.flow_height      = pass.height;
                     plan.dependency_group = row_idx + 1;
                     plan.dependency_order = state.emitted_passes++;
                     plan.painted_masks_by_extruder.assign(num_physical, ExPolygons());
                     plan.fixed_painted_masks_by_extruder.assign(num_physical, ExPolygons());
-                    append(plan.painted_masks_by_extruder[target_extruder - 1], row_state_masks[row_idx]);
+                    append(plan.painted_masks_by_extruder[pass.extruder_id - 1], masks);
                     independent_plans.emplace_back(std::move(plan));
                     ++split_passes_total;
                     ++split_passes_with_painted_masks;
                     ++forced_height_resolve_calls;
+                    return independent_plans.size() - 1;
                 };
 
                 auto ensure_gradient_cadence = [&]() {
@@ -2122,7 +2186,7 @@ static void build_local_z_plan(PrintObject&                                print
                     if (next_z > interval.z_hi + EPSILON)
                         break;
 
-                    append_independent_pass(std::min(next_z, interval.z_hi), height, cadence_pass->extruder_id);
+                    row_passes.push_back({std::min(next_z, interval.z_hi), height, cadence_pass->extruder_id});
                     state.z_cursor      = next_z;
                     state.last_extruder = cadence_pass->extruder_id;
                     if (gradient_row)
@@ -2133,10 +2197,70 @@ static void build_local_z_plan(PrintObject&                                print
                         break;
                 }
 
+                // The stack of the islands that are closed here: the same cadence from where the row resumed, fitted
+                // to the top of this layer the way the end of the whole row is.
+                if (!closing_masks.empty() && !direct_cadence.empty()) {
+                    double cursor = row_resume_z[row_idx];
+                    for (size_t index = first_cadence_index; interval.z_hi - cursor > EPSILON; ++index) {
+                        const LocalZIndependentDirectPass& cadence_pass     = direct_cadence[index % direct_cadence.size()];
+                        const unsigned int                 next_extruder    = direct_cadence[(index + 1) % direct_cadence.size()].extruder_id;
+                        const double                       remaining_height = interval.z_hi - cursor;
+                        const double next_minimum = next_extruder > 0 ? nozzle_min_layer_heights[next_extruder - 1] :
+                                                                        rows[row_idx].min_sublayer_height;
+                        const double pass_maximum = nozzle_max_layer_heights[cadence_pass.extruder_id - 1];
+                        double       height       = local_z_bounded_pass_height(cadence_pass.height, remaining_height,
+                                                                                nozzle_min_layer_heights[cadence_pass.extruder_id - 1],
+                                                                                pass_maximum, next_minimum);
+                        if (height <= 0.0) {
+                            // As at the end of the row: print what is left with this component alone.
+                            height                 = std::min(remaining_height, pass_maximum);
+                            height_limits_violated = true;
+                        }
+                        if (!(height > EPSILON))
+                            break;
+                        cursor += height;
+                        closing_passes.push_back({std::min(cursor, interval.z_hi), height, cadence_pass.extruder_id});
+                    }
+                }
+
+                // Passes that both stacks have in common are printed over all islands at once.
+                size_t shared = row_passes.size();
+                if (!closing_masks.empty()) {
+                    shared = 0;
+                    while (shared < row_passes.size() && shared < closing_passes.size() &&
+                           row_passes[shared].extruder_id == closing_passes[shared].extruder_id &&
+                           std::abs(row_passes[shared].z_hi - closing_passes[shared].z_hi) < EPSILON &&
+                           std::abs(row_passes[shared].height - closing_passes[shared].height) < EPSILON)
+                        ++shared;
+                }
+                for (size_t i = 0; i < shared; ++i) {
+                    const size_t plan_idx = append_independent_pass(row_passes[i], row_state_masks[row_idx]);
+                    if (row_first_plan[row_idx] == size_t(-1))
+                        row_first_plan[row_idx] = plan_idx;
+                }
+                // The others in the order of their tops, which is the order they are printed in.
+                std::vector<std::pair<RowPass, bool>> own_passes;
+                for (size_t i = shared; i < row_passes.size(); ++i)
+                    own_passes.emplace_back(row_passes[i], false);
+                for (size_t i = shared; i < closing_passes.size(); ++i)
+                    own_passes.emplace_back(closing_passes[i], true);
+                std::stable_sort(own_passes.begin(), own_passes.end(),
+                                 [](const auto& lhs, const auto& rhs) { return lhs.first.z_hi < rhs.first.z_hi; });
+                for (const auto& [pass, closes] : own_passes) {
+                    const size_t plan_idx = append_independent_pass(pass, closes ? closing_masks : open_masks);
+                    // With no pass in common, each stack starts with a pass of its own where the row resumed.
+                    if (closes && shared > 0)
+                        continue;
+                    size_t& first = closes ? row_first_closing_plan[row_idx] : row_first_plan[row_idx];
+                    if (first == size_t(-1))
+                        first = plan_idx;
+                }
+
                 if (interval.z_hi >= state.z_end - EPSILON)
                     state.active = false;
 
-                row_footprints[row_idx] = {std::move(row_state_masks[row_idx]), state.z_cursor};
+                row_footprints[row_idx] = {std::move(row_state_masks[row_idx]), state.z_cursor, std::move(closing_masks),
+                                           std::move(open_masks)};
             }
 
             // A row that resumes below this layer's bottom would be printed into whatever it covers now and did not
@@ -2167,34 +2291,41 @@ static void build_local_z_plan(PrintObject&                                print
                                                                    previous_zones, previous_interval.z_hi))
                             pending_tips.push_back({std::move(steps.strips), steps.owner_top});
                         if (!taken.empty())
-                            cut_local_z_zones_under_resuming_row(plans, intervals, taken, row_idx, rows.size(), row_resume_z[row_idx],
+                            cut_local_z_zones_under_resuming_row(plans, intervals, taken, rows.size(), row_resume_z[row_idx],
                                                                  nozzle_min_layer_heights, nominal_zones);
                     }
                     if (pending_tips.empty())
                         continue;
 
-                    // The first pass of the row on this layer, if it has one.
-                    const auto first_pass = std::find_if(independent_plans.begin(), independent_plans.end(),
-                                                         [row_idx](const SubLayerPlan& plan) {
-                                                             return plan.split_interval && plan.dependency_group == row_idx + 1;
-                                                         });
-                    if (first_pass == independent_plans.end())
+                    // The first pass of the row on this layer, if it has one. The islands that are closed on this
+                    // layer may have a first pass of their own. Both start where the row resumed.
+                    const size_t first_idx   = row_first_plan[row_idx];
+                    const size_t closing_idx = row_first_closing_plan[row_idx];
+                    if (first_idx == size_t(-1) && closing_idx == size_t(-1))
                         continue;
-                    const double pass_z_lo = first_pass->print_z - first_pass->flow_height;
-                    ExPolygons   held_back;
+                    const SubLayerPlan& first_pass = independent_plans[first_idx != size_t(-1) ? first_idx : closing_idx];
+                    const double        pass_z_lo  = first_pass.print_z - first_pass.flow_height;
+                    ExPolygons          held_back;
                     for (const LocalZPendingTip& tip : pending_tips)
                         if (tip.z > pass_z_lo + EPSILON)
                             append(held_back, intersection_ex(tip.masks, row_footprints[row_idx].masks));
-                    pending_tips.clear();
+                    // Without a pass of the row itself, the islands that continue still wait for theirs.
+                    if (first_idx != size_t(-1))
+                        pending_tips.clear();
                     if (held_back.empty())
                         continue;
                     held_back = union_ex(held_back);
-                    for (ExPolygons& masks : first_pass->painted_masks_by_extruder)
-                        if (!masks.empty()) {
-                            masks = diff_ex(masks, held_back);
-                            break;
-                        }
-                    first_pass->held_back_masks = std::move(held_back);
+                    for (const size_t plan_idx : {first_idx, closing_idx}) {
+                        if (plan_idx == size_t(-1))
+                            continue;
+                        SubLayerPlan& pass = independent_plans[plan_idx];
+                        for (ExPolygons& masks : pass.painted_masks_by_extruder)
+                            if (!masks.empty()) {
+                                pass.held_back_masks = closing_idx == size_t(-1) ? held_back : intersection_ex(masks, held_back);
+                                masks                = diff_ex(masks, held_back);
+                                break;
+                            }
+                    }
                 }
             }
 

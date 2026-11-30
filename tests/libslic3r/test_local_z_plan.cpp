@@ -515,6 +515,70 @@ TEST_CASE("Separate painted patches on a connected wall close at their individua
     CHECK(tops[1] > 1.5f); // The opposite patch continues above the short patch toward the unpainted top face.
 }
 
+TEST_CASE("A mixed patch that ends does not disturb the stack of the patches that continue", "[LocalZ][Remediation][GCode]")
+{
+    LocalZTestSettings settings;
+    // Outer-wall stacks, print height -> pass height: of the tall cube, and of the short cube beside it if there is one.
+    using Stack           = std::map<float, float>;
+    const auto wall_stacks = [](const bool with_short_cube) {
+        Model                     model;
+        auto*                     object = model.add_object();
+        std::vector<TriangleMesh> meshes{make_cube(10., 10., 3.)};
+        if (with_short_cube) {
+            meshes.emplace_back(make_cube(10., 10., 1.));
+            meshes.back().translate(20.f, 0.f, 0.f);
+        }
+        for (const TriangleMesh& mesh : meshes) {
+            auto*            volume = object->add_volume(mesh);
+            TriangleSelector selector(volume->mesh());
+            for (size_t i = 0; i < mesh.its.indices.size(); ++i)
+                selector.set_facet(int(i), static_cast<EnforcerBlockerType>(5));
+            volume->mmu_segmentation_facets.set(selector);
+        }
+        object->add_instance();
+        object->config.set("extruder", 3);
+        Print print;
+        print.set_status_silent();
+        print.apply(model, local_z_config(false, 37));
+        print.process();
+        ExportFile           file;
+        GCodeProcessorResult result;
+        print.export_gcode(file.path.string(), &result, nullptr);
+        std::pair<Stack, Stack> stacks;
+        for (const auto& move : result.moves) {
+            if (move.type != EMoveType::Extrude || move.extrusion_role != erExternalPerimeter)
+                continue;
+            if (move.position.x() < 5.f)
+                stacks.first[move.position.z()] = move.height;
+            else if (move.position.x() > 20.f)
+                stacks.second[move.position.z()] = move.height;
+        }
+        return stacks;
+    };
+
+    const Stack alone                = wall_stacks(false).first;
+    const auto [beside_short, short_cube] = wall_stacks(true);
+    REQUIRE(alone.size() > 10);
+    REQUIRE(beside_short.size() == alone.size());
+    auto expected = alone.begin();
+    for (const auto [z, height] : beside_short) {
+        CAPTURE(z, height, expected->first, expected->second);
+        CHECK_THAT(z, Catch::Matchers::WithinAbs(expected->first, .0011));
+        CHECK_THAT(height, Catch::Matchers::WithinAbs(expected->second, .0011));
+        ++expected;
+    }
+
+    // The short cube still closes at its own top, without gaps.
+    REQUIRE_FALSE(short_cube.empty());
+    double cursor = 0.;
+    for (const auto [z, height] : short_cube) {
+        CAPTURE(z, height);
+        CHECK_THAT(z - height, Catch::Matchers::WithinAbs(cursor, .0011));
+        cursor = z;
+    }
+    CHECK_THAT(cursor, Catch::Matchers::WithinAbs(1., .0011));
+}
+
 TEST_CASE("A sloping paint boundary keeps the gradient cadence on the opposite wall", "[LocalZ][Remediation][Gradient][GCode]")
 {
     LocalZTestSettings settings;

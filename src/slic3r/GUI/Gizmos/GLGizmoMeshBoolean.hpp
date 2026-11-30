@@ -34,8 +34,6 @@ struct VolumeInfo {
     void serialize(Archive& ar) {
         ar(volume_idx, trafo);
     }
-
-    std::optional<TriangleSelector::SavedPainting> save_painting() const;
 };
 class GLGizmoMeshBoolean : public GLGizmoBase
 {
@@ -89,8 +87,7 @@ private:
     VolumeInfo m_src;
     VolumeInfo m_tool;
 
-    void generate_new_volume(bool delete_input, TriangleMesh& mesh_result,
-                             const std::vector<std::pair<std::optional<TriangleSelector::SavedPainting>, Transform3d>>& saved_paintings);
+    void generate_new_volume(bool delete_input, const TriangleMesh& mesh_result);
 };
 
 } // namespace GUI

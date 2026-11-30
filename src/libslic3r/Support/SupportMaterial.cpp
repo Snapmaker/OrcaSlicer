@@ -10,6 +10,8 @@
 #include "MutablePolygon.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <boost/log/trivial.hpp>
 #include <boost/container/static_vector.hpp>
@@ -439,6 +441,18 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 {
     BOOST_LOG_TRIVIAL(info) << "Support generator - Start";
     collect_zero_gap_bridges(object);
+
+    // Support top interface speed split (horizontal contact groups only): gate and
+    // collect the horizontal undersides once. When the split is off (or the three
+    // speeds are all equal to the interface speed), no flat patches are collected
+    // and the whole pipeline below runs exactly like the baseline.
+    m_flat_split_active = top_interface_speed_split_active(object);
+    if (m_flat_split_active) {
+        m_flat_patches = FlatContactPatches::collect(object);
+        if (m_flat_patches.empty())
+            // No horizontal undersides: nothing can be split.
+            m_flat_split_active = false;
+    }
 
     coordf_t max_object_layer_height = 0.;
     for (size_t i = 0; i < object.layer_count(); ++ i)
@@ -1921,13 +1935,19 @@ static inline void fill_contact_layer(
     size_t                   layer_id,
     const SlicingParameters &slicing_params,
     const PrintObjectConfig &object_config,
-    const SlicesMarginCache &slices_margin, 
-    const Polygons          &overhang_polygons, 
-    const Polygons          &contact_polygons, 
-    const Polygons          &enforcer_polygons, 
+    const SlicesMarginCache &slices_margin,
+    const Polygons          &overhang_polygons,
+    const Polygons          &contact_polygons,
+    const Polygons          &enforcer_polygons,
     const Polygons          &lower_layer_polygons,
     const Flow              &support_material_flow,
-    float                    no_interface_offset
+    float                    no_interface_offset,
+    // Support top interface speed split: registry of the horizontal undersides of
+    // the object (nullptr when the split is disabled / skipped), and the window of
+    // model underside heights this contact layer may have been generated from.
+    const FlatContactPatches *flat_patches                 = nullptr,
+    coordf_t                  flat_z_low                   = 0.,
+    coordf_t                  flat_z_high                  = 0.
 #ifdef SLIC3R_DEBUG
     , size_t                 iRun,
     const Layer             &layer
@@ -2065,6 +2085,65 @@ static inline void fill_contact_layer(
     new_layer.overhang_polygons = std::make_unique<Polygons>(std::move(overhang_polygons));
     if (! enforcer_polygons.empty())
         new_layer.enforcer_polygons = std::make_unique<Polygons>(std::move(enforcer_polygons));
+
+    // Support top interface speed split (horizontal contact groups only): split the raw
+    // polygons into flat sourced pieces and run the same grid pipeline per piece, so
+    // each per patch piece stays a subset of the plain polygons of this layer. Sloped
+    // and curved undersides never produce a patch and therefore never split.
+    if (flat_patches != nullptr) {
+        const bool snug = object_config.support_style.value == smsSnug;
+        // Split the same raw source the projection consumes: snug supports project the
+        // raw overhang polygons, non snug styles with interface reduction feed the dense
+        // interface pipeline from the overhang polygons, and only the plain (layer 0)
+        // grid path starts from the contact polygons.
+        const Polygons &split_src = (snug || reduce_interfaces) ? *new_layer.overhang_polygons : contact_polygons;
+        Polygons       flat_raw, rest_raw;
+        flat_patches->split_flat(split_src, flat_z_low, flat_z_high, &flat_raw, &rest_raw);
+        std::vector<std::pair<size_t, Polygons>> flat_attr;
+        flat_patches->attribute_per_patch(flat_raw, flat_z_low, flat_z_high, &flat_attr, scale_(1.0 + object_config.support_expansion.value));
+        // The extrudable polygons of this layer come from a slightly different source
+        // than the split pieces (the snug contact ring, grid stretching). Relabel the
+        // strip within the patch footprint margin as the same class, so no unclassified
+        // sliver loops remain on the layers of the contact group. The strip is always a
+        // subset of this layer's own polygons, so the extruded geometry stays the
+        // baseline geometry, only the speed labels change.
+        const float footprint_margin = float(scale_(1.0 + object_config.support_expansion.value));
+        double near_strip_total = 0.;
+        for (auto &attr : flat_attr) {
+            Polygons piece;
+            if (snug) {
+                // No grid stretching happens on the projected source of snug supports.
+                piece = std::move(attr.second);
+            } else if (reduce_interfaces) {
+                // Mirror of the dense interface reduction above.
+                Polygons dense = diff(attr.second, lower_layer_polygons_for_dense_interface());
+                if (! dense.empty()) {
+                    dense = diff(expand(std::move(dense), no_interface_offset * 0.1f), slices_margin.polygons);
+                    dense = intersection(std::move(dense), *new_layer.contact_polygons);
+                    if (! dense.empty()) {
+                        SupportGridPattern support_grid_pattern_flat(&dense, &slices_margin.polygons, grid_params);
+                        piece = support_grid_pattern_flat.extract_support(grid_params.expansion_to_slice, false);
+                    }
+                }
+            } else {
+                // Mirror of the plain contact grid stretch above.
+                SupportGridPattern support_grid_pattern_flat(&attr.second, &slices_margin.polygons, grid_params);
+                piece = support_grid_pattern_flat.extract_support(grid_params.expansion_to_slice, true);
+            }
+            Polygons near_strip = intersection(offset(flat_patches->patches()[attr.first].footprint, footprint_margin), new_layer.polygons);
+            if (! near_strip.empty()) {
+                near_strip_total += area(near_strip) / 1e6;
+                piece = piece.empty() ? std::move(near_strip) : union_(std::move(piece), std::move(near_strip));
+            }
+            if (! piece.empty())
+                new_layer.flat_split_areas.emplace_back(attr.first, std::move(piece));
+        }
+        if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
+            std::fprintf(stderr, "FLATSPLIT fill layer=%zu z=%.2f src=%.2f flat=%.2f pieces=%zu polys=%.2f near=%.2f\n",
+                layer_id, new_layer.print_z, area(split_src) / 1e6, area(flat_raw) / 1e6,
+                new_layer.flat_split_areas.size(), area(new_layer.polygons) / 1e6, near_strip_total);
+        }
+    }
 }
 
 // Merge close contact layers conservatively: If two layers are closer than the minimum allowed print layer height (the min_layer_height parameter),
@@ -2427,7 +2506,9 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::top_contact_layers(
                 // Fill the non-bridging layer with polygons.
                 fill_contact_layer(*new_layer, layer_id, m_slicing_params,
                     *m_object_config, slices_margin, overhang_polygons, contact_polygons, enforcer_polygons, lower_layer_polygons,
-                    m_support_params.support_material_flow, no_interface_offset
+                    m_support_params.support_material_flow, no_interface_offset,
+                    m_flat_split_active ? &m_flat_patches : nullptr,
+                    layer.bottom_z() - layer.height, layer.bottom_z() + layer.height
 #ifdef SLIC3R_DEBUG
                     , iRun, layer
 #endif // SLIC3R_DEBUG
@@ -2476,6 +2557,9 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::top_contact_layers(
                     bridging_layer->overhang_polygons = std::make_unique<Polygons>(*new_layer->overhang_polygons);
                     if (new_layer->enforcer_polygons)
                         bridging_layer->enforcer_polygons = std::make_unique<Polygons>(*new_layer->enforcer_polygons);
+                    // The bridging twin prints the same areas from the same contact sources,
+                    // therefore it inherits the flat split pieces unchanged.
+                    bridging_layer->flat_split_areas = new_layer->flat_split_areas;
                     contact_out[layer_id * 2 + 1] = bridging_layer;
                 }
             }

@@ -141,6 +141,13 @@ public:
     // Orca: Used for inner/outer/inner mode - classic perimeter generator
     int inset_idx = -1;
 
+    // Support top interface speed split class of the source region this entity was
+    // filled from. Only set for erSupportMaterialInterface entities of horizontal
+    // (bed-parallel) model undersides when "support_top_interface_speed_split" is
+    // enabled: 0 = top layer of the contact group, 1 = middle layers, 2 = first
+    // (deepest) layer. -1 keeps the plain role based support interface speed.
+    virtual int top_speed_split_class() const { return -1; }
+
     static std::string role_to_string(ExtrusionRole role);
     static ExtrusionRole string_to_role(const std::string_view role);
 };
@@ -157,6 +164,8 @@ public:
     float width;
     // Height of the extrusion, used for visualization purposes.
     float height;
+    // Support top interface speed split class, see ExtrusionEntity::top_speed_split_class().
+    int m_top_speed_split_class = -1;
 
     ExtrusionPath() : mm3_per_mm(-1), width(-1), height(-1), m_role(erNone), m_no_extrusion(false) {}
     ExtrusionPath(ExtrusionRole role) : mm3_per_mm(-1), width(-1), height(-1), m_role(role), m_no_extrusion(false) {}
@@ -172,6 +181,7 @@ public:
         , m_no_extrusion(rhs.m_no_extrusion)
     {
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
     }
     ExtrusionPath(ExtrusionPath &&rhs)
         : polyline(std::move(rhs.polyline))
@@ -183,6 +193,7 @@ public:
         , m_no_extrusion(rhs.m_no_extrusion)
     {
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
     }
     ExtrusionPath(const Polyline &polyline, const ExtrusionPath &rhs)
         : polyline(polyline)
@@ -194,6 +205,7 @@ public:
         , m_no_extrusion(rhs.m_no_extrusion)
     {
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
     }
     ExtrusionPath(Polyline &&polyline, const ExtrusionPath &rhs)
         : polyline(std::move(polyline))
@@ -205,6 +217,7 @@ public:
         , m_no_extrusion(rhs.m_no_extrusion)
     {
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
     }
 
     ExtrusionPath& operator=(const ExtrusionPath& rhs) {
@@ -216,6 +229,7 @@ public:
         this->height = rhs.height;
         this->polyline = rhs.polyline;
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
         return *this;
     }
     ExtrusionPath& operator=(ExtrusionPath&& rhs) {
@@ -227,6 +241,7 @@ public:
         this->height = rhs.height;
         this->polyline = std::move(rhs.polyline);
         this->inset_idx = rhs.inset_idx;
+        this->m_top_speed_split_class = rhs.m_top_speed_split_class;
         return *this;
     }
 
@@ -249,6 +264,7 @@ public:
     void simplify(double tolerance);
     double length() const override;
     ExtrusionRole role() const override { return m_role; }
+    int top_speed_split_class() const override { return m_top_speed_split_class; }
     // Produce a list of 2D polygons covered by the extruded paths, offsetted by the extrusion width.
     // Increase the offset by scaled_epsilon to achieve an overlap, so a union will produce no gaps.
     void polygons_covered_by_width(Polygons &out, const float scaled_epsilon) const override;
@@ -381,6 +397,7 @@ public:
     bool empty() const { return this->paths.empty(); }
     double length() const override;
     ExtrusionRole role() const override { return this->paths.empty() ? erNone : this->paths.front().role(); }
+    int top_speed_split_class() const override { return this->paths.empty() ? -1 : this->paths.front().top_speed_split_class(); }
     // Produce a list of 2D polygons covered by the extruded paths, offsetted by the extrusion width.
     // Increase the offset by scaled_epsilon to achieve an overlap, so a union will produce no gaps.
     void polygons_covered_by_width(Polygons &out, const float scaled_epsilon) const override;
@@ -464,6 +481,7 @@ public:
     // This used to be used to avoid placing seams on overhangs, but now the EdgeGrid is used instead.
     bool has_overhang_point(const Point &point) const;
     ExtrusionRole role() const override { return this->paths.empty() ? erNone : this->paths.front().role(); }
+    int top_speed_split_class() const override { return this->paths.empty() ? -1 : this->paths.front().top_speed_split_class(); }
     ExtrusionLoopRole loop_role() const { return m_loop_role; }
     void set_loop_role(ExtrusionLoopRole role) {    m_loop_role = role; }
     // Produce a list of 2D polygons covered by the extruded paths, offsetted by the extrusion width.

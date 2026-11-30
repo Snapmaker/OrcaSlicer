@@ -799,6 +799,20 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     (config->opt_int("skirt_height") > 1 || config->opt_enum<DraftShield>("draft_shield") != dsEnabled);
     toggle_line("support_speed", have_support_material || have_skirt_height);
     toggle_line("support_interface_speed", have_support_material && have_support_interface);
+    // Support top interface speed split: whether a given contact area is horizontal,
+    // sloped or curved is decided at slice time, so the entry must never be removed
+    // based on the model, the slice state or the support style. It follows the support
+    // enablement only (project convention for support settings); a preset with zero top
+    // interface layers keeps the entry visible and disables it instead of hiding it.
+    const bool have_top_interface_layers = config->opt_int("support_interface_top_layers") > 0;
+    toggle_line("support_top_interface_speed_split", have_support_material);
+    toggle_field("support_top_interface_speed_split", have_support_material && have_top_interface_layers);
+    bool top_interface_speed_split_on = have_support_material &&
+        config->opt_bool("support_top_interface_speed_split");
+    for (auto el : {"support_top_interface_top_speed", "support_top_interface_middle_speed", "support_top_interface_first_speed"}) {
+        toggle_line(el, top_interface_speed_split_on);
+        toggle_field(el, top_interface_speed_split_on && have_top_interface_layers);
+    }
 
     // BBS
     //toggle_field("support_material_synchronize_layers", have_support_soluble);

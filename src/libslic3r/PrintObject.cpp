@@ -1295,7 +1295,13 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "tree_support_transition_layers"
             || opt_key == "support_transition_perimeter"
             || opt_key == "support_transition_speed"
-            || opt_key == "support_transition_flow_ratio") {
+            || opt_key == "support_transition_flow_ratio"
+            // The top interface speed split gate is evaluated during support generation
+            // (equal-speed short-circuit), so its four keys must re-run support material.
+            || opt_key == "support_top_interface_speed_split"
+            || opt_key == "support_top_interface_top_speed"
+            || opt_key == "support_top_interface_middle_speed"
+            || opt_key == "support_top_interface_first_speed") {
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "bottom_shell_layers"
@@ -1444,6 +1450,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "seam_slope_inner_walls"
             || opt_key == "support_speed"
             || opt_key == "support_interface_speed"
+            || opt_key == "support_top_interface_top_speed"
+            || opt_key == "support_top_interface_middle_speed"
+            || opt_key == "support_top_interface_first_speed"
             || opt_key == "overhang_1_4_speed"
             || opt_key == "overhang_2_4_speed"
             || opt_key == "overhang_3_4_speed"
@@ -2034,6 +2043,7 @@ void PrintObject::discover_vertical_shells()
                     // Simulate single set of perimeters over all merged regions.
                     float                             perimeter_offset = 0.f;
                     float                             perimeter_min_spacing = FLT_MAX;
+                    bool                              layer_has_infill = false;
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
                     static size_t debug_idx = 0;
                     ++ debug_idx;
@@ -2062,12 +2072,18 @@ void PrintObject::discover_vertical_shells()
                             perimeter_min_spacing = std::min(perimeter_min_spacing, float(std::min(extflow.scaled_spacing(), flow.scaled_spacing())));
                         }
                         polygons_append(cache.holes, to_polygons(layerm.fill_expolygons));
+                        if (! layerm.fill_expolygons.empty())
+                            layer_has_infill = true;
                     }
                     // Save some computing time by reducing the number of polygons.
                     cache.top_surfaces    = union_(cache.top_surfaces);
                     cache.bottom_surfaces = union_(cache.bottom_surfaces);
                     // For a multi-material print, simulate perimeter / infill split as if only a single extruder has been used for the whole print.
-                    if (perimeter_offset > 0.) {
+                    // A layer without any infill (all perimeters, e.g. a thin wall) must keep cache.holes empty:
+                    // combine_holes() then empties the intersection over the shell range and the whole internal area is forced solid,
+                    // which is what makes the vertical shell reach the walls. The simulated split would otherwise
+                    // produce a non-empty hole area out of the bare lslices and break that rule.
+                    if (perimeter_offset > 0. && layer_has_infill) {
                         // The layer.lslices are forced to merge by expanding them first.
                         polygons_append(cache.holes, offset2(layer.lslices, 0.3f * perimeter_min_spacing, - perimeter_offset - 0.3f * perimeter_min_spacing));
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING

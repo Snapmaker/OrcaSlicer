@@ -34,6 +34,15 @@ enum class SupporLayerType {
 	Intermediate,
 };
 
+// Support top interface speed split (horizontal contact groups only):
+// flat sourced sub areas of a layer attributed to a single flat contact patch.
+struct FlatSplitAttribution {
+    size_t   patch_id { size_t(-1) };
+    Polygons polygons;
+    FlatSplitAttribution() = default;
+    FlatSplitAttribution(size_t patch_id, Polygons polygons) : patch_id(patch_id), polygons(std::move(polygons)) {}
+};
+
 // A support layer type used internally by the SupportMaterial class. This class carries a much more detailed
 // information about the support layer than the layers stored in the PrintObject, mainly
 // the SupportGeneratorLayer is aware of the bridging flow and the interface gaps between the object and the support.
@@ -76,6 +85,36 @@ public:
         merge(this->contact_polygons,  rhs.contact_polygons);
         merge(this->overhang_polygons, rhs.overhang_polygons);
         merge(this->enforcer_polygons, rhs.enforcer_polygons);
+        merge(this->contact_polygons_flat, rhs.contact_polygons_flat);
+        for (FlatSplitAttribution &attr : rhs.flat_split_areas) {
+            bool merged = false;
+            for (FlatSplitAttribution &dst_attr : this->flat_split_areas)
+                if (dst_attr.patch_id == attr.patch_id) {
+                    dst_attr.polygons = union_(std::move(dst_attr.polygons), std::move(attr.polygons));
+                    merged = true;
+                    break;
+                }
+            if (! merged)
+                this->flat_split_areas.emplace_back(std::move(attr));
+        }
+        rhs.flat_split_areas.clear();
+        auto merge_polygons = [](Polygons &dst, Polygons &src) {
+            if (! src.empty())
+                dst = dst.empty() ? std::move(src) : union_(std::move(dst), std::move(src));
+        };
+        merge_polygons(this->flat_split_top_areas,    rhs.flat_split_top_areas);
+        merge_polygons(this->flat_split_middle_areas, rhs.flat_split_middle_areas);
+        merge_polygons(this->flat_split_first_areas,  rhs.flat_split_first_areas);
+        // Support top interface speed split: merge the horizontal group identities as well,
+        // so a layer merged out of several slabs stays a member of every group of its sources.
+        for (size_t id : rhs.flat_split_group_ids) {
+            bool found = false;
+            for (size_t dst : this->flat_split_group_ids)
+                if (dst == id) { found = true; break; }
+            if (! found)
+                this->flat_split_group_ids.push_back(id);
+        }
+        rhs.flat_split_group_ids.clear();
         rhs.reset();
     }
 
@@ -114,6 +153,28 @@ public:
 	std::unique_ptr<Polygons> overhang_polygons;
 	// Enforcers need to be propagated independently in case the "support on build plate only" option is enabled.
 	std::unique_ptr<Polygons> enforcer_polygons;
+
+	// Support top interface speed split (horizontal contact groups only):
+	// flat sourced part of the raw contact polygons, kept in the original
+	// (pre grid stretching) contact polygon space. Contact layers only.
+	std::unique_ptr<Polygons> contact_polygons_flat;
+	// Flat sourced sub areas of this layer's polygons, attributed per flat contact
+	// patch. Filled during interface generation, resolved into the category areas
+	// below by the split classification post pass.
+	std::vector<FlatSplitAttribution> flat_split_areas;
+	// Support top interface speed split: ids of the horizontal contact groups
+	// (flat contact patches) this layer was generated from, recorded at collection
+	// time even when none of this layer's area survived as a flat sourced piece.
+	// The split classification uses them to keep the group membership complete:
+	// the group spans every actual layer generated from the same contact, and its
+	// bottommost actual layer is the first layer regardless of body contact.
+	std::vector<size_t> flat_split_group_ids;
+	// Final split classification of this layer (flat sourced areas only, disjoint,
+	// subset of polygons): top / middle / first layers of the horizontal contact
+	// groups. Areas not covered by any of the three keep the plain interface speed.
+	Polygons flat_split_top_areas;
+	Polygons flat_split_middle_areas;
+	Polygons flat_split_first_areas;
 };
 
 // Layers are allocated and owned by a deque. Once a layer is allocated, it is maintained

@@ -7587,9 +7587,69 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
 
         const double support_speed           = this->process_flow_value(m_config.support_speed);
         const double support_interface_speed = this->process_flow_value(m_config.support_interface_speed);
+
+        // Support top interface speed split (horizontal contact groups only): resolve the
+        // per class speeds from the object config (honoring object overrides). Interface
+        // entities carry the class of their source region; unclassified entities and
+        // non interface roles keep the role based speed. With all three speeds equal to
+        // the interface speed the split is a no-op and stays inactive.
+        double split_speeds[3] = { -1., -1., -1. };
+        bool   top_speed_split_active = false;
+        if (m_config.support_top_interface_speed_split &&
+            (support_extrusion_role == erSupportMaterialInterface || support_extrusion_role == erSupportMaterial || support_extrusion_role == erMixed) &&
+            m_layer != nullptr && m_layer->object() != nullptr) {
+            const PrintObject &object = *m_layer->object();
+            if (object.config().support_top_interface_speed_split) {
+                const size_t flow_idx = get_config_idx(object.config(), ConfigFlowDomain::Process,
+                    m_writer.extruder() != nullptr ? m_writer.extruder()->id() : 0);
+                auto object_speed = [&object, flow_idx](const char *key) -> double {
+                    const ConfigOptionFloats *opt = object.config().option<ConfigOptionFloats>(key);
+                    return (opt != nullptr && opt->size() > flow_idx) ? opt->get_at(flow_idx) : 0.;
+                };
+                const double top    = object_speed("support_top_interface_top_speed");
+                const double middle = object_speed("support_top_interface_middle_speed");
+                const double first  = object_speed("support_top_interface_first_speed");
+                // Absolute speed tolerance in mm/s: skip split selection when all three
+                // speeds differ from the ordinary interface speed by less than 0.01 mm/s.
+                if (support_interface_speed > 0. &&
+                    ! (std::abs(top - support_interface_speed) < 0.01 &&
+                       std::abs(middle - support_interface_speed) < 0.01 &&
+                       std::abs(first - support_interface_speed) < 0.01)) {
+                    top_speed_split_active = true;
+                    split_speeds[0] = top;
+                    split_speeds[1] = middle;
+                    split_speeds[2] = first;
+                }
+            }
+        }
+
+        const bool flat_split_trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
         for (const ExtrusionEntity* ee : extrusions) {
             ExtrusionRole role = ee->role();
             assert(role == erSupportMaterial || role == erSupportMaterialInterface || role == erSupportTransition || role == erIroning);
+            if (flat_split_trace && (role == erSupportMaterialInterface || role == erSupportTransition)) {
+                const int dbg_class = ee->top_speed_split_class();
+                double dbg_len = 0.;
+                const ExtrusionPath* dbg_p = nullptr;
+                {
+                    const ExtrusionPath* dp = dynamic_cast<const ExtrusionPath*>(ee);
+                    const ExtrusionMultiPath* dm = dynamic_cast<const ExtrusionMultiPath*>(ee);
+                    const ExtrusionLoop* dl = dynamic_cast<const ExtrusionLoop*>(ee);
+                    const ExtrusionEntityCollection* dc = dynamic_cast<const ExtrusionEntityCollection*>(ee);
+                    if (dp) { dbg_len = dp->length(); dbg_p = dp; }
+                    else if (dm) { dbg_len = dm->length(); if (! dm->paths.empty()) dbg_p = &dm->paths.front(); }
+                    else if (dl) { dbg_len = dl->length(); if (! dl->paths.empty()) dbg_p = &dl->paths.front(); }
+                    else if (dc) for (const ExtrusionEntity* de : dc->entities) dbg_len += de->length();
+                }
+                BOOST_LOG_TRIVIAL(debug) << Slic3r::format(
+                    "SPLITGCODE layer_z=%.2f role=%s class=%d len=%.1f f=%.1f front=(%.3f,%.3f)",
+                    m_layer != nullptr ? m_layer->print_z : -1.,
+                    role == erSupportMaterialInterface ? "if" : (role == erSupportTransition ? "tr" : "other"),
+                    dbg_class, dbg_len,
+                    (top_speed_split_active && dbg_class >= 0) ? split_speeds[dbg_class] : support_interface_speed,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().x()) : 0.,
+                    (dbg_p && ! dbg_p->polyline.points.empty()) ? unscale_(dbg_p->polyline.points.front().y()) : 0.);
+            }
             const char* label = (role == erSupportMaterial) ?
                                     support_label :
                                     ((role == erSupportMaterialInterface) ?
@@ -7597,7 +7657,10 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection& support_fill
                                          ((role == erIroning) ? support_ironing_label : support_transition_label));
             // BBS
             // const double speed = (role == erSupportMaterial) ? support_speed : support_interface_speed;
-            const double                     speed      = -1.0;
+            // The split controls top interfaces only. Transition and body paths
+            // always use their independent role speeds, even if a stale tag exists.
+            const int split_class = role == erSupportMaterialInterface ? ee->top_speed_split_class() : -1;
+            const double speed    = (top_speed_split_active && split_class >= 0) ? split_speeds[split_class] : -1.0;
             const ExtrusionPath*             path       = dynamic_cast<const ExtrusionPath*>(ee);
             const ExtrusionMultiPath*        multipath  = dynamic_cast<const ExtrusionMultiPath*>(ee);
             const ExtrusionLoop*             loop       = dynamic_cast<const ExtrusionLoop*>(ee);

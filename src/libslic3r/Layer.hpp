@@ -298,6 +298,13 @@ public:
     // for tree supports
     ExPolygons base_areas;
 
+    // Support top interface speed split (horizontal contact groups only): per layer
+    // side channel metadata - the roof areas that originate from a horizontal
+    // (bed-parallel) model underside. Recorded without touching the roof geometry,
+    // the area groups or the fills; consumed by the post-generation classification
+    // pass in TreeSupport::generate_toolpaths().
+    ExPolygons flat_split_roof_source_areas;
+
 
     // Is there any valid extrusion assigned to this LayerRegion?
     virtual bool                has_extrusions() const { return ! support_fills.empty(); }

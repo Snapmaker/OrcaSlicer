@@ -3262,7 +3262,8 @@ void ObjectList::boolean()
                 for (const ModelInstance* i : object->instances) {
                     // Then for each instance, we apply the paint at the given instance place
                     saved_painting->mesh = vols_mesh;
-                    saved_painting->mesh.transform(i->get_matrix());
+                    // Match the instance transform used by combine_mesh_fff(), including mirrored instances.
+                    saved_painting->mesh.transform(i->get_matrix(), true);
 
                     // Then paint it
                     new_volume->restore_painting(saved_painting, true);
@@ -5734,9 +5735,12 @@ void ObjectList::fix_through_netfabb()
             msg += "\n";
         }
 
-        plater->clear_before_change_mesh(obj_idx);
+        const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
+        if (!keep_painting) {
+            plater->clear_before_change_mesh(obj_idx);
+        }
         std::string res;
-        if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res))
+        if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res, keep_painting))
             return false;
         //wxGetApp().plater()->changed_mesh(obj_idx);
         object(obj_idx)->ensure_on_bed();

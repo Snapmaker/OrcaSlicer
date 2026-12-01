@@ -607,9 +607,11 @@ pack_flatpak() {
         exit 1
     fi
 
-    # Clone gitlab vendor for DL_CACHE deps (used by gitlab manifest).
-    # --flatpak-force-clean only removed the flatpak build/cache dirs, so an
-    # existing gitlab_vendor was reused and never picked up new deps (e.g. GMP).
+    # Clone gitlab vendor. The GitLab manifest builds gitlab_vendor/gitlab_deps
+    # and copies gitlab_deps_src from this checkout. DL_CACHE archives are the
+    # flatpak file sources. --flatpak-force-clean only removed the flatpak
+    # build/cache dirs, so an existing gitlab_vendor was reused and never
+    # picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
         if [[ "$FLATPAK_FORCE_CLEAN" == true && -d "$REPO_DIR/gitlab_vendor" ]]; then
             echo -e "${YELLOW}Removing gitlab_vendor (--flatpak-force-clean)...${NC}"
@@ -623,6 +625,12 @@ pack_flatpak() {
             }
         else
             echo -e "${GREEN}gitlab vendor already exists${NC}"
+        fi
+        if [[ ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/CMakeLists.txt" \
+            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps_src" \
+            || ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz" ]]; then
+            echo -e "${RED}gitlab_vendor is missing gitlab_deps, gitlab_deps_src, or the Assimp archive${NC}"
+            exit 1
         fi
     fi
 

@@ -168,6 +168,14 @@ public:
     // Filament preset names for a multi-extruder or multi-material print.
     // extruders.size() should be the same as printers.get_edited_preset().config.nozzle_diameter.size()
     std::vector<std::string>    filament_presets;
+    struct SlotCalibrationSource
+    {
+        std::string preset;
+        std::string library_color;
+        std::string library_material_id;
+        double      library_td{0.0};
+    };
+    std::vector<SlotCalibrationSource> calibration_sources;
     // BBS: ams
     std::map<int, DynamicPrintConfig> filament_ams_list;
     std::vector<std::vector<std::string>> ams_multi_color_filment;
@@ -318,7 +326,7 @@ public:
 
         std::vector<size_t> dependent = mixed_filaments.mixed_filaments_using_physical(from_1based);
         size_t visible = 0;
-        const auto& mfs_ref = mixed_filaments.mixed_filaments();
+        const auto&         mfs_ref   = mixed_filaments.mixed_filament_legacy_rows();
         for (size_t k = 0; k < mfs_ref.size(); ++k) {
             if (!mfs_ref[k].enabled || mfs_ref[k].deleted) continue;
             if (std::find(dependent.begin(), dependent.end(), k) != dependent.end())

@@ -60,6 +60,8 @@ public:
 
     std::string set_temperature(unsigned int temperature, bool wait = false, int tool = -1) const;
     std::string set_bed_temperature(int temperature, bool wait = false);
+    // A negative target marks the temperature as unknown after a custom command.
+    void        record_custom_bed_temperature(double temperature);
     std::string set_chamber_temperature(int temperature, bool wait = false);
     std::string set_print_acceleration(unsigned int acceleration)   { return set_acceleration_internal(Acceleration::Print, acceleration); }
     std::string set_travel_acceleration(unsigned int acceleration)  { return set_acceleration_internal(Acceleration::Travel, acceleration); }
@@ -193,13 +195,14 @@ public:
       double       m_max_jerk_z;
       double       m_max_jerk_e;
       double       m_max_junction_deviation;
+      double       m_max_speed_z = 0.;
 
       unsigned int m_travel_acceleration;
       unsigned int m_travel_jerk;
 
       // BBS
       unsigned int m_last_additional_fan_speed;
-      int          m_last_bed_temperature;
+      double       m_last_bed_temperature;
       bool         m_last_bed_temperature_reached;
       double       m_lifted;
 
@@ -225,6 +228,8 @@ public:
 
       enum class Acceleration { Travel, Print };
 
+      double      z_travel_speed() const;
+      double      xyz_travel_speed(const Vec3d& from, const Vec3d& to, double speed) const;
       std::string _travel_to_z(double z, const std::string& comment);
       void        _travel_to_z(GCodeString& out, double z, std::string_view comment);
       std::string _spiral_travel_to_z(double z, const Vec2d& ij_offset, const std::string& comment);

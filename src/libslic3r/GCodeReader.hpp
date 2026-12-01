@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include "PrintConfig.hpp"
 
 namespace Slic3r {
@@ -112,6 +113,11 @@ public:
     {
         GCodeLine scratch;
         this->parse_buffer(buffer, scratch, callback);
+    }
+
+    template<typename Callback> void parse_buffer(const char* buffer, size_t size, Callback callback)
+    {
+        this->parse_buffer(std::string_view(buffer, size), std::move(callback));
     }
 
     // Caller-owned scratch retains raw-line capacity across immutable input spans.

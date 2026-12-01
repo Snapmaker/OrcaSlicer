@@ -854,6 +854,7 @@ class Print;
         void initialize(const std::string& filename);
         void process_buffer(std::string_view buffer);
         void process_buffer(std::string_view buffer, GCodeReader::GCodeLine &scratch);
+        void process_buffer(const char* buffer, size_t size) { this->process_buffer(std::string_view(buffer, size)); }
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;

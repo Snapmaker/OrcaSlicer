@@ -100,6 +100,7 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
     };
     m_max_jerk_z = print_config.machine_max_jerk_z.values.front();
     m_max_jerk_e = print_config.machine_max_jerk_e.values.front();
+    m_max_speed_z = print_config.machine_max_speed_z.values.front();
 }
 
 void GCodeWriter::set_extruders(std::vector<unsigned int> extruder_ids)
@@ -201,6 +202,12 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, in
     if (!this->multiple_extruders || m_single_extruder_multi_material)
         tool = -1;
     return set_temperature(temperature, this->config.gcode_flavor, wait, tool);
+}
+
+void GCodeWriter::record_custom_bed_temperature(double temperature)
+{
+    m_last_bed_temperature         = temperature;
+    m_last_bed_temperature_reached = false;
 }
 
 // BBS
@@ -637,6 +644,31 @@ double GCodeWriter::active_travel_speed(bool first_layer_aware) const
     return speed;
 }
 
+double GCodeWriter::z_travel_speed() const
+{
+    double speed = this->config.travel_speed_z.value;
+    if (speed == 0.)
+        speed = this->active_travel_speed(true);
+    return m_max_speed_z > 0. ? std::min(speed, m_max_speed_z) : speed;
+}
+
+double GCodeWriter::xyz_travel_speed(const Vec3d& from, const Vec3d& to, double speed) const
+{
+    if (!(m_max_speed_z > 0.) || from.z() == to.z())
+        return speed;
+
+    Vec3d delta;
+    for (int axis = 0; axis < 3; ++axis)
+        delta(axis) = GCodeFormatter::quantize_xyzf(to(axis)) - GCodeFormatter::quantize_xyzf(from(axis));
+    if (delta.z() != 0.) {
+        const double max_speed = m_max_speed_z * delta.norm() / std::abs(delta.z());
+        // Round the feedrate down so formatting cannot raise the Z component above the limit.
+        const double feedrate_scale = 60. * GCodeFormatter::pow_10[GCodeFormatter::XYZF_EXPORT_DIGITS];
+        speed                       = std::min(speed, std::floor(max_speed * feedrate_scale) / feedrate_scale);
+    }
+    return speed;
+}
+
 std::string GCodeWriter::travel_to_xy(const Vec2d &point, const std::string &comment)
 {
     std::string out;
@@ -681,28 +713,26 @@ void GCodeWriter::travel_to_xyz(GCodeString& out, const Vec3d& point, std::strin
 
 template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const Vec3d& point, std::string_view comment, bool force_z)
 {
-    // FIXME: This function was not being used when travel_speed_z was separated (bd6badf).
-    // Calculation of feedrate was not updated accordingly. If you want to use
-    // this function, fix it first.
-    //std::terminate();
-
     /*  If target Z is lower than current Z but higher than nominal Z we
         don't perform the Z move but we only move in the XY plane and
         adjust the nominal Z by reducing the lift amount that will be 
         used for unlift. */
         // BBS
     Vec3d dest_point = point;
-    auto travel_speed = this->active_travel_speed(true);
+    const bool only_z = to_2d(dest_point) == to_2d(m_pos);
+    auto travel_speed = only_z ? this->z_travel_speed() : this->active_travel_speed(true);
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
+        // A deferred layer change lifts relative to the new layer, not the previous physical Z.
+        const double lifted_z = m_to_lift + (force_z ? point(2) : m_pos(2));
         //BBS: don't need to do real lift if the current position is absolutely same with target.
         //This ususally happens when the last extrusion line is short and the end of wipe position
         //is same with the traget point by chance.
         if ((!this->is_current_position_clear() || m_pos != dest_point) &&
-            m_to_lift + m_pos(2) > point(2)) {
-            m_lifted = m_to_lift + m_pos(2) - point(2);
-            dest_point(2) = m_to_lift + m_pos(2);
+            lifted_z > point(2)) {
+            m_lifted = lifted_z - point(2);
+            dest_point(2) = lifted_z;
         }
         m_to_lift = 0.;
 
@@ -723,6 +753,7 @@ template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const V
                 Vec2d ij_offset = radius * delta_no_z.normalized();
                 ij_offset = { -ij_offset(1), ij_offset(0) };
                 this->_spiral_travel_to_z_impl(out, target(2), ij_offset, "spiral lift Z");
+                source(2) = target(2);
             }
             //BBS: LazyLift
             else if (m_to_lift_type == LiftType::LazyLift &&
@@ -735,13 +766,14 @@ template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const V
                 Vec3d slope_top_point = Vec3d(temp(0), temp(1), delta(2)) + source;
                 GCodeG1Formatter w0;
                 w0.emit_xyz(slope_top_point);
-                w0.emit_f(travel_speed * 60.0);
+                w0.emit_f(this->xyz_travel_speed(source, slope_top_point, travel_speed) * 60.0);
                 //BBS
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 w0.append_to(out);
-            }
-            else if (m_to_lift_type == LiftType::NormalLift) {
+                source = slope_top_point;
+            } else if (m_to_lift_type == LiftType::NormalLift) {
                 this->_travel_to_z_impl(out, target.z(), "normal lift Z");
+                source(2) = target(2);
             }
         }
 
@@ -749,7 +781,7 @@ template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const V
             GCodeG1Formatter w0;
             if (this->is_current_position_clear()) {
                 w0.emit_xyz(target);
-                w0.emit_f(travel_speed * 60.0);
+                w0.emit_f(this->xyz_travel_speed(source, target, travel_speed) * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 w0.append_to(out);
             }
@@ -797,7 +829,9 @@ template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const V
     } else {
         GCodeG1Formatter w;
         w.emit_xyz(point_on_plate);
-        w.emit_f(this->active_travel_speed() * 60.0);
+        const Vec3d source = { m_pos(0) - m_x_offset, m_pos(1) - m_y_offset, m_pos(2) };
+        const double speed = only_z ? this->z_travel_speed() : this->active_travel_speed();
+        w.emit_f(this->xyz_travel_speed(source, point_on_plate, speed) * 60.0);
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
         w.append_to(out);
     }
@@ -850,13 +884,9 @@ template<class Output> void GCodeWriter::_travel_to_z_impl(Output& out, double z
 {
     m_pos(2) = z;
 
-    double speed = this->config.travel_speed_z.value;
-    if (speed == 0.)
-        speed = this->active_travel_speed(true);
-
     GCodeG1Formatter w;
     w.emit_z(z);
-    w.emit_f(speed * 60.0);
+    w.emit_f(this->z_travel_speed() * 60.0);
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
     w.append_to(out);
@@ -878,16 +908,12 @@ template<class Output> void GCodeWriter::_spiral_travel_to_z_impl(Output& out, d
 {
     m_pos(2) = z;
 
-    double speed = this->config.travel_speed_z.value;
-    if (speed == 0.)
-        speed = this->active_travel_speed(true);
-
     out += "G17\n";
     GCodeG2G3Formatter w(true);
     w.emit_z(z);
     w.emit_ij(ij_offset);
     w.emit_string(" P1 ");
-    w.emit_f(speed * 60.0);
+    w.emit_f(this->z_travel_speed() * 60.0);
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
     w.append_to(out);
 }

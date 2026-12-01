@@ -1314,12 +1314,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBools{ true });
 
+    // xgettext:no-c-format, no-boost-format
+    const char *overhang_speed_tooltip = L("Speeds for walls that overhang the layer below, by how much of their line width overhangs. "
+                                           "Each speed is reached at the overhang on its label. In between, the speed blends linearly "
+                                           "from one to the next, starting from the wall speed at 0%.\n"
+                                           "At 100% overhang the \"100%\" speed is used; if it is 0, the 75% speed holds.\n"
+                                           "A percentage is taken of the speed of the wall being printed. 0 keeps the wall speed at that point.");
+
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
     def->label = "10%";
     def->category = L("Speed");
     def->full_label = "10%";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 10% and 25% line width. "
-    //                 "0 means using original wall speed.");
+    def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -1330,8 +1336,7 @@ void PrintConfigDef::init_fff_params()
     def->label = "25%";
     def->category = L("Speed");
     def->full_label = "25%";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 25% and 50% line width. "
-    //                 "0 means using original wall speed.");
+    def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -1342,8 +1347,7 @@ void PrintConfigDef::init_fff_params()
     def->label = "50%";
     def->category = L("Speed");
     def->full_label = "50%";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 50% and 75% line width. "
-    //                 "0 means using original wall speed.");
+    def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -1354,8 +1358,7 @@ void PrintConfigDef::init_fff_params()
     def->label = "75%";
     def->category = L("Speed");
     def->full_label = "75%";
-    //def->tooltip = L("Speed for line of wall which has degree of overhang between 75% and 100% line width. "
-    //                 "0 means using original wall speed.");
+    def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;

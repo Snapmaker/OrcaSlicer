@@ -4361,9 +4361,8 @@ void TextureImportDialog::build_params_panel(wxWindow* parent, wxSizer* sizer)
             // out-of-range value after the refill (2026-11 feedback).
             auto clear_gap_error = [this]() {
                 m_gap_out_of_range = false;
+                m_gap_error_sequence = 0;
                 update_gap_input_error_style();
-                if (m_gap_warning_label)
-                    m_gap_warning_label->Show(false);
                 update_confirm_button_state();
             };
             // Same abandon-refill rule as the int boxes: refill ONLY an
@@ -4713,14 +4712,14 @@ void TextureImportDialog::switch_step(ImportStep step)
 
 void TextureImportDialog::on_next_clicked(wxCommandEvent&)
 {
-    if (m_state == TextureImportState::Computing || !color_count_input_valid())
+    if (m_state == TextureImportState::Computing)
         return;
 
-    // Dirty parameters (or no result yet): recompute first, advance once the
-    // async completion lands. Otherwise jump straight to the mapping step.
-    // Dirty-but-not-applied edits keep the PREVIOUS applied values (2026-11
-    // feedback): proceed to mapping without recomputing. Recompute only when
-    // there is no result at all yet.
+    // Next is never gated on the current input (2026-11 feedback): an
+    // invalid or unapplied edit does not block proceeding - the last
+    // APPLIED result is reused when one exists. Only when there is no
+    // result at all does Next start a computation (with the clamped
+    // parameters) and advance once the async completion lands.
     if (!has_valid_result()) {
         m_pending_step_advance = true;
         start_computation();
@@ -4798,11 +4797,12 @@ void TextureImportDialog::update_ui_for_state()
 
     m_btn_ok->Enable(ready && valid);
     m_btn_skip->Enable(ready || idle);
-    // "Next" follows the same input gating as Apply; "Back" only waits out a
-    // running computation.
+    // "Next" is only blocked while a computation runs. The current input
+    // never gates it: with an applied result it reuses that result even for
+    // invalid or unapplied edits (2026-11 feedback); "Back" also only waits
+    // out a running computation.
     if (m_btn_next)
-        m_btn_next->Enable(!computing && color_count_input_valid() && !m_color_max_exceeded
-                           && !m_gap_out_of_range && !m_smooth_out_of_range);
+        m_btn_next->Enable(!computing);
     if (m_btn_back)
         m_btn_back->Enable(!computing);
 
@@ -4820,10 +4820,6 @@ void TextureImportDialog::update_ui_for_state()
     // parameters diverge from the preview AND the input is valid. Grey =
     // disabled (2026-11 design), also while the color count exceeds the
     // original palette (doc section 3.3.1 note 4) or a computation runs.
-    if (m_gap_warning_label) {
-        m_gap_warning_label->SetLabel(_L("Notice: Gap area out of range (0.00-5.00%)."));
-        m_gap_warning_label->Show(m_gap_out_of_range);
-    }
     style_apply_button(!computing && color_count_input_valid() && !m_color_max_exceeded
                        && !m_gap_out_of_range && !m_smooth_out_of_range && is_params_dirty());
 
@@ -5320,8 +5316,15 @@ int TextureImportDialog::add_virtual_filament(const std::array<float, 4>& rgba, 
             continue;
         if (entry.color_hex != normalized_hex)
             continue;
-        const std::string entry_preset = !entry.preset_name.empty()
-            ? entry.preset_name : m_default_virtual_filament_preset_name;
+        std::string entry_preset = entry.preset_name;
+        if (entry_preset.empty() && entry.kind == TextureFilamentKind::ExistingPhysical) {
+            if (PresetBundle* pb = wxGetApp().preset_bundle) {
+                if (entry.project_config_index < pb->filament_presets.size())
+                    entry_preset = pb->filament_presets[entry.project_config_index];
+            }
+        }
+        if (entry_preset.empty())
+            entry_preset = m_default_virtual_filament_preset_name;
         if (entry_preset == effective_preset)
             return entry.dialog_index;
     }
@@ -6147,8 +6150,16 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
                 break;
             }
         }
-        if (!found)
-            add_virtual_filament(parse_color_string(norm), norm, base_preset);
+        if (!found) {
+            const int added = add_virtual_filament(parse_color_string(norm), norm, base_preset);
+            if (added < 0) {
+                // The four CMYW base materials are part of the selected mix
+                // mode's required configuration. Do not leave a partially
+                // configured CMYW result when the project filament cap is hit.
+                abort_apply();
+                return;
+            }
+        }
     }
 
     rebuild_mapping_rows();
@@ -6219,44 +6230,44 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
     if (row_index >= m_mapping_rows.size())
         return false;
 
-    // If the filament list already holds a filament whose colour matches the
-    // row's target — physical or mixed, no distinction — use it directly
-    // instead of creating a new mixed recipe. Same CIEDE2000 threshold as
-    // do_auto_match's NEW_FILAMENT_THRESHOLD.
-    {
-        constexpr double kReuseDeltaEThreshold = 5.0;
-        int best_idx = -1;
-        double best_delta = std::numeric_limits<double>::max();
-        const std::array<std::size_t, 3> target_rgb = m_mapping_rows[row_index].source_color;
-        const size_t scan_count = std::min(m_filament_entries.size(), m_filament_colors_rgba.size());
-        for (size_t i = 0; i < scan_count; ++i) {
-            const double delta = Slic3r::compute_delta_e(target_rgb, m_filament_colors_rgba[i]);
-            if (delta < best_delta) {
-                best_delta = delta;
-                best_idx = static_cast<int>(i);
-            }
-        }
-        if (best_idx >= 0 && best_delta <= kReuseDeltaEThreshold) {
-            m_mapping_rows[row_index].target_filament_idx = best_idx;
-            if (row_index < m_current_matches.size()) {
-                m_current_matches[row_index].filament_index = best_idx;
-                m_current_matches[row_index].filament_color = m_filament_colors_rgba[best_idx];
-                m_current_matches[row_index].delta_e = best_delta;
-            }
-            rebuild_mapping_rows();
-            update_filament_color_map();
-            return true;
-        }
-    }
-
+    // In CMYW mode, do not reuse an arbitrary project filament just because
+    // its RGB is close to the target. The recipe must be built from the
+    // calibrated CMYW base materials (Snapmaker PLA Full Spectrum); otherwise
+    // an ordinary PLA/third-party filament could be assigned to a CMYW recipe
+    // and fail slice-time material compatibility.
     const std::vector<CymwBaseColor> base_colors = cymw_base_colors();
     if (base_colors.size() < 2)
         return false;
 
-    // Project filaments calibrated to the CYMW kit (filament_full_spectrum_material_id
-    // starting with cymw_v3_) are reused in place: no new physical filament is
-    // created and the existing numbers stay valid, so the new mixed recipes are
-    // numbered from the project's max filament + 1.
+    // Project filaments calibrated to the CMYW kit (filament_full_spectrum_material_id
+    // starting with cymw_v3_) are reused in place. Missing base materials are
+    // added with the Full Spectrum preset, not the generic default filament.
+    const std::string base_preset = Slic3r::GUI::full_spectrum_preset_name();
+    if (base_preset.empty() || !Slic3r::GUI::full_spectrum_preset_exists_for_current_nozzle())
+        return false;
+
+    // Adding the four base materials and the resulting mixed filament is one
+    // logical operation. Roll back all intermediate virtual entries if any
+    // addition fails (for example, when the project filament cap is reached).
+    const auto saved_colors = m_filament_colors_rgba;
+    const auto saved_color_strs = m_filament_color_strs;
+    const auto saved_names = m_filament_names;
+    const auto saved_entries = m_filament_entries;
+    const auto saved_new_colors = m_new_filament_colors;
+    const auto saved_new_preset_names = m_new_filament_preset_names;
+    const auto saved_new_mixed = m_new_mixed_filaments;
+    const bool saved_filaments_dropped = m_filaments_dropped;
+    auto rollback_added_materials = [&]() {
+        m_filament_colors_rgba = saved_colors;
+        m_filament_color_strs = saved_color_strs;
+        m_filament_names = saved_names;
+        m_filament_entries = saved_entries;
+        m_new_filament_colors = saved_new_colors;
+        m_new_filament_preset_names = saved_new_preset_names;
+        m_new_mixed_filaments = saved_new_mixed;
+        m_filaments_dropped = saved_filaments_dropped;
+    };
+
     const ConfigOptionStrings* proj_material_ids = nullptr;
     if (PresetBundle* pb = wxGetApp().preset_bundle)
         proj_material_ids = pb->project_config.option<ConfigOptionStrings>("filament_full_spectrum_material_id");
@@ -6287,29 +6298,45 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
             }
         }
 
-        // 2) Reuse any physical entry already carrying the base colour.
+        // 2) Reuse a physical entry with both the calibrated base colour and
+        // the Full Spectrum preset. Colour alone is insufficient: a different
+        // material with the same RGB value is not a valid CMYW component.
         if (idx < 0) {
             for (size_t i = 0; i < m_filament_entries.size(); ++i) {
-                if (!texture_entry_is_physical(m_filament_entries[i].kind))
+                const TextureFilamentEntry& entry = m_filament_entries[i];
+                if (!texture_entry_is_physical(entry.kind))
                     continue;
                 const std::string entry_hex = texture_normalize_color_hex(
-                    m_filament_entries[i].color_hex.empty() ? m_filament_color_strs[i] : m_filament_entries[i].color_hex);
-                if (entry_hex == norm) {
+                    entry.color_hex.empty() ? m_filament_color_strs[i] : entry.color_hex);
+                if (entry_hex != norm)
+                    continue;
+                std::string entry_preset = entry.preset_name;
+                if (entry_preset.empty() && entry.kind == TextureFilamentKind::ExistingPhysical) {
+                    if (PresetBundle* pb = wxGetApp().preset_bundle) {
+                        if (entry.project_config_index < pb->filament_presets.size())
+                            entry_preset = pb->filament_presets[entry.project_config_index];
+                    }
+                }
+                if (entry_preset == base_preset) {
                     idx = static_cast<int>(i);
                     break;
                 }
             }
         }
 
-        // 3) Otherwise create a virtual physical entry for the base colour.
+        // 3) Otherwise auto-add the missing CMYW base material using the
+        // Full Spectrum preset and its calibrated base colour.
         if (idx < 0) {
             const wxColour c(norm);
             const std::array<float, 4> rgba = {c.Red() / 255.0f, c.Green() / 255.0f, c.Blue() / 255.0f, 1.0f};
-            idx = add_virtual_filament(rgba, norm);
-            if (idx < 0)
+            idx = add_virtual_filament(rgba, norm, base_preset);
+            if (idx < 0) {
+                rollback_added_materials();
                 return false;
+            }
             m_filament_names[idx] = base.name;
             m_filament_entries[idx].name = base.name;
+            m_filament_entries[idx].preset_name = base_preset;
         }
 
         base_dialog_indices.push_back(idx);
@@ -6333,8 +6360,10 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
     // dialog entries have no project filament category to resolve against.
     const MixedFilamentDisplayContext context = build_mixed_filament_display_context(base_hexes);
     const MixedColorMatchRecipeResult recipe = build_best_color_match_recipe(base_hexes, target, 5, 100, false, &context);
-    if (!recipe.valid)
+    if (!recipe.valid) {
+        rollback_added_materials();
         return false;
+    }
 
     const std::vector<int> weights = expand_color_match_recipe_weights(recipe, base_hexes.size());
     std::vector<int> component_dialog_indices;
@@ -6345,8 +6374,10 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
         component_dialog_indices.push_back(base_dialog_indices[k]);
         ratios.push_back(weights[k]);
     }
-    if (component_dialog_indices.size() < 2)
+    if (component_dialog_indices.size() < 2) {
+        rollback_added_materials();
         return false;
+    }
 
     // If the list already holds a mixed filament built from the identical
     // recipe (same CYMW components and ratios), reuse it. The predicted colour
@@ -6396,8 +6427,10 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
     const std::string mixed_hex = texture_normalize_color_hex(
         recipe.preview_color.GetAsString(wxC2S_HTML_SYNTAX).ToStdString());
     const int new_idx = add_virtual_mixed_filament(mixed_hex, component_dialog_indices, ratios);
-    if (new_idx < 0)
+    if (new_idx < 0) {
+        rollback_added_materials();
         return false;
+    }
 
     m_mapping_rows[row_index].target_filament_idx = new_idx;
     if (row_index < m_current_matches.size())
@@ -7402,32 +7435,31 @@ bool TextureImportDialog::color_count_input_valid() const
     return (long long)m_param_color_count <= m_original_color_count;
 }
 
+wxString TextureImportDialog::color_count_warning_text() const
+{
+    // The raw input range is the hard limit and takes precedence when the
+    // user enters a value above 64. Only an in-range request is compared with
+    // the original model palette.
+    if (m_color_max_exceeded)
+        return wxString::Format(_L("Notice: Color count out of range (1-%d)."),
+                                (int)max_filament_count());
+    if (!color_count_input_valid())
+        return wxString::Format(_L("Notice: Color count exceeds the original model color count (%d)."),
+                                get_original_color_count());
+    return wxString::Format(_L("Notice: Color count out of range (1-%d)."),
+                            (int)max_filament_count());
+}
+
 void TextureImportDialog::update_color_count_warning()
 {
     if (!m_color_warning_label)
         return;
 
-    // 2026-11 design: one red inline error for any invalid color-count input —
-    // a raw value outside 1..max_filament_count() (m_color_max_exceeded also
-    // catches sub-1 input, see on_color_spin_text_changed) or a (clamped)
-    // count above the original model's palette.
-    const bool invalid = m_color_max_exceeded || !color_count_input_valid();
-
+    // Keep the input's red border in sync with the current value. The shared
+    // warning row is managed centrally by update_confirm_button_state(), so
+    // competing errors can never show in separate positions simultaneously.
     update_color_input_error_style();
-    // The dirty-hint / error gating must refresh with the flag change (the
-    // typed path lands here directly, not through set_color_count_value).
     update_confirm_button_state();
-
-    if (!invalid) {
-        if (m_color_warning_label->IsShown()) {
-            m_color_warning_label->Hide();
-            Layout();
-        }
-    } else {
-        m_color_warning_label->SetLabel(_L("Tip: color count exceeds the original model color count"));
-        m_color_warning_label->Show();
-        Layout();
-    }
 }
 
 // Out-of-range color input: the box turns red (border + digits); a valid
@@ -7495,7 +7527,7 @@ void TextureImportDialog::update_color_input_error_style()
     if (!m_color_spin)
         return;
 
-    if (m_color_max_exceeded) {
+    if (m_color_max_exceeded || !color_count_input_valid()) {
         const wxColour err("#FF383C");
         m_color_spin->SetBorderColor(StateColor(
             std::pair<wxColour, int>(err, StateColor::Disabled),
@@ -7524,6 +7556,10 @@ void TextureImportDialog::set_color_count_value(int value, bool update_spin)
 {
     m_param_color_count = std::clamp(value, 1, (int)max_filament_count());
     m_color_max_exceeded = (value > m_param_color_count);
+    if (m_color_max_exceeded || !color_count_input_valid())
+        m_color_error_sequence = ++m_input_error_sequence;
+    else
+        m_color_error_sequence = 0;
     m_color_slider->SetValue(m_param_color_count);
     if (update_spin && m_color_spin && m_color_spin->GetTextCtrl())
         m_color_spin->GetTextCtrl()->ChangeValue(wxString::Format("%d", m_param_color_count));
@@ -7611,14 +7647,26 @@ void TextureImportDialog::on_color_spin_text_changed(wxCommandEvent& evt)
     long parsed = 0;
     const bool out_of_range = evt.GetString().ToLong(&parsed)
                               && (parsed > (long)max_filament_count() || parsed < 1);
-    if (out_of_range != m_color_max_exceeded) {
-        m_color_max_exceeded = out_of_range;
-        update_color_count_warning();
-    }
+    m_color_max_exceeded = out_of_range;
+    const bool color_error = m_color_max_exceeded || !color_count_input_valid();
+    if (color_error)
+        m_color_error_sequence = ++m_input_error_sequence;
+    else
+        m_color_error_sequence = 0;
+
+    // The palette-overflow condition can change while the raw 1..64 flag
+    // remains false. Always refresh the border, not only when that raw flag
+    // toggles; this fixes stale red borders after correcting the typed value.
+    update_color_input_error_style();
+    update_confirm_button_state();
 }
 
 void TextureImportDialog::on_smooth_slider_changed(wxCommandEvent&)
 {
+    m_smooth_out_of_range = false;
+    m_smooth_raw_out_of_range = false;
+    m_smooth_error_sequence = 0;
+    update_smooth_input_error_style();
     set_smooth_value(m_smooth_slider->GetValue(), true);
 }
 
@@ -7629,10 +7677,15 @@ void TextureImportDialog::on_smooth_spin_text_changed(wxCommandEvent& evt)
     // Raw text outside 0..10: same red-error pattern as color count / gap.
     m_smooth_raw_out_of_range = raw_ok && (raw < 0 || raw > 10);
     m_smooth_out_of_range = m_smooth_raw_out_of_range;
+    if (m_smooth_out_of_range)
+        m_smooth_error_sequence = ++m_input_error_sequence;
+    else
+        m_smooth_error_sequence = 0;
     preview_spin_text_value(m_smooth_spin, m_smooth_slider, m_param_smooth,
                             0, 10, evt.GetString(),
                             [this]() { update_confirm_button_state(); });
     update_smooth_input_error_style();
+    update_confirm_button_state();
 }
 
 void TextureImportDialog::on_gap_spin_text_changed(wxCommandEvent& evt)
@@ -7649,13 +7702,13 @@ void TextureImportDialog::on_gap_spin_text_changed(wxCommandEvent& evt)
     // text (outside 0.00-5.00) stays visible, turns the box red and gates
     // Apply/Next; the parameter itself is clamped for pipeline safety.
     m_gap_out_of_range = (parsed < 0.0 || parsed > kGapAreaMaxPercent);
+    if (m_gap_out_of_range)
+        m_gap_error_sequence = ++m_input_error_sequence;
+    else
+        m_gap_error_sequence = 0;
     set_gap_value(parsed, /*update_spin=*/false);
     update_gap_input_error_style();
     update_confirm_button_state();
-    if (m_gap_warning_label) {
-        m_gap_warning_label->SetLabel(_L("Notice: Gap area out of range (0.00-5.00%)."));
-        m_gap_warning_label->Show(m_gap_out_of_range);
-    }
 }
 
 // ---- Gap area ----
@@ -7851,7 +7904,17 @@ void TextureImportDialog::on_gap_slider_changed(wxCommandEvent&)
         return;
     if (!m_gap_slider)
         return;
+
+    // Moving the slider is an explicit replacement for the invalid text value.
+    // Clear the stale raw-input error before syncing the clamped slider value
+    // back into the text box; otherwise the box stays red and Apply remains
+    // disabled even though the displayed value is now within 0.00-5.00.
+    m_gap_out_of_range = false;
+    m_gap_error_sequence = 0;
+    update_gap_input_error_style();
+
     set_gap_value(m_gap_slider->GetValue() / 100.0, true);
+    update_confirm_button_state();
     // Gap is Apply-gated like color count / smooth: the value only marks the
     // params dirty here and takes effect in on_apply_clicked. Uncomment to
     // restore live drag preview.
@@ -7883,6 +7946,10 @@ void TextureImportDialog::on_keep_colors_toggled(wxCommandEvent&)
 
 void TextureImportDialog::on_apply_clicked(wxCommandEvent&)
 {
+    if (m_state == TextureImportState::Computing ||
+        m_color_max_exceeded || !color_count_input_valid())
+        return;
+
     // Full recompute when the clustering inputs changed (or there is nothing
     // to fold into yet); the gap fold then happens in on_computation_complete.
     if (m_param_color_count != m_applied_color_count
@@ -7917,6 +7984,12 @@ void TextureImportDialog::on_apply_clicked(wxCommandEvent&)
 
 void TextureImportDialog::on_skip_clicked(wxCommandEvent&)
 {
+    // Skip Matching always advances the import (single-color path): like
+    // Next it is unaffected by the current input - an invalid value only
+    // disables Apply (2026-11 feedback).
+    if (m_state == TextureImportState::Computing)
+        return;
+
     m_skipped = true;
     m_new_filament_colors.clear();
     m_new_filament_preset_names.clear();
@@ -7970,37 +8043,55 @@ void TextureImportDialog::update_drop_warning_visibility()
 
 void TextureImportDialog::update_confirm_button_state()
 {
-    // Apply must follow the validity of the color-count input on every value
-    // change, not only on state changes (doc section 3.3.1 note 4 blocks proceeding
-    // while the count exceeds the original palette). "Next" shares the gate.
+    // Apply follows the validity of the requested count on every value change.
+    // An over-original-palette count blocks Apply, but does not block Next when
+    // a previously applied result exists: Next deliberately reuses that result.
     const bool color_input_ok = m_state != TextureImportState::Computing
                                 && color_count_input_valid() && !m_color_max_exceeded;
     const bool gap_input_ok = !m_gap_out_of_range;
     const bool smooth_input_ok = !m_smooth_out_of_range;
-    // Error-first priority (2026-11 feedback): at most ONE red message is
-    // visible (color > gap > smooth); the orange change-hint only shows
-    // when no red error is active. Same slot, same timing as color count.
-    const bool color_err = m_color_max_exceeded;
+    // All errors share one visual slot. The most recently edited invalid
+    // field owns the message; when it becomes valid, the newest remaining
+    // invalid field automatically becomes visible again.
+    const bool color_err = m_color_max_exceeded || !color_count_input_valid();
     const bool gap_err = m_gap_out_of_range;
     const bool smooth_err = m_smooth_out_of_range;
     const bool any_red = color_err || gap_err || smooth_err;
+    int active_error = 0; // 1=color count, 2=gap area, 3=smooth level
+    unsigned long long latest_sequence = 0;
+    auto consider_error = [&](bool active, int kind, unsigned long long sequence) {
+        if (active && sequence >= latest_sequence) {
+            latest_sequence = sequence;
+            active_error = kind;
+        }
+    };
+    consider_error(color_err, 1, m_color_error_sequence);
+    consider_error(gap_err, 2, m_gap_error_sequence);
+    consider_error(smooth_err, 3, m_smooth_error_sequence);
+
+    update_color_input_error_style();
+    update_gap_input_error_style();
+    update_smooth_input_error_style();
     if (m_color_warning_label) {
-        m_color_warning_label->SetLabel(_L("Tip: color count exceeds the original model color count"));
-        m_color_warning_label->Show(color_err);
+        m_color_warning_label->SetLabel(color_count_warning_text());
+        m_color_warning_label->Show(active_error == 1);
     }
     if (m_gap_warning_label) {
         m_gap_warning_label->SetLabel(_L("Notice: Gap area out of range (0.00-5.00%)."));
-        m_gap_warning_label->Show(gap_err && !color_err);
+        m_gap_warning_label->Show(active_error == 2);
     }
     if (m_smooth_warning_label) {
         m_smooth_warning_label->SetLabel(_L("Notice: Smooth level out of range (0-10)."));
-        m_smooth_warning_label->Show(smooth_err && !color_err && !gap_err);
+        m_smooth_warning_label->Show(active_error == 3);
     }
     if (m_hint_label)
         m_hint_label->Show(is_params_dirty() && !any_red);
     style_apply_button(color_input_ok && gap_input_ok && smooth_input_ok && is_params_dirty());
+    // Next is never gated on the current input: it always advances with the
+    // last applied result (or starts the first computation), so an invalid
+    // value only disables Apply (2026-11 feedback).
     if (m_btn_next)
-        m_btn_next->Enable(color_input_ok && gap_input_ok && smooth_input_ok);
+        m_btn_next->Enable(m_state != TextureImportState::Computing);
 
     if (m_state != TextureImportState::Ready)
         return;

@@ -3047,7 +3047,8 @@ public:
     {}
     ~TriangleCursor() override = default;
 
-    static std::unique_ptr<Cursor> build_cursor(const TriangleSelector& source_selector, const TriangleSelector::Triangle& tri)
+    static std::unique_ptr<Cursor> build_cursor(const TriangleSelector& source_selector, const TriangleSelector::Triangle& tri,
+                                              const Vec3f& norm)
     {
         const Vec3f& pv0 = source_selector.m_vertices[tri.verts_idxs[0]].v;
         const Vec3f& pv1 = source_selector.m_vertices[tri.verts_idxs[1]].v;
@@ -3055,9 +3056,6 @@ public:
 
         // Calculate the centroid of the triangle
         const Vec3f center = (pv0 + pv1 + pv2) / 3.f;
-
-        // Calculate the norm of the plane
-        const Vec3f& norm = source_selector.m_face_normals[tri.source_triangle];
 
         // Calculate the min distance from the centroid to every edges
         const float radius = std::max(std::min(std::min(point_to_line_dist(center, pv0, pv1), point_to_line_dist(center, pv0, pv2)),
@@ -3166,7 +3164,8 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     const TriangleSplittingData& source_painting,
     const indexed_triangle_set& target_its,
     const Transform3d& target_transform,
-    const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting)
+    const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
+    const Transform3d& source_transform)
 {
     TriangleSelector::TriangleSplittingData result;
     if (source_painting.bitstream.empty())
@@ -3174,6 +3173,11 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
 
     // 1. Deserialize source painting
     TriangleMesh source_mesh(source_its);
+    // Paint trees are relative to root corner order. Mirroring must not flip
+    // root indices before deserialization, or each subdivided region moves.
+    if (!source_transform.matrix().isIdentity())
+        source_mesh.transform(source_transform, false);
+    const float source_normal_sign = source_transform.linear().determinant() < 0. ? -1.f : 1.f;
     TriangleSelector source_selector(source_mesh);
     source_selector.deserialize(source_painting, false);
 
@@ -3260,7 +3264,7 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
             if (face_idx >= target_mesh.its.indices.size())
                 return true;
 
-            const Vec3f& norm_a = source_selector.m_face_normals[tri.source_triangle];
+            const Vec3f norm_a = source_normal_sign * source_selector.m_face_normals[tri.source_triangle];
             const Vec3f& norm_b = target_selector.m_face_normals[face_idx];
 
             const Vec3i32& face = target_mesh.its.indices[face_idx];
@@ -3270,7 +3274,7 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
 
             if (TriangleCursor::check_normal(norm_b, -norm_a) && check_overlap(pv0, pv1, pv2, ta, tb, tc)) {
                 // Paint this face
-                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri), tri.get_state(),
+                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri, norm_a), tri.get_state(),
                                              Transform3d::Identity(), true, 0.f, true);
             }
             return true; // continue traversal

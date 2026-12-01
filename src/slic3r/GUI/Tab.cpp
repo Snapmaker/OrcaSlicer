@@ -282,6 +282,9 @@ void Tab::create_preset_tab()
                 std::string preset_name = m_presets_choice->GetString(selection).ToUTF8().data();
                 if (select_preset(Preset::remove_suffix_modified(preset_name)) && m_type == Preset::TYPE_FILAMENT) {
                     show_support_filament_guide_if_needed(m_presets->get_edited_preset());
+                    if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                        print_tab->on_support_interface_filament_preset_changed(m_presets->get_edited_preset(),
+                                                                                m_presets_choice->get_filament_idx());
                 }
             }
         });
@@ -1840,9 +1843,23 @@ SupportFilamentKind Tab::support_interface_filament_kind() const
     return classify_support_filament(m_preset_bundle->filaments.get_config_for_preset(*interface_preset));
 }
 
+const Preset* Tab::support_interface_preset() const
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return nullptr;
+
+    const int id = m_config->opt_int("support_interface_filament") - 1;
+    if (id < 0 || id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return nullptr;
+
+    return m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[id]);
+}
+
 void Tab::refresh_support_interface_kind()
 {
     m_previous_support_interface_kind = support_interface_filament_kind();
+    const Preset* preset = support_interface_preset();
+    m_previous_support_interface_preset = preset != nullptr ? preset->name : std::string();
 }
 
 bool Tab::is_support_interface_filament(const Preset& preset) const
@@ -1876,6 +1893,48 @@ void Tab::show_support_recommendation_dialog(const std::map<std::string, std::st
     wxGetApp().plater()->update();
 }
 
+void Tab::show_pla_petg_support_recommendation()
+{
+    // PLA↔PETG: 5 parameters per process engineer confirmation.
+    DynamicPrintConfig recommended_conf;
+    recommended_conf.set_key_value("support_top_z_distance", new ConfigOptionFloat(0));
+    recommended_conf.set_key_value("support_base_pattern", new ConfigOptionEnum<SupportMaterialPattern>(smpDefault));
+    recommended_conf.set_key_value("support_interface_top_layers", new ConfigOptionInt(3));
+    recommended_conf.set_key_value("support_interface_pattern",
+                                   new ConfigOptionEnum<SupportMaterialInterfacePattern>(smipRectilinearInterlaced));
+    recommended_conf.set_key_value("support_interface_spacing", new ConfigOptionFloat(0));
+
+    // Filter: only include params that differ from current config.
+    DynamicPrintConfig filtered_conf;
+    for (const t_config_option_key &key : recommended_conf.keys()) {
+        const ConfigOption *current_opt = m_config->option(key);
+        const ConfigOption *new_opt     = recommended_conf.option(key);
+        if (current_opt != nullptr && new_opt != nullptr && current_opt->serialize() != new_opt->serialize()) {
+            filtered_conf.set_key_value(key, new_opt->clone());
+        }
+    }
+
+    if (filtered_conf.empty())
+        return;
+
+    wxString msg_text = _L("PLA and PETG do not bond together. The following support settings are recommended:");
+    msg_text += "\n\n";
+    for (const t_config_option_key &key : filtered_conf.keys()) {
+        const ConfigOptionDef *definition = print_config_def.get(key);
+        if (definition != nullptr)
+            msg_text += wxString::Format("  %s: %s -> %s\n", wxString::FromUTF8(definition->label),
+                                         from_u8(m_config->option(key)->serialize()),
+                                         from_u8(filtered_conf.option(key)->serialize()));
+    }
+    msg_text += "\n" + _L("Change these settings automatically?");
+
+    MessageDialog dialog(wxGetApp().plater(), msg_text, "Suggestion", wxYES | wxNO);
+    if (dialog.ShowModal() == wxID_YES)
+        m_config_manipulation.apply(m_config, &filtered_conf);
+
+    wxGetApp().plater()->update();
+}
+
 void Tab::check_support_interface_recommendation(const Preset& edited_preset)
 {
     if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
@@ -1898,6 +1957,60 @@ void Tab::check_support_interface_recommendation(const Preset& edited_preset)
         return;
 
     show_support_recommendation_dialog(support_recommendation_diff(*m_config, rule->recommendations));
+}
+
+void Tab::on_support_interface_filament_preset_changed(const Preset& edited_preset, int extruder_id)
+{
+    if (m_postpone_update_ui)
+        return;
+
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return;
+
+    // Only the interface extruder's own preset swap can change its kind. Prefer
+    // the extruder index; fall back to the preset name when the index is unknown.
+    const int  interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
+    const bool is_interface          = extruder_id >= 0 ? extruder_id == interface_filament_id
+                                                        : is_support_interface_filament(edited_preset);
+    if (!is_interface)
+        return;
+
+    check_support_interface_recommendation(edited_preset);
+
+    // Mirror the PLA/PETG gate in on_value_change("support_interface_filament"):
+    // a paired material gets the 5-parameter suggestion, not "restore defaults".
+    const bool is_pla_petg_pair      = support_interface_filament_kind() == SupportFilamentKind::None &&
+                                       check_pla_petg_support_pair(interface_filament_id);
+    if (is_pla_petg_pair)
+        show_pla_petg_support_recommendation();
+    else
+        check_support_restore_defaults();
+
+    refresh_support_interface_kind();
+}
+
+void Tab::notify_support_interface_preset_changed()
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return;
+
+    const Preset* preset = support_interface_preset();
+    if (preset == nullptr) {
+        // Interface filament was removed/unset: restore-only is the right transition.
+        check_support_restore_defaults();
+        refresh_support_interface_kind();
+        return;
+    }
+
+    // Color-only sync or an unrelated deletion leaves the interface preset
+    // unchanged; do not replay the recommendation dialog in that case.
+    const SupportFilamentKind current_kind = support_interface_filament_kind();
+    if (preset->name == m_previous_support_interface_preset && current_kind == m_previous_support_interface_kind)
+        return;
+
+    on_support_interface_filament_preset_changed(*preset, m_config->opt_int("support_interface_filament") - 1);
+    // Keep the baseline current even when m_postpone_update_ui suppresses the dialog.
+    refresh_support_interface_kind();
 }
 
 void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
@@ -2198,60 +2311,8 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             if (previous_was_support && support_kind == SupportFilamentKind::None && !is_pla_petg_pair)
                 check_support_restore_defaults();
 
-            // --- Build recommended params ---
-            DynamicPrintConfig recommended_conf;
-
-            if (is_pla_petg_pair) {
-                // PLA↔PETG: 5 parameters per process engineer confirmation.
-                recommended_conf.set_key_value("support_top_z_distance", new ConfigOptionFloat(0));
-                recommended_conf.set_key_value("support_base_pattern",
-                    new ConfigOptionEnum<SupportMaterialPattern>(
-                        smpDefault));
-                recommended_conf.set_key_value("support_interface_top_layers",
-                    new ConfigOptionInt(3));
-                recommended_conf.set_key_value("support_interface_pattern",
-                    new ConfigOptionEnum<SupportMaterialInterfacePattern>(
-                        smipRectilinearInterlaced));
-                recommended_conf.set_key_value("support_interface_spacing",
-                    new ConfigOptionFloat(0));
-            }
-
-            if (!recommended_conf.empty()) {
-                // Filter: only include params that differ from current config.
-                DynamicPrintConfig filtered_conf;
-                for (const t_config_option_key &key : recommended_conf.keys()) {
-                    const ConfigOption *current_opt = m_config->option(key);
-                    const ConfigOption *new_opt     = recommended_conf.option(key);
-                    if (current_opt != nullptr && new_opt != nullptr &&
-                        current_opt->serialize() != new_opt->serialize()) {
-                        filtered_conf.set_key_value(key, new_opt->clone());
-                    }
-                }
-
-                if (!filtered_conf.empty()) {
-                    wxString msg_text = _L(
-                        "PLA and PETG do not bond together. The following support "
-                        "settings are recommended:");
-                    msg_text += "\n\n";
-                    for (const t_config_option_key &key : filtered_conf.keys()) {
-                        const ConfigOptionDef *definition = print_config_def.get(key);
-                        if (definition != nullptr)
-                            msg_text += wxString::Format("  %s: %s -> %s\n",
-                                wxString::FromUTF8(definition->label),
-                                from_u8(m_config->option(key)->serialize()),
-                                from_u8(filtered_conf.option(key)->serialize()));
-                    }
-                    msg_text += "\n" + _L("Change these settings automatically?");
-
-                    MessageDialog dialog(wxGetApp().plater(), msg_text,
-                                         "Suggestion",
-                                         wxYES | wxNO);
-                    if (dialog.ShowModal() == wxID_YES) {
-                        m_config_manipulation.apply(m_config, &filtered_conf);
-                    }
-                    wxGetApp().plater()->update();
-                }
-            }
+            if (is_pla_petg_pair)
+                show_pla_petg_support_recommendation();
         }
         refresh_support_interface_kind();
     }

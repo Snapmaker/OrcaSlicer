@@ -74,6 +74,16 @@ void set_title_colour_after_set_title(void * window)
   }
 }
 
+void set_dialog_dark_appearance(void * window)
+{
+  if (window == nil)
+    return;
+  NSWindow *nsWindow = [(NSView*)window window];
+  if (nsWindow == nil)
+    return;
+  [nsWindow setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+}
+
 void WKWebView_evaluateJavaScript(void * web, wxString const & script, void (*callback)(wxString const &))
 {
     [(WKWebView*)web evaluateJavaScript:wxCFStringRef(script).AsNSString() completionHandler: ^(id result, NSError *error) {

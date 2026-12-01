@@ -9257,6 +9257,9 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
     // The per-deletion loop skipped the Params tab refresh; reload edited
     // process preset values once here so open fields cannot show stale ids.
     if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+        // The loop skipped the per-deletion support check too; run the unified
+        // recommendation/pair/restore logic once against the pre-batch baseline.
+        print_tab->notify_support_interface_preset_changed();
         print_tab->update_dirty();
         print_tab->reload_config();
     }
@@ -9717,6 +9720,9 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
 
         const size_t num_filaments = effective_size;
         wxGetApp().plater()->on_filaments_change(num_filaments);
+
+        if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+            print_tab->notify_support_interface_preset_changed();
 
         // Single-filament projects slice from the edited filament preset, which
         // set_filament_preset() above does not switch. Deferred via CallAfter:
@@ -10469,6 +10475,7 @@ struct Plater::priv
 
     bool m_need_update{false};
     int  m_batch_physical_deletion{0}; // >0: skip per-deletion painting remap in on_filaments_delete
+    bool m_in_on_select_preset{false}; // guards the base-update selection-change re-entry
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
@@ -15359,6 +15366,17 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
 
 void Plater::priv::on_select_preset(wxCommandEvent &evt)
 {
+    // The base combo update can emit a selection change that re-enters this
+    // handler; a nested run would repeat the support dialog.
+    if (m_in_on_select_preset)
+        return;
+
+    struct ReentryGuard {
+        bool& flag;
+        explicit ReentryGuard(bool& f) : flag(f) { flag = true; }
+        ~ReentryGuard() { flag = false; }
+    } reentry_guard(m_in_on_select_preset);
+
     PlaterPresetComboBox* combo = static_cast<PlaterPresetComboBox*>(evt.GetEventObject());
     Preset::Type preset_type    = combo->get_type();
 
@@ -15410,8 +15428,13 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
         wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
         sidebar->update_dynamic_filament_list();
         sidebar->update_color_mix_panel();
-        if (const Preset* selected_preset = wxGetApp().preset_bundle->filaments.find_preset(preset_name))
+        if (const Preset* selected_preset = wxGetApp().preset_bundle->filaments.find_preset(preset_name)) {
             show_support_filament_guide_if_needed(*selected_preset);
+            // Swapping the preset of the support interface extruder changes its
+            // material kind without touching support_interface_filament itself.
+            if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                print_tab->on_support_interface_filament_preset_changed(*selected_preset, idx);
+        }
         bool flag_is_change = is_support_filament(idx);
         if (flag != flag_is_change) {
             sidebar->auto_calc_flushing_volumes(idx);
@@ -22828,6 +22851,10 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
         remap_complete_config_feature_filament_ids(print_config, config_id_remap, num_filaments);
         if (p->m_batch_physical_deletion == 0) {
             if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+                // Deleting the interface filament can retire support-specific
+                // settings. Run the unified check before reload_config(), which
+                // refreshes the previous interface state and would hide the change.
+                print_tab->notify_support_interface_preset_changed();
                 print_tab->update_dirty();
                 print_tab->reload_config();
             }
@@ -22934,6 +22961,13 @@ void Plater::on_filaments_change(size_t num_filaments)
     size_t total_filaments = num_filaments;
     if (preset_bundle != nullptr)
         total_filaments = preset_bundle->mixed_filaments.total_filaments(num_filaments);
+
+    // Keep the edited process preset and the Plater mirror in the same
+    // filament-id epoch as the painting/MMU remap below.
+    if (preset_bundle != nullptr && !id_remap.empty()) {
+        remap_complete_config_feature_filament_ids(preset_bundle->prints.get_edited_preset().config, id_remap, total_filaments);
+        remap_dynamic_config_feature_filament_ids(*p->config, id_remap, total_filaments);
+    }
 
     EnforcerBlockerStateMap state_map;
     for (size_t i = 0; i < state_map.size(); ++i)

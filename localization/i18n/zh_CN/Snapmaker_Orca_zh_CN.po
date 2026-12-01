@@ -38,6 +38,9 @@ msgstr "当使用支撑材料作为支撑接触面时，我们推荐以下设置
 msgid "You are no longer using support material. Restore these settings to the preset defaults?"
 msgstr "您已经不再使用支撑耗材。是否将以下设置恢复为预设默认值？"
 
+msgid "Are you sure you want to change to the recommended values?"
+msgstr "是否确认修改为推荐值？"
+
 msgid "Support Material Usage Guide"
 msgstr "支撑材料使用指南"
 

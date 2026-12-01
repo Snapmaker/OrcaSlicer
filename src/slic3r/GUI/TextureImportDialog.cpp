@@ -3778,6 +3778,22 @@ TextureImportDialog::TextureImportDialog(
             for (size_t p = 0; p + 2 < pixels.size(); p += 3)
                 unique_tex_colors.insert((uint32_t(pixels[p]) << 16) | (uint32_t(pixels[p + 1]) << 8) | uint32_t(pixels[p + 2]));
         }
+        // Solid-color materials (face-used materials without a texture) also carry
+        // colours the texture does not; merge them into the same set so a model with
+        // a single-colour texture plus a solid material (e.g. the red/green two-cube
+        // repro) reports its real palette instead of "1 color".
+        for (size_t fi = 0; fi < m_textured_mesh.indices.size(); ++fi) {
+            const int mat_idx = (fi < m_textured_mesh.material_ids.size()) ? m_textured_mesh.material_ids[fi] : -1;
+            if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= m_textured_mesh.material_colors.size())
+                continue;
+            if (static_cast<size_t>(mat_idx) >= m_textured_mesh.material_texture_map.size() ||
+                m_textured_mesh.material_texture_map[mat_idx] >= 0)
+                continue; // textured material: its texture pixels are already counted above
+            const auto& c = m_textured_mesh.material_colors[mat_idx];
+            unique_tex_colors.insert((uint32_t(std::clamp(std::lround(c[0] * 255.f), 0L, 255L)) << 16) |
+                                     (uint32_t(std::clamp(std::lround(c[1] * 255.f), 0L, 255L)) << 8) |
+                                      uint32_t(std::clamp(std::lround(c[2] * 255.f), 0L, 255L)));
+        }
         if (!unique_tex_colors.empty())
             m_original_color_count = (long long)unique_tex_colors.size();
 
@@ -3794,10 +3810,29 @@ TextureImportDialog::TextureImportDialog(
     // Doc §3.3.1: default color count is 4 (matching 4-tool machines), or the
     // original model's color count when it carries fewer.
     {
-        int default_color_count = 4;
+        long long default_color_count = 4;
         if (m_original_color_count > 0)
-            default_color_count = (int)std::min<long long>(4, m_original_color_count);
-        set_color_count_value(std::clamp(default_color_count, 1, (int)max_filament_count()), true);
+            default_color_count = std::min<long long>(4, m_original_color_count);
+
+        // The texture's unique-pixel count misses solid-color materials: a
+        // model whose texture is a single colour (e.g. the solid_green repro)
+        // but which also declares a solid red material must not collapse to
+        // k=1 — that simplifies the whole model to the one winning colour
+        // (the red cube comes out green). Count the distinct base colours of
+        // face-used materials into the palette as well.
+        std::set<std::array<int, 3>> used_mat_colors;
+        for (size_t fi = 0; fi < m_textured_mesh.indices.size(); ++fi) {
+            const int mat_idx = (fi < m_textured_mesh.material_ids.size()) ? m_textured_mesh.material_ids[fi] : -1;
+            if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= m_textured_mesh.material_colors.size())
+                continue;
+            const auto &c = m_textured_mesh.material_colors[mat_idx];
+            used_mat_colors.insert({(int) std::lround(c[0] * 255.f), (int) std::lround(c[1] * 255.f), (int) std::lround(c[2] * 255.f)});
+        }
+        if (!used_mat_colors.empty())
+            default_color_count = std::max(default_color_count,
+                                           std::min<long long>(4, (long long) used_mat_colors.size()));
+
+        set_color_count_value((int) std::clamp<long long>(default_color_count, 1, (int) max_filament_count()), true);
     }
 
     set_state(TextureImportState::Idle);

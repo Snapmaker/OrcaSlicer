@@ -346,8 +346,13 @@ static bool build_multi_texture_atlas(
                 // samples land inside its actual region. Without scaling u,
                 // any sub-texture narrower than atlas_w would have all its
                 // faces sampled from the right-side zero-padding.
-                u = u - std::floor(u);
-                v = v - std::floor(v);
+                //
+                // Only UVs past the far edge are wrapped. A corner exactly at
+                // 1.0 must stay at 1.0: the face covers up to the texture
+                // edge, and wrapping it to 0 collapses the whole UV triangle
+                // (and every subdivided child) onto texel (0,0).
+                if (u > 1.0f) u -= std::floor(u);
+                if (v > 1.0f) v -= std::floor(v);
                 const float u_atlas = (x_off + u * tw) / static_cast<float>(atlas_w);
                 const float v_atlas = (y_off + v * th) / static_cast<float>(atlas_h);
                 out_uv_coords[fi][vi] = Vec2f(u_atlas, v_atlas);
@@ -375,10 +380,21 @@ bool texture_to_painting(
     // swatches. Route to it whenever any material has no texture: otherwise a
     // single-texture file leaves those faces sampling textures[0] at their own
     // UVs (typically (0,0)) instead of their declared colour.
+    //
+    // Only materials actually used by faces may pull the model into the atlas
+    // path. Assimp's glTF importer can report extra default materials that no
+    // face references; counting their missing textures here would route an
+    // otherwise single-texture model (e.g. cube_8ktexture.glb) into the atlas
+    // path, whose per-corner UV wrapping then collapses the model's
+    // unit-boundary UVs and samples the whole mesh from texel (0,0).
     const bool has_solid_material = [&]() {
-        for (int tex_idx : textured.material_texture_map)
-            if (tex_idx < 0)
+        for (size_t fi = 0; fi < textured.indices.size(); ++fi) {
+            const int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
+            if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= textured.material_texture_map.size())
+                continue;
+            if (textured.material_texture_map[mat_idx] < 0)
                 return true;
+        }
         return false;
     }();
     const bool use_atlas_path = (textured.textures.size() > 1 || has_solid_material)

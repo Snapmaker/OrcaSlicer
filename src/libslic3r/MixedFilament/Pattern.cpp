@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <set>
 #include <sstream>
 
 namespace Slic3r { namespace MixedFilamentInternal {
@@ -219,29 +220,25 @@ std::string mixed_filament_cycle_pattern_from_weighted_recipe(
     // Drop zero-weight components. Cycle rows follow the component_a==1,
     // component_b==2 invariant, so pattern tokens are identity mappings for
     // physical ids ('1'/'2' for ids 1/2, digits 3-9, [N] for ids >= 10) and
-    // no id aliasing is needed. Sorting keeps the sequence deterministic.
-    std::vector<std::pair<unsigned int, int>> weighted;
-    weighted.reserve(ids.size());
+    // no id aliasing is needed. The input order is preserved so the per-layer
+    // cycle matches the recipe's component order.
+    std::vector<unsigned int> ordered_ids;
+    std::vector<int> ordered_weights;
+    ordered_ids.reserve(ids.size());
+    ordered_weights.reserve(ids.size());
+    std::set<unsigned int> seen_ids;
     for (size_t i = 0; i < ids.size(); ++i) {
         if (ids[i] == 0)
             return {};
-        if (weights[i] > 0)
-            weighted.emplace_back(ids[i], weights[i]);
+        if (weights[i] <= 0)
+            continue;
+        if (!seen_ids.insert(ids[i]).second)
+            return {}; // duplicate component ids
+        ordered_ids.emplace_back(ids[i]);
+        ordered_weights.emplace_back(weights[i]);
     }
-    if (weighted.size() < 3)
+    if (ordered_ids.size() < 3)
         return {};
-    std::sort(weighted.begin(), weighted.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
-
-    std::vector<unsigned int> ordered_ids;
-    std::vector<int> ordered_weights;
-    ordered_ids.reserve(weighted.size());
-    ordered_weights.reserve(weighted.size());
-    for (const auto& [id, weight] : weighted) {
-        ordered_ids.emplace_back(id);
-        ordered_weights.emplace_back(weight);
-    }
-    if (std::adjacent_find(ordered_ids.begin(), ordered_ids.end()) != ordered_ids.end())
-        return {}; // duplicate component ids
 
     const std::vector<unsigned int> sequence = build_weighted_gradient_sequence(ordered_ids, ordered_weights);
     if (sequence.size() < 3)

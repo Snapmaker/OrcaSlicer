@@ -446,11 +446,12 @@ inline int mixed_filament_ui_mode_from_component_count(size_t component_count)
 // pattern whose token frequencies approximate the component weights (percent
 // values summing to 100). Cycle rows follow the component_a==1, component_b==2
 // invariant, so tokens are identity mappings: '1'/'2' for physical ids 1/2,
-// digits 3-9, [N] for ids >= 10. Returns an empty string for invalid input
-// (<3 ids, duplicate or zero ids, malformed weights). The caller should pair
-// the result with component_a=1, component_b=2, cleared
-// gradient_component_ids/weights and Simple distribution — the form the CYCLE
-// editor saves.
+// digits 3-9, [N] for ids >= 10. The component order is preserved so the
+// per-layer cycle matches the recipe's component order. Returns an empty
+// string for invalid input (<3 ids, duplicate or zero ids, malformed
+// weights). The caller should pair the result with component_a=1,
+// component_b=2, cleared gradient_component_ids/weights and Simple
+// distribution — the form the CYCLE editor saves.
 std::string mixed_filament_cycle_pattern_from_weighted_recipe(
     const std::string& gradient_component_ids,
     const std::string& gradient_component_weights);

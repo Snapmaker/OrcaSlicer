@@ -6106,6 +6106,44 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
             }
         }
         if (target_idx < 0) {
+            // Cycle rows store their weights as pattern token frequencies, so
+            // the exact ratio key above can miss on a repeat import. Reuse an
+            // existing mixed entry with the same component set whose stored
+            // colour matches the predicted blend closely instead.
+            constexpr double kRecipeColorReuseDeltaE = 1.5;
+            std::vector<int> sorted_components(components.begin(), components.end());
+            std::sort(sorted_components.begin(), sorted_components.end());
+            const std::array<float, 4> predicted_rgba = {
+                recipe.preview_color.Red() / 255.0f, recipe.preview_color.Green() / 255.0f,
+                recipe.preview_color.Blue() / 255.0f, 1.0f};
+            double best_delta = std::numeric_limits<double>::max();
+            for (size_t i = 0; i < m_filament_entries.size() && i < m_filament_colors_rgba.size(); ++i) {
+                const TextureFilamentEntry& entry = m_filament_entries[i];
+                if (!texture_entry_is_mixed(entry.kind) || entry.mixed_components.size() != components.size())
+                    continue;
+                std::vector<int> entry_components;
+                entry_components.reserve(entry.mixed_components.size());
+                for (unsigned int comp : entry.mixed_components)
+                    entry_components.push_back(comp >= 1 ? int(comp) - 1 : -1);
+                std::sort(entry_components.begin(), entry_components.end());
+                if (entry_components != sorted_components)
+                    continue;
+                const double delta = Slic3r::compute_delta_e(
+                    {static_cast<std::size_t>(m_filament_colors_rgba[i][0] * 255.0f),
+                     static_cast<std::size_t>(m_filament_colors_rgba[i][1] * 255.0f),
+                     static_cast<std::size_t>(m_filament_colors_rgba[i][2] * 255.0f)},
+                    predicted_rgba);
+                if (delta < best_delta) {
+                    best_delta = delta;
+                    target_idx = static_cast<int>(i);
+                }
+            }
+            if (target_idx >= 0 && best_delta > kRecipeColorReuseDeltaE)
+                target_idx = -1;
+            if (target_idx >= 0)
+                recipe_mixed_idx[key] = target_idx;
+        }
+        if (target_idx < 0) {
             const wxColour& pc = recipe.preview_color;
             const std::string mixed_hex = wxString::Format("#%02X%02X%02X",
                 pc.Red(), pc.Green(), pc.Blue()).ToStdString();

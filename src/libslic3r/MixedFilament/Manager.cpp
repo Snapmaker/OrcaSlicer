@@ -136,6 +136,16 @@ void shift_definition_after_physical_deletion(MixedFilamentDefinition& definitio
         slot_two = std::prev(components.end());
     }
     std::iter_swap(components.begin() + (components[1].filament.id == 1 ? 0 : 1), slot_two);
+
+    // Deleting an early physical slot can collapse the symbolic A/B pair of a
+    // manual-pattern row (cycle-mode invariant component_a==1, component_b==2:
+    // deleting slot 1 shifts B from 2 to 1). Pattern tokens are identity
+    // mappings, so restoring the pair to {1, 2} keeps the recipe intact; a
+    // collapsed pair would be rejected as a==b on the next reload.
+    if (definition.recipe.manual_pattern && components.size() >= 2 &&
+        components[0].filament.id == components[1].filament.id) {
+        components[1].filament.id = (components[0].filament.id == 1) ? 2 : 1;
+    }
 }
 
 MixedFilamentLegacyRow legacy_row_from_definition_for_manager(const MixedFilamentDefinition& definition)
@@ -712,6 +722,11 @@ void MixedFilamentManager::load_custom_entries(const std::string&              s
             BOOST_LOG_TRIVIAL(warning) << "MixedFilamentManager::load_custom_entries invalid row format: " << row;
             continue;
         }
+        // A collapsed pair on a manual-pattern row is repairable: the pattern
+        // tokens are identity mappings (invariant component_a==1, component_b==2),
+        // so restoring the pair does not change the recipe.
+        if (a == b && !manual_pattern.empty() && a >= 1 && a <= n)
+            b = (a == 1) ? 2 : 1;
         if (a == 0 || b == 0 || a > n || b > n || a == b) {
             ++skipped_rows;
             BOOST_LOG_TRIVIAL(warning) << "MixedFilamentManager::load_custom_entries row rejected"

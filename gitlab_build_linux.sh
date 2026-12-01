@@ -6,21 +6,22 @@
 #
 # GitLab repos:
 #   1. snapmaker_orca/OrcaSlicer             — main repo (this script)
-#   2. snapmaker_orca/snapmaker_orca_vendor   — deps build system + DL_CACHE
+#   2. snapmaker_orca/snapmaker_orca_vendor   — offline DL_CACHE archives
 #   3. snapmaker_orca/Orca-deps-wxWidgets     — wxWidgets fork
 #   4. snapmaker_orca/sentry-native           — Sentry SDK (crashpad backend)
 #
 # Directory layout (after script runs):
 #   %ORCA_ROOT%/
 #   |-- gitlab_build_linux.sh
-#   |-- gitlab_vendor/                — cloned vendor repo
+#   |-- deps/                         — deps CMake recipes (main repo)
+#   |-- deps_src/                     — bundled library sources (main repo)
+#   |-- gitlab_vendor/                — cloned vendor repo (DL_CACHE only)
 #   |   `-- gitlab_deps/
+#   |       |-- DL_CACHE/             — offline source archives
 #   |       `-- build/                — deps build output
 #   |-- Orca-deps-wxWidgets/          — cloned wxWidgets (source)
 #   |-- sentry-native/                — cloned sentry (source + crashpad)
-#   |-- gitlab_build/                 — slicer build output
-#   |-- gitlab_deps_src/              — copied from vendor/gitlab_deps_src
-#   `-- deps_src/                     — original repo version (untouched)
+#   `-- gitlab_build/                 — slicer build output
 #
 # Usage:
 #   ./gitlab_build_linux.sh -dsi       — build deps + slicer + AppImage
@@ -59,8 +60,9 @@ WXWIDGETS_DIR="${ORCA_ROOT}/Orca-deps-wxWidgets"
 SENTRY_DIR="${ORCA_ROOT}/sentry-native"
 
 # Build directories
+DEPS_CMAKE_DIR="${ORCA_ROOT}/deps"
 DEPS_DIR="${VENDOR_DIR}/gitlab_deps"
-GITLAB_DEPS_SRC_DIR="${ORCA_ROOT}/gitlab_deps_src"
+DEP_DOWNLOAD_DIR="${DEPS_DIR}/DL_CACHE"
 GITLAB_BUILD_DIR="${ORCA_ROOT}/gitlab_build"
 
 # ============================================================
@@ -172,19 +174,22 @@ fi
 echo "CLEAN_BUILD: ${CLEAN_BUILD:-0}"
 
 # ============================================================
-# 3. Restore patched cmake files on script exit
+# 3. Clean stale deps CMakeCache if source dir changed
+#    (e.g. migrating from gitlab_vendor/gitlab_deps to deps/)
 # ============================================================
-function restore_vendor_cmake() {
-    if [ -d "${VENDOR_DIR}/.git" ]; then
-        echo "Restoring patched vendor cmake files..."
-        pushd "${VENDOR_DIR}" > /dev/null
-        git checkout -- gitlab_deps/wxWidgets/wxWidgets.cmake 2>/dev/null || true
-        git checkout -- gitlab_deps/Sentry/Sentry.cmake 2>/dev/null || true
-        git checkout -- gitlab_deps/OpenVDB/OpenVDB.cmake 2>/dev/null || true
-        popd > /dev/null
+function clean_stale_deps_cache() {
+    local build_dir="$1"
+    local expected_src="$2"
+    local cache_file="${build_dir}/CMakeCache.txt"
+    if [ -f "${cache_file}" ]; then
+        local cached_src
+        cached_src="$(grep -m1 '^CMAKE_HOME_DIRECTORY:INTERNAL=' "${cache_file}" | cut -d= -f2- || true)"
+        if [ -n "${cached_src}" ] && [ "${cached_src}" != "${expected_src}" ]; then
+            echo "  Deps source dir changed (${cached_src} -> ${expected_src}); cleaning ${build_dir}..."
+            rm -rf "${build_dir}"
+        fi
     fi
 }
-trap restore_vendor_cmake EXIT
 
 # ============================================================
 # 4. Clone / sync GitLab sub-repositories
@@ -333,79 +338,7 @@ function sync_gitlab_repos() {
 }
 
 # ============================================================
-# 5. Patch vendor cmake files to use local source dirs
-#    Instead of letting ExternalProject git-clone from GitHub,
-#    we point it to the already-cloned local repos from GitLab.
-# ============================================================
-function patch_cmake_for_local_sources() {
-    echo "Patching cmake files for local sources..."
-
-    local WX_CMAKE="${DEPS_DIR}/wxWidgets/wxWidgets.cmake"
-    local SENTRY_CMAKE="${DEPS_DIR}/Sentry/Sentry.cmake"
-    local OPENVDB_CMAKE="${DEPS_DIR}/OpenVDB/OpenVDB.cmake"
-
-    # wxWidgets: replace GIT_REPOSITORY with SOURCE_DIR, remove GIT_SHALLOW
-    if [ -f "$WX_CMAKE" ]; then
-        sed -i \
-            -e 's|GIT_REPOSITORY "https://github\.com/SoftFever/Orca-deps-wxWidgets"|SOURCE_DIR "'"${WXWIDGETS_DIR}"'"|' \
-            -e '/GIT_SHALLOW ON/d' \
-            "$WX_CMAKE"
-        echo "  wxWidgets -> SOURCE_DIR"
-    fi
-
-    # Sentry: replace GIT_REPOSITORY with SOURCE_DIR, remove GIT_TAG + GIT_SHALLOW
-    if [ -f "$SENTRY_CMAKE" ]; then
-        sed -i -E \
-            -e 's|GIT_REPOSITORY[[:space:]]+https://github\.com/getsentry/sentry-native\.git|SOURCE_DIR "'"${SENTRY_DIR}"'"|' \
-            -e '/GIT_TAG[[:space:]]+[0-9.]+/d' \
-            -e '/GIT_SHALLOW[[:space:]]+ON/d' \
-            "$SENTRY_CMAKE"
-        echo "  Sentry    -> SOURCE_DIR"
-    fi
-
-    # OpenVDB: disable vdb_print tool (links tbb which may cause issues)
-    if [ -f "$OPENVDB_CMAKE" ]; then
-        if grep -q "OPENVDB_BUILD_VDB_PRINT=ON" "$OPENVDB_CMAKE"; then
-            sed -i 's|-DOPENVDB_BUILD_VDB_PRINT=ON|-DOPENVDB_BUILD_VDB_PRINT=OFF|' "$OPENVDB_CMAKE"
-            echo "  OpenVDB   -> VDB_PRINT=OFF"
-        else
-            echo "  OpenVDB   -> already patched"
-        fi
-    fi
-
-    echo
-}
-
-# ============================================================
-# 6. Prepare gitlab_deps_src from vendor
-#    The slicer build uses deps_src/ via add_subdirectory().
-#    We copy the vendor's version to gitlab_deps_src/ and
-#    pass -DDEPS_SRC_DIR=gitlab_deps_src to CMake.
-#    The original deps_src/ is NOT touched.
-# ============================================================
-function prepare_deps_src() {
-    echo "Preparing vendored library sources..."
-
-    if [ -d "${VENDOR_DIR}/gitlab_deps_src" ]; then
-        # Remove stale copy from previous run
-        if [ -d "${GITLAB_DEPS_SRC_DIR}" ]; then
-            echo "  Removing stale gitlab_deps_src/..."
-            rm -rf "${GITLAB_DEPS_SRC_DIR}"
-        fi
-
-        # Copy vendor version to root as gitlab_deps_src/
-        echo "  Copying vendor/gitlab_deps_src/ to gitlab_deps_src/..."
-        cp -R "${VENDOR_DIR}/gitlab_deps_src" "${GITLAB_DEPS_SRC_DIR}"
-    else
-        echo "  [WARNING] Vendor repo has no gitlab_deps_src/, using original deps_src/"
-    fi
-
-    echo "  deps_src ready."
-    echo
-}
-
-# ============================================================
-# 7. Verify local repos are usable
+# 5. Verify local repos and offline cache are usable
 # ============================================================
 function verify_repos() {
     echo "Verifying local repos..."
@@ -423,10 +356,24 @@ function verify_repos() {
         echo "  Sentry:    not present or no CMakeLists.txt (not required on Linux) - OK"
     fi
 
-    if [ -f "${DEPS_DIR}/CMakeLists.txt" ]; then
-        echo "  Deps:      CMakeLists.txt found - OK"
+    if [ -f "${DEPS_CMAKE_DIR}/CMakeLists.txt" ]; then
+        echo "  Deps:      CMakeLists.txt found at ${DEPS_CMAKE_DIR} - OK"
     else
-        echo "  [ERROR] Deps: CMakeLists.txt NOT found at ${DEPS_DIR}"
+        echo "  [ERROR] Deps: CMakeLists.txt NOT found at ${DEPS_CMAKE_DIR}"
+        exit 1
+    fi
+
+    if [ -f "${ORCA_ROOT}/deps_src/CMakeLists.txt" ]; then
+        echo "  Deps src:  CMakeLists.txt found at ${ORCA_ROOT}/deps_src - OK"
+    else
+        echo "  [ERROR] Deps src: CMakeLists.txt NOT found at ${ORCA_ROOT}/deps_src"
+        exit 1
+    fi
+
+    if [ -d "${DEP_DOWNLOAD_DIR}" ]; then
+        echo "  DL_CACHE:  found at ${DEP_DOWNLOAD_DIR} - OK"
+    else
+        echo "  [ERROR] DL_CACHE NOT found at ${DEP_DOWNLOAD_DIR}"
         exit 1
     fi
 
@@ -545,33 +492,43 @@ if [[ -n "${USE_LLD}" ]] ; then
 fi
 
 # ============================================================
-# 9. Sync repos, patch, prepare sources
+# 9. Sync repos and verify sources
 # ============================================================
 sync_gitlab_repos
-patch_cmake_for_local_sources
-prepare_deps_src
 verify_repos
 
 # ============================================================
-# 10. Build dependencies (from vendor/gitlab_deps)
-#     wxWidgets and Sentry use SOURCE_DIR (patched above) so
+# 10. Build dependencies (recipes from deps/, archives from vendor DL_CACHE)
+#     wxWidgets and Sentry use local SOURCE_DIR via CMake options so
 #     ExternalProject skips git-clone and builds from local repos.
 #     Other deps (Boost, OpenCV, etc.) use DL_CACHE for offline build.
 # ============================================================
 if [[ -n "${BUILD_DEPS}" ]] ; then
     echo "============================================================"
-    echo "  Building dependencies from vendor/gitlab_deps..."
-    echo "  Source: ${DEPS_DIR}"
+    echo "  Building dependencies from ${DEPS_CMAKE_DIR}..."
+    echo "  Cache:  ${DEP_DOWNLOAD_DIR}"
+    echo "  Build:  ${DEPS_DIR}/build"
     echo "============================================================"
 
     DEPS_BUILD_DIR="${DEPS_DIR}/build"
     DEPS="${DEPS_BUILD_DIR}/OrcaSlicer_dep"
 
     read -r -a BUILD_ARGS <<< "${DEPS_EXTRA_BUILD_ARGS}"
-    BUILD_ARGS+=(-DDEP_WX_GTK3=ON)
+    BUILD_ARGS+=(
+        -DDEP_WX_GTK3=ON
+        -DDEP_DOWNLOAD_DIR="${DEP_DOWNLOAD_DIR}"
+        -DDEP_WXWIDGETS_SOURCE_DIR="${WXWIDGETS_DIR}"
+        -DDEP_OPENVDB_BUILD_VDB_PRINT=OFF
+    )
+    if [ -f "${SENTRY_DIR}/CMakeLists.txt" ]; then
+        BUILD_ARGS+=(-DDEP_SENTRY_SOURCE_DIR="${SENTRY_DIR}")
+    fi
 
     if [[ -n "${CLEAN_BUILD}" ]] ; then
         rm -fr "${DEPS_BUILD_DIR}"
+    else
+        clean_stale_deps_cache "${DEPS_BUILD_DIR}" "${DEPS_CMAKE_DIR}"
+        clean_stale_deps_cache "${DEPS_BUILD_DIR}/release" "${DEPS_CMAKE_DIR}"
     fi
     mkdir -p "${DEPS_BUILD_DIR}"
 
@@ -579,7 +536,7 @@ if [[ -n "${BUILD_DEPS}" ]] ; then
         # build deps with release first else cmake will not find required sources
         mkdir -p "${DEPS_BUILD_DIR}/release"
         set -x
-        cmake "${DEPS_DIR}" -B "${DEPS_BUILD_DIR}/release" \
+        cmake "${DEPS_CMAKE_DIR}" -B "${DEPS_BUILD_DIR}/release" \
             "${CMAKE_C_CXX_COMPILER_CLANG[@]}" "${CMAKE_LLD_LINKER_ARGS[@]}" \
             -G Ninja \
             -DSLIC3R_PCH="${SLIC3R_PRECOMPILED_HEADERS}" \
@@ -592,7 +549,7 @@ if [[ -n "${BUILD_DEPS}" ]] ; then
     fi
 
     set -x
-    cmake "${DEPS_DIR}" -B "${DEPS_BUILD_DIR}" \
+    cmake "${DEPS_CMAKE_DIR}" -B "${DEPS_BUILD_DIR}" \
         "${CMAKE_C_CXX_COMPILER_CLANG[@]}" "${CMAKE_LLD_LINKER_ARGS[@]}" \
         -G Ninja \
         -DSLIC3R_PCH="${SLIC3R_PRECOMPILED_HEADERS}" \
@@ -608,8 +565,7 @@ fi
 
 # ============================================================
 # 11. Build slicer
-#     Uses gitlab_deps_src/ via -DDEPS_SRC_DIR=gitlab_deps_src
-#     (copied from vendor above, original deps_src/ untouched).
+#     Uses main repo deps_src/ directly (clears any stale cached DEPS_SRC_DIR).
 # ============================================================
 if [[ -n "${BUILD_ORCA}" ]] ; then
     echo "============================================================"
@@ -666,7 +622,7 @@ if [[ -n "${BUILD_ORCA}" ]] ; then
         "${CMAKE_C_CXX_COMPILER_CLANG[@]}" "${CMAKE_LLD_LINKER_ARGS[@]}" \
         -G "Ninja Multi-Config" \
         -DSLIC3R_PCH="${SLIC3R_PRECOMPILED_HEADERS}" \
-        -DDEPS_SRC_DIR=gitlab_deps_src \
+        -U DEPS_SRC_DIR \
         -DCMAKE_PREFIX_PATH="${DEPS}/usr/local" \
         -DSLIC3R_STATIC=1 \
         -DORCA_TOOLS=ON \

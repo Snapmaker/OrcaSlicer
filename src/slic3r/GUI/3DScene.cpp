@@ -743,9 +743,9 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                 }
             }
             if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
-                m.render();
+                m.render(shader);
             else
-                m.render(this->tverts_range);
+                m.render(this->tverts_range, shader);
         }
     } else {
         // Select LOD model based on current LOD level
@@ -785,9 +785,9 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                 // model.set_color() already called in render loop line 1301
                 //model.set_color(ColorRGBA::RED());
                 if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
-                    model.render();
+                    model.render(shader);
                 else
-                    model.render(this->tverts_range);
+                    model.render(this->tverts_range, shader);
             }
         }
     }

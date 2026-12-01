@@ -73,6 +73,8 @@ void GLGizmoMmuSegmentation::on_opening()
 
 void GLGizmoMmuSegmentation::on_shutdown()
 {
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
     m_parent.use_slope(false);
     m_parent.toggle_model_objects_visibility(true);
 }
@@ -340,14 +342,7 @@ bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode)
         return false;
     }
 
-    if (selectedTool != m_current_tool)
-    {
-        const wchar_t oldTool = m_current_tool;
-        // Keep the drag painting with the new tool as a separate stroke.
-        SplitPaintingStroke();
-        m_current_tool = selectedTool;
-        tool_changed(oldTool, m_current_tool);
-    }
+    select_paint_tool(selectedTool);
     return true;
 }
 
@@ -455,7 +450,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     y = std::min(y, bottom_limit - approx_height);
     GizmoImguiSetNextWIndowPos(x, y, ImGuiCond_Always);
 
-    wchar_t old_tool = m_current_tool;
 
     // BBS
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
@@ -538,7 +532,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             size_t num_phys = static_cast<size_t>(std::max(wxGetApp().filaments_cnt(), 0));
             mf_data = pb->mixed_filaments.mixed_filament_from_id(actual_filament_id, num_phys);
         }
-        const bool is_gradient = mf_data && is_simple_gradient(*mf_data);
+        const bool is_gradient = mf_data && is_layer_gradient(*mf_data);
 
         float button_offset = start_pos_x;
         if (extruder_idx % max_filament_items_per_line != 0) {
@@ -598,7 +592,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             if (fill_h > 0.0f) {
                 for (int y_i = 0; y_i < int(std::round(fill_h)); ++y_i) {
                     double pos = 1.0 - double(y_i) / double(fill_h);
-                    ImU32 c = interpolate_ImU32(bottom_col, top_col, pos);
+                    ImU32  c   = physical_color_to_ImU32(mixed_gradient_display_color(*mf_data, m_mixed_display_context, pos));
                     draw_list->AddRectFilled(
                         ImVec2(fill_min.x, fill_min.y + float(y_i)),
                         ImVec2(fill_max.x, fill_min.y + float(y_i + 1)), c);
@@ -720,10 +714,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(1);
 
-        if (btn_clicked && m_current_tool != tool_ids[i]) {
-            FinishPaintingInteraction();
-            m_current_tool = tool_ids[i];
-        }
+        if (btn_clicked)
+            select_paint_tool(tool_ids[i]);
 
         if (ImGui::IsItemHovered()) {
             m_imgui->tooltip(tool_tips[i], max_tooltip_width);
@@ -731,9 +723,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     }
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
-
-    if (m_current_tool != old_tool)
-        this->tool_changed(old_tool, m_current_tool);
 
     if (m_current_tool == ImGui::CircleButtonIcon || m_current_tool == ImGui::SphereButtonIcon) {
         if (m_current_tool == ImGui::CircleButtonIcon)
@@ -895,6 +884,45 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PushItemWidth(1.5 * slider_icon_width);
         ImGui::BBLDragFloat("##gap_area_input", &TriangleSelectorPatch::gap_area, 0.05f, 0.0f, 0.0f, "%.2f");
     }
+
+    ImGui::Separator();
+    ImGui::AlignTextToFramePadding();
+    m_imgui->text(_L("Paint precision"));
+    ImGui::SameLine(sliders_left_width);
+    ImGui::PushItemWidth(sliders_width);
+    m_imgui->bbl_slider_float_style("##paint_precision", &m_precision_factor, PrecisionFactorMin, PrecisionFactorMax, "%.0fx", 1.f, true);
+    ImGui::SameLine(drag_left_width + sliders_left_width);
+    ImGui::PushItemWidth(1.5f * slider_icon_width);
+    ImGui::BBLDragFloat("##paint_precision_input", &m_precision_factor, 0.5f, PrecisionFactorMin, PrecisionFactorMax, "%.0fx");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s",
+                          _u8L("Subdivides the mesh more finely at painted boundaries. Higher values use more CPU and memory.").c_str());
+
+    if (m_imgui->bbl_checkbox(_L("Rectangle mask"), m_rectangle_mask_active)) {
+        FinishPaintingInteraction();
+        m_polygon_mask_active = false;
+        cancel_mask_gesture();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "%s",
+            _u8L("Drag a screen-space rectangle to paint front-facing facets inside it. Shift-drag erases; right-click cancels.").c_str());
+
+    if (m_imgui->bbl_checkbox(_L("Polygon mask"), m_polygon_mask_active)) {
+        FinishPaintingInteraction();
+        m_rectangle_mask_active = false;
+        cancel_mask_gesture();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "%s",
+            _u8L("Click to place vertices, drag an existing vertex to edit it, then click the first vertex to paint. Right-click cancels.")
+                .c_str());
+
+    if (m_rectangle_mask_active)
+        m_tool_type = ToolType::RECTANGLE;
+    else if (m_polygon_mask_active)
+        m_tool_type = ToolType::POLYGON;
 
     ImGui::Separator();
     if(m_imgui->bbl_checkbox(_L("Vertical"), m_vertical_only)){
@@ -1091,6 +1119,26 @@ void GLGizmoMmuSegmentation::update_from_model_object(bool first_update)
         this->init_extruders_data(current_extruder_colors);
 
     this->init_model_triangle_selectors();
+}
+
+void GLGizmoMmuSegmentation::cancel_mask_gesture()
+{
+    m_rect_dragging = false;
+    m_polygon_points.clear();
+    m_polygon_dragged_vertex = -1;
+}
+
+void GLGizmoMmuSegmentation::select_paint_tool(wchar_t tool)
+{
+    if (tool == m_current_tool && !m_rectangle_mask_active && !m_polygon_mask_active)
+        return;
+    FinishPaintingInteraction();
+    const wchar_t previous  = m_current_tool;
+    m_current_tool          = tool;
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
+    if (previous != tool)
+        tool_changed(previous, tool);
 }
 
 void GLGizmoMmuSegmentation::tool_changed(wchar_t old_tool, wchar_t new_tool)

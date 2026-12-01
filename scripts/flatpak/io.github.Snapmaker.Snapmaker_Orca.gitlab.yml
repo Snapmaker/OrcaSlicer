@@ -1,6 +1,10 @@
 # GitLab packaging only. gitlab_pack_linux.sh clones snapmaker_orca_vendor into
-# gitlab_vendor at the repo root before flatpak-builder. DL_CACHE modules below
-# use path: ../../gitlab_vendor/... and fail if that directory is missing.
+# gitlab_vendor at the repo root before flatpak-builder.
+# orca_deps builds gitlab_vendor/gitlab_deps. Snapmaker_Orca copies
+# gitlab_vendor/gitlab_deps_src to gitlab_deps_src and sets DEPS_SRC_DIR.
+# The GitHub deps/ and deps_src/ trees are not used.
+# DL_CACHE file modules use path: ../../gitlab_vendor/... and fail if that
+# directory is missing.
 # Direct flatpak-builder use belongs on io.github.Snapmaker.Snapmaker_Orca.yml.
 app-id: io.github.Snapmaker.Snapmaker_Orca
 runtime: org.gnome.Platform
@@ -132,7 +136,13 @@ modules:
         set -euo pipefail
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export FLATPAK_BUILDER_N_JOBS="${FLATPAK_BUILDER_N_JOBS:-4}"
-        mkdir -p deps/build_flatpak && cd deps/build_flatpak
+        test -f gitlab_vendor/gitlab_deps/CMakeLists.txt
+        openvdb_cmake=gitlab_vendor/gitlab_deps/OpenVDB/OpenVDB.cmake
+        if grep -q "OPENVDB_BUILD_VDB_PRINT=ON" "${openvdb_cmake}"; then
+          sed -i "s|-DOPENVDB_BUILD_VDB_PRINT=ON|-DOPENVDB_BUILD_VDB_PRINT=OFF|" "${openvdb_cmake}"
+        fi
+        mkdir -p gitlab_vendor/gitlab_deps/build_flatpak
+        cd gitlab_vendor/gitlab_deps/build_flatpak
         cmake -G Ninja ../ \
           -DDEP_WX_GTK3=ON \
           -DDEP_DOWNLOAD_DIR=/run/build/orca_deps/external-packages \
@@ -156,12 +166,18 @@ modules:
       # Section bellow fetches all Snapmaker_Orca dependencies before the build process and stores them in external-packages/*/* .
       # -DDEP_DOWNLOAD_DIR is set in the build process which has to match with dest.
       #
-      # NOTE: The url, dest folder name and sha256 must match from Snapmaker_Orca's cmake scripts and folder names in Snapmaker_Orca/deps/
+      # NOTE: dest folder name and sha256 must match URL_HASH in gitlab_vendor/gitlab_deps.
       # -
       
       # Snapmaker_Orca Source Archive
       - type: dir 
         path: ../../
+
+      # Assimp. gitlab_vendor/gitlab_deps builds this; the GitHub deps/ tree does not.
+      - type: file
+        path: ../../gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 
       # Blosc
       - type: file
@@ -279,6 +295,9 @@ modules:
         export FLATPAK_BUILDER_N_JOBS="${FLATPAK_BUILDER_N_JOBS:-4}"
         test -f /app/include/openvdb/version.h
         test -f /app/lib/libopenvdb.a -o -f /app/lib64/libopenvdb.a
+        test -d gitlab_vendor/gitlab_deps_src
+        rm -rf gitlab_deps_src
+        cp -a gitlab_vendor/gitlab_deps_src gitlab_deps_src
         mkdir -p build_flatpak
         CXXFLAGS=-std=gnu++20 cmake . -B build_flatpak \
           -DSLIC3R_PCH=OFF \
@@ -293,7 +312,8 @@ modules:
           -DCMAKE_PREFIX_PATH=/app \
           -DCMAKE_INSTALL_PREFIX=/app \
           -DOPENVDB_ROOT=/app \
-          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -DDEPS_SRC_DIR=gitlab_deps_src
         CXXFLAGS=-std=gnu++20 cmake --build build_flatpak --target Snapmaker_Orca -j"${FLATPAK_BUILDER_N_JOBS:-4}"
         ./scripts/run_gettext.sh
         CXXFLAGS=-std=gnu++20 cmake --build build_flatpak --target install -j"${FLATPAK_BUILDER_N_JOBS:-4}"
@@ -351,7 +371,7 @@ modules:
       # Section bellow fetches all Snapmaker_Orca dependencies before the build process and stores them in external-packages/*/* .
       # -DDEP_DOWNLOAD_DIR is set in the build process which has to match with dest.
       #
-      # NOTE: The url, dest folder name and sha256 must match from Snapmaker_Orca's cmake scripts and folder names in Snapmaker_Orca/deps/
+      # This module compiles the slicer. build-commands copies gitlab_deps_src.
       # -
 
       # Snapmaker_Orca Source Archive

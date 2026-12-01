@@ -187,6 +187,8 @@ protected:
     bool m_just_edit{false};
     int m_previous_support_filament{0};
     SupportFilamentKind m_previous_support_interface_kind{SupportFilamentKind::None};
+    std::string m_previous_support_interface_preset;
+    const Preset* support_interface_preset() const;
     void show_support_recommendation_dialog(const std::map<std::string, std::string>& diff);
     void show_pla_petg_support_recommendation();
 

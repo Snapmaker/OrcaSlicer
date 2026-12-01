@@ -1843,9 +1843,23 @@ SupportFilamentKind Tab::support_interface_filament_kind() const
     return classify_support_filament(m_preset_bundle->filaments.get_config_for_preset(*interface_preset));
 }
 
+const Preset* Tab::support_interface_preset() const
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return nullptr;
+
+    const int id = m_config->opt_int("support_interface_filament") - 1;
+    if (id < 0 || id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return nullptr;
+
+    return m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[id]);
+}
+
 void Tab::refresh_support_interface_kind()
 {
     m_previous_support_interface_kind = support_interface_filament_kind();
+    const Preset* preset = support_interface_preset();
+    m_previous_support_interface_preset = preset != nullptr ? preset->name : std::string();
 }
 
 bool Tab::is_support_interface_filament(const Preset& preset) const
@@ -1980,22 +1994,21 @@ void Tab::notify_support_interface_preset_changed()
     if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
         return;
 
-    const int id = m_config->opt_int("support_interface_filament") - 1;
-    if (id < 0 || id >= static_cast<int>(m_preset_bundle->filament_presets.size())) {
+    const Preset* preset = support_interface_preset();
+    if (preset == nullptr) {
         // Interface filament was removed/unset: restore-only is the right transition.
         check_support_restore_defaults();
         refresh_support_interface_kind();
         return;
     }
 
-    const Preset* preset = m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[id]);
-    if (preset == nullptr) {
-        check_support_restore_defaults();
-        refresh_support_interface_kind();
+    // Color-only sync or an unrelated deletion leaves the interface preset
+    // unchanged; do not replay the recommendation dialog in that case.
+    const SupportFilamentKind current_kind = support_interface_filament_kind();
+    if (preset->name == m_previous_support_interface_preset && current_kind == m_previous_support_interface_kind)
         return;
-    }
 
-    on_support_interface_filament_preset_changed(*preset, id);
+    on_support_interface_filament_preset_changed(*preset, m_config->opt_int("support_interface_filament") - 1);
     // Keep the baseline current even when m_postpone_update_ui suppresses the dialog.
     refresh_support_interface_kind();
 }

@@ -36,6 +36,17 @@ static constexpr int SWATCH_SIZE  = 16;
 static constexpr int PREVIEW_SIZE = 140;
 static constexpr int STRIP_HEIGHT = 24;
 
+// The gradient stop editor is switched off until the product team confirms it: the stop bar
+// with its filament and position fields, three- and four-filament gradients, the Layered /
+// Blended preview, the grouped gradient recommendations and the "Switch" entries in the
+// filament lists. While this is false the Gradient tab shows the earlier two-filament layout
+// (Mix Effect preview, Mixing Recommendations). Only the dialog changes: gradients are still
+// stored, previewed and sliced through the stop-based model, and a saved gradient with more
+// than two filaments keeps printing as saved until it is edited here, which keeps its first two.
+// Set to true to bring the editor back.
+static constexpr bool GRADIENT_STOP_EDITOR_UI = false;
+static constexpr int  GRADIENT_PREVIEW_WIDTH  = GRADIENT_STOP_EDITOR_UI ? 2 * PREVIEW_SIZE : PREVIEW_SIZE;
+
 // ---------------------------------------------------------------------------
 // Custom Figma-style range slider for match mode "Min mix ratio"
 // ---------------------------------------------------------------------------
@@ -471,7 +482,7 @@ int MixedFilamentDialog::max_filaments_for_mode(int mode) const
 {
     if (mode == MODE_RATIO)    return 3;
     if (mode == MODE_GRADIENT)
-        return std::min(4, int(m_filament_colours.size()));
+        return GRADIENT_STOP_EDITOR_UI ? std::min(4, int(m_filament_colours.size())) : 2;
     return 4;
 }
 
@@ -1136,54 +1147,57 @@ void MixedFilamentDialog::build_ui()
         m_gradient_effect_card_sizer = new wxBoxSizer(wxVERTICAL);
 
         // Use the FS gradient selector title and styling.
-        auto* effect_title = new wxStaticText(m_gradient_effect_card, wxID_ANY, _L("Select Gradient"));
+        auto* effect_title = new wxStaticText(m_gradient_effect_card, wxID_ANY,
+                                              GRADIENT_STOP_EDITOR_UI ? _L("Select Gradient") : _L("Mix Effect"));
         effect_title->SetFont(Label::Body_14);
         effect_title->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
         effect_title->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
         m_gradient_effect_card_sizer->Add(effect_title, 0, wxTOP | wxLEFT | wxRIGHT, FromDIP(16));
         m_gradient_effect_card_sizer->AddSpacer(FromDIP(8));
 
-        std::vector<wxString> filament_names;
-        for (int i = 0; i < int(m_filament_colours.size()); ++i)
-            filament_names.push_back(filament_label(i));
-        m_gradient_stops = new MixedGradientStops(
-            m_gradient_effect_card, [this] { return gradient_editor_entry(); }, build_mixed_filament_display_context(m_filament_colours),
-            [this](const std::vector<float>& positions) {
-                m_result.gradient_stop_positions = positions;
-                if (m_preview_panel)
-                    m_preview_panel->Refresh();
-            },
-            [this](const std::vector<float>& widths) {
-                m_result.gradient_solid_widths = widths;
-                if (m_preview_panel)
-                    m_preview_panel->Refresh();
-            },
-            std::move(filament_names),
-            [this](size_t slot, int filament_index) {
-                // The stop editor displays the reversed order for legacy
-                // gradients whose saved direction runs from B to A.
-                if (m_gradient_direction != 0 && slot < m_filament_rows.size())
-                    slot = m_filament_rows.size() - 1 - slot;
-                on_filament_selection_changed(slot, filament_index);
-            });
-        // The editor insets its bar by 12 so the end stops' circles fit; a 4 margin here puts
-        // the bar and the fields on the card's 16 content edge, in line with the title.
-        m_gradient_effect_card_sizer->Add(m_gradient_stops, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(4));
-        m_gradient_effect_card_sizer->AddSpacer(FromDIP(4));
+        if (GRADIENT_STOP_EDITOR_UI) {
+            std::vector<wxString> filament_names;
+            for (int i = 0; i < int(m_filament_colours.size()); ++i)
+                filament_names.push_back(filament_label(i));
+            m_gradient_stops = new MixedGradientStops(
+                m_gradient_effect_card, [this] { return gradient_editor_entry(); }, build_mixed_filament_display_context(m_filament_colours),
+                [this](const std::vector<float>& positions) {
+                    m_result.gradient_stop_positions = positions;
+                    if (m_preview_panel)
+                        m_preview_panel->Refresh();
+                },
+                [this](const std::vector<float>& widths) {
+                    m_result.gradient_solid_widths = widths;
+                    if (m_preview_panel)
+                        m_preview_panel->Refresh();
+                },
+                std::move(filament_names),
+                [this](size_t slot, int filament_index) {
+                    // The stop editor displays the reversed order for legacy
+                    // gradients whose saved direction runs from B to A.
+                    if (m_gradient_direction != 0 && slot < m_filament_rows.size())
+                        slot = m_filament_rows.size() - 1 - slot;
+                    on_filament_selection_changed(slot, filament_index);
+                });
+            // The editor insets its bar by 12 so the end stops' circles fit; a 4 margin here puts
+            // the bar and the fields on the card's 16 content edge, in line with the title.
+            m_gradient_effect_card_sizer->Add(m_gradient_stops, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(4));
+            m_gradient_effect_card_sizer->AddSpacer(FromDIP(4));
 
-        auto *preview_labels = new wxBoxSizer(wxHORIZONTAL);
-        for (const auto& text : {_L("Layered"), _L("Blended")}) {
-            auto* label = new wxStaticText(m_gradient_effect_card, wxID_ANY, text);
-            label->SetFont(Label::Body_14);
-            MFDTheme::apply_text(label);
-            preview_labels->Add(label, 1);
+            auto *preview_labels = new wxBoxSizer(wxHORIZONTAL);
+            for (const auto& text : {_L("Layered"), _L("Blended")}) {
+                auto* label = new wxStaticText(m_gradient_effect_card, wxID_ANY, text);
+                label->SetFont(Label::Body_14);
+                MFDTheme::apply_text(label);
+                preview_labels->Add(label, 1);
+            }
+            m_gradient_effect_card_sizer->Add(preview_labels, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
         }
-        m_gradient_effect_card_sizer->Add(preview_labels, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
 
         // Gradient preview panel
         m_preview_panel = new wxPanel(m_gradient_effect_card, wxID_ANY, wxDefaultPosition,
-                                      wxSize(FromDIP(2 * PREVIEW_SIZE), FromDIP(PREVIEW_SIZE)));
-        m_preview_panel->SetMinSize(wxSize(FromDIP(2 * PREVIEW_SIZE), FromDIP(PREVIEW_SIZE)));
+                                      wxSize(FromDIP(GRADIENT_PREVIEW_WIDTH), FromDIP(PREVIEW_SIZE)));
+        m_preview_panel->SetMinSize(wxSize(FromDIP(GRADIENT_PREVIEW_WIDTH), FromDIP(PREVIEW_SIZE)));
         m_preview_panel->SetBackgroundStyle(wxBG_STYLE_PAINT);
         m_preview_panel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
         m_preview_panel->Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
@@ -1194,32 +1208,36 @@ void MixedFilamentDialog::build_ui()
                 const auto     context = build_mixed_filament_display_context(m_filament_colours);
                 wxImage img(sz.GetWidth(), sz.GetHeight());
                 unsigned char* data = img.GetData();
-                // Use physical cycle spacing so thickening the solid-zone filament
-                // also spaces out the remaining thin colored stripes in the preview.
-                const double              nominal        = std::max(0.01, context.preview_settings.gradient_cycle_height);
-                const double              preview_height = std::max(1.0, double(sz.GetHeight()) / 12.0) * nominal;
+                // The Layered half belongs to the stop editor; without it the blend fills the panel.
+                const int                 layered_width = GRADIENT_STOP_EDITOR_UI ? sz.GetWidth() / 2 : 0;
                 std::vector<unsigned int> layered_ids(sz.GetHeight(), 0);
-                unsigned int              previous = 0;
-                for (double z = 0.0; z < preview_height - EPSILON;) {
-                    const double progress = std::min(1.0, (z + 0.5 * std::min(nominal, preview_height - z)) / preview_height);
-                    const auto                      sample   = sample_mixed_gradient_local_z(entry, context.num_physical, progress,
-                                                                                             context.preview_settings.gradient_middle_window, nominal,
-                                                                                             context.preview_settings.nozzle_min_layer_heights,
-                                                                                             context.preview_settings.nozzle_max_layer_heights);
-                    std::pair<unsigned int, double> passes[] = {{sample.mix.component_b, sample.height_b},
-                                                                {sample.mix.component_a, sample.height_a}};
-                    if (previous == sample.mix.component_b && sample.mix.component_a != sample.mix.component_b)
-                        std::swap(passes[0], passes[1]);
-                    for (const auto& pass : passes) {
-                        if (pass.second <= EPSILON)
-                            continue;
-                        const double end         = std::min(preview_height, z + pass.second);
-                        const int    first_pixel = int(std::lround(z / preview_height * sz.GetHeight()));
-                        const int    last_pixel  = int(std::lround(end / preview_height * sz.GetHeight()));
-                        for (int pixel = first_pixel; pixel < last_pixel; ++pixel)
-                            layered_ids[sz.GetHeight() - 1 - pixel] = pass.first;
-                        z        = end;
-                        previous = pass.first;
+                if (layered_width > 0) {
+                    // Use physical cycle spacing so thickening the solid-zone filament
+                    // also spaces out the remaining thin colored stripes in the preview.
+                    const double nominal        = std::max(0.01, context.preview_settings.gradient_cycle_height);
+                    const double preview_height = std::max(1.0, double(sz.GetHeight()) / 12.0) * nominal;
+                    unsigned int previous       = 0;
+                    for (double z = 0.0; z < preview_height - EPSILON;) {
+                        const double progress = std::min(1.0, (z + 0.5 * std::min(nominal, preview_height - z)) / preview_height);
+                        const auto   sample   = sample_mixed_gradient_local_z(entry, context.num_physical, progress,
+                                                                              context.preview_settings.gradient_middle_window, nominal,
+                                                                              context.preview_settings.nozzle_min_layer_heights,
+                                                                              context.preview_settings.nozzle_max_layer_heights);
+                        std::pair<unsigned int, double> passes[] = {{sample.mix.component_b, sample.height_b},
+                                                                    {sample.mix.component_a, sample.height_a}};
+                        if (previous == sample.mix.component_b && sample.mix.component_a != sample.mix.component_b)
+                            std::swap(passes[0], passes[1]);
+                        for (const auto& pass : passes) {
+                            if (pass.second <= EPSILON)
+                                continue;
+                            const double end         = std::min(preview_height, z + pass.second);
+                            const int    first_pixel = int(std::lround(z / preview_height * sz.GetHeight()));
+                            const int    last_pixel  = int(std::lround(end / preview_height * sz.GetHeight()));
+                            for (int pixel = first_pixel; pixel < last_pixel; ++pixel)
+                                layered_ids[sz.GetHeight() - 1 - pixel] = pass.first;
+                            z        = end;
+                            previous = pass.first;
+                        }
                     }
                 }
                 // Vertical gradient: top = cb-last, bottom = ca-first
@@ -1232,7 +1250,7 @@ void MixedFilamentDialog::build_ui()
                                                                                                        "#26A69A");
                     for (int x = 0; x < sz.GetWidth(); ++x) {
                         int idx = (y * sz.GetWidth() + x) * 3;
-                        const wxColour& pixel = x < sz.GetWidth() / 2 ? layer_color : c;
+                        const wxColour& pixel = x < layered_width ? layer_color : c;
                         data[idx]             = pixel.Red();
                         data[idx + 1]         = pixel.Green();
                         data[idx + 2]         = pixel.Blue();
@@ -1725,7 +1743,7 @@ void MixedFilamentDialog::populate_combo(ComboBox*            cb,
     int select_idx = -1;
     for (int j = 0; j < (int)m_filament_colours.size(); ++j) {
         const bool used = exclude_ids.find(j) != exclude_ids.end();
-        if (used && m_current_mode != MODE_GRADIENT)
+        if (used && !(GRADIENT_STOP_EDITOR_UI && m_current_mode == MODE_GRADIENT))
             continue;
         wxString display_name = filament_label(j);
         if (used)
@@ -2408,7 +2426,8 @@ void MixedFilamentDialog::update_ratio_or_tri_visibility()
     bool show_swatches = !is_cycle_mode;
     if (m_swatch_card) m_swatch_card->Show(show_swatches);
     if (m_swatch_title)
-        m_swatch_title->SetLabel(is_gradient_mode ? _L("Gradient Recommendations") : _L("Mixing Recommendations"));
+        m_swatch_title->SetLabel(GRADIENT_STOP_EDITOR_UI && is_gradient_mode ? _L("Gradient Recommendations") :
+                                                                              _L("Mixing Recommendations"));
 
     // Update add/remove button visibility
     bool can_remove = !is_match_mode && !is_cycle_mode && (n > 2);
@@ -3061,13 +3080,15 @@ void MixedFilamentDialog::build_swatch_grid()
         }
         // Offer every ordering of three distinct filaments. A middle color
         // need not lie between the endpoints in RGB space (e.g. CMYW palettes).
-        for (int i = 0; i < n; ++i) {
-            for (int k = i + 1; k < n; ++k) {
-                for (int j = 0; j < n; ++j) {
-                    if (j == i || j == k)
-                        continue;
-                    add_gradient(i, j, k);
-                    add_gradient(k, j, i);
+        if (GRADIENT_STOP_EDITOR_UI) {
+            for (int i = 0; i < n; ++i) {
+                for (int k = i + 1; k < n; ++k) {
+                    for (int j = 0; j < n; ++j) {
+                        if (j == i || j == k)
+                            continue;
+                        add_gradient(i, j, k);
+                        add_gradient(k, j, i);
+                    }
                 }
             }
         }
@@ -3091,7 +3112,8 @@ void MixedFilamentDialog::build_swatch_grid()
     m_swatch_min_weights.clear();
     std::vector<MixedSwatchGrid::Group> groups;
     int                                 group_count = 0;
-    const bool                          grouped     = m_current_mode == MODE_RATIO || m_current_mode == MODE_GRADIENT;
+    const bool                          grouped     = m_current_mode == MODE_RATIO ||
+                                                      (GRADIENT_STOP_EDITOR_UI && m_current_mode == MODE_GRADIENT);
     if (!grouped)
         groups.emplace_back();
 
@@ -3743,7 +3765,7 @@ void MixedFilamentDialog::collect_result()
 void MixedFilamentDialog::on_dpi_changed(const wxRect& /*suggested_rect*/)
 {
     if (m_preview_panel)
-        m_preview_panel->SetMinSize(wxSize(FromDIP(2 * PREVIEW_SIZE), FromDIP(PREVIEW_SIZE)));
+        m_preview_panel->SetMinSize(wxSize(FromDIP(GRADIENT_PREVIEW_WIDTH), FromDIP(PREVIEW_SIZE)));
     if (m_strip_panel)
         m_strip_panel->SetMinSize(wxSize(-1, FromDIP(STRIP_HEIGHT)));
     Layout(); 

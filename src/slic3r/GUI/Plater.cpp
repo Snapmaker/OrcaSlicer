@@ -24737,7 +24737,14 @@ void Plater::show_object_info()
             //corner case when merge/split/remove
             return;
         }
-        vol = model_object->volumes[vol_idxs[0]];
+        int vol_idx = vol_idxs[0];
+        if (model_object->is_cut())
+            vol_idx = wxGetApp().obj_list()->GetModel()->get_real_volume_index_in_3d(obj_idx, vol_idx);
+        if (vol_idx < 0 || vol_idx >= static_cast<int>(model_object->volumes.size())) {
+            notify_manager->bbl_close_objectsinfo_notification();
+            return;
+        }
+        vol = model_object->volumes[vol_idx];
         t = model_object->instances[inst_idx]->get_matrix() * vol->get_matrix();
         info_text += (boost::format(_utf8(L("Part name: %1%\n"))) % vol->name).str();
         face_count = static_cast<int>(vol->mesh().facets_count());
@@ -24778,7 +24785,8 @@ void Plater::show_object_info()
 
     #ifndef __WINDOWS__
     if (non_manifold_edges > 0) {
-        info_manifold += into_u8("\n" + _L("Tips:") + "\n" +_L("\"Fix Model\" feature is currently only on Windows. Please repair the model on Snapmaker Orca(windows) or CAD softwares."));
+        info_manifold += "\n" + _L("Tips:") + "\n" + _L("\"Fix Model\" feature is currently only on Windows. "
+            "Please repair the model on Snapmaker Orca(windows) or CAD softwares.");
     }
     #endif //APPLE & LINUX
 

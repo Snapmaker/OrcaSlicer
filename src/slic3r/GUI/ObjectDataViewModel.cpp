@@ -981,6 +981,7 @@ wxDataViewItem ObjectDataViewModel::Delete(const wxDataViewItem &item)
         auto it = find(m_objects.begin(), m_objects.end(), node);
         if (it != m_objects.end())
         {
+            const int erased_idx = static_cast<int>(it - m_objects.begin());
             // Delete all sub-items
             int i = (*it)->GetChildCount() - 1;
             while (i >= 0) {
@@ -989,6 +990,18 @@ wxDataViewItem ObjectDataViewModel::Delete(const wxDataViewItem &item)
             }
             m_objects.erase(it);
             node_parent->GetChildren().Remove(node);
+
+            // The object indexes of all objects after the erased one decreased by
+            // one. Drop the erased object's map and shift the keys of the
+            // following maps to keep m_ui_and_3d_volume_maps in sync.
+            std::map<int, std::map<int, int>> shifted_maps;
+            for (auto& map_entry : m_ui_and_3d_volume_maps) {
+                if (map_entry.first == erased_idx)
+                    continue;
+                const int new_key = map_entry.first > erased_idx ? map_entry.first - 1 : map_entry.first;
+                shifted_maps.emplace(new_key, std::move(map_entry.second));
+            }
+            m_ui_and_3d_volume_maps = std::move(shifted_maps);
         }
 
         ItemDeleted(parent, wxDataViewItem(node));
@@ -1032,6 +1045,27 @@ wxDataViewItem ObjectDataViewModel::Delete(const wxDataViewItem &item)
         auto cur_idx = children[i]->GetIdx();
         if (cur_idx > idx)
             children[i]->SetIdx(cur_idx - 1);
+    }
+    // The deleted volume disappeared from the 3D volumes and the UI indexes of
+    // the remaining sibling volumes decreased by one, so shift both the keys and
+    // the values of the following entries of this object's UI->3D map.
+    if ((node->m_type & itVolume) != 0 && idx >= 0) {
+        auto obj_it = find(m_objects.begin(), m_objects.end(), node_parent);
+        if (obj_it != m_objects.end()) {
+            const int obj_idx = static_cast<int>(obj_it - m_objects.begin());
+            auto map_it = m_ui_and_3d_volume_maps.find(obj_idx);
+            if (map_it != m_ui_and_3d_volume_maps.end()) {
+                map_it->second.erase(idx);
+                std::map<int, int> shifted;
+                for (auto& entry : map_it->second) {
+                    if (entry.first < idx)
+                        shifted.emplace(entry.first, entry.second);
+                    else
+                        shifted.emplace(entry.first - 1, entry.second - 1);
+                }
+                map_it->second.swap(shifted);
+            }
+        }
     }
 
     // if there is last instance item, delete both of it and instance root item
@@ -1196,6 +1230,7 @@ void ObjectDataViewModel::ResetAll()
     m_plates.clear();
     m_plate_outside = nullptr;
     m_objects.clear();
+    m_ui_and_3d_volume_maps.clear();
 
     AddOutsidePlate();
 }
@@ -1509,7 +1544,8 @@ void ObjectDataViewModel::UpdateItemNames()
 {
     wxDataViewItemArray changed_items;
 
-    for (auto obj_node : m_objects) {
+    for (size_t obj_idx = 0; obj_idx < m_objects.size(); ++obj_idx) {
+        ObjectDataViewModelNode* obj_node = m_objects[obj_idx];
         ModelObject* mo = obj_node->m_model_object;
         wxString new_obj_name = from_u8(mo->name);
         if (obj_node->m_name != new_obj_name) {
@@ -1523,7 +1559,13 @@ void ObjectDataViewModel::UpdateItemNames()
 
             assert(child_node->GetIdx() < mo->volumes.size());
 
-            ModelVolume* mv = mo->volumes[child_node->GetIdx()];
+            int vol_idx = child_node->GetIdx();
+            if (mo->is_cut())
+                vol_idx = get_real_volume_index_in_3d(static_cast<int>(obj_idx), vol_idx);
+            if (vol_idx < 0 || vol_idx >= static_cast<int>(mo->volumes.size()))
+                continue;
+
+            ModelVolume* mv = mo->volumes[vol_idx];
             wxString new_vol_name = from_u8(mv->name);
             if (child_node->m_name != new_vol_name) {
                 child_node->m_name = new_vol_name;

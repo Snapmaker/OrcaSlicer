@@ -28,6 +28,9 @@
 #include <boost/algorithm/string.hpp>
 #include <optional>
 #include <thread>
+#include <vector>
+#include <unordered_map>
+#include <functional>
 #include <wx/progdlg.h>
 #include <wx/listbook.h>
 #include <wx/numformatter.h>
@@ -743,11 +746,18 @@ ModelConfig& ObjectList::get_item_config(const wxDataViewItem& item) const
         return s_empty_config;
 
     const int obj_idx = m_objects_model->GetObjectIdByItem(item);
-    const int vol_idx = type & itVolume ? m_objects_model->GetVolumeIdByItem(item) : -1;
+    int vol_idx = ((type & itVolume) != 0 ? m_objects_model->GetVolumeIdByItem(item) : -1);
 
     assert(obj_idx >= 0 || ((type & itVolume) && vol_idx >=0));
-    return type & itVolume ?(*m_objects)[obj_idx]->volumes[vol_idx]->config :
-           type & itLayer  ?(*m_objects)[obj_idx]->layer_config_ranges[m_objects_model->GetLayerRangeByItem(item)] :
+    if ((type & itVolume) != 0 && obj_idx >= 0 && vol_idx >= 0 && (*m_objects)[obj_idx]->is_cut())
+        vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, vol_idx);
+
+    if ((type & itVolume) != 0) {
+        if (obj_idx < 0 || vol_idx < 0 || vol_idx >= static_cast<int>((*m_objects)[obj_idx]->volumes.size()))
+            return s_empty_config;
+        return (*m_objects)[obj_idx]->volumes[vol_idx]->config;
+    }
+    return (type & itLayer) != 0  ?(*m_objects)[obj_idx]->layer_config_ranges[m_objects_model->GetLayerRangeByItem(item)] :
                             (*m_objects)[obj_idx]->config;
 }
 
@@ -861,8 +871,19 @@ void ObjectList::object_config_options_changed(const ObjectVolumeID& ov_id)
         }
         assert(vol_idx < mo->volumes.size());
 
+        // Hidden connectors have no row in the list, do not touch any other row
+        if (mo->is_cut() && mv->is_cut_connector())
+            return;
+
+        const int obj_idx = m_objects_model->GetObjectIdByItem(obj_item);
+        int vol_ui_idx = static_cast<int>(vol_idx);
+        if (mo->is_cut())
+            vol_ui_idx = m_objects_model->get_real_volume_index_in_ui(obj_idx, vol_ui_idx);
+        wxDataViewItem vol_item = m_objects_model->GetVolumeItem(obj_item, vol_ui_idx);
+        if (!vol_item.IsOk())
+            return;
+
         SettingsFactory::Bundle cat_options = SettingsFactory::get_bundle(&mv->config.get(), false);
-        wxDataViewItem vol_item = m_objects_model->GetVolumeItem(obj_item, vol_idx);
         if (cat_options.size() > 0) {
             add_settings_item(vol_item, &mv->config.get());
         }
@@ -1220,7 +1241,7 @@ void ObjectList::update_name_in_model(const wxDataViewItem& item) const
 
     const int obj_idx = m_objects_model->GetObjectIdByItem(item);
     if (obj_idx < 0) return;
-    const int volume_id = m_objects_model->GetVolumeIdByItem(item);
+    int volume_id = m_objects_model->GetVolumeIdByItem(item);
 
     take_snapshot(volume_id < 0 ? "Rename Object" : "Rename Part");
 
@@ -1238,6 +1259,9 @@ void ObjectList::update_name_in_model(const wxDataViewItem& item) const
     }
 
     if (volume_id < 0) return;
+    if (obj->is_cut())
+        volume_id = m_objects_model->get_real_volume_index_in_3d(obj_idx, volume_id);
+    if (volume_id < 0 || volume_id >= static_cast<int>(obj->volumes.size())) return;
     obj->volumes[volume_id]->name = m_objects_model->GetName(item).ToUTF8().data();
 }
 
@@ -2611,8 +2635,12 @@ void ObjectList::del_subobject_item(wxDataViewItem& item)
         del_info_item(obj_idx, item_info_type);
     else if (idx == -1)
         return;
-    else if (!del_subobject_from_object(obj_idx, idx, type))
-        return;
+    else {
+        if ((type & itVolume) != 0 && obj_idx >= 0 && object(obj_idx)->is_cut())
+            idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, idx);
+        if (!del_subobject_from_object(obj_idx, idx, type))
+            return;
+    }
 
     // If last volume item with warning was deleted, unmark object item
     if (type & itVolume) {
@@ -3631,7 +3659,10 @@ void ObjectList::part_selection_changed()
                     else if (parent_type & itVolume) {
                         og_name   = _L("Part Settings to modify");
                         volume_id = m_objects_model->GetVolumeIdByItem(parent);
-                        m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
+                        if ((*m_objects)[obj_idx]->is_cut())
+                            volume_id = m_objects_model->get_real_volume_index_in_3d(obj_idx, volume_id);
+                        if (volume_id >= 0 && volume_id < static_cast<int>((*m_objects)[obj_idx]->volumes.size()))
+                            m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
                     }
                     else if (parent_type & itLayer) {
                         og_name  = _L("Layer range Settings to modify");
@@ -3642,13 +3673,19 @@ void ObjectList::part_selection_changed()
                 else if (type & itVolume) {
                     og_name = _L("Part manipulation");
                     volume_id = m_objects_model->GetVolumeIdByItem(item);
-                    m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
-                    update_and_show_manipulations = true;
-                    m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
-                    update_and_show_settings = true;
+                    if ((*m_objects)[obj_idx]->is_cut())
+                        volume_id = m_objects_model->get_real_volume_index_in_3d(obj_idx, volume_id);
 
-                    const ModelVolume *volume = (*m_objects)[obj_idx]->volumes[volume_id];
-                    enable_manipulation       = !((*m_objects)[obj_idx]->is_cut() && (volume->is_cut_connector() || volume->is_model_part()));
+                    if (volume_id >= 0 && volume_id < static_cast<int>((*m_objects)[obj_idx]->volumes.size())) {
+                        m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
+                        update_and_show_manipulations = true;
+                        m_config = &(*m_objects)[obj_idx]->volumes[volume_id]->config;
+                        update_and_show_settings = true;
+
+                        const ModelVolume *volume = (*m_objects)[obj_idx]->volumes[volume_id];
+                        enable_manipulation       = !((*m_objects)[obj_idx]->is_cut() &&
+                                                      (volume->is_cut_connector() || volume->is_model_part()));
+                    }
                 }
                 else if (type & itInstance) {
                     og_name = _L("Instance manipulation");
@@ -4034,6 +4071,12 @@ wxDataViewItemArray ObjectList::add_volumes_to_object_in_list(size_t obj_idx, st
 
     wxDataViewItem object_item = m_objects_model->GetItemById(int(obj_idx));
     m_objects_model->DeleteVolumeChildren(object_item);
+    // Always reset the UI->3D volume index map of this object before its rows
+    // are rebuilt below. When the volumes are not added to the list
+    // (can_add_volumes_to_object() == false), an empty map keeps the identity
+    // conversion valid.
+    auto& ui_and_3d_volume_map = m_objects_model->get_ui_and_3d_volume_map(static_cast<int>(obj_idx));
+    ui_and_3d_volume_map.clear();
 
     wxDataViewItemArray items;
 
@@ -4047,8 +4090,6 @@ wxDataViewItemArray ObjectList::add_volumes_to_object_in_list(size_t obj_idx, st
         }
 
         int volume_idx{-1};
-        auto& ui_and_3d_volume_map = m_objects_model->get_ui_and_3d_volume_map();
-        ui_and_3d_volume_map.clear();
         int ui_volume_idx = 0;
         for (const ModelVolume *volume : object->volumes) {
             ++volume_idx;
@@ -4132,6 +4173,10 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
     if (items_for_delete.empty())
         return;
 
+    // Save the previous value and restore it on the failure paths below, so that a
+    // cancelled or rejected deletion does not leave m_prevent_list_events set and
+    // suppress the following list->canvas selection sync.
+    const bool is_prevent_list_events = m_prevent_list_events;
     m_prevent_list_events = true;
     //BBS
     bool need_update = false;
@@ -4145,17 +4190,47 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
             need_update = true;
             bool refresh_immediately = false;
             bool was_cut = object(item->obj_idx)->is_cut();
-            if (!del_object(item->obj_idx, refresh_immediately))
+            if (!del_object(item->obj_idx, refresh_immediately)) {
+                m_prevent_list_events = is_prevent_list_events;
                 return;
+            }
             m_objects_model->Delete(m_objects_model->GetItemById(item->obj_idx));
             if (was_cut)
                 update_lock_icons_for_model();
         }
         else {
-            if (!del_subobject_from_object(item->obj_idx, item->sub_obj_idx, item->type))
-                return; //continue;
+            ModelObject* obj = object(item->obj_idx);
+            bool has_row = false;
+            int vol_ui_idx = item->sub_obj_idx;
             if (item->type&itVolume) {
-                m_objects_model->Delete(m_objects_model->GetItemByVolumeId(item->obj_idx, item->sub_obj_idx));
+                has_row = obj != nullptr && item->sub_obj_idx >= 0 &&
+                          item->sub_obj_idx < static_cast<int>(obj->volumes.size());
+                if (has_row) {
+                    if (obj->is_cut() && obj->volumes[item->sub_obj_idx]->is_cut_connector())
+                        has_row = false;
+                    else
+                        vol_ui_idx = m_objects_model->get_real_volume_index_in_ui(item->obj_idx, item->sub_obj_idx);
+                }
+                if (has_row)
+                    has_row = m_objects_model->GetItemByVolumeId(item->obj_idx, vol_ui_idx).IsOk();
+            }
+
+            if (!del_subobject_from_object(item->obj_idx, item->sub_obj_idx, item->type)) {
+                m_prevent_list_events = is_prevent_list_events;
+                return; //continue;
+            }
+            if (item->type&itVolume) {
+                if (has_row)
+                    m_objects_model->Delete(m_objects_model->GetItemByVolumeId(item->obj_idx, vol_ui_idx));
+                else {
+                    // The deleted volume has no row in the list (hidden connector or
+                    // stale index), shift only the model-side values of the UI->3D map.
+                    std::map<int, int>& volume_map = m_objects_model->get_ui_and_3d_volume_map(item->obj_idx);
+                    for (std::map<int, int>::iterator it = volume_map.begin(); it != volume_map.end(); ++it) {
+                        if (it->second > item->sub_obj_idx)
+                            it->second -= 1;
+                    }
+                }
                 // BBS
 #if 0
                 ModelObject* obj = object(item->obj_idx);
@@ -4678,10 +4753,24 @@ void ObjectList::update_selections()
                 return;
             sels.Add(m_objects_model->GetItemById(selection.get_object_idx()));
         }
-        else if (selection.is_single_volume() || selection.is_any_modifier()) {
+        else if (selection.is_single_volume() || selection.is_single_modifier())
+        {
             const auto gl_vol = selection.get_first_volume();
-            if (m_objects_model->GetVolumeIdByItem(m_objects_model->GetParent(item)) == gl_vol->volume_idx())
+            const int glv_obj_idx = gl_vol->object_idx();
+            const int sel_obj_idx = m_objects_model->GetObjectIdByItem(item);
+            const int sel_ui_vol_idx = m_objects_model->GetVolumeIdByItem(m_objects_model->GetParent(item));
+            const int sel_3d_vol_idx = m_objects_model->get_real_volume_index_in_3d(sel_obj_idx, sel_ui_vol_idx);
+            if (gl_vol->volume_idx() >= 0 && sel_3d_vol_idx == gl_vol->volume_idx())
                 return;
+            if (gl_vol->volume_idx() >= 0 && glv_obj_idx >= 0 && glv_obj_idx < static_cast<int>(m_objects->size()) &&
+                gl_vol->volume_idx() < static_cast<int>((*m_objects)[glv_obj_idx]->volumes.size())) {
+                if ((*m_objects)[glv_obj_idx]->volumes[gl_vol->volume_idx()]->is_cut_connector())
+                    sels.Add(m_objects_model->GetInfoItemByType(m_objects_model->GetItemById(glv_obj_idx), InfoItemType::CutConnectors));
+                else {
+                    const int glv_ui_idx = m_objects_model->get_real_volume_index_in_ui(glv_obj_idx, gl_vol->volume_idx());
+                    sels.Add(m_objects_model->GetItemByVolumeId(glv_obj_idx, glv_ui_idx));
+                }
+            }
         }
         // but if there is selected only one of several instances by context menu,
         // then select this instance in ObjectList
@@ -4760,7 +4849,10 @@ void ObjectList::update_selections()
                 // Only add GLVolumes with non-negative volume_ids. GLVolumes with negative volume ids
                 // are not associated with ModelVolumes, but they are temporarily generated by the backend
                 // (for example, SLA supports or SLA pad).
-                wxDataViewItem vol_item = m_objects_model->GetItemByVolumeId(gl_vol->object_idx(), gl_vol->volume_idx());
+                int obj_idx = gl_vol->object_idx();
+                int vol_idx = gl_vol->volume_idx();
+                vol_idx = m_objects_model->get_real_volume_index_in_ui(obj_idx, vol_idx);
+                wxDataViewItem vol_item = m_objects_model->GetItemByVolumeId(obj_idx, vol_idx);
                 sels.Add(m_objects_model->GetSettingsItem(vol_item));
             }
         }
@@ -4783,7 +4875,7 @@ void ObjectList::update_selections()
                 if (object(obj_idx)->volumes[vol_idx]->is_cut_connector())
                     sels.Add(m_objects_model->GetInfoItemByType(m_objects_model->GetItemById(obj_idx), InfoItemType::CutConnectors));
                 else {
-                    vol_idx = m_objects_model->get_real_volume_index_in_ui(vol_idx);
+                    vol_idx = m_objects_model->get_real_volume_index_in_ui(obj_idx, vol_idx);
                     sels.Add(m_objects_model->GetItemByVolumeId(obj_idx, vol_idx));
                 }
             }
@@ -4827,10 +4919,17 @@ void ObjectList::update_selections()
                 continue;
 
             const auto& glv_vol_idx = gl_vol->volume_idx();
-            if (glv_vol_idx == 0 && (*m_objects)[glv_obj_idx]->volumes.size() == 1)
+            if (glv_vol_idx >= 0 && glv_obj_idx >= 0 && glv_obj_idx < static_cast<int>(m_objects->size()) &&
+                glv_vol_idx < static_cast<int>((*m_objects)[glv_obj_idx]->volumes.size()) &&
+                (*m_objects)[glv_obj_idx]->volumes[glv_vol_idx]->is_cut_connector()) {
+                sels.Add(m_objects_model->GetInfoItemByType(m_objects_model->GetItemById(glv_obj_idx), InfoItemType::CutConnectors));
+            }
+            else if (glv_vol_idx == 0 && (*m_objects)[glv_obj_idx]->volumes.size() == 1)
                 sels.Add(m_objects_model->GetItemById(glv_obj_idx));
-            else
-                sels.Add(m_objects_model->GetItemByVolumeId(glv_obj_idx, glv_vol_idx));
+            else {
+                const int glv_ui_idx = m_objects_model->get_real_volume_index_in_ui(glv_obj_idx, glv_vol_idx);
+                sels.Add(m_objects_model->GetItemByVolumeId(glv_obj_idx, glv_ui_idx));
+            }
         }
     }
 
@@ -4892,7 +4991,7 @@ void ObjectList::update_selections_on_canvas()
 
         if (type == itVolume) {
             int vol_idx = m_objects_model->GetVolumeIdByItem(item);
-            vol_idx     = m_objects_model->get_real_volume_index_in_3d(vol_idx);
+            vol_idx     = m_objects_model->get_real_volume_index_in_3d(obj_idx, vol_idx);
             std::vector<unsigned int> idxs = selection.get_volume_idxs_from_volume(obj_idx, std::max(instance_idx, 0), vol_idx);
             volume_idxs.insert(volume_idxs.end(), idxs.begin(), idxs.end());
         }
@@ -5049,8 +5148,26 @@ void ObjectList::select_items(const std::vector<ObjectVolumeID>& ov_ids)
                     break;
             }
             assert(vol_idx < mo->volumes.size());
+            if (vol_idx >= mo->volumes.size())
+            {
+                return;
+            }
 
-            wxDataViewItem vol_item = m_objects_model->GetVolumeItem(obj_item, vol_idx);
+            if (mo->is_cut() && mv->is_cut_connector())
+            {
+                const wxDataViewItem connectors_item =
+                    m_objects_model->GetInfoItemByType(obj_item, InfoItemType::CutConnectors);
+                if (!connectors_item.IsOk())
+                {
+                    return;
+                }
+                sel_items.push_back(connectors_item);
+                continue;
+            }
+
+            const int obj_idx = m_objects_model->GetObjectIdByItem(obj_item);
+            const int vol_ui_idx = m_objects_model->get_real_volume_index_in_ui(obj_idx, static_cast<int>(vol_idx));
+            wxDataViewItem vol_item = m_objects_model->GetVolumeItem(obj_item, vol_ui_idx);
             if (vol_item.GetID() != nullptr) {
                 sel_items.push_back(vol_item);
             }
@@ -5334,9 +5451,13 @@ ModelVolume* ObjectList::get_selected_model_volume()
             return nullptr;
     }
 
-    const auto vol_idx = m_objects_model->GetVolumeIdByItem(item);
-    const auto obj_idx = get_selected_obj_idx();
+    int vol_idx = m_objects_model->GetVolumeIdByItem(item);
+    const int obj_idx = get_selected_obj_idx();
     if (vol_idx < 0 || obj_idx < 0)
+        return nullptr;
+    if ((*m_objects)[obj_idx]->is_cut())
+        vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, vol_idx);
+    if (vol_idx < 0 || vol_idx >= static_cast<int>((*m_objects)[obj_idx]->volumes.size()))
         return nullptr;
 
     return (*m_objects)[obj_idx]->volumes[vol_idx];
@@ -5344,50 +5465,219 @@ ModelVolume* ObjectList::get_selected_model_volume()
 
 void ObjectList::change_part_type()
 {
-    ModelVolume* volume = get_selected_model_volume();
-    if (!volume)
-        return;
+    wxDataViewItemArray selections;
+    GetSelections(selections);
 
-    const int obj_idx = get_selected_obj_idx();
-    if (obj_idx < 0) return;
-
-    const ModelVolumeType type = volume->type();
-    if (type == ModelVolumeType::MODEL_PART)
-    {
-        int model_part_cnt = 0;
-        for (auto vol : (*m_objects)[obj_idx]->volumes) {
-            if (vol->type() == ModelVolumeType::MODEL_PART)
-                ++model_part_cnt;
-        }
-
-        if (model_part_cnt == 1) {
-            Slic3r::GUI::show_error(nullptr, _(L("The type of the last solid object part is not to be changed.")));
+    if (selections.size() <= 1) {
+        int obj_idx = get_selected_obj_idx();
+        if (obj_idx < 0) {
             return;
         }
+
+        ModelVolume* volume = get_selected_model_volume();
+        if (!volume) {
+            return;
+        }
+
+        const ModelVolumeType type = volume->type();
+        if (type == ModelVolumeType::MODEL_PART) {
+            int model_part_cnt = 0;
+            for (auto vol : (*m_objects)[obj_idx]->volumes) {
+                if (vol->type() == ModelVolumeType::MODEL_PART && !vol->is_cut_connector())
+                    ++model_part_cnt;
+            }
+
+            if (model_part_cnt == 1) {
+                Slic3r::GUI::show_error(nullptr, _(L("The type of the last solid object part is not to be changed.")));
+                return;
+            }
+        }
+
+        // ORCA: Fix crash when changing type of svg / text modifier
+        wxArrayString names;
+        names.Add(_L("Part"));
+        names.Add(_L("Negative Part"));
+        names.Add(_L("Modifier"));
+        if (!volume->is_svg() && !volume->is_text()) {
+            names.Add(_L("Support Blocker"));
+            names.Add(_L("Support Enforcer"));
+        }
+
+        const int initial_type = static_cast<int>(type);
+        const int initial_selection = initial_type < static_cast<int>(names.size()) ? initial_type : wxNOT_FOUND;
+        SingleChoiceDialog dlg(_L("Type:"), _L("Choose part type"), names, initial_selection);
+        auto new_type = static_cast<ModelVolumeType>(dlg.GetSingleChoiceIndex());
+
+        if (new_type == type || new_type == ModelVolumeType::INVALID) {
+            return;
+        }
+
+        take_snapshot("Change part type");
+
+        volume->set_type(new_type);
+        wxDataViewItemArray sel = reorder_volumes_and_get_selection(obj_idx, [volume](const ModelVolume* vol) { return vol == volume; });
+        if (!sel.IsEmpty()) {
+            select_item(sel.front());
+        }
+
+        return;
     }
 
-    // ORCA: Fix crash when changing type of svg / text modifier
+    // --- Multi Selection ---
+    change_part_type_multi(selections);
+}
+
+void ObjectList::change_part_type_multi(const wxDataViewItemArray& selections)
+{
+    struct Target { int obj_idx; Slic3r::ModelVolume* vol; wxDataViewItem item; };
+    std::vector<Target> targets;
+    targets.reserve(selections.size());
+    bool any_text_or_svg = false;
+    for (const auto& item : selections) {
+        const auto type_mask = m_objects_model->GetItemType(item);
+        wxDataViewItem volume_item = item;
+        if ((type_mask & itVolume) == 0) {
+            const auto parent_type = m_objects_model->GetItemType(m_objects_model->GetParent(item));
+            if ((type_mask & itSettings) != 0 && (parent_type & itVolume) != 0)
+                volume_item = m_objects_model->GetParent(item); // settings row of a volume -> its parent volume row
+            else
+                continue;
+        }
+
+        int obj_idx = -1, vol_idx = -1;
+        get_selected_item_indexes(obj_idx, vol_idx, volume_item);
+        if (obj_idx < 0 || vol_idx < 0) {
+            continue;
+        }
+
+        // ORCA(fork): map the list UI index to the real 3D volume index; cut objects
+        // hide their connectors so the two indexes diverge. The map is maintained per
+        // object (upstream #12205), so the conversion is exact for any cut object.
+        if ((*m_objects)[obj_idx]->is_cut()) {
+            vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, vol_idx);
+        }
+        if (vol_idx < 0 || vol_idx >= static_cast<int>((*m_objects)[obj_idx]->volumes.size())) {
+            continue;
+        }
+
+        ModelVolume* vol = (*m_objects)[obj_idx]->volumes[vol_idx];
+        if (vol == nullptr || vol->is_cut_connector()) {
+            continue; // skip volumes mapped to a hidden cut connector
+        }
+        // Deduplicate by (obj_idx, volume): a volume row and its settings row may both be selected.
+        const auto it = std::find_if(targets.begin(), targets.end(),
+                                     [obj_idx, vol](const Target& t) { return t.obj_idx == obj_idx && t.vol == vol; });
+        if (it != targets.end()) {
+            continue;
+        }
+
+        targets.push_back({ obj_idx, vol, volume_item });
+        if (vol->is_svg() || vol->is_text())
+            any_text_or_svg = true;
+    }
+    if (targets.empty()) {
+        return;
+    }
+    std::unordered_map<int, std::vector<ModelVolume*>> obj_targets;
+    for (const auto& t : targets)
+        obj_targets[t.obj_idx].push_back(t.vol);
     wxArrayString names;
     names.Add(_L("Part"));
     names.Add(_L("Negative Part"));
     names.Add(_L("Modifier"));
-    if (!volume->is_svg() && !volume->is_text()) {
+    if (!any_text_or_svg) {
         names.Add(_L("Support Blocker"));
         names.Add(_L("Support Enforcer"));
     }
-
-    SingleChoiceDialog dlg(_L("Type:"), _L("Choose part type"), names, int(type));
-    auto new_type = ModelVolumeType(dlg.GetSingleChoiceIndex());
-
-	if (new_type == type || new_type == ModelVolumeType::INVALID)
+    // Preselect current type of the first selected volume
+    const int initial_type = static_cast<int>(targets.front().vol->type());
+    const int initial_selection = initial_type < static_cast<int>(names.size()) ? initial_type : wxNOT_FOUND;
+    SingleChoiceDialog dlg(_L("Type:"), _L("Choose part type"), names, initial_selection);
+    auto new_type = static_cast<ModelVolumeType>(dlg.GetSingleChoiceIndex());
+    if (new_type == ModelVolumeType::INVALID) {
         return;
-
-    take_snapshot("Change part type");
-
-    volume->set_type(new_type);
-    wxDataViewItemArray sel = reorder_volumes_and_get_selection(obj_idx, [volume](const ModelVolume* vol) { return vol == volume; });
-    if (!sel.IsEmpty())
-        select_item(sel.front());
+    }
+    if (new_type != ModelVolumeType::MODEL_PART) {
+        // Protect against removing the last solid part of an object.
+        for (const auto& kv : obj_targets) {
+            const int obj_idx = kv.first;
+            int initial = 0, removing = 0;
+            for (auto v : (*m_objects)[obj_idx]->volumes)
+                if (v->type() == ModelVolumeType::MODEL_PART && !v->is_cut_connector()) ++initial;
+            for (const ModelVolume* vol : kv.second)
+                if (vol->type() == ModelVolumeType::MODEL_PART) ++removing;
+            if (initial > 0 && removing == initial) {
+                Slic3r::GUI::show_error(nullptr, _(L("The type of the last solid object part is not to be changed.")));
+                return;
+            }
+        }
+    }
+    // ORCA(fork): skip the undo snapshot when nothing would change, mirroring the
+    // single-selection early return above; an all-same-type confirm would
+    // otherwise push an empty snapshot and mark the project dirty.
+    bool any_change = false;
+    for (const auto& t : targets) {
+        if (t.vol->type() != new_type) {
+            any_change = true;
+            break;
+        }
+    }
+    if (!any_change) {
+        // Nothing changed; keep the original selection as-is
+        select_items(selections);
+        return;
+    }
+    take_snapshot("Change part type (multi)");
+    // Apply changes; remember per object whether anything actually changed.
+    std::unordered_map<int, bool> obj_has_changes;
+    for (const auto& t : targets) {
+        if (t.vol->type() == new_type) {
+            continue;
+        }
+        t.vol->set_type(new_type);
+        obj_has_changes[t.obj_idx] = true;
+    }
+    // Rebuild the list for changed objects; the rebuild deletes the old items of
+    // such an object, so all its targets (including volumes already of the target
+    // type) come from the rebuilt list. Untouched objects keep original items.
+    std::vector<size_t> changed_obj_idxs;
+    wxDataViewItemArray new_selection;
+    for (const auto& kv : obj_targets) {
+        const int obj_idx = kv.first;
+        if (obj_has_changes.find(obj_idx) == obj_has_changes.end()) {
+            for (const auto& t : targets)
+                if (t.obj_idx == obj_idx)
+                    new_selection.Add(t.item);
+            continue;
+        }
+        changed_obj_idxs.push_back(static_cast<size_t>(obj_idx));
+        const std::vector<ModelVolume*>& obj_vols = kv.second;
+        wxDataViewItemArray sel = reorder_volumes_and_get_selection(
+            obj_idx,
+            [&obj_vols](const ModelVolume* v) -> bool {
+                return std::find(obj_vols.begin(), obj_vols.end(), v) != obj_vols.end();
+            },
+            false);
+        if (sel.IsEmpty()) {
+            // A single-volume object is not rebuilt; its original items stay valid.
+            for (const auto& t : targets)
+                if (t.obj_idx == obj_idx)
+                    new_selection.Add(t.item);
+        }
+        for (const auto& it : sel) new_selection.Add(it);
+    }
+    // Refresh each changed object through changed_object() like the
+    // single-selection path does: it invalidates the bounding-box cache first
+    // and realigns the object on the bed with the same policy (allow_negative_z).
+    // The bulk changed_objects() would keep the stale cache and use a different
+    // policy, leaving parts floating or pulling intentionally floating objects down.
+    for (const size_t obj_idx : changed_obj_idxs)
+        wxGetApp().plater()->changed_object(static_cast<int>(obj_idx));
+    if (!new_selection.IsEmpty()) {
+        select_items(new_selection);
+    } else {
+        select_items(selections);
+    }
 }
 
 void ObjectList::last_volume_is_deleted(const int obj_idx)
@@ -6339,7 +6629,9 @@ void ObjectList::update_after_undo_redo()
     reload_all_plates(false);
 }
 
-wxDataViewItemArray ObjectList::reorder_volumes_and_get_selection(int obj_idx, std::function<bool(const ModelVolume*)> add_to_selection/* = nullptr*/)
+wxDataViewItemArray ObjectList::reorder_volumes_and_get_selection(int obj_idx,
+                                                                  std::function<bool(const ModelVolume*)> add_to_selection/* = nullptr*/,
+                                                                  bool reload_scene/* = true*/)
 {
     wxDataViewItemArray items;
 
@@ -6351,7 +6643,8 @@ wxDataViewItemArray ObjectList::reorder_volumes_and_get_selection(int obj_idx, s
     update_info_items(obj_idx, nullptr, true);
     items = add_volumes_to_object_in_list(obj_idx, std::move(add_to_selection));
 
-    changed_object(obj_idx);
+    if (reload_scene)
+        changed_object(obj_idx);
     return items;
 }
 

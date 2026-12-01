@@ -808,8 +808,22 @@ wxMenuItem* MenuFactory::append_menu_item_change_type(wxMenu* menu)
     return append_menu_item(menu, wxID_ANY, _L("Change type"), "",
         [](wxCommandEvent&) { obj_list()->change_part_type(); }, "", menu,
         []() {
-            wxDataViewItem item = obj_list()->GetSelection();
-            return item.IsOk() || obj_list()->GetModel()->GetItemType(item) == itVolume;
+            wxDataViewItemArray selections;
+            obj_list()->GetSelections(selections);
+            if (selections.empty())
+                return false;
+            const auto model = obj_list()->GetModel();
+            if (model == nullptr)
+                return false; // keep the entry disabled when there is no objects model
+            for (const auto& it : selections) {
+                const auto type = model->GetItemType(it);
+                if ((type & itVolume) != 0)
+                    continue; // volume row
+                if ((type & itSettings) != 0 && (model->GetItemType(model->GetParent(it)) & itVolume) != 0)
+                    continue; // settings row whose parent is a volume
+                return false; // any other row disables the entry
+            }
+            return true;
         }, m_parent);
 }
 
@@ -1894,6 +1908,7 @@ wxMenu* MenuFactory::multi_selection_menu()
                 []() { return plater()->can_split(true); }, m_parent);
         }
         menu->AppendSeparator();
+        append_menu_item_change_type(menu);
         append_menu_item_change_filament(menu);
     }
     return menu;

@@ -5,6 +5,7 @@
 #include "MainFrame.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/SupportFilamentRules.hpp"
+#include "slic3r/Utils/MacDarkMode.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Label.hpp"
@@ -164,27 +165,38 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     auto* table_panel = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1), wxTAB_TRAVERSAL);
     table_panel->SetBackgroundColour(table_row_background());
     auto* table_sizer = new wxBoxSizer(wxVERTICAL);
-    table_sizer->Add(CreateTableRow(table_panel, _L("Settings"), _L("Current Value"),
-                                    recommendation ? _L("Recommended Value") : _L("Default Value"), true),
-                     0, wxEXPAND, 0);
+    auto* heading_row = CreateTableRow(table_panel, _L("Settings"), _L("Current Value"),
+                                       recommendation ? _L("Recommended Value") : _L("Default Value"), true);
+    table_sizer->Add(heading_row, 0, wxEXPAND, 0);
     for (const Item& item : items)
         table_sizer->Add(CreateTableRow(table_panel, item.name, item.current_value, item.target_value), 0, wxEXPAND, 0);
     table_panel->SetSizer(table_sizer);
     table_panel->Layout();
     main_sizer->Add(table_panel, 0, wxLEFT | wxRIGHT, FromDIP(20));
-    main_sizer->AddSpacer(FromDIP(9));
+    main_sizer->AddSpacer(FromDIP(recommendation ? 10 : 9));
+
+    if (recommendation) {
+        auto* confirm_message = new wxStaticText(this, wxID_ANY,
+                                                 _L("Are you sure you want to change to the recommended values?"),
+                                                 wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
+        confirm_message->SetFont(Label::Body_13);
+        confirm_message->SetForegroundColour(wxColour(38, 46, 48));
+        confirm_message->Wrap(FromDIP(TABLE_WIDTH));
+        main_sizer->Add(confirm_message, 0, wxLEFT | wxRIGHT, FromDIP(20));
+        main_sizer->AddSpacer(FromDIP(14));
+    }
 
     auto* button_sizer = new wxBoxSizer(wxHORIZONTAL);
     button_sizer->AddStretchSpacer();
-    auto* no_button = new Button(this, _L("No"));
-    no_button->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
-    no_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_NO); });
-    button_sizer->Add(no_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(ButtonProps::ChoiceButtonGap()));
-
     auto* yes_button = new Button(this, _L("Yes"));
     yes_button->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
     yes_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_YES); });
     button_sizer->Add(yes_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(ButtonProps::ChoiceButtonGap()));
+
+    auto* no_button = new Button(this, _L("No"));
+    no_button->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    no_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_NO); });
+    button_sizer->Add(no_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(ButtonProps::ChoiceButtonGap()));
     button_sizer->Add(0, 0, 0, wxRIGHT, FromDIP(20));
     main_sizer->Add(button_sizer, 0, wxEXPAND | wxTOP, FromDIP(6));
     main_sizer->AddSpacer(FromDIP(18));
@@ -199,6 +211,13 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
             yes_button->CallAfter([yes_button]() { yes_button->SetFocus(); });
     });
     wxGetApp().UpdateDlgDarkUI(this);
+    // The dark walker maps white to a dark tone; keep the heading readable.
+    if (wxGetApp().dark_mode()) {
+#ifdef __WXMAC__
+        set_dialog_dark_appearance(GetHandle());
+#endif
+        set_static_text_colour(heading_row, *wxWHITE);
+    }
 }
 
 void SupportParameterDiffDialog::on_dpi_changed(const wxRect& suggested_rect) { Fit(); }
@@ -222,7 +241,7 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
     auto* subtitle = new wxStaticText(this, wxID_ANY, _L("Support Material Usage Guide"), wxDefaultPosition,
                                       wxSize(FromDIP(GUIDE_CONTENT_WIDTH), -1));
     subtitle->SetFont(guide_body_font());
-    subtitle->SetForegroundColour(wxColour("#71717A"));
+    subtitle->SetForegroundColour(wxGetApp().dark_mode() ? wxColour("#A1A1AA") : wxColour("#71717A"));
     content->Add(subtitle, 0, wxBOTTOM, FromDIP(12));
 
     content->Add(CreateBulletRow(this,
@@ -251,7 +270,7 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
     root->AddSpacer(FromDIP(20));
 
     auto* divider = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, FromDIP(1)), wxBORDER_NONE);
-    divider->SetBackgroundColour(wxColour("#DEDEE0"));
+    divider->SetBackgroundColour(wxGetApp().dark_mode() ? wxColour("#3F3E47") : wxColour("#DEDEE0"));
     root->Add(divider, 0, wxEXPAND, 0);
 
     auto* footer = new wxBoxSizer(wxHORIZONTAL);
@@ -289,8 +308,13 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
     });
     Center(wxBOTH);
     wxGetApp().UpdateDlgDarkUI(this);
-    if (wxGetApp().dark_mode())
+    if (wxGetApp().dark_mode()) {
+#ifdef __WXMAC__
+        set_dialog_dark_appearance(GetHandle());
+#endif
         set_static_text_colour(this, *wxWHITE);
+        subtitle->SetForegroundColour(wxColour("#A1A1AA"));
+    }
 }
 
 bool SupportFilamentGuideDialog::dont_show_again() const { return m_dont_show_checkbox != nullptr && m_dont_show_checkbox->GetValue(); }

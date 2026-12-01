@@ -3232,7 +3232,7 @@ void ObjectList::boolean()
             if (vol && vol->mesh_ptr() && vol->is_model_part() && vol->is_any_painted()) {
                 saved_paintings.emplace_back(vol->save_painting());
                 if (saved_paintings.back()) {
-                    saved_paintings.back()->mesh.transform(vol->get_matrix(), true);
+                    saved_paintings.back()->transform(vol->get_matrix());
                 }
             }
         }
@@ -3256,14 +3256,12 @@ void ObjectList::boolean()
                 // For each original painted volume, we need to apply to each instance
                 // because we merged all instances into one in `combine_mesh_fff`
 
-                // First we save the non-instance-translated mesh
-                TriangleMesh vols_mesh(std::move(saved_painting->mesh));
+                // Each instance starts from the same volume transform.
+                const Transform3d volume_transform = saved_painting->mesh_transform;
 
                 for (const ModelInstance* i : object->instances) {
                     // Then for each instance, we apply the paint at the given instance place
-                    saved_painting->mesh = vols_mesh;
-                    // Match the instance transform used by combine_mesh_fff(), including mirrored instances.
-                    saved_painting->mesh.transform(i->get_matrix(), true);
+                    saved_painting->mesh_transform = i->get_matrix() * volume_transform;
 
                     // Then paint it
                     new_volume->restore_painting(saved_painting, true);

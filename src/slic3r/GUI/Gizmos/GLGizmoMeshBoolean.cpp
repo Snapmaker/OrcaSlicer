@@ -193,8 +193,8 @@ std::optional<TriangleSelector::SavedPainting> VolumeInfo::save_painting() const
     if (wxGetApp().app_config->get_bool("keep_painting")) {
         std::optional<TriangleSelector::SavedPainting> saved_painting = mv->save_painting();
         if (saved_painting) {
-            // Match the handedness correction applied to the boolean input meshes.
-            saved_painting->mesh.transform(trafo, true);
+            // Keep root corner order for the saved subdivision trees.
+            saved_painting->transform(trafo);
         }
         return saved_painting;
     }
@@ -446,7 +446,7 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
 
     ModelObject* curr_model_object = m_c->selection_info()->model_object();
 
-    // generate new volume
+    // The result is already in object space. Keep the offset add_volume sets when centering it.
     ModelVolume* new_volume = curr_model_object->add_volume(std::move(mesh_result));
 
     // Remap paintings
@@ -474,7 +474,6 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     new_volume->config.apply(old_volume->config);
     new_volume->set_type(old_volume->type());
     new_volume->set_material_id(old_volume->material_id());
-    new_volume->set_offset(old_volume->get_transformation().get_offset());
     //Vec3d translate_z = { 0,0, (new_volume->source.mesh_offset - old_volume->source.mesh_offset).z() };
     //new_volume->translate(new_volume->get_transformation().get_matrix_no_offset() * translate_z);
     //new_volume->supported_facets.assign(old_volume->supported_facets);

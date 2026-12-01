@@ -343,8 +343,8 @@ const ModelObjectPtrs& Cut::perform_with_plane()
         if (m_attributes.has(ModelObjectCutAttribute::KeepPaint)) {
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
-                // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                // Apply the source transform without changing the corner order of the paint trees.
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
 
@@ -480,8 +480,8 @@ const ModelObjectPtrs& Cut::perform_by_contour(const ModelObject* src_object, st
         for (const auto volume : src_object->volumes) {
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
-                // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                // Apply the source transform without changing the corner order of the paint trees.
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
     }
@@ -593,8 +593,8 @@ const ModelObjectPtrs& Cut::perform_with_groove(const Groove&       groove,
         for (const auto volume : cut_mo->volumes) {
             saved_paintings.emplace_back(volume->save_painting());
             if (saved_paintings.back()) {
-                // Transform mesh to cut space (same transform as process_volume_cut applies)
-                saved_paintings.back()->mesh.transform(instance_matrix * volume->get_matrix(), true);
+                // Apply the source transform without changing the corner order of the paint trees.
+                saved_paintings.back()->transform(instance_matrix * volume->get_matrix());
             }
         }
     }

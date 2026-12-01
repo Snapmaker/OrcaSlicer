@@ -463,22 +463,29 @@ public:
 
     // Saved painting data for remapping after mesh change.
     struct SavedPainting {
-        TriangleMesh          mesh;  // Original mesh
+        TriangleMesh          mesh;  // Original mesh, with the vertex order used by the paint trees.
+        Transform3d           mesh_transform = Transform3d::Identity();
+
         TriangleSplittingData supported;
         TriangleSplittingData seam;
         TriangleSplittingData mmu;
         TriangleSplittingData fuzzy;
+
+        // Preserve the mesh indices used by all four paint trees.
+        void transform(const Transform3d& trafo) { mesh_transform = trafo * mesh_transform; }
     };
 
     // Remap painting data from source mesh to target mesh using spatial mapping.
-    // `target_transform` should transform the target mesh into source's coordinate space.
+    // Both transforms place their mesh into the same mapping coordinate space.
+    // The source transform preserves root corner order, including for mirrors.
     // If `existing_painting` is present, the result will be a combine of `existing_painting` and remapped `source_painting`.
     static TriangleSplittingData remap_painting(
         const indexed_triangle_set& source_its,
         const TriangleSplittingData& source_painting,
         const indexed_triangle_set& target_its,
         const Transform3d& target_transform,
-        const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting);
+        const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
+        const Transform3d& source_transform = Transform3d::Identity());
 
 protected:
     enum class MutationKind : uint8_t

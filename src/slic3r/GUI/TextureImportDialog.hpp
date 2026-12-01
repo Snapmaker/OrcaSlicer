@@ -550,6 +550,10 @@ private:
     // True iff m_param_color_count does not exceed the original model's color
     // count; while false, Apply stays disabled (doc: proceeding is blocked).
     bool color_count_input_valid() const;
+    // Text for m_color_warning_label. Raw input outside 1..max is reported
+    // first; otherwise a request above the original model palette is reported.
+    // This keeps the hard input cap distinct from the model-specific limit.
+    wxString color_count_warning_text() const;
     void update_color_count_warning();
     // Red border + red digits on the color-count box while the raw input is
     // out of 1..max range; restores the TextInput factory look otherwise.
@@ -579,6 +583,12 @@ private:
     // True while the raw color-count input is above the project maximum and is
     // being displayed clamped; drives the inline warning (doc boundary case 6).
     bool                  m_color_max_exceeded = false;
+    // Monotonic edit order for the shared inline validation message. The
+    // newest still-active error is displayed in the single warning slot.
+    unsigned long long    m_input_error_sequence = 0;
+    unsigned long long    m_color_error_sequence = 0;
+    unsigned long long    m_gap_error_sequence = 0;
+    unsigned long long    m_smooth_error_sequence = 0;
     wxScrolledWindow*     m_mapping_scroll = nullptr;
     wxBoxSizer*           m_mapping_sizer  = nullptr;
     std::vector<FilamentMappingRow> m_mapping_rows;

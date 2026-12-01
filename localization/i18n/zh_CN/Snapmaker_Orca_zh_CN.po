@@ -16596,6 +16596,12 @@ msgstr "颜色简化"
 msgid "Tip: color count exceeds the original model color count"
 msgstr "提示：颜色数量超过了原模型颜色数量"
 
+msgid "Notice: Color count exceeds the original model color count (%d)."
+msgstr "提示：颜色数量超出原模型颜色数量（%d）"
+
+msgid "Notice: Color count out of range (1-%d)."
+msgstr "提示：颜色数量超出范围（1-%d）"
+
 msgid "Tip: parameters changed, click \"Apply\" on the right to take effect"
 msgstr "提示：参数已修改，单击右侧“应用”后生效"
 

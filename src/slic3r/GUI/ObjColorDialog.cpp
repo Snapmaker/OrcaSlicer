@@ -43,7 +43,7 @@ static void update_ui(wxWindow* window)
 
 static const char g_min_cluster_color = 1;
 //static const char g_max_cluster_color = 15;
-static const char g_max_color = 16;
+static constexpr size_t g_max_color = MAXIMUM_PHYSICAL_FILAMENT_NUMBER;
 const  StateColor ok_btn_bg(std::pair<wxColour, int>(wxColour(0, 137, 123), StateColor::Pressed),
                      std::pair<wxColour, int>(wxColour(38, 166, 154), StateColor::Hovered),
                      std::pair<wxColour, int>(wxColour(0, 150, 136), StateColor::Normal));
@@ -685,7 +685,8 @@ void ObjColorPanel::deal_keep_color_btn(int id)
     }
 
     if (selection == 0) {
-        m_warning_text->SetLabelText(_L("Warning: The count of newly added and \ncurrent extruders exceeds 16."));
+        m_warning_text->SetLabelText(
+            wxString::Format(_L("Warning: The count of newly added and \ncurrent extruders exceeds %u."), unsigned(g_max_color)));
         return;
     }
 
@@ -865,7 +866,8 @@ void ObjColorPanel::deal_add_btn()
     }
     if (is_exceed) {
         deal_approximate_match_btn();
-        m_warning_text->SetLabelText(_L("Warning: The count of newly added and \ncurrent extruders exceeds 16."));
+        m_warning_text->SetLabelText(
+            wxString::Format(_L("Warning: The count of newly added and \ncurrent extruders exceeds %u."), unsigned(g_max_color)));
         return;
     }
 

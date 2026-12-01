@@ -8932,12 +8932,13 @@ msgstr ""
 "Примечание: цвета уже выбраны, вы можете нажать «OK» \n"
 "для продолжения или подобрать его вручную."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Предупреждение: количество новых\n"
-"и текущих экструдеров превышает 16."
+"и текущих экструдеров превышает %u."
 
 msgid "Ramming customization"
 msgstr "Настройки рэмминга"

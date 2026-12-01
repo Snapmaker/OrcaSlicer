@@ -8082,12 +8082,13 @@ msgstr ""
 "注意：颜色已经选好了，您可以选中确认 \n"
 " 继续或手动修改它。"
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "警告：新增追加耗材丝数量 \n"
-" 和已有耗材丝数量超过了16."
+" 和已有耗材丝数量超过了%u."
 
 msgid "Ramming customization"
 msgstr "自定义尖端成型"

@@ -490,7 +490,7 @@ TEST_CASE("Existing CubeLines project migrates to JSON without changing recipes 
     }
 }
 
-TEST_CASE("Legacy projects with 256 mixed recipes retain high object and painted IDs through 3MF", "[MixedManage][MixedFilamentJSON][3mf]")
+TEST_CASE("Projects with 256 mixed recipes retain high object and painted IDs through 3MF", "[MixedManage][MixedFilamentJSON][3mf]")
 {
     TemporaryDirectory temporary;
     Model              model;

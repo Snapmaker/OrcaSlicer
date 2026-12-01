@@ -1951,6 +1951,9 @@ bool is_XL_printer(const PrintConfig &cfg);
 Points get_bed_shape(const DynamicPrintConfig &cfg);
 Points get_bed_shape(const PrintConfig &cfg);
 Points get_bed_shape(const SLAPrinterConfig &cfg);
+// Allow legacy compound bed exclusion paths with repeated vertices and
+// retraced edges. Reject zero-area paths and proper edge crossings.
+bool is_valid_bed_exclude_area(const Pointfs &points);
 Slic3r::Polygons get_bed_excluded_area(const PrintConfig& cfg);
 Slic3r::Polygon get_bed_shape_with_excluded_area(const PrintConfig& cfg);
 bool has_skirt(const DynamicPrintConfig& cfg);

@@ -2079,15 +2079,33 @@ void populate_mixed_filaments_from_mappings(
         mf.stable_id      = 0; // filled by add_batch_custom_filaments
         mf.ratio_a        = 1;
         mf.ratio_b        = 1;
-        mf.distribution_mode = mapping.recipe.gradient_component_ids.empty()
-            ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
         mf.gradient_component_ids     = mapping.recipe.gradient_component_ids;
         mf.gradient_component_weights = mapping.recipe.gradient_component_weights;
+        // 4-color matches are stored as cycle rows (weights -> manual pattern),
+        // mirroring add_batch_custom_filaments.
+        const size_t component_count = mf.gradient_component_ids.empty()
+            ? 2u : MixedFilamentManager::decode_gradient_component_ids(mf.gradient_component_ids).size();
+        if (component_count >= 4 && mf.manual_pattern.empty()) {
+            const std::string cycle_pattern = mixed_filament_cycle_pattern_from_weighted_recipe(
+                mf.gradient_component_ids, mf.gradient_component_weights);
+            if (!cycle_pattern.empty()) {
+                // Cycle-mode invariant (component_a==1, component_b==2).
+                mf.component_a    = 1;
+                mf.component_b    = 2;
+                mf.manual_pattern = cycle_pattern;
+                mf.gradient_component_ids.clear();
+                mf.gradient_component_weights.clear();
+            }
+        }
+        mf.distribution_mode = mf.gradient_component_ids.empty()
+            ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
         mf.enabled        = true;
         mf.deleted        = false;
         mf.custom         = true;
         mf.origin_auto    = false;
-        mf.ui_mode        = 2; // MATCH
+        // RATIO for 2-color, MATCH for 3-color, CYCLE for 4-color recipes.
+        mf.ui_mode = mf.manual_pattern.empty()
+            ? mixed_filament_ui_mode_from_component_count(component_count) : 1;
         mf.display_color  = mapping.matched_color.GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
 
         result.mixed_filaments.push_back(std::move(mf));

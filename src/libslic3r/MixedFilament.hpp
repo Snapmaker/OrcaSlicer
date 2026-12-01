@@ -429,6 +429,30 @@ struct MixedFilamentBatchEntry
     std::string  display_color; // pre-computed "#RRGGBB" hex
 };
 
+// UI mode (presentation.ui_mode) implied by a color-match recipe's component
+// count: 2 components -> RATIO (0), 3 -> MATCH (2), 4+ -> CYCLE (1).
+// The MATCH panel can represent at most 3 components, so a 4-color match is
+// created as a manual cycle-pattern row instead.
+inline int mixed_filament_ui_mode_from_component_count(size_t component_count)
+{
+    if (component_count >= 4) return 1;
+    if (component_count == 3) return 2;
+    return 0;
+}
+
+// Convert a multi-component weighted recipe into a canonical manual cycle
+// pattern whose token frequencies approximate the component weights (percent
+// values summing to 100). Cycle rows follow the component_a==1, component_b==2
+// invariant, so tokens are identity mappings: '1'/'2' for physical ids 1/2,
+// digits 3-9, [N] for ids >= 10. Returns an empty string for invalid input
+// (<3 ids, duplicate or zero ids, malformed weights). The caller should pair
+// the result with component_a=1, component_b=2, cleared
+// gradient_component_ids/weights and Simple distribution — the form the CYCLE
+// editor saves.
+std::string mixed_filament_cycle_pattern_from_weighted_recipe(
+    const std::string& gradient_component_ids,
+    const std::string& gradient_component_weights);
+
 // ---------------------------------------------------------------------------
 class MixedFilamentManager
 {
@@ -471,7 +495,9 @@ public:
     // Batch-insert custom mixed filaments from a match-mapping operation.
     // Each entry is fully specified except `stable_id`, which is allocated internally.
     // Entries exceeding `MAXIMUM_MIXED_FILAMENT_NUMBER` are silently dropped.
-    // All entries receive `ui_mode = 2` (MATCH), `custom = true`.
+    // All entries receive `custom = true` and a `ui_mode` derived from the recipe's
+    // component count (2 -> RATIO, 3 -> MATCH, 4+ -> CYCLE). 4+ color recipes are
+    // stored as manual cycle patterns (weights converted to pattern tokens).
     // Calls `refresh_display_colors()` exactly once after all inserts.
     // If `out_assigned_ids` is non-null it is filled with one entry per input
     // `entries[i]`: the 1-based virtual filament id actually created, or 0 when

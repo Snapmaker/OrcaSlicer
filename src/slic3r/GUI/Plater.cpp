@@ -3118,13 +3118,31 @@ Sidebar::Sidebar(Plater *parent)
                 target->mix_b_percent              = r.mix_b_percent;
                 target->gradient_component_ids     = r.gradient_component_ids;
                 target->gradient_component_weights = r.gradient_component_weights;
-                target->distribution_mode          = r.gradient_component_ids.empty()
-                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
-                target->gradient_enabled           = !r.gradient_component_ids.empty();
-                target->manual_pattern.clear();   // MATCH recipes carry no manual pattern
-                target->ratio_a = 1;              // MATCH recipes are 1:1 (equal-ratio blend)
+                target->manual_pattern.clear();   // color-match recipes carry no manual pattern
+                target->ratio_a = 1;              // color-match recipes are 1:1 (equal-ratio blend)
                 target->ratio_b = 1;
-                target->ui_mode = 2;              // MATCH
+                // 4-color matches are stored as cycle rows (weights -> manual
+                // pattern), mirroring add_batch_custom_filaments.
+                const size_t component_count = r.gradient_component_ids.empty()
+                    ? 2u : MixedFilamentManager::decode_gradient_component_ids(r.gradient_component_ids).size();
+                if (component_count >= 4) {
+                    const std::string cycle_pattern = mixed_filament_cycle_pattern_from_weighted_recipe(
+                        r.gradient_component_ids, r.gradient_component_weights);
+                    if (!cycle_pattern.empty()) {
+                        // Cycle-mode invariant (component_a==1, component_b==2).
+                        target->component_a                = 1;
+                        target->component_b                = 2;
+                        target->manual_pattern             = cycle_pattern;
+                        target->gradient_component_ids.clear();
+                        target->gradient_component_weights.clear();
+                    }
+                }
+                target->distribution_mode = target->gradient_component_ids.empty()
+                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
+                target->gradient_enabled  = !target->gradient_component_ids.empty();
+                // RATIO for 2-color, MATCH for 3-color, CYCLE for 4-color recipes.
+                target->ui_mode = target->manual_pattern.empty()
+                    ? mixed_filament_ui_mode_from_component_count(component_count) : 1;
                 mgr.set_mixed_filament_legacy_row(size_t(target - editable_rows.data()), *target);
                 // Keep the mapping in the list, flagged: batch_entries and the
                 // assigned-id fixup skip it, apply no-ops on it (source ==

@@ -470,7 +470,27 @@ void MixedFilamentManager::add_batch_custom_filaments(const std::vector<MixedFil
         row.deleted                    = false;
         row.custom                     = true;
         row.origin_auto                = false;
-        row.ui_mode                    = 2;
+        // UI mode by recipe component count: 2 colors -> RATIO(0), 3 -> MATCH(2),
+        // 4+ -> CYCLE(1). The MATCH panel can only represent 3 components, so a
+        // 4-color match is stored the way the CYCLE editor saves it: the weighted
+        // blend becomes a manual pattern and the gradient ids are dropped.
+        const size_t component_count = row.gradient_component_ids.empty()
+            ? 2u : decode_gradient_component_ids(row.gradient_component_ids).size();
+        if (component_count >= 4 && row.manual_pattern.empty()) {
+            const std::string cycle_pattern = mixed_filament_cycle_pattern_from_weighted_recipe(
+                row.gradient_component_ids, row.gradient_component_weights);
+            if (!cycle_pattern.empty()) {
+                // Cycle-mode invariant (component_a==1, component_b==2) keeps
+                // the symbolic pattern tokens "1"/"2" identity mappings.
+                row.component_a                = 1;
+                row.component_b                = 2;
+                row.manual_pattern             = cycle_pattern;
+                row.gradient_component_ids.clear();
+                row.gradient_component_weights.clear();
+                row.distribution_mode          = int(MixedFilament::Simple);
+            }
+        }
+        row.ui_mode = row.manual_pattern.empty() ? mixed_filament_ui_mode_from_component_count(component_count) : 1;
 
         if (row.gradient_enabled && std::abs(row.gradient_start - row.gradient_end) < MixedFilament::k_min_gradient_difference)
             row.gradient_enabled = false;

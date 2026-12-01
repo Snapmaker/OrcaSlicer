@@ -204,4 +204,66 @@ int MixedFilamentManager::mix_percent_from_manual_pattern(const std::string& pat
 {
     return mix_percent_from_normalized_pattern(normalize_manual_pattern(pattern));
 }
+
+std::string mixed_filament_cycle_pattern_from_weighted_recipe(
+    const std::string& gradient_component_ids,
+    const std::string& gradient_component_weights)
+{
+    const std::vector<unsigned int> ids = MixedFilamentManager::decode_gradient_component_ids(gradient_component_ids);
+    if (ids.size() < 3)
+        return {};
+    const std::vector<int> weights = decode_gradient_component_weights(gradient_component_weights, ids.size());
+    if (weights.size() != ids.size())
+        return {};
+
+    // Drop zero-weight components. Cycle rows follow the component_a==1,
+    // component_b==2 invariant, so pattern tokens are identity mappings for
+    // physical ids ('1'/'2' for ids 1/2, digits 3-9, [N] for ids >= 10) and
+    // no id aliasing is needed. Sorting keeps the sequence deterministic.
+    std::vector<std::pair<unsigned int, int>> weighted;
+    weighted.reserve(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (ids[i] == 0)
+            return {};
+        if (weights[i] > 0)
+            weighted.emplace_back(ids[i], weights[i]);
+    }
+    if (weighted.size() < 3)
+        return {};
+    std::sort(weighted.begin(), weighted.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+
+    std::vector<unsigned int> ordered_ids;
+    std::vector<int>          ordered_weights;
+    ordered_ids.reserve(weighted.size());
+    ordered_weights.reserve(weighted.size());
+    for (const auto& [id, weight] : weighted) {
+        ordered_ids.emplace_back(id);
+        ordered_weights.emplace_back(weight);
+    }
+    if (std::adjacent_find(ordered_ids.begin(), ordered_ids.end()) != ordered_ids.end())
+        return {}; // duplicate component ids
+
+    const std::vector<unsigned int> sequence = build_weighted_gradient_sequence(ordered_ids, ordered_weights);
+    if (sequence.size() < 3)
+        return {};
+
+    std::string pattern;
+    pattern.reserve(sequence.size() * 3 + 16);
+    for (const unsigned int id : sequence) {
+        if (id == 1) {
+            pattern += '1';
+        } else if (id == 2) {
+            pattern += '2';
+        } else if (id >= 3 && id <= 9) {
+            pattern += char('0' + int(id));
+        } else {
+            pattern += '[';
+            pattern += std::to_string(id);
+            pattern += ']';
+        }
+    }
+    if (pattern.empty())
+        return {};
+    return pattern;
+}
 } // namespace Slic3r

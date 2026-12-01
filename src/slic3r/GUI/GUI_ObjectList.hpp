@@ -451,7 +451,16 @@ public:
 
     //BBS: remove const qualifier
     void set_extruder_for_selected_items(const int extruder);
-    wxDataViewItemArray reorder_volumes_and_get_selection(int obj_idx, std::function<bool(const ModelVolume*)> add_to_selection = nullptr);
+    /** Rebuild the volume rows of the object after a volume order or type change
+     * and return the rebuilt items matching the given predicate.
+     * @param obj_idx index of the object in the objects list
+     * @param add_to_selection predicate selecting the volumes to collect
+     * @param reload_scene if false the caller is responsible for refreshing the
+     * scene afterwards (e.g. when several objects are refreshed in one batch)
+     * @return the rebuilt volume items matching add_to_selection
+     */
+    wxDataViewItemArray reorder_volumes_and_get_selection(int obj_idx, std::function<bool(const ModelVolume*)> add_to_selection = nullptr,
+                                                          bool reload_scene = true);
     void apply_volumes_order();
 
     // BBS
@@ -474,6 +483,10 @@ private:
 #endif /* __WXOSX__ */
     void OnContextMenu(wxDataViewEvent &event);
     void list_manipulation(const wxPoint& mouse_pos, bool evt_context_menu = false);
+    /** Change the type of all volumes selected in the object list in one dialog.
+     * @param selections the selected list items (volume rows or their settings rows)
+     */
+    void change_part_type_multi(const wxDataViewItemArray& selections);
 
     // BBS
     void update_name_column_width() const;

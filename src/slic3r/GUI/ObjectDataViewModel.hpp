@@ -340,26 +340,33 @@ class ObjectDataViewModel :public wxDataViewModel
     wxDataViewCtrl*                             m_ctrl { nullptr };
     std::vector<std::tuple<ObjectDataViewModelNode*, wxString, wxString>> assembly_name_list;
     std::vector<std::tuple<ObjectDataViewModelNode*, wxString, wxString>> search_found_list;
-    std::map<int, int>                          m_ui_and_3d_volume_map;
+    std::map<int, std::map<int, int>>           m_ui_and_3d_volume_maps;
 
 public:
     ObjectDataViewModel();
     ~ObjectDataViewModel();
 
     void Init();
-    std::map<int, int> &get_ui_and_3d_volume_map() { return m_ui_and_3d_volume_map; }
-    int                 get_real_volume_index_in_3d(int ui_value)
+    std::map<int, int> &get_ui_and_3d_volume_map(int obj_idx) { return m_ui_and_3d_volume_maps[obj_idx]; }
+    int                 get_real_volume_index_in_3d(int obj_idx, int ui_value)
     {
-        if (m_ui_and_3d_volume_map.find(ui_value) != m_ui_and_3d_volume_map.end()) { 
-            return m_ui_and_3d_volume_map[ui_value];
+        const auto map_it = m_ui_and_3d_volume_maps.find(obj_idx);
+        if (map_it != m_ui_and_3d_volume_maps.end()) {
+            const auto value_it = map_it->second.find(ui_value);
+            if (value_it != map_it->second.end()) {
+                return value_it->second;
+            }
         }
         return ui_value;
     }
-    int get_real_volume_index_in_ui(int _3d_value)
+    int get_real_volume_index_in_ui(int obj_idx, int _3d_value)
     {
-        for (auto item: m_ui_and_3d_volume_map) {
-            if (item.second == _3d_value) {
-                return item.first;
+        const auto map_it = m_ui_and_3d_volume_maps.find(obj_idx);
+        if (map_it != m_ui_and_3d_volume_maps.end()) {
+            for (const auto& item : map_it->second) {
+                if (item.second == _3d_value) {
+                    return item.first;
+                }
             }
         }
         return _3d_value;

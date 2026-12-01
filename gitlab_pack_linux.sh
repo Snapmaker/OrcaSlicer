@@ -590,6 +590,89 @@ stage_snapmaker_control() {
     echo -e "${GREEN}Staged resources/${cli}${NC}"
 }
 
+# gitlab_vendor.ref is key=value. No file, or an empty commitid,
+# uses the tip of vendor main. branch=main with a commitid checks
+# out that commit on main. Unknown keys are ignored.
+load_gitlab_vendor_pin() {
+    local root="$1"
+    local ref_file="${root}/gitlab_vendor.ref"
+    local line key value commit_len
+    VENDOR_PIN_BRANCH="main"
+    VENDOR_PIN_COMMIT=""
+    if [ ! -f "${ref_file}" ]; then
+        return 0
+    fi
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%%#*}"
+        line="$(printf '%s' "${line}" | tr -d '[:space:]')"
+        [ -z "${line}" ] && continue
+        case "${line}" in
+            *=*) ;;
+            *)
+                echo "Invalid gitlab_vendor.ref line '${line}'. Expected key=value." >&2
+                exit 1
+                ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "${key}" in
+            branch) VENDOR_PIN_BRANCH="${value}" ;;
+            commitid) VENDOR_PIN_COMMIT="${value}" ;;
+        esac
+    done < "${ref_file}"
+    case "${VENDOR_PIN_BRANCH}" in
+        ""|-*|.*|*..*|/*|*/|*//*|*[!A-Za-z0-9._/-]*)
+            echo "Invalid vendor branch '${VENDOR_PIN_BRANCH}' in gitlab_vendor.ref." >&2
+            exit 1
+            ;;
+    esac
+    if [ -n "${VENDOR_PIN_COMMIT}" ]; then
+        case "${VENDOR_PIN_COMMIT}" in
+            *[!0-9a-fA-F]*)
+                echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+                exit 1
+                ;;
+        esac
+        commit_len="$(printf '%s' "${VENDOR_PIN_COMMIT}" | wc -c | tr -d '[:space:]')"
+        if [ "${commit_len}" -lt 7 ] || [ "${commit_len}" -gt 40 ]; then
+            echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+            exit 1
+        fi
+    fi
+}
+
+pin_gitlab_vendor_checkout() {
+    local dir="$1"
+    local branch="$2"
+    local commit="$3"
+    local depth="$4"
+    local branch_tip
+    pushd "${dir}" > /dev/null
+    if [ -n "${commit}" ] && [ -f .git/shallow ]; then
+        git fetch --unshallow origin "${branch}"
+    elif [ -n "${depth}" ]; then
+        git fetch --depth "${depth}" origin "${branch}"
+    else
+        git fetch origin "${branch}"
+    fi
+    branch_tip="$(git rev-parse FETCH_HEAD)"
+    if [ -n "${commit}" ]; then
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+            git fetch origin "${commit}"
+        fi
+        if ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+        commit="$(git rev-parse "${commit}^{commit}")"
+        echo "  vendor commitid on ${branch}: ${commit}"
+        git reset --hard "${commit}"
+    else
+        git reset --hard "${branch_tip}"
+    fi
+    popd > /dev/null
+}
+
 pack_flatpak() {
     echo -e "${BLUE}===== Flatpak =====${NC}"
     init_snapmaker_profiles
@@ -613,19 +696,24 @@ pack_flatpak() {
     # build/cache dirs, so an existing gitlab_vendor was reused and never
     # picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
+        local vendor_url
+        load_gitlab_vendor_pin "$REPO_DIR"
+        vendor_url="http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git"
+        echo -e "${YELLOW}gitlab vendor branch: ${VENDOR_PIN_BRANCH}${NC}"
+        echo -e "${YELLOW}gitlab vendor commitid: ${VENDOR_PIN_COMMIT:-main tip}${NC}"
         if [[ "$FLATPAK_FORCE_CLEAN" == true && -d "$REPO_DIR/gitlab_vendor" ]]; then
             echo -e "${YELLOW}Removing gitlab_vendor (--flatpak-force-clean)...${NC}"
             rm -rf "$REPO_DIR/gitlab_vendor"
         fi
-        if [[ ! -d "$REPO_DIR/gitlab_vendor" ]]; then
-            echo -e "${YELLOW}Cloning gitlab vendor for Flatpak deps...${NC}"
-            git clone --depth 1 "http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git" "$REPO_DIR/gitlab_vendor" || {
+        if [[ ! -d "$REPO_DIR/gitlab_vendor/.git" ]]; then
+            rm -rf "$REPO_DIR/gitlab_vendor"
+            echo -e "${YELLOW}Cloning gitlab vendor (${VENDOR_PIN_BRANCH}) for Flatpak deps...${NC}"
+            git clone --depth 1 -b "${VENDOR_PIN_BRANCH}" "${vendor_url}" "$REPO_DIR/gitlab_vendor" || {
                 echo -e "${RED}Failed to clone gitlab vendor${NC}"
                 exit 1
             }
-        else
-            echo -e "${GREEN}gitlab vendor already exists${NC}"
         fi
+        pin_gitlab_vendor_checkout "$REPO_DIR/gitlab_vendor" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}" "1"
         if [[ ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/CMakeLists.txt" \
             || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps_src" \
             || ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz" ]]; then

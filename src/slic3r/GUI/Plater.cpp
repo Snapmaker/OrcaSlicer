@@ -22852,9 +22852,9 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
         if (p->m_batch_physical_deletion == 0) {
             if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
                 // Deleting the interface filament can retire support-specific
-                // settings. Check before reload_config(), which refreshes
-                // m_previous_support_interface_kind and would hide the change.
-                print_tab->check_support_restore_defaults();
+                // settings. Run the unified check before reload_config(), which
+                // refreshes the previous interface state and would hide the change.
+                print_tab->notify_support_interface_preset_changed();
                 print_tab->update_dirty();
                 print_tab->reload_config();
             }
@@ -22961,6 +22961,13 @@ void Plater::on_filaments_change(size_t num_filaments)
     size_t total_filaments = num_filaments;
     if (preset_bundle != nullptr)
         total_filaments = preset_bundle->mixed_filaments.total_filaments(num_filaments);
+
+    // Keep the edited process preset and the Plater mirror in the same
+    // filament-id epoch as the painting/MMU remap below.
+    if (preset_bundle != nullptr && !id_remap.empty()) {
+        remap_complete_config_feature_filament_ids(preset_bundle->prints.get_edited_preset().config, id_remap, total_filaments);
+        remap_dynamic_config_feature_filament_ids(*p->config, id_remap, total_filaments);
+    }
 
     EnforcerBlockerStateMap state_map;
     for (size_t i = 0; i < state_map.size(); ++i)

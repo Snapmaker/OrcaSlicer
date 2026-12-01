@@ -3421,6 +3421,17 @@ TEST_CASE("Complete process configs keep feature-filament keys after deletion", 
     }
 }
 
+TEST_CASE("Complete process configs follow an overwrite remap for the support interface", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+
+    // AMS sync overwrites slot 1 and maps the old interface slot 3 to it.
+    const std::vector<unsigned int> remap = {0, 1, 2, 1, 4};
+    remap_complete_config_feature_filament_ids(config, remap, 4);
+    CHECK(config.opt_int("support_interface_filament") == 1);
+}
+
 // ============================================================================
 // [MixedFilament][Merge] — MERGE-REGRESS regression tests
 // ============================================================================

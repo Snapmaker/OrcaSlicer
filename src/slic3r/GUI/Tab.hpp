@@ -188,6 +188,7 @@ protected:
     int m_previous_support_filament{0};
     SupportFilamentKind m_previous_support_interface_kind{SupportFilamentKind::None};
     void show_support_recommendation_dialog(const std::map<std::string, std::string>& diff);
+    void show_pla_petg_support_recommendation();
 
 	ScalableButton*			m_undo_btn;
 	ScalableButton*			m_undo_to_sys_btn;
@@ -419,6 +420,8 @@ public:
     void            check_support_restore_defaults();
     bool            is_support_interface_filament(const Preset& preset) const;
     void            check_support_interface_recommendation(const Preset& edited_preset);
+    void            on_support_interface_filament_preset_changed(const Preset& edited_preset, int extruder_id);
+    void            notify_support_interface_preset_changed();
     SupportFilamentKind support_interface_filament_kind() const;
     void                refresh_support_interface_kind();
 

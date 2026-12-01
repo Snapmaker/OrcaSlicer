@@ -233,7 +233,7 @@ std::string mixed_filament_cycle_pattern_from_weighted_recipe(
     std::sort(weighted.begin(), weighted.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
 
     std::vector<unsigned int> ordered_ids;
-    std::vector<int>          ordered_weights;
+    std::vector<int> ordered_weights;
     ordered_ids.reserve(weighted.size());
     ordered_weights.reserve(weighted.size());
     for (const auto& [id, weight] : weighted) {
@@ -252,11 +252,14 @@ std::string mixed_filament_cycle_pattern_from_weighted_recipe(
     for (const unsigned int id : sequence) {
         if (id == 1) {
             pattern += '1';
-        } else if (id == 2) {
+        }
+        else if (id == 2) {
             pattern += '2';
-        } else if (id >= 3 && id <= 9) {
+        }
+        else if (id >= 3 && id <= 9) {
             pattern += char('0' + int(id));
-        } else {
+        }
+        else {
             pattern += '[';
             pattern += std::to_string(id);
             pattern += ']';

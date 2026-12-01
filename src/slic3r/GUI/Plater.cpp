@@ -3130,16 +3130,16 @@ Sidebar::Sidebar(Plater *parent)
                         r.gradient_component_ids, r.gradient_component_weights);
                     if (!cycle_pattern.empty()) {
                         // Cycle-mode invariant (component_a==1, component_b==2).
-                        target->component_a                = 1;
-                        target->component_b                = 2;
-                        target->manual_pattern             = cycle_pattern;
+                        target->component_a = 1;
+                        target->component_b = 2;
+                        target->manual_pattern = cycle_pattern;
                         target->gradient_component_ids.clear();
                         target->gradient_component_weights.clear();
                     }
                 }
                 target->distribution_mode = target->gradient_component_ids.empty()
                     ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
-                target->gradient_enabled  = !target->gradient_component_ids.empty();
+                target->gradient_enabled = !target->gradient_component_ids.empty();
                 // RATIO for 2-color, MATCH for 3-color, CYCLE for 4-color recipes.
                 target->ui_mode = target->manual_pattern.empty()
                     ? mixed_filament_ui_mode_from_component_count(component_count) : 1;

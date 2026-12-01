@@ -6035,13 +6035,13 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
                               (unsigned char)match.cluster_color[1],
                               (unsigned char)match.cluster_color[2]);
 
-        // Reuse a base filament when the target is already close to a
-        // pure base colour (ΔE2000 ≤ 20), so near-pure targets do not spawn
+        // Reuse a CMYW base filament when the target is already close to a
+        // pure base colour (ΔE2000 ≤ 5), so near-pure targets do not spawn
         // junk recipes. The scan is limited to the base set: the direct
         // mapping baseline contains an exact-colour filament for every
         // cluster, and scanning those would short-circuit every mix.
         {
-            constexpr double kReuseDeltaEThreshold = 20.0;
+            constexpr double kReuseDeltaEThreshold = 5.0;
             int best_idx = -1;
             double best_delta = std::numeric_limits<double>::max();
             for (int base : base_idx) {
@@ -6221,11 +6221,10 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
 
     // If the filament list already holds a filament whose colour matches the
     // row's target — physical or mixed, no distinction — use it directly
-    // instead of creating a new mixed recipe. Same ΔE2000 threshold as the
-    // auto-mix base reuse rule above (wider than do_auto_match's
-    // NEW_FILAMENT_THRESHOLD, which only guards the direct-mapping baseline).
+    // instead of creating a new mixed recipe. Same CIEDE2000 threshold as
+    // do_auto_match's NEW_FILAMENT_THRESHOLD.
     {
-        constexpr double kReuseDeltaEThreshold = 20.0;
+        constexpr double kReuseDeltaEThreshold = 5.0;
         int best_idx = -1;
         double best_delta = std::numeric_limits<double>::max();
         const std::array<std::size_t, 3> target_rgb = m_mapping_rows[row_index].source_color;

@@ -435,8 +435,10 @@ struct MixedFilamentBatchEntry
 // created as a manual cycle-pattern row instead.
 inline int mixed_filament_ui_mode_from_component_count(size_t component_count)
 {
-    if (component_count >= 4) return 1;
-    if (component_count == 3) return 2;
+    if (component_count >= 4)
+        return 1;
+    if (component_count == 3)
+        return 2;
     return 0;
 }
 

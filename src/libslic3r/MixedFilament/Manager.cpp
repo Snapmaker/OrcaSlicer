@@ -482,12 +482,12 @@ void MixedFilamentManager::add_batch_custom_filaments(const std::vector<MixedFil
             if (!cycle_pattern.empty()) {
                 // Cycle-mode invariant (component_a==1, component_b==2) keeps
                 // the symbolic pattern tokens "1"/"2" identity mappings.
-                row.component_a                = 1;
-                row.component_b                = 2;
-                row.manual_pattern             = cycle_pattern;
+                row.component_a = 1;
+                row.component_b = 2;
+                row.manual_pattern = cycle_pattern;
                 row.gradient_component_ids.clear();
                 row.gradient_component_weights.clear();
-                row.distribution_mode          = int(MixedFilament::Simple);
+                row.distribution_mode = int(MixedFilament::Simple);
             }
         }
         row.ui_mode = row.manual_pattern.empty() ? mixed_filament_ui_mode_from_component_count(component_count) : 1;

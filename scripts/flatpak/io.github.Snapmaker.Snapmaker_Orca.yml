@@ -266,7 +266,7 @@ modules:
         sha256: 96ffd6cc47898dd8147aab53d7d1b1911b507d9dbaecd5613ca2649468afd8b6
       # Assimp
       - type: file
-        path: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        url: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
         dest: external-packages/Assimp
         sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 

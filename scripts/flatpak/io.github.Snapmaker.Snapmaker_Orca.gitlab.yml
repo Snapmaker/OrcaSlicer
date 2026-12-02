@@ -283,6 +283,8 @@ modules:
 
   - name: Snapmaker_Orca 
     buildsystem: simple
+    build-options:
+      secret-env: [SNAP_LOG_PUBLIC_HMAC_SECRET]
     build-commands:
       - |
         set -euo pipefail

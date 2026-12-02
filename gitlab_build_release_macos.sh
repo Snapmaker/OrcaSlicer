@@ -187,31 +187,42 @@ function pin_gitlab_vendor_checkout() {
     local dir="$1"
     local branch="$2"
     local commit="$3"
-    local depth="$4"
     local branch_tip
+
     pushd "${dir}" > /dev/null
-    if [ -n "${commit}" ] && [ -f .git/shallow ]; then
-        git fetch --unshallow origin "${branch}"
-    elif [ -n "${depth}" ]; then
-        git fetch --depth "${depth}" origin "${branch}"
-    else
-        git fetch origin "${branch}"
-    fi
+
+    # A plain fetch never changes an existing clone's depth.
+    git fetch origin "${branch}"
     branch_tip="$(git rev-parse FETCH_HEAD)"
-    if [ -n "${commit}" ]; then
-        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
-            git fetch origin "${commit}"
-        fi
-        if ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+
+    if [ -z "${commit}" ]; then
+        git checkout -f --detach "${branch_tip}"
+        echo "  vendor: ${branch} @ ${branch_tip}"
+        popd > /dev/null
+        return 0
+    fi
+
+    # A shallow clone can only verify ancestry inside its fetched window.
+    if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+       ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+        if [ ! -f .git/shallow ]; then
             echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
             exit 1
         fi
-        commit="$(git rev-parse "${commit}^{commit}")"
-        echo "  vendor commitid on ${branch}: ${commit}"
-        git reset --hard "${commit}"
-    else
-        git reset --hard "${branch_tip}"
+        echo "  vendor: deepening the shallow clone to verify ${commit}"
+        git fetch --unshallow origin "${branch}"
+        branch_tip="$(git rev-parse FETCH_HEAD)"
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+           ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
     fi
+
+    commit="$(git rev-parse "${commit}^{commit}")"
+    # Detach instead of reset: a pinned build must not move a local branch ref.
+    git checkout -f --detach "${commit}"
+    echo "  vendor commitid on ${branch}: ${commit}"
     popd > /dev/null
 }
 
@@ -235,7 +246,7 @@ function sync_gitlab_repos() {
         echo "  vendor: cloning ${GITLAB_VENDOR} (${VENDOR_PIN_BRANCH}) ..."
         git clone --depth 50 -b "${VENDOR_PIN_BRANCH}" --reference-if-able "${LOCAL_REF_BASE}/gitlab_vendor" "${GITLAB_VENDOR}" "${VENDOR_DIR}"
     fi
-    pin_gitlab_vendor_checkout "${VENDOR_DIR}" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}" "50"
+    pin_gitlab_vendor_checkout "${VENDOR_DIR}" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}"
 
     # --- Orca-deps-wxWidgets ---
     if [ -d "${WXWIDGETS_DIR}/.git" ]; then
@@ -608,6 +619,19 @@ function build_universal() {
 
     echo "Universal binary created at $UNIVERSAL_APP"
 
+    # The bundle copy above is the arm64 app, so Snapmaker Orca Monitor is arm64-only until this merge.
+    WATCHER_ARM64="${ORCA_ROOT}/gitlab_build/arm64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/Snapmaker Orca Monitor"
+    WATCHER_X86="${ORCA_ROOT}/gitlab_build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/Snapmaker Orca Monitor"
+    WATCHER_UNIVERSAL="${UNIVERSAL_APP}/Contents/MacOS/Snapmaker Orca Monitor"
+    if [ ! -f "${WATCHER_ARM64}" ] || [ ! -f "${WATCHER_X86}" ]; then
+        echo "Error: Snapmaker Orca Monitor is missing for arm64 or x86_64. Refusing a universal app with a single-architecture helper." >&2
+        exit 1
+    fi
+    echo "Creating universal Snapmaker Orca Monitor..."
+    lipo -create "${WATCHER_X86}" "${WATCHER_ARM64}" -output "${WATCHER_UNIVERSAL}"
+    lipo -info "${WATCHER_UNIVERSAL}"
+    codesign --force --sign - "${WATCHER_UNIVERSAL}" 2>/dev/null || true
+
     # Create universal crashpad_handler if both architectures have it
     CRASHPAD_ARM64="${ORCA_ROOT}/gitlab_build/arm64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"
     CRASHPAD_X86="${ORCA_ROOT}/gitlab_build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"
@@ -672,6 +696,12 @@ function build_universal() {
     if [ -f "$UNIVERSAL_APP/$BINARY_PATH" ]; then
         echo "Generating dSYM for universal Snapmaker_Orca..."
         dsymutil "$UNIVERSAL_APP/$BINARY_PATH" -o "${DSYM_DIR}/Snapmaker_Orca.dSYM" 2>/dev/null || echo "Warning: Failed to generate dSYM for universal Snapmaker_Orca"
+    fi
+
+    # Generate dSYM for universal Snapmaker Orca Monitor if it exists
+    if [ -f "$UNIVERSAL_APP/Contents/MacOS/Snapmaker Orca Monitor" ]; then
+        echo "Generating dSYM for universal Snapmaker Orca Monitor..."
+        dsymutil "$UNIVERSAL_APP/Contents/MacOS/Snapmaker Orca Monitor" -o "${DSYM_DIR}/Snapmaker Orca Monitor.dSYM" 2>/dev/null || true
     fi
 
     # Generate dSYM for universal crashpad_handler if it exists

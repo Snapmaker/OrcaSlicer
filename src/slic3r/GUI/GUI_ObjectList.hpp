@@ -458,6 +458,12 @@ public:
     void on_plate_added(PartPlate* part_plate);
     void on_plate_deleted(int plate_index);
     void reload_all_plates(bool notify_partplate = false);
+    // On macOS every wxDataViewModel notification makes the native NSOutlineView reload and
+    // re-measure its rows, so updating many items one by one freezes the UI on big projects.
+    // Detach the model during a bulk update and restore expanded items and selection afterwards.
+    // Both are no-ops on the other platforms.
+    void begin_bulk_update(wxDataViewItemArray& expanded, wxDataViewItemArray& selected);
+    void end_bulk_update(const wxDataViewItemArray& expanded, const wxDataViewItemArray& selected);
     void on_plate_selected(int plate_index);
     void notify_instance_updated(int obj_idx);
     void object_config_options_changed(const ObjectVolumeID& ov_id);

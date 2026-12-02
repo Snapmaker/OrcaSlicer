@@ -11,6 +11,7 @@
 #include "TriangleSelector.hpp"
 
 #include "Format/AMF.hpp"
+#include "Format/U1EntryConversion.hpp"
 #include "Format/svg.hpp"
 // BBS
 #include "FaceDetector.hpp"
@@ -364,30 +365,27 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
     Model model;
 
     bool result = false;
-    bool is_bbl_3mf;
+    bool is_bbl_3mf = false;
     if (boost::algorithm::iends_with(input_file, ".3mf")) {
-        PrusaFileParser prusa_file_parser;
-        if (prusa_file_parser.check_3mf_from_prusa(input_file)) {
-            // for Prusa 3mf
-            result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, true);
-            out_file_type = En3mfType::From_Prusa;
-        } else {
-            // BBS: add part plate related logic
-            // BBS: backup & restore
-            result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, file_version, proFn, options, project);
-        }
+        result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, &is_bbl_3mf, file_version, proFn, options, project);
     }
-    else if (boost::algorithm::iends_with(input_file, ".zip.amf"))
+    else if (boost::algorithm::iends_with(input_file, ".zip.amf")) {
+        U1EntryConversion::instance().reset();
         result = load_amf(input_file.c_str(), config, config_substitutions, &model, &is_bbl_3mf);
-    else
+    } else {
+        U1EntryConversion::instance().reset();
         throw Slic3r::RuntimeError(_L("Unknown file format. Input file must have .3mf or .zip.amf extension."));
-
-    if (out_file_type != En3mfType::From_Prusa) {
-        out_file_type = is_bbl_3mf ? En3mfType::From_BBS : En3mfType::From_Other;
     }
 
-    if (!result)
+    out_file_type = is_bbl_3mf ? En3mfType::From_BBS : En3mfType::From_Other;
+
+    if (!result) {
+        const auto& conversion = U1EntryConversion::instance();
+        if (conversion.is_bound_to(input_file) && conversion.failed()) {
+            return Model{};
+        }
         throw Slic3r::RuntimeError(_L("Loading of a model file failed."));
+    }
 
     for (ModelObject *o : model.objects) {
 //        if (boost::algorithm::iends_with(input_file, ".zip.amf"))

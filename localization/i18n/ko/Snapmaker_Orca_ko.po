@@ -20163,3 +20163,9 @@ msgstr ""
 "지원할 수 없는 오버행이 감지되었습니다.\n"
 "모델 \"%1%\"에 서포트를 생성할 수 없는 %2%개의 오버행 영역이 있습니다. 서포트 설정을 조정하거나 객체의 방향을 변경해 보세요."
 
+msgid "Upload Preprocessing"
+msgstr "업로드 전처리"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "파일 이름에는 다음 문자를 포함할 수 없습니다: # * ; \\ / : \" < > |"
+

@@ -357,6 +357,22 @@ function build_universal() {
     lipo -info "${WATCHER_UNIVERSAL}"
     codesign --force --sign - "${WATCHER_UNIVERSAL}" 2>/dev/null || true
 
+    local kernel_path="Contents/Frameworks/lib3mf_engine.dylib"
+    local kernel_arm64="$PROJECT_DIR/build/arm64/Snapmaker_Orca/Snapmaker Orca.app/$kernel_path"
+    local kernel_x86_64="$PROJECT_DIR/build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/$kernel_path"
+    local kernel_output="$UNIVERSAL_APP/$kernel_path"
+    local kernel
+    for kernel in "$kernel_arm64" "$kernel_x86_64"; do
+        if [ ! -f "$kernel" ]; then
+            echo "Error: missing U1 conversion library: $kernel" >&2
+            return 1
+        fi
+    done
+    echo "Creating universal lib3mf_engine.dylib..."
+    lipo -create "$kernel_x86_64" "$kernel_arm64" -output "$kernel_output"
+    lipo -verify_arch arm64 x86_64 "$kernel_output"
+    codesign --force --sign - "$kernel_output"
+
     # Create universal crashpad_handler if both architectures have it
     CRASHPAD_ARM64="${PROJECT_DIR}/build/arm64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"
     CRASHPAD_X86="${PROJECT_DIR}/build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"

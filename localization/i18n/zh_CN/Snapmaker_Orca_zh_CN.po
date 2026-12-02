@@ -2106,7 +2106,7 @@ msgstr "当前需要重启以使预设生效"
 msgid "Print Preprocessing"
 msgstr "打印预处理"
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr "上传预处理"
 
 msgid "Wait for the temperature when changing tools"
@@ -15405,8 +15405,8 @@ msgstr "面和面组装"
 msgid "Point and point assembly"
 msgstr "点和点组装"
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
-msgstr "在文件名中勿使用特殊字符#, *, ;, \\, /, :, \", <, >或|。"
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "文件名不得包含以下字符：# * ; \\ / : \" < > |"
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
 msgstr "文件名'%s'包含特殊字符（# * ; \\ / : \" < > |）可能会导致问题。是否继续？"
@@ -16479,3 +16479,114 @@ msgstr "更改应用于选中的对象（共 %d 个）。\n"
 
 msgid " (%d of %d objects change)"
 msgstr "（%d / %d 个对象会更改）"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr "查看转换报告"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr "U1 转换报告"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr "无法显示转换报告。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr "工艺预设"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr "已迁移工艺参数：%s 项"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr "耗材映射"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr "警告（%d）"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file path is invalid."
+msgstr "源文件路径无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file was not found."
+msgstr "未找到源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file could not be read."
+msgstr "无法读取源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is damaged or invalid."
+msgstr "3MF 文件已损坏或无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains duplicate entries."
+msgstr "3MF 文件包含重名条目。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is missing required content."
+msgstr "3MF 文件缺少必需的内容。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains invalid model references."
+msgstr "3MF 文件包含无效的模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains circular model references."
+msgstr "3MF 文件包含循环模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains invalid data."
+msgstr "源文件包含无效数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "This file format version is not supported."
+msgstr "暂不支持此文件格式版本。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains unsupported data or features."
+msgstr "源文件包含暂不支持的数据或功能。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid geometry."
+msgstr "模型包含无效几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid position, rotation, or scale data."
+msgstr "模型的位置、旋转或缩放数据无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The file contains no valid model geometry."
+msgstr "文件中没有有效的模型几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model hierarchy is invalid."
+msgstr "模型层级结构无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model nesting depth or instance count exceeds the supported limit."
+msgstr "模型嵌套层级或实例数量超出支持范围。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The project filament configuration could not be recognized."
+msgstr "无法识别项目耗材配置。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Internal error."
+msgstr "内部错误。"

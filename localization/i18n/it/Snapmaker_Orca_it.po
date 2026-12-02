@@ -21020,3 +21020,9 @@ msgstr ""
 "Sono state rilevate sporgenze non supportate.\n"
 "Il modello \"%1%\" ha %2% regioni di sporgenza che non hanno ricevuto supporto. Prova a regolare le impostazioni di supporto o a riorientare l'oggetto."
 
+msgid "Upload Preprocessing"
+msgstr "Pre-elaborazione del caricamento"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Il nome del file non può contenere i seguenti caratteri: # * ; \\ / : \" < > |"
+

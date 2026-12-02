@@ -2036,7 +2036,7 @@ msgstr ""
 msgid "Print Preprocessing"
 msgstr ""
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr ""
 
 msgid "Wait for the temperature when changing tools"
@@ -16280,7 +16280,7 @@ msgstr ""
 msgid "Point and point assembly"
 msgstr ""
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
 msgstr ""
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
@@ -16757,4 +16757,114 @@ msgstr ""
 #: src/slic3r/GUI/MixedFilamentManageDialog.cpp
 #, c-format
 msgid "The limit is %u mixed filaments. Deselect some recommendations before confirming."
+msgstr ""
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file path is invalid."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file was not found."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file could not be read."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is damaged or invalid."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains duplicate entries."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is missing required content."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains invalid model references."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains circular model references."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains invalid data."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "This file format version is not supported."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains unsupported data or features."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid geometry."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid position, rotation, or scale data."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The file contains no valid model geometry."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model hierarchy is invalid."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model nesting depth or instance count exceeds the supported limit."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The project filament configuration could not be recognized."
+msgstr ""
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Internal error."
 msgstr ""

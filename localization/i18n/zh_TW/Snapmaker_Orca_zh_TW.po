@@ -6827,6 +6827,12 @@ msgstr "開發者模式"
 msgid "Skip AMS blacklist check"
 msgstr "跳過 AMS 黑名單檢查"
 
+msgid "(Experimental) Keep painted feature after mesh change"
+msgstr "（實驗性）網格變更後保留繪製"
+
+msgid "Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifact."
+msgstr "在切割、從磁碟重新載入、簡化或修復模型等網格操作後，嘗試保留繪製的顏色、接縫、支撐和絨毛表面。\n此功能仍處於實驗階段，處理可能較慢，也可能出現繪製異常。"
+
 msgid "Home page and daily tips"
 msgstr "首頁和每日小提示"
 

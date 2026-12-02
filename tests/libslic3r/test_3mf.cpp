@@ -1,12 +1,352 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Format/3mf.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Semver.hpp"
+#include "libslic3r/Utils.hpp"
+#include "libslic3r/Zipper.hpp"
 
 #include <boost/filesystem/operations.hpp>
+#include <sstream>
+#include <string_view>
+#include <type_traits>
+
+#ifdef SLIC3R_GUI
+#include "libslic3r/Format/U1EntryConversion.hpp"
+#include "u1c/error.hpp"
+#endif
 
 using namespace Slic3r;
+
+#ifdef SLIC3R_GUI
+TEST_CASE("U1 entry errors retain their code and diagnostic as values", "[3mf]")
+{
+    using u1c::ErrorCode;
+    static_assert(!std::is_base_of_v<std::exception, U1EntryConversionError>);
+    const U1EntryConversionError internal_error("same diagnostic", ErrorCode::RequiredAssetMissing);
+    const U1EntryConversionError wrapped("U1 conversion failed for 3D/part.model: same diagnostic", ErrorCode::InvalidGeometry, "1.2.3");
+
+    CHECK(wrapped.code() == ErrorCode::InvalidGeometry);
+    CHECK(wrapped.user_message() == "The model contains invalid geometry.");
+    CHECK(internal_error.user_message() == "Internal error.");
+
+    const auto details = wrapped.diagnostic();
+    CHECK(details.find("category=File") != std::string::npos);
+    CHECK(details.find("code=InvalidGeometry, kind=Parse") != std::string::npos);
+    CHECK(details.find("3D/part.model: same diagnostic") != std::string::npos);
+    CHECK(details.find("kernel_version=1.2.3") != std::string::npos);
+
+    const U1EntryConversionError unknown("unknown diagnostic", static_cast<ErrorCode>(9999));
+    CHECK(unknown.user_message() == "Internal error.");
+    CHECK(unknown.diagnostic().find("code=UnknownErrorCode(9999), kind=Internal") != std::string::npos);
+}
+
+TEST_CASE("U1 import remaps native references without remapping converted object settings twice", "[3mf]")
+{
+    Model model;
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(make_cube(10., 10., 10.));
+    object->config.set("extruder", 0);
+    volume->config.set("extruder", 3);
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(0, EnforcerBlockerType(3));
+    selector.set_facet(1, EnforcerBlockerType(4));
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    auto& range = object->layer_config_ranges[{0., 1.}];
+    range.set("extruder", 4);
+    range.set("wall_filament", 3);
+    range.set("support_filament", 4);
+    auto& commands = model.plates_custom_gcodes[0].gcodes;
+    commands.push_back({1., CustomGCode::ToolChange, 3, "", ""});
+    commands.push_back({2., CustomGCode::ToolChange, 4, "", ""});
+    U1EntryConversion::remap_model_references(model, {});
+    REQUIRE(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(4)));
+    REQUIRE(commands.size() == 2);
+
+    U1EntryConversion::remap_model_references(model, {0, 1, 2, 0, 3});
+    CHECK(object->config.extruder() == 0);
+    CHECK(volume->config.extruder() == 3);
+    CHECK(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(3)));
+    CHECK_FALSE(volume->mmu_segmentation_facets.has_facets(*volume, EnforcerBlockerType(4)));
+    const auto removed_paint = volume->mmu_segmentation_facets.get_triangle_as_string(0);
+    CHECK((removed_paint.empty() || removed_paint == "0"));
+    CHECK(range.extruder() == 3);
+    CHECK_FALSE(range.has("wall_filament"));
+    CHECK(range.opt_int("support_filament") == 3);
+    REQUIRE(commands.size() == 1);
+    CHECK(commands.front().print_z == 2.);
+    CHECK(commands.front().extruder == 3);
+}
+
+TEST_CASE("U1 sequential imports reset errors even for the same path", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("first.3mf");
+    conversion.record_error(U1EntryConversionError("first", u1c::ErrorCode::InvalidGeometry));
+    conversion.record_error(U1EntryConversionError("later", u1c::ErrorCode::MalformedInput));
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+
+    for (const auto* path : {"first.3mf", "second.3mf"}) {
+        conversion.begin_import(path);
+        CHECK(conversion.is_bound_to(path));
+        CHECK_FALSE(conversion.error());
+        CHECK_FALSE(conversion.active());
+        CHECK_FALSE(conversion.completed_report());
+        CHECK_FALSE(conversion.applied_report());
+        conversion.record_error(U1EntryConversionError("file failure", u1c::ErrorCode::MalformedInput));
+    }
+}
+
+TEST_CASE("U1 reports survive resource cleanup until the next file", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("project.3mf");
+    conversion.mark_config_applied("project.3mf");
+    CHECK_FALSE(conversion.applied_report());
+    conversion.mark_project_converted("project.3mf");
+    REQUIRE(conversion.completed_report());
+    CHECK_FALSE(conversion.applied_report());
+    conversion.mark_config_applied("other.3mf");
+    CHECK_FALSE(conversion.applied_report());
+    conversion.release_reader("project.3mf");
+    conversion.mark_config_applied("project.3mf");
+    REQUIRE(conversion.applied_report());
+    conversion.release_reader("project.3mf");
+    CHECK_FALSE(conversion.active());
+    CHECK(conversion.applied_report());
+
+    conversion.begin_import("next.3mf");
+    CHECK_FALSE(conversion.completed_report());
+    CHECK_FALSE(conversion.applied_report());
+    conversion.mark_project_converted("project.3mf");
+    conversion.mark_config_applied("project.3mf");
+    CHECK_FALSE(conversion.completed_report());
+    CHECK_FALSE(conversion.applied_report());
+    conversion.mark_project_converted("next.3mf");
+    conversion.mark_config_applied("next.3mf");
+    REQUIRE(conversion.applied_report());
+    conversion.record_error(U1EntryConversionError("late failure", u1c::ErrorCode::MalformedInput));
+    CHECK_FALSE(conversion.applied_report());
+}
+
+TEST_CASE("U1 failed imports retain errors after cleanup without affecting the next file", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("failed.3mf");
+    conversion.record_error(U1EntryConversionError("failed plan", u1c::ErrorCode::MalformedInput));
+    // A stored failure must stop preparation before any ZIP or kernel access.
+    mz_zip_archive archive{};
+    REQUIRE_FALSE(conversion.prepare_reader(archive, "3D/3dmodel.model", "failed.3mf"));
+    conversion.release_reader("failed.3mf");
+    REQUIRE(conversion.error());
+    mz_zip_archive_file_stat stat{};
+    const auto entry = conversion.read_entry(archive, stat);
+    CHECK(entry.failed);
+    CHECK_FALSE(entry.bytes);
+
+    conversion.begin_import("next.3mf");
+    const auto next = conversion.read_entry(archive, stat);
+    CHECK_FALSE(next.failed);
+    CHECK_FALSE(next.bytes);
+}
+
+TEST_CASE("G-code stream imports ignore another file's U1 conversion state", "[3mf]")
+{
+    auto&      conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("other-project.3mf");
+    conversion.record_error(U1EntryConversionError("other project failed", u1c::ErrorCode::InvalidGeometry));
+
+    mz_zip_archive archive{};
+    REQUIRE(mz_zip_writer_init_heap(&archive, 0, 0));
+    ScopeGuard archive_cleanup([&] { mz_zip_writer_end(&archive); });
+    const auto add_entry = [&](const char* name, std::string_view bytes) {
+        REQUIRE(mz_zip_writer_add_mem(&archive, name, bytes.data(), bytes.size(), MZ_DEFAULT_COMPRESSION));
+    };
+    add_entry(
+        "_rels/.rels",
+        R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)");
+    add_entry("3D/3dmodel.model", "<model><resources/><build/></model>");
+    add_entry("Metadata/project_settings.config", R"({"layer_height":"0.24"})");
+    void*  bytes = nullptr;
+    size_t size  = 0;
+    REQUIRE(mz_zip_writer_finalize_heap_archive(&archive, &bytes, &size));
+    ScopeGuard         bytes_cleanup([&] { mz_free(bytes); });
+    std::istringstream input(std::string(static_cast<const char*>(bytes), size));
+
+    DynamicPrintConfig config;
+    Model              model;
+    PlateDataPtrs      plates;
+    ScopeGuard         plates_cleanup([&] { release_PlateData_list(plates); });
+    Semver             version;
+    REQUIRE(load_gcode_3mf_from_stream(input, &config, &model, &plates, &version));
+    REQUIRE(config.has("layer_height"));
+    CHECK(config.opt_float("layer_height") == 0.24);
+    CHECK(conversion.is_bound_to("other-project.3mf"));
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+}
+
+TEST_CASE("Resetting U1 conversion clears a completed or abandoned file", "[3mf]")
+{
+    auto& conversion = U1EntryConversion::instance();
+    ScopeGuard cleanup([&] { conversion.reset(); });
+    conversion.begin_import("project.3mf");
+    conversion.mark_project_converted("project.3mf");
+    conversion.mark_config_applied("project.3mf");
+    REQUIRE(conversion.applied_report());
+    conversion.reset();
+    CHECK_FALSE(conversion.applied_report());
+
+    conversion.begin_import("abandoned.3mf");
+    conversion.record_error(U1EntryConversionError("abandoned", u1c::ErrorCode::InvalidGeometry));
+    conversion.reset();
+    CHECK_FALSE(conversion.is_bound_to("abandoned.3mf"));
+    CHECK_FALSE(conversion.active());
+    CHECK_FALSE(conversion.failed());
+    CHECK_FALSE(conversion.completed_report());
+    mz_zip_archive archive{};
+    mz_zip_archive_file_stat stat{};
+    const auto entry = conversion.read_entry(archive, stat);
+    CHECK_FALSE(entry.bytes);
+    CHECK_FALSE(entry.failed);
+}
+
+
+#endif
+
+TEST_CASE("Prusa and unknown archives without project settings use standard import", "[3mf]")
+{
+    namespace fs        = boost::filesystem;
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-%%%%-%%%%-%%%%.3mf");
+    ScopeGuard     cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+    });
+    std::string    application;
+    SECTION("Prusa producer") { application = "PrusaSlicer-2.9.0"; }
+    SECTION("Unknown producer") { application = "UnknownSlicer-1.0"; }
+    {
+        Zipper zip(path.string());
+        zip.add_entry("_rels/.rels");
+        zip << R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)";
+        zip.add_entry("3D/3dmodel.model");
+        zip << R"(<model unit="millimeter"><metadata name="Application">)" << application
+            << R"(</metadata><resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>)"
+               R"(<vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/>)"
+               R"(</vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>)"
+               R"(<triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh>)"
+               R"(</object></resources><build><item objectid="1"/></build></model>)";
+        zip.finalize();
+    }
+#ifdef SLIC3R_GUI
+    auto&      conversion = U1EntryConversion::instance();
+    ScopeGuard conversion_cleanup([&] { conversion.reset(); });
+    conversion.begin_import("previous.3mf");
+    conversion.record_error(U1EntryConversionError("previous failure", u1c::ErrorCode::MalformedInput));
+#endif
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    Semver                    version;
+    En3mfType                 file_type = En3mfType::From_Prusa;
+    Model                     model     = Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                                                   LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version);
+    CHECK(file_type == En3mfType::From_Other);
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+    CHECK(model.objects.front()->volumes.front()->mesh().facets_count() == 4);
+#ifdef SLIC3R_GUI
+    CHECK_FALSE(conversion.active());
+    CHECK_FALSE(conversion.failed());
+    CHECK_FALSE(conversion.completed_report());
+#endif
+}
+
+TEST_CASE("BBS importer reports invalid model entries", "[3mf]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-%%%%-%%%%-%%%%.3mf");
+    ScopeGuard cleanup([&] { boost::system::error_code ec; fs::remove(path, ec); });
+    const auto relationship = [](const std::string& target) {
+        return "<Relationships><Relationship Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\" Target=\"" +
+               target + "\"/></Relationships>";
+    };
+    std::string item = "<item objectid=\"1\"/>";
+    bool split = false;
+    SECTION("Root build item is missing its object ID") { item = "<item/>"; }
+    SECTION("Referenced object model contains incomplete XML") { split = true; }
+
+    {
+        Zipper zip(path.string());
+        zip.add_entry("_rels/.rels");
+        zip << relationship("/3D/3dmodel.model");
+        zip.add_entry("3D/3dmodel.model");
+        zip << R"(<model><resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>)"
+               R"(</vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build>)"
+            << item << "</build></model>";
+        if (split) {
+            zip.add_entry("3D/_rels/3dmodel.model.rels");
+            zip << relationship("/3D/Objects/part.model");
+            zip.add_entry("3D/Objects/part.model");
+            zip << "<model><resources>";
+        }
+        zip.finalize();
+    }
+
+    Model model;
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    bool is_bbl = false;
+    Semver version;
+    REQUIRE_FALSE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl,
+                               &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+
+    En3mfType file_type = En3mfType::From_BBS;
+    CHECK_THROWS(Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                          LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version));
+#ifdef SLIC3R_GUI
+    auto& conversion = U1EntryConversion::instance();
+    ScopeGuard conversion_cleanup([&] { conversion.reset(); });
+    // A failure from a previous attempt must not suppress this file's normal import error.
+    conversion.begin_import(path.string());
+    conversion.record_error(U1EntryConversionError("previous failure", u1c::ErrorCode::InvalidGeometry));
+    CHECK_THROWS(Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                          LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version));
+    CHECK_FALSE(conversion.failed());
+
+    // Errors recorded during the current import still reach the caller as values.
+    auto fail_conversion = [&](int, int, int, bool&) {
+        conversion.record_error(U1EntryConversionError("conversion failed", u1c::ErrorCode::InvalidGeometry));
+    };
+    Model failed_model;
+    REQUIRE_NOTHROW(failed_model = Model::read_from_archive(path.string(), &config, &substitutions, file_type,
+                                                            LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets,
+                                                            &version, fail_conversion));
+    CHECK(failed_model.objects.empty());
+    REQUIRE(conversion.error());
+    CHECK(conversion.error()->code() == u1c::ErrorCode::InvalidGeometry);
+
+    Model geometry_model;
+    REQUIRE_FALSE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &geometry_model, &plates, &presets, &is_bbl,
+                               &version, nullptr, LoadStrategy::LoadModel));
+    CHECK_FALSE(conversion.is_bound_to(path.string()));
+    CHECK_FALSE(conversion.failed());
+    CHECK_FALSE(conversion.applied_report());
+#endif
+}
 
 SCENARIO("Reading 3mf file", "[3mf]") {
     GIVEN("umlauts in the path of the file") {

@@ -16614,6 +16614,12 @@ msgstr "选择耗材"
 msgid "CMYW Auto Mix"
 msgstr "CMYW 自动混色"
 
+msgid "Mixing is not supported for the 0.8 mm nozzle."
+msgstr "0.8 毫米喷嘴不支持混色。"
+
+msgid "Mixing is not supported for the 0.8 mm nozzle. Direct Filament Mapping will be used instead."
+msgstr "0.8 毫米喷嘴不支持混色，将改用直接耗材映射。"
+
 msgid "What is CMYW mixing?"
 msgstr "什么是 CMYW 混色？"
 

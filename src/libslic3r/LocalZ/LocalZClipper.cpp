@@ -5,10 +5,8 @@
 
 #include <algorithm>
 #include <mutex>
-#include <stdexcept>
-#include <string>
 #include <unordered_map>
-#include <boost/iterator/indirect_iterator.hpp>
+#include <vector>
 
 namespace Slic3r {
 namespace {
@@ -18,46 +16,44 @@ bool bounded(const Point& point)
     return point.x() >= -(1 << 29) && point.x() <= (1 << 29) && point.y() >= -(1 << 29) && point.y() <= (1 << 29);
 }
 
-struct BorrowedPaths
-{
-    const std::vector<const Points*>& paths;
-    auto                              begin() const { return boost::make_indirect_iterator(paths.begin()); }
-    auto                              end() const { return boost::make_indirect_iterator(paths.end()); }
-    size_t                            size() const { return paths.size(); }
-};
-
 template<class SubjectProvider>
-ClipperLib::PolyTree clip(SubjectProvider subject, const std::vector<const Points*>& masks, ClipperLib::ClipType operation)
+Polylines clip_open_paths(const ClipperUtils::ClipEdgesIndex& index, SubjectProvider subject, bool keep_inside)
 {
-    ClipperLib::Clipper clipper;
-    clipper.AddPaths(subject, ClipperLib::ptSubject, false);
-    clipper.AddPaths(BorrowedPaths{masks}, ClipperLib::ptClip, true);
-    ClipperLib::PolyTree result;
-    clipper.Execute(operation, result, ClipperLib::pftNonZero, ClipperLib::pftNonZero);
-    return result;
-}
-
-Polylines to_polylines(ClipperLib::PolyTree tree)
-{
-    Polylines result;
-    result.reserve(tree.Total());
-    // Same depth-first order as ClipperUtils' PolyTreeToPolylines.
-    for (auto* node = tree.GetFirst(); node != nullptr; node = node->GetNext())
-        if (!node->Contour.empty())
-            result.emplace_back(std::move(node->Contour));
-    return result;
-}
-
-bool has_scanline_ties(const Polylines& lines)
-{
-    if (lines.size() < 2)
-        return false;
-    std::vector<coord_t> maxima;
-    maxima.reserve(lines.size());
-    for (const Polyline& line : lines)
-        maxima.push_back(get_extents<true>(line.points).max.y());
-    std::sort(maxima.begin(), maxima.end());
-    return std::adjacent_find(maxima.begin(), maxima.end()) != maxima.end();
+    Polylines                                       out;
+    std::vector<ClipperUtils::OpenClipPathInterval> intervals;
+    for (const Points& pts : subject) {
+        if (pts.size() < 2)
+            continue;
+        const bool is_closed = (pts.size() >= 3 && pts.front() == pts.back());
+        index.clip_path(pts, is_closed, ClipperUtils::OpenClipBoundaryRule::Clipper1ExcludeTop, intervals);
+        Polyline cur;
+        auto     flush = [&]() {
+            if (cur.points.size() >= 2)
+                out.emplace_back(std::move(cur));
+            cur.points.clear();
+        };
+        for (const ClipperUtils::OpenClipPathInterval& iv : intervals) {
+            if (iv.inside != keep_inside) {
+                flush();
+                continue;
+            }
+            if (iv.p0 == iv.p1)
+                continue;
+            if (cur.points.empty()) {
+                cur.points.push_back(iv.p0);
+                cur.points.push_back(iv.p1);
+            } else {
+                if (cur.points.back() != iv.p0) {
+                    flush();
+                    cur.points.push_back(iv.p0);
+                }
+                if (cur.points.back() != iv.p1)
+                    cur.points.push_back(iv.p1);
+            }
+        }
+        flush();
+    }
+    return out;
 }
 
 } // namespace
@@ -176,9 +172,13 @@ LocalZClipper::LocalZClipper(const ExPolygons& masks, LocalZClipCache* cache) : 
         m_cache      = cache;
         m_cache_mask = cache->m_impl->bind(masks);
     }
+    if (!masks.empty()) {
+        auto index = std::make_shared<ClipperUtils::ClipEdgesIndex>(masks);
+        if (!index->empty())
+            m_clip_index = std::move(index);
+    }
     m_polygon_bounds.reserve(masks.size());
     for (const ExPolygon& mask : masks) {
-        m_path_count += 1 + mask.holes.size();
         BoundingBox bounds = get_extents<true>(mask.contour.points);
         for (const Polygon& hole : mask.holes)
             bounds.merge(get_extents<true>(hole.points));
@@ -187,7 +187,7 @@ LocalZClipper::LocalZClipper(const ExPolygons& masks, LocalZClipCache* cache) : 
     }
     // Reuse the conservative integer classifier without packing an entire
     // layer's queries. The exact clipping API retains
-    // Clipper for every nonempty result, including wholly contained paths.
+    // ClipEdgesIndex for every nonempty result, including wholly contained paths.
     size_t edge_count = 0;
     for (const ExPolygon& mask : masks) {
         edge_count += mask.contour.points.size();
@@ -242,29 +242,6 @@ bool LocalZClipper::may_intersect(const BoundingBox& subject_bounds) const
                        [&subject_bounds](const BoundingBox& bounds) { return bounds.defined && subject_bounds.overlap(bounds); });
 }
 
-std::vector<const Points*> LocalZClipper::candidates(const BoundingBox& subject_bounds) const
-{
-    std::vector<const Points*> paths;
-    const auto                 overlaps_y = [&subject_bounds](const BoundingBox& bounds) {
-        return bounds.min.y() <= subject_bounds.max.y() && bounds.max.y() >= subject_bounds.min.y();
-    };
-    if (!subject_bounds.defined || !m_bounds.defined || !overlaps_y(m_bounds))
-        return paths;
-    for (size_t i = 0; i < m_polygon_bounds.size(); ++i) {
-        // Retain every polygon overlapping the subject's Y range, even when it
-        // is disjoint in X: its vertices contribute scanlines, which can affect
-        // integer rounding at subject intersections. Include boundary touches
-        // and keep complete polygons/holes in the original mask order.
-        if (m_polygon_bounds[i].defined && overlaps_y(m_polygon_bounds[i])) {
-            const ExPolygon& mask = (*m_masks)[i];
-            paths.push_back(&mask.contour.points);
-            for (const Polygon& hole : mask.holes)
-                paths.push_back(&hole.points);
-        }
-    }
-    return paths;
-}
-
 Polylines LocalZClipper::clip_path(const Polyline& subject, const LocalZClipper* include_masks, const LocalZClipper* exclude_masks)
 {
     Polylines result;
@@ -283,14 +260,11 @@ Polylines LocalZClipper::intersection(const Polyline& subject) const
     Polylines  result;
     const bool cached = m_cache && m_cache->m_impl->find(m_cache_mask, false, provider, result);
     if (!cached) {
-        const auto bounds = get_extents<true>(subject.points);
-        const auto masks  = may_intersect(bounds) ? candidates(bounds) : std::vector<const Points*>{};
-        if (!masks.empty() && !proven_empty(subject.points, false))
-            result = to_polylines(clip(provider, masks, ClipperLib::ctIntersection));
-        // Removing unrelated minima can change Clipper's tie ordering. Preserve
-        // fragment order for equal starting scanlines with a full-mask query.
-        if (m_masks != nullptr && masks.size() != m_path_count && has_scanline_ties(result))
-            result = intersection_pl(Polylines{subject}, *m_masks);
+        if (m_clip_index && subject.points.size() >= 2) {
+            const auto bounds = get_extents<true>(subject.points);
+            if (may_intersect(bounds) && !proven_empty(subject.points, false))
+                result = clip_open_paths(*m_clip_index, provider, true);
+        }
         if (m_cache)
             m_cache->m_impl->insert(m_cache_mask, false, provider, result);
     }
@@ -303,16 +277,16 @@ Polylines LocalZClipper::difference(const Polylines& subject) const
     Polylines  result;
     const bool cached = m_cache && m_cache->m_impl->find(m_cache_mask, true, provider, result);
     if (!cached) {
-        BoundingBox bounds;
-        for (const Polyline& line : subject)
-            bounds.merge(get_extents<true>(line.points));
-        // Even with no candidate masks, let Clipper normalize path direction
-        // and duplicate points exactly as before; returning input would differ.
-        const auto masks = candidates(bounds);
-        if (!std::all_of(subject.begin(), subject.end(), [this](const Polyline& line) { return proven_empty(line.points, true); }))
-            result = to_polylines(clip(provider, masks, ClipperLib::ctDifference));
-        if (m_masks != nullptr && masks.size() != m_path_count && has_scanline_ties(result))
-            result = diff_pl(subject, *m_masks);
+        if (!subject.empty()) {
+            if (!m_clip_index) {
+                result.reserve(subject.size());
+                for (const Polyline& line : subject)
+                    result.emplace_back(line.points);
+            } else if (!std::all_of(subject.begin(), subject.end(),
+                                    [this](const Polyline& line) { return proven_empty(line.points, true); })) {
+                result = clip_open_paths(*m_clip_index, provider, false);
+            }
+        }
         if (m_cache)
             m_cache->m_impl->insert(m_cache_mask, true, provider, result);
     }
@@ -321,19 +295,18 @@ Polylines LocalZClipper::difference(const Polylines& subject) const
 
 bool LocalZClipper::intersects(const Polyline& subject) const
 {
+    if (!m_clip_index || subject.points.size() < 2)
+        return false;
     const auto bounds = get_extents<true>(subject.points);
-    const auto masks  = may_intersect(bounds) ? candidates(bounds) : std::vector<const Points*>{};
-    bool       result = false;
-    if (!masks.empty()) {
-        const auto tree = clip(ClipperUtils::SinglePathProvider(subject.points), masks, ClipperLib::ctIntersection);
-        for (const auto* node = tree.GetFirst(); node != nullptr; node = node->GetNext()) {
-            if (node->Contour.size() >= 2) {
-                result = true;
-                break;
-            }
-        }
-    }
-    return result;
+    if (!may_intersect(bounds) || proven_empty(subject.points, false))
+        return false;
+    const bool                                      is_closed = (subject.points.size() >= 3 && subject.points.front() == subject.points.back());
+    std::vector<ClipperUtils::OpenClipPathInterval> intervals;
+    m_clip_index->clip_path(subject.points, is_closed, ClipperUtils::OpenClipBoundaryRule::Clipper1ExcludeTop, intervals);
+    for (const ClipperUtils::OpenClipPathInterval& iv : intervals)
+        if (iv.inside && iv.p0 != iv.p1)
+            return true;
+    return false;
 }
 
 } // namespace Slic3r

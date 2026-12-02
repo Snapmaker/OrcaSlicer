@@ -8,6 +8,8 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_offset.cpp
 	test_clipper_utils.cpp
 	test_config.cpp
+	test_support_filament_rules.cpp
+	test_preset_collection.cpp
     slicing/test_cpu_preparation.cpp
     slicing/test_local_z_clipper.cpp
     slicing/test_local_z_clip_replay.cpp

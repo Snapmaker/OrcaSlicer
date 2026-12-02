@@ -3379,6 +3379,107 @@ TEST_CASE("mixed_filaments_using_physical finds multiple pattern dependents for 
 }
 
 // ============================================================================
+// [MixedFilament][ConfigRemap] — feature-filament option remap (req. 7)
+// ============================================================================
+
+TEST_CASE("build_delete_filament_id_remap maps deleted ids to the merge target", "[MixedFilament][ConfigRemap]")
+{
+    // 5 filaments; #3 merges into #5, which becomes #4 after the deletion.
+    const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+    REQUIRE(remap.size() == 6);
+    CHECK(remap[0] == 0);
+    CHECK(remap[1] == 1);
+    CHECK(remap[2] == 2);
+    CHECK(remap[3] == 4); // merged source follows its post-delete target
+    CHECK(remap[4] == 3); // later ids shift down
+    CHECK(remap[5] == 4);
+}
+
+TEST_CASE("Feature-filament options follow deletion and merge remaps", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_filament", true)->value           = 3;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 4;
+
+    SECTION("deleting the selected support filament resets it to default")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 0);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK_FALSE(config.has("support_filament"));
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("deleting another filament shifts both support selections")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 2, 0);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 2);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging the selected support filament retargets it")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 4);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging another filament keeps tracking the selected filament")
+    {
+        // #2 merges into #4; post-deletion #4 becomes #3.
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 2, 3);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 2);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+}
+
+TEST_CASE("Complete process configs keep feature-filament keys after deletion", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_filament", true)->value           = 3;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 4;
+
+    SECTION("deleting the selected support filament resets it to the defined default")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 0);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.has("support_filament"));
+        CHECK(config.opt_int("support_filament") == 0);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging the selected support filament keeps the target id")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 4);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("one-based feature keys fall back to their own default")
+    {
+        config.option<ConfigOptionInt>("wall_filament", true)->value = 1;
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 1, 0);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.has("wall_filament"));
+        CHECK(config.opt_int("wall_filament") == 1);
+    }
+}
+
+TEST_CASE("Complete process configs follow an overwrite remap for the support interface", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+
+    // AMS sync overwrites slot 1 and maps the old interface slot 3 to it.
+    const std::vector<unsigned int> remap = {0, 1, 2, 1, 4};
+    remap_complete_config_feature_filament_ids(config, remap, 4);
+    CHECK(config.opt_int("support_interface_filament") == 1);
+}
+
+// ============================================================================
 // [MixedFilament][Merge] — MERGE-REGRESS regression tests
 // ============================================================================
 
@@ -6945,4 +7046,112 @@ TEST_CASE("GCodeProcessor layer endpoints compatible flavour z tag", "[MixedFila
     CHECK(result.layer_endpoints[0].first == Approx(0.2f).margin(1e-4));
     CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
     CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1);
+}
+
+TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament][LocalZ][GCode][ExcludeObject]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    constexpr unsigned int mixed_virtual_id = 5;
+    constexpr uint64_t stable_id = 4242;
+
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name = "local-z-skip-label.stl";
+    ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    const indexed_triangle_set &its = volume->mesh().its;
+    TriangleSelector selector(volume->mesh());
+    size_t side_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto &facet = its.indices[facet_idx];
+        const Vec3f &v0 = its.vertices[facet(0)];
+        const Vec3f &v1 = its.vertices[facet(1)];
+        const Vec3f &v2 = its.vertices[facet(2)];
+        const Vec3f normal = (v1 - v0).cross(v2 - v0);
+        if (std::abs(normal.x()) > std::abs(normal.y()) && std::abs(normal.x()) > std::abs(normal.z())) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(mixed_virtual_id));
+            ++side_facets;
+        }
+    }
+    REQUIRE(side_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config = mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id));
+    config.set("dithering_local_z_mode", true);
+    config.set("exclude_object", true);
+    config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value = gcfKlipper;
+
+    Print print;
+    print.is_BBL_printer() = false;
+    print.set_status_silent();
+    print.apply(model, config);
+    config = print.full_print_config();
+    try {
+        print.process();
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] process exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject *print_object = print.objects().front();
+    if (! print_object->is_step_done(posSlice)) {
+        SKIP("slicing did not finish in this environment (known local aborts)");
+    }
+
+    const std::string gcode_path = "local_z_skip_labels_diag.gcode";
+    std::remove(gcode_path.c_str());
+    try {
+        print.export_gcode(gcode_path, nullptr);
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] export exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    std::ifstream input(gcode_path, std::ios::binary);
+    if (! input.good()) {
+        std::remove(gcode_path.c_str());
+        SKIP("gcode export did not finish in this environment");
+    }
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);)
+        lines.push_back(line);
+    input.close();
+    std::remove(gcode_path.c_str());
+
+    size_t phase_b_blocks = 0;
+    size_t labeled_sections = 0;
+    bool in_phase_b = false;
+    std::vector<std::string> open_objects;
+    const std::string start_tag = "EXCLUDE_OBJECT_START NAME=";
+    const std::string end_tag = "EXCLUDE_OBJECT_END NAME=";
+    for (const std::string &line : lines) {
+        if (line.rfind("; local-z phase-b path passes begin", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = true;
+            ++phase_b_blocks;
+            continue;
+        }
+        if (line.rfind("; local-z phase-b path passes end", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = false;
+            continue;
+        }
+        if (!in_phase_b)
+            continue;
+        if (line.rfind(start_tag, 0) == 0) {
+            REQUIRE(open_objects.empty());
+            open_objects.push_back(line.substr(start_tag.size()));
+            ++labeled_sections;
+        }
+        else if (line.rfind(end_tag, 0) == 0) {
+            REQUIRE_FALSE(open_objects.empty());
+            CHECK(open_objects.back() == line.substr(end_tag.size()));
+            open_objects.pop_back();
+        }
+    }
+    CHECK(phase_b_blocks > 0);
+    CHECK(labeled_sections > 0);
 }

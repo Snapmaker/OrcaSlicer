@@ -649,7 +649,8 @@ static void collect_filament_slots_from_config(
 
 static void collect_filament_slots_from_model_config(
     const ModelConfig& config,
-    int num_filaments, std::set<int>& used_slots_0_based)
+    int num_filaments, std::set<int>& used_slots_0_based,
+    bool collect_support_keys = true)
 {
     // Primary filament (extruder)
     if (config.has("extruder"))
@@ -670,6 +671,9 @@ static void collect_filament_slots_from_model_config(
     };
     for (const char* key : feature_keys)
     {
+        if (!collect_support_keys &&
+            (strcmp(key, "support_filament") == 0 || strcmp(key, "support_interface_filament") == 0))
+            continue;
         if (config.has(key))
         {
             const int val = config.opt_int(key);
@@ -679,57 +683,92 @@ static void collect_filament_slots_from_model_config(
     }
 }
 
-/// \brief Collect the filament slots used through the feature-filament keys (wall/sparse/solid)
-///        of a global (plate-wide) config, under the "Default" semantics.
-/// \details - An explicit object/volume override (>= 1) is collected separately per object.
-///          - A global value >= 1 flows into every volume that has not overridden the key
-///            (neither at volume nor at object level).
-///          - A global "Default" (0) resolves to each non-overriding volume's own filament
-///            (volume "extruder" -> object "extruder" -> filament 1), mirroring the
-///            region-config fallback in region_config_from_model_volume().
-static void collect_feature_filament_slots_from_global_config(
-    const std::vector<const ModelObject*>& objects_on_plate,
-    const DynamicPrintConfig& global_config,
-    int num_filaments,
-    std::set<int>& used_slots_0_based)
+/// \brief Effective support/raft/enforce activity of one config scope.
+/// \details enable_support, raft_layers and enforce_support_layers all make
+///          the print consume the support filaments. enforce_support_layers
+///          generates support for the first N layers even when normal support
+///          is disabled (see its PrintConfig definition), so it must be part
+///          of the activity check or the gates could miss a real support
+///          filament usage.
+struct SupportActivity
 {
-    const std::vector<std::string> feature_keys = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
-    for (const std::string& key : feature_keys) {
-        const ConfigOptionInt* option = global_config.option<ConfigOptionInt>(key);
-        if (option == nullptr)
-            continue;
-        for (const ModelObject* model_object : objects_on_plate) {
-            // An object-level override covers all volumes that do not override the key themselves.
-            if (model_object->config.has(key) && model_object->config.opt_int(key) >= 1)
-                continue;
-            for (const ModelVolume* model_volume : model_object->volumes) {
-                if (model_volume->config.has(key) && model_volume->config.opt_int(key) >= 1)
-                    continue; // volume-level override, collected separately
-                if (option->value >= 1 && option->value <= num_filaments)
-                    used_slots_0_based.insert(option->value - 1);
-                else if (option->value <= 0)
-                    // "Default": the volume's own filament (volume extruder -> object extruder -> 1).
-                    used_slots_0_based.insert(std::max(1, model_volume->extruder_id()) - 1);
-            }
-        }
+    bool enable_support = false;
+    int  raft_layers    = 0;
+    int  enforce_layers = 0;
+
+    bool active() const { return enable_support || raft_layers > 0 || enforce_layers > 0; }
+};
+
+/// \brief Resolve one scope's support activity; keys absent from the scope
+///        fall back to the enclosing scope's values (layer range -> object
+///        -> global), so a range that enables support on its own is honored.
+static SupportActivity effective_support_activity(
+    const ModelConfig& config, const SupportActivity& fallback)
+{
+    SupportActivity out;
+    out.enable_support = config.has("enable_support") ?
+        config.get().opt_bool("enable_support") : fallback.enable_support;
+    out.raft_layers = config.has("raft_layers") ?
+        config.get().opt_int("raft_layers") : fallback.raft_layers;
+    out.enforce_layers = config.has("enforce_support_layers") ?
+        config.get().opt_int("enforce_support_layers") : fallback.enforce_layers;
+    return out;
+}
+
+/// \brief Global support activity from the canonical merged config.
+static SupportActivity global_support_activity(const DynamicPrintConfig& full_cfg)
+{
+    SupportActivity out;
+    out.enable_support = full_cfg.has("enable_support") ? full_cfg.opt_bool("enable_support") : false;
+    out.raft_layers    = full_cfg.has("raft_layers") ? full_cfg.opt_int("raft_layers") : 0;
+    out.enforce_layers = full_cfg.has("enforce_support_layers") ? full_cfg.opt_int("enforce_support_layers") : 0;
+    return out;
+}
+
+/// \brief Resolve a global filament-feature slot (1-based) from the canonical
+///        merged config.
+/// \details The source is PresetBundle::full_config() - the exact merge the
+///          slicing pipeline consumes (defaults -> edited print preset ->
+///          printer preset -> project config), rebuilt from the edited
+///          presets on every call, so it is never stale and never carries
+///          object-scope values. The Plater working config must NOT be used
+///          here: object-scope edits leak their aggregated
+///          "global + object overrides" copy into it (see the root-cause fix
+///          in TabPrint::update), and a support_filament set on ONE object
+///          would then be applied to EVERY plate by the gates.
+/// \return 1-based slot, or 0 when the value is unset/out of range ("Default").
+static int filament_feature_slot_from_config(
+    const DynamicPrintConfig& full_cfg, const char* key, int num_filaments)
+{
+    const ConfigOptionInt* option = full_cfg.option<ConfigOptionInt>(key);
+    if (option == nullptr) {
+        // Defensive only: full_config() applies FullPrintConfig::defaults()
+        // first, so every print key exists there.
+        const ConfigOptionDef* def = print_config_def.get(key);
+        if (def != nullptr && def->default_value.get() != nullptr)
+            option = dynamic_cast<const ConfigOptionInt*>(def->default_value.get());
     }
+    if (option == nullptr || option->value < 1 || option->value > num_filaments)
+        return 0;
+    return option->value;
 }
 
 /// \brief Collect the 0-based filament slots actually used by objects on the given plate.
 /// \details Mirrors the slot-collection block of Plater::check_filament_temp_mixing so that
 ///          cold-plate incompatibility checking uses the same definition of "used filament".
 ///          Includes: plate config, per-object/volume configs, height-range modifier configs
-///          (layer_config_ranges), plus Plater working config
-///          (wipe_tower / support / wall / infill defaults when any object uses extruder=0).
-/// \param[in]  plate                 Non-null target plate.
-/// \param[in]  num_filaments         Total number of filaments in the current configuration.
-/// \param[in]  plater_working_config The Plater's current working config (this->config()).
-/// \param[in]  full_cfg              Merged full config (for resolving the global default extruder).
-/// \param[out] used_slots_0_based    Populated with every 0-based filament slot referenced on the plate.
+///          (layer_config_ranges), plus global feature defaults from the authoritative
+///          edited preset (wipe tower always; support only when support/raft is generated
+///          on the plate; wall / infill defaults when any object uses extruder=0).
+///          The Plater working config is deliberately NOT consulted: it is polluted by
+///          object-scope edits (see filament_feature_slot_from_config).
+/// \param[in]  plate              Non-null target plate.
+/// \param[in]  num_filaments      Total number of filaments in the current configuration.
+/// \param[in]  full_cfg           Merged full config (for resolving the global default extruder).
+/// \param[out] used_slots_0_based Populated with every 0-based filament slot referenced on the plate.
 static void collect_used_filament_slots_on_plate(
     PartPlate* plate,
     int num_filaments,
-    const DynamicPrintConfig* plater_working_config,
     const DynamicPrintConfig& full_cfg,
     std::set<int>& used_slots_0_based)
 {
@@ -739,27 +778,37 @@ static void collect_used_filament_slots_on_plate(
     // Plate-local config
     collect_filament_slots_from_config(*plate->config(), num_filaments, used_slots_0_based);
 
+    // Global support/raft state from the canonical merged config; see
+    // filament_feature_slot_from_config for why the Plater working config
+    // must not be read here.
+    const SupportActivity global_activity = global_support_activity(full_cfg);
+
     // Per-object + per-volume config
     bool uses_default_extruder = false;
-    std::vector<const ModelObject*> objects_on_plate;
+    bool support_active_on_plate = false;
     for (size_t obj_idx = 0; obj_idx < wxGetApp().model().objects.size(); ++obj_idx) {
         const ModelObject* model_object = wxGetApp().model().objects[obj_idx];
         if (!model_object_is_on_plate(plate, obj_idx, model_object))
             continue;
-        objects_on_plate.push_back(model_object);
-        collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based);
+        const SupportActivity object_activity = effective_support_activity(model_object->config, global_activity);
+        if (object_activity.active())
+            support_active_on_plate = true;
+        collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based, object_activity.active());
 
         // Height range modifiers override the extruder / feature filaments for
         // a z band; their configs live in layer_config_ranges, not in
-        // object/volume configs.
-        for (const auto& layer_range : model_object->layer_config_ranges)
-            collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based);
+        // object/volume configs. Support activity is re-evaluated per range
+        // against the object's effective values.
+        for (const auto& layer_range : model_object->layer_config_ranges) {
+            const SupportActivity range_activity = effective_support_activity(layer_range.second, object_activity);
+            collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based, range_activity.active());
+        }
 
         if (!model_object->config.has("extruder") || model_object->config.extruder() == 0)
             uses_default_extruder = true;
 
         for (const ModelVolume* model_volume : model_object->volumes) {
-            collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based);
+            collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based, object_activity.active());
             for (int extruder_id : model_volume->get_extruders()) {
                 if (extruder_id >= 1 && extruder_id <= num_filaments)
                     used_slots_0_based.insert(extruder_id - 1);
@@ -767,21 +816,34 @@ static void collect_used_filament_slots_on_plate(
         }
     }
 
-    // Plater working config — global features (always apply) + feature-specific
-    // keys (resolved per object: global value or the object's own filament for "Default").
-    if (plater_working_config != nullptr) {
-        static const std::vector<const char*> always_collect = {"wipe_tower_filament", "support_filament", "support_interface_filament"};
-        for (const char* key : always_collect) {
-            const ConfigOptionInt* option = plater_working_config->option<ConfigOptionInt>(key);
-            if (option != nullptr && option->value >= 1 && option->value <= num_filaments)
-                used_slots_0_based.insert(option->value - 1);
+    // Global feature filaments from the canonical merged config (see
+    // check_filament_temp_mixing for the rationale).
+    {
+        const int wipe_tower_slot = filament_feature_slot_from_config(full_cfg, "wipe_tower_filament", num_filaments);
+        if (wipe_tower_slot >= 1)
+            used_slots_0_based.insert(wipe_tower_slot - 1);
+
+        if (support_active_on_plate) {
+            const int support_slot = filament_feature_slot_from_config(full_cfg, "support_filament", num_filaments);
+            if (support_slot >= 1)
+                used_slots_0_based.insert(support_slot - 1);
+            const int support_interface_slot = filament_feature_slot_from_config(full_cfg, "support_interface_filament", num_filaments);
+            if (support_interface_slot >= 1)
+                used_slots_0_based.insert(support_interface_slot - 1);
         }
 
-        collect_feature_filament_slots_from_global_config(objects_on_plate, *plater_working_config, num_filaments, used_slots_0_based);
+        if (uses_default_extruder) {
+            static const std::vector<const char*> default_keys = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+            for (const char* key : default_keys) {
+                const int slot = filament_feature_slot_from_config(full_cfg, key, num_filaments);
+                if (slot >= 1)
+                    used_slots_0_based.insert(slot - 1);
+            }
+        }
     }
 
     // Resolve the global default extruder if any object on this plate uses extruder=0.
-    // plater_working_config does not include "extruder"; read from full_cfg instead.
+    // The edited preset does not carry "extruder"; read from full_cfg instead.
     if (uses_default_extruder) {
         const ConfigOptionInt* extruder_opt = full_cfg.option<ConfigOptionInt>("extruder");
         if (extruder_opt != nullptr && extruder_opt->value >= 1 && extruder_opt->value <= num_filaments)
@@ -22505,22 +22567,37 @@ bool Plater::check_filament_temp_mixing(int plate_index, FilamentTempMixingDetai
         const int num_filaments = static_cast<int>(filament_type_option->values.size());
         collect_filament_slots_from_config(*plate->config(), num_filaments, used_slots_0_based);
 
+        // Global support/raft state from the canonical merged config (see
+        // filament_feature_slot_from_config: the Plater working config may
+        // carry object-scope overrides and must not be read here).
+        const SupportActivity global_activity = global_support_activity(full_cfg);
+
         // ModelObject config
         bool uses_default_extruder = false;
-        std::vector<const ModelObject*> objects_on_plate;
+        bool support_active_on_plate = false;
         for (size_t obj_idx = 0; obj_idx < wxGetApp().model().objects.size(); ++obj_idx)
         {
             const ModelObject* model_object = wxGetApp().model().objects[obj_idx];
             if (!model_object_is_on_plate(plate, obj_idx, model_object))
                 continue;
-            objects_on_plate.push_back(model_object);
-            collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based);
+            // Support filaments only count when this object actually
+            // generates support, raft or enforced support; an inert leftover
+            // override must not pull its filament into the used set.
+            const SupportActivity object_activity = effective_support_activity(model_object->config, global_activity);
+            if (object_activity.active())
+                support_active_on_plate = true;
+            collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based, object_activity.active());
 
             // Height range modifiers override the extruder / feature filaments
             // for a z band; their configs live in layer_config_ranges, not in
-            // object/volume configs.
+            // object/volume configs. A range may also flip support on/off for
+            // its band, so its activity is re-evaluated against the object's
+            // effective values.
             for (const auto& layer_range : model_object->layer_config_ranges)
-                collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based);
+            {
+                const SupportActivity range_activity = effective_support_activity(layer_range.second, object_activity);
+                collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based, range_activity.active());
+            }
 
             if (!model_object->config.has("extruder") || model_object->config.extruder() == 0)
                 uses_default_extruder = true;
@@ -22528,7 +22605,7 @@ bool Plater::check_filament_temp_mixing(int plate_index, FilamentTempMixingDetai
             // ModelVolume config
             for (const ModelVolume* model_volume : model_object->volumes)
             {
-                collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based);
+                collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based, object_activity.active());
                 for (int extruder_id : model_volume->get_extruders())
                 {
                     if (extruder_id >= 1 && extruder_id <= num_filaments)
@@ -22537,22 +22614,41 @@ bool Plater::check_filament_temp_mixing(int plate_index, FilamentTempMixingDetai
             }
         }
 
-        // Collect from the Plater working config:
-        // - Global features (wipe tower, support) always apply → always collected.
-        // - Feature-specific keys (wall_filament, infill) are resolved per object:
-        //   the global value flows into objects that have not overridden the key,
-        //   and a global "Default" (0) resolves to each object's own filament.
+        // Global feature filaments, read from the canonical merged config.
+        // The Plater working config is polluted by object-scope edits (see
+        // filament_feature_slot_from_config) and must not be used here.
+        // - wipe_tower_filament cannot be overridden per object → always applies.
+        // - support_filament / support_interface_filament are per-object
+        //   overridable; object overrides were collected above, so only the
+        //   global default for non-overriding objects is added here, and only
+        //   when support/raft is actually generated on this plate.
         {
-            // Always collect: features that cannot be overridden per-object.
-            static const std::vector<const char*> always_collect = {"wipe_tower_filament", "support_filament", "support_interface_filament"};
-            for (const char* key : always_collect)
+            const int wipe_tower_slot = filament_feature_slot_from_config(full_cfg, "wipe_tower_filament", num_filaments);
+            if (wipe_tower_slot >= 1)
+                used_slots_0_based.insert(wipe_tower_slot - 1);
+
+            if (support_active_on_plate)
             {
-                const ConfigOptionInt* option = this->config()->option<ConfigOptionInt>(key);
-                if (option != nullptr && option->value >= 1 && option->value <= num_filaments)
-                    used_slots_0_based.insert(option->value - 1);
+                const int support_slot = filament_feature_slot_from_config(full_cfg, "support_filament", num_filaments);
+                if (support_slot >= 1)
+                    used_slots_0_based.insert(support_slot - 1);
+                const int support_interface_slot = filament_feature_slot_from_config(full_cfg, "support_interface_filament", num_filaments);
+                if (support_interface_slot >= 1)
+                    used_slots_0_based.insert(support_interface_slot - 1);
             }
 
-            collect_feature_filament_slots_from_global_config(objects_on_plate, *this->config(), num_filaments, used_slots_0_based);
+            // If any object uses e=0, the global process defaults for
+            // wall / infill extruders apply and must be collected.
+            if (uses_default_extruder)
+            {
+                static const std::vector<const char*> default_keys = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+                for (const char* key : default_keys)
+                {
+                    const int slot = filament_feature_slot_from_config(full_cfg, key, num_filaments);
+                    if (slot >= 1)
+                        used_slots_0_based.insert(slot - 1);
+                }
+            }
         }
 
         // Resolve the global default extruder if any object on this plate
@@ -22830,26 +22926,36 @@ bool Plater::check_flow_ratio_zero(int plate_index, FlowRatioZeroDetail& detail)
         const int num_filaments = static_cast<int>(filament_type_option->values.size());
         collect_filament_slots_from_config(*plate->config(), num_filaments, used_slots_0_based);
 
+        // Global support/raft state from the canonical merged config; see
+        // filament_feature_slot_from_config for why the Plater working
+        // config must not be read here.
+        const SupportActivity global_activity = global_support_activity(full_cfg);
+
         bool uses_default_extruder = false;
-        std::vector<const ModelObject*> objects_on_plate;
+        bool support_active_on_plate = false;
         for (size_t obj_idx = 0; obj_idx < wxGetApp().model().objects.size(); ++obj_idx) {
             const ModelObject* model_object = wxGetApp().model().objects[obj_idx];
             if (!model_object_is_on_plate(plate, obj_idx, model_object))
                 continue;
-            objects_on_plate.push_back(model_object);
-            collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based);
+            const SupportActivity object_activity = effective_support_activity(model_object->config, global_activity);
+            if (object_activity.active())
+                support_active_on_plate = true;
+            collect_filament_slots_from_model_config(model_object->config, num_filaments, used_slots_0_based, object_activity.active());
 
             // Height range modifiers override the extruder / feature filaments
             // for a z band; their configs live in layer_config_ranges, not in
-            // object/volume configs.
-            for (const auto& layer_range : model_object->layer_config_ranges)
-                collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based);
+            // object/volume configs. Support activity is re-evaluated per
+            // range against the object's effective values.
+            for (const auto& layer_range : model_object->layer_config_ranges) {
+                const SupportActivity range_activity = effective_support_activity(layer_range.second, object_activity);
+                collect_filament_slots_from_model_config(layer_range.second, num_filaments, used_slots_0_based, range_activity.active());
+            }
 
             if (!model_object->config.has("extruder") || model_object->config.extruder() == 0)
                 uses_default_extruder = true;
 
             for (const ModelVolume* model_volume : model_object->volumes) {
-                collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based);
+                collect_filament_slots_from_model_config(model_volume->config, num_filaments, used_slots_0_based, object_activity.active());
                 for (int extruder_id : model_volume->get_extruders()) {
                     if (extruder_id >= 1 && extruder_id <= num_filaments)
                         used_slots_0_based.insert(extruder_id - 1);
@@ -22857,15 +22963,30 @@ bool Plater::check_flow_ratio_zero(int plate_index, FlowRatioZeroDetail& detail)
             }
         }
 
+        // Global feature filaments from the canonical merged config (see
+        // check_filament_temp_mixing for the rationale).
         {
-            static const std::vector<const char*> always_collect = {"wipe_tower_filament", "support_filament", "support_interface_filament"};
-            for (const char* key : always_collect) {
-                const ConfigOptionInt* option = this->config()->option<ConfigOptionInt>(key);
-                if (option != nullptr && option->value >= 1 && option->value <= num_filaments)
-                    used_slots_0_based.insert(option->value - 1);
+            const int wipe_tower_slot = filament_feature_slot_from_config(full_cfg, "wipe_tower_filament", num_filaments);
+            if (wipe_tower_slot >= 1)
+                used_slots_0_based.insert(wipe_tower_slot - 1);
+
+            if (support_active_on_plate) {
+                const int support_slot = filament_feature_slot_from_config(full_cfg, "support_filament", num_filaments);
+                if (support_slot >= 1)
+                    used_slots_0_based.insert(support_slot - 1);
+                const int support_interface_slot = filament_feature_slot_from_config(full_cfg, "support_interface_filament", num_filaments);
+                if (support_interface_slot >= 1)
+                    used_slots_0_based.insert(support_interface_slot - 1);
             }
 
-            collect_feature_filament_slots_from_global_config(objects_on_plate, *this->config(), num_filaments, used_slots_0_based);
+            if (uses_default_extruder) {
+                static const std::vector<const char*> default_keys = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+                for (const char* key : default_keys) {
+                    const int slot = filament_feature_slot_from_config(full_cfg, key, num_filaments);
+                    if (slot >= 1)
+                        used_slots_0_based.insert(slot - 1);
+                }
+            }
         }
 
         if (uses_default_extruder) {
@@ -22986,7 +23107,7 @@ Plater::ColdPlateCompatResult Plater::get_cold_plate_compat_state(int plate_inde
     // Collect used slots once (shared with filament_temp_mixing for parity).
     std::set<int> used_slots_0_based;
     const int num_filaments = static_cast<int>(filament_type_option->values.size());
-    collect_used_filament_slots_on_plate(plate, num_filaments, this->config(), full_cfg, used_slots_0_based);
+    collect_used_filament_slots_on_plate(plate, num_filaments, full_cfg, used_slots_0_based);
     if (used_slots_0_based.empty())
         return result;
 

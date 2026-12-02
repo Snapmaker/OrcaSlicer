@@ -7,6 +7,7 @@
 #include "MixedFilamentBadge.hpp"
 #include "MixedFilamentColorMapPanel.hpp"
 #include "MixedColorMatchHelpers.hpp"
+#include "SupportFilamentDialogs.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp" // kFullSpectrumSlotCount (recommended slot write-back)
 #include "libslic3r/Config.hpp"
 #include "libslic3r/MixedFilament.hpp"
@@ -14,6 +15,7 @@
 #include "libslic3r/filament_mixer.h"
 #include "common_func/common_func.hpp"
 #include "slic3r/Utils/SnapLogClient.hpp"
+#include "slic3r/Utils/SnapTelemetry.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -229,6 +231,179 @@ static const std::pair<unsigned int, unsigned int> THUMBNAIL_SIZE_3MF = { 512, 5
 
 namespace Slic3r {
 namespace GUI {
+
+static void report_file_import_result(const std::vector<fs::path>& input_files, bool success, const std::string& source)
+{
+    if (success)
+        return;
+    const SnapLog::v1::SnapLogExt ext{
+        {
+            {"source", source.empty() ? "other" : source},
+            {"fileType", SnapTelemetry::file_types(input_files)},
+            {"fileCount", std::to_string(input_files.size())},
+            {"success", SnapTelemetry::bool_value(success)},
+            {"reason", success ? "" : "cancelled_or_failed"},
+        },
+    };
+    SNAP_LOG_WARNING(SnapLog::v1::SnapEvent::FILE_IMPORT_RESULT, ext, "file import failed");
+}
+
+static std::string telemetry_printer_model();
+static size_t     telemetry_filament_count();
+
+static void report_project_save_result(const fs::path& path, bool success, bool save_as)
+{
+    if (success)
+        return;
+    const SnapLog::v1::SnapLogExt ext{
+        {
+            {"fileType", "3mf"},
+            {"fileSizeBytes", SnapTelemetry::file_size_bytes(path)},
+            {"success", SnapTelemetry::bool_value(success)},
+            {"result", SnapTelemetry::operation_result(success)},
+            {"reason", success ? "" : "save_failed"},
+            {"saveAs", SnapTelemetry::bool_value(save_as)},
+            {"plateCount", std::to_string(wxGetApp().plater()->get_partplate_list().get_plate_count())},
+            {"objectCount", std::to_string(wxGetApp().plater()->model().objects.size())},
+            {"printerModel", telemetry_printer_model()},
+        },
+    };
+    SNAP_LOG_WARNING(SnapLog::v1::SnapEvent::PROJECT_SAVE_RESULT, ext, "project save failed");
+}
+
+static void report_gcode_3mf_export_result(const fs::path& path, bool success)
+{
+    if (success)
+        return;
+    const SnapLog::v1::SnapLogExt ext{
+        {
+            {"fileType", "gcode.3mf"},
+            {"fileSizeBytes", SnapTelemetry::file_size_bytes(path)},
+            {"success", SnapTelemetry::bool_value(success)},
+            {"result", SnapTelemetry::operation_result(success)},
+            {"reason", success ? "" : "export_failed"},
+            {"plateCount", std::to_string(wxGetApp().plater()->get_partplate_list().get_plate_count())},
+            {"objectCount", std::to_string(wxGetApp().plater()->model().objects.size())},
+            {"filamentCount", std::to_string(telemetry_filament_count())},
+            {"printerModel", telemetry_printer_model()},
+        },
+    };
+    SNAP_LOG_WARNING(SnapLog::v1::SnapEvent::GCODE_EXPORT_RESULT, ext, "gcode 3mf export failed");
+}
+
+class ScopedFileImportTelemetry
+{
+public:
+    ScopedFileImportTelemetry(std::vector<fs::path> files, std::string source)
+        : m_files(std::move(files)), m_source(std::move(source))
+    {}
+
+    void set_success(bool success) { m_success = success; }
+
+    ~ScopedFileImportTelemetry()
+    {
+        // A zip drop is reported once by the outer load_files(); the extracted
+        // archive members are a sub-import and must not emit a second event.
+        if (m_source != "archive_sub_import")
+            report_file_import_result(m_files, m_success, m_source);
+    }
+
+private:
+    std::vector<fs::path> m_files;
+    std::string           m_source;
+    bool                  m_success = false;
+};
+
+static std::string telemetry_printer_model()
+{
+    try {
+        auto& preset_bundle = *wxGetApp().preset_bundle;
+        return preset_bundle.printers.get_edited_preset().get_printer_type(&preset_bundle);
+    } catch (...) {
+        return "";
+    }
+}
+
+static std::string telemetry_filament_types()
+{
+    try {
+        const auto* option = wxGetApp().preset_bundle->project_config.option<ConfigOptionStrings>("filament_type");
+        return option ? SnapTelemetry::filament_types(option->values) : "";
+    } catch (...) {
+        return "";
+    }
+}
+
+static size_t telemetry_filament_count()
+{
+    try {
+        return wxGetApp().preset_bundle->filament_presets.size();
+    } catch (...) {
+        return 0;
+    }
+}
+
+static std::string telemetry_process_preset_type()
+{
+    try {
+        return SnapTelemetry::preset_type(wxGetApp().preset_bundle->prints.get_edited_preset().is_system);
+    } catch (...) {
+        return "";
+    }
+}
+
+static std::string telemetry_infill_pattern()
+{
+    try {
+        const auto value = wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_enum<InfillPattern>("sparse_infill_pattern");
+        return ConfigOptionEnum<InfillPattern>::get_enum_names().at(value);
+    } catch (...) {
+        return "";
+    }
+}
+
+static std::string telemetry_infill_density()
+{
+    try {
+        const auto* option = wxGetApp().preset_bundle->prints.get_edited_preset().config.option<ConfigOptionPercent>("sparse_infill_density");
+        return option ? SnapTelemetry::number(option->value, 2) : "";
+    } catch (...) {
+        return "";
+    }
+}
+
+static std::string telemetry_support_type()
+{
+    try {
+        const auto value = wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_enum<SupportType>("support_type");
+        return ConfigOptionEnum<SupportType>::get_enum_names().at(value);
+    } catch (...) {
+        return "";
+    }
+}
+
+static std::string telemetry_bed_type()
+{
+    try {
+        const auto value = wxGetApp().preset_bundle->project_config.opt_enum<BedType>("curr_bed_type");
+        const auto* keys = print_config_def.get("curr_bed_type")->enum_keys_map;
+        for (const auto& item : *keys) {
+            if (item.second == value)
+                return item.first;
+        }
+    } catch (...) {
+    }
+    return "";
+}
+
+static void report_mix_color_used(const std::string& entry)
+{
+    const SnapLog::v1::SnapLogExt ext{{
+        {"entry", entry},
+        {"printerModel", telemetry_printer_model()},
+    }};
+    SNAP_LOG_INFO(SnapLog::v1::SnapEvent::MIX_COLOR_USED, ext, "mix color used");
+}
 
 static void handle_newer_3mf_schema(wxWindow* parent,
                                     const DynamicPrintConfig& config)
@@ -1293,6 +1468,18 @@ struct Sidebar::priv
     std::shared_ptr<NozzleSyncState> nozzle_sync_state = std::make_shared<NozzleSyncState>();
 
     wxPanel *scrolled;
+    // Inert target for the focus parked by clicks on blank space inside the sidebar's boxes (see
+    // park_focus_on_click). A plain window without wxTAB_TRAVERSAL, so it neither forwards the
+    // focus into a child control nor paints a focused state of its own.
+    wxWindow* focus_sink = nullptr;
+    // Blank-space clicks on a sidebar panel must not let the default handling focus that panel:
+    // a wxTAB_TRAVERSAL panel forwards the focus to the child that had it last (or to the first
+    // focusable one), which relights a combo box. Consume the click and park the focus on
+    // focus_sink instead. No Skip(): eating the event is what keeps the default handling out.
+    void park_focus_on_click(wxWindow* w)
+    {
+        w->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { focus_sink->SetFocus(); });
+    }
     PlaterPresetComboBox *combo_print;
     std::vector<PlaterPresetComboBox*> combos_filament;
     int editing_filament = -1;
@@ -2164,8 +2351,16 @@ Sidebar::Sidebar(Plater *parent)
     Choice::register_dynamic_list("solid_infill_filament", &dynamic_filament_list);
     Choice::register_dynamic_list("wipe_tower_filament", &dynamic_filament_list);
 
+    // Inert focus target for the blank-space-click binds below; created before the content panel so
+    // it stays below everything and never receives a click itself.
+    p->focus_sink = new wxWindow(this, wxID_ANY, wxDefaultPosition, wxSize(1, 1));
+    // Never a keyboard-navigation stop: the sink must be reachable only by the programmatic
+    // SetFocus from park_focus_on_click, never by Tab/Shift+Tab walking the sidebar.
+    p->focus_sink->DisableFocusFromKeyboard();
+
     p->scrolled = new wxPanel(this);
     p->scrolled->SetBackgroundColour(*wxWHITE);
+    p->park_focus_on_click(p->scrolled);
 
 
     SetFont(wxGetApp().normal_font());
@@ -2200,6 +2395,10 @@ Sidebar::Sidebar(Plater *parent)
         p->m_panel_printer_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
         p->m_panel_printer_title->SetBackgroundColor(title_bg);
         p->m_panel_printer_title->SetBackgroundColor2(0xF1F1F1);
+        // StaticBox is a plain wxWindow (no container forwarding), so a blank click here would
+        // leave the focus invisibly on the title; park it on the sink so the control being edited
+        // is defocused to the documented inert target.
+        p->park_focus_on_click(p->m_panel_printer_title);
 
         p->m_printer_icon = new ScalableButton(p->m_panel_printer_title, wxID_ANY, "printer");
         p->m_text_printer_settings = new Label(p->m_panel_printer_title, _L("Printer"), LB_PROPAGATE_MOUSE_EVENT);
@@ -2282,6 +2481,7 @@ Sidebar::Sidebar(Plater *parent)
         /*************************** 2. add printer content ************************/
         p->m_panel_printer_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
         p->m_panel_printer_content->SetBackgroundColour(wxColour(255, 255, 255));
+        p->park_focus_on_click(p->m_panel_printer_content);
 
         StateColor panel_bd_col(std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Pressed),
                                 std::pair<wxColour, int>(wxColour(0x00AE42), StateColor::Hovered),
@@ -2440,6 +2640,7 @@ Sidebar::Sidebar(Plater *parent)
         StaticBox* nozzle_container = new StaticBox(p->m_panel_printer_content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                                     wxTAB_TRAVERSAL | wxBORDER_NONE);
         nozzle_container->SetCornerRadius(8);
+        p->park_focus_on_click(nozzle_container);
         // nozzle_container->SetBorderColor(panel_bd_col);
 
         // 创建notebook
@@ -2463,6 +2664,9 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_filament_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_filament_title->SetBackgroundColor(title_bg);
     p->m_panel_filament_title->SetBackgroundColor2(0xF1F1F1);
+    // Blank-space clicks on the title bar park the focus on the sink; the LEFT_UP handler below
+    // keeps collapsing/expanding the section.
+    p->park_focus_on_click(p->m_panel_filament_title);
     p->m_panel_filament_title->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent &e)
     {
         if (e.GetPosition().x > (p->m_flushing_volume_btn->IsShown()
@@ -2563,6 +2767,7 @@ Sidebar::Sidebar(Plater *parent)
             dlg.ShowModal();
             return;
         }
+        report_mix_color_used("add_mix");
         MixedFilamentBatchDialog dlg(this);
         if (dlg.ShowModal() != wxID_OK) return;
         const BatchMatchResult& result = dlg.GetResult();
@@ -3020,6 +3225,7 @@ Sidebar::Sidebar(Plater *parent)
     // add filament content
     p->m_panel_filament_content = new wxPanel( p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
     p->m_panel_filament_content->SetBackgroundColour( wxColour( 255, 255, 255 ) );
+    p->park_focus_on_click(p->m_panel_filament_content);
 
     //wxBoxSizer* bSizer_filament_content;
     //bSizer_filament_content = new wxBoxSizer( wxHORIZONTAL );
@@ -3034,6 +3240,9 @@ Sidebar::Sidebar(Plater *parent)
     p->m_scrolled_filaments->SetBackgroundColour(*wxWHITE);
     p->m_panel_scrolled_filament_content = new wxPanel(p->m_scrolled_filaments, wxID_ANY);
     p->m_panel_scrolled_filament_content->SetBackgroundColour(*wxWHITE);
+    // Blank-space clicks between/around the filament rows must not land on one of the row combos.
+    p->park_focus_on_click(p->m_scrolled_filaments);
+    p->park_focus_on_click(p->m_panel_scrolled_filament_content);
     p->m_panel_scrolled_filament_content->SetSizer(p->sizer_filaments);
     auto* scrolled_fila_sizer = new wxBoxSizer(wxVERTICAL);
     scrolled_fila_sizer->Add(p->m_panel_scrolled_filament_content, 0, wxEXPAND);
@@ -3087,6 +3296,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_physical_filaments_title->SetBackgroundColor2(0xF1F1F1);
     p->m_panel_physical_filaments_title->SetMinSize(wxSize(-1, FromDIP(30)));
     p->m_panel_physical_filaments_title->SetMaxSize(wxSize(-1, FromDIP(30)));
+    p->park_focus_on_click(p->m_panel_physical_filaments_title);
     p->m_filament_icon = new ScalableButton(p->m_panel_physical_filaments_title, wxID_ANY, "filament");
     auto* physical_label = new Label(p->m_panel_physical_filaments_title, _L("Filaments"), LB_PROPAGATE_MOUSE_EVENT);
     auto* h_physical_title = new wxBoxSizer(wxHORIZONTAL);
@@ -3167,6 +3377,7 @@ Sidebar::Sidebar(Plater *parent)
     p->m_panel_mixed_filaments_title = new StaticBox(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxBORDER_NONE);
     p->m_panel_mixed_filaments_title->SetBackgroundColor(title_bg);
     p->m_panel_mixed_filaments_title->SetBackgroundColor2(0xF1F1F1);
+    p->park_focus_on_click(p->m_panel_mixed_filaments_title);
 
     // Create icon
     p->m_mixed_filaments_icon = new ScalableButton(p->m_panel_mixed_filaments_title, wxID_ANY, "filament");
@@ -3192,6 +3403,7 @@ Sidebar::Sidebar(Plater *parent)
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
             m_scrolled_sizer->Layout();
+            report_mix_color_used("add_gradient");
         }
     });
 
@@ -3220,6 +3432,7 @@ Sidebar::Sidebar(Plater *parent)
                 opt->value = mgr.serialize_custom_entries();
             update_mixed_filament_panel(false);
             m_scrolled_sizer->Layout();
+            report_mix_color_used("add_pattern");
         }
     });
 
@@ -3267,6 +3480,7 @@ Sidebar::Sidebar(Plater *parent)
             opt->value = mgr.serialize_custom_entries();
         update_mixed_filament_panel(false);
         m_scrolled_sizer->Layout();
+        report_mix_color_used("add_color");
     });
 
     // Create "Add Color" button
@@ -3298,6 +3512,7 @@ Sidebar::Sidebar(Plater *parent)
 
     // Create content panel (collapsible)
     p->m_panel_mixed_filaments_content = new wxPanel(p->scrolled, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
+    p->park_focus_on_click(p->m_panel_mixed_filaments_content);
     {
         const bool is_dark = wxGetApp().dark_mode();
         p->m_panel_mixed_filaments_content->SetBackgroundColour(is_dark ? wxColour(45, 45, 49) : wxColour(255, 255, 255));
@@ -6248,6 +6463,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
     p->m_panel_color_mix_title->SetBackgroundColor2(0xF1F1F1);
     p->m_panel_color_mix_title->SetMinSize(wxSize(-1, FromDIP(30)));
     p->m_panel_color_mix_title->SetMaxSize(wxSize(-1, FromDIP(30)));
+    p->park_focus_on_click(p->m_panel_color_mix_title);
 
     p->m_color_mix_icon = new ScalableButton(p->m_panel_color_mix_title, wxID_ANY, "color_palette");
     auto* label = new Label(p->m_panel_color_mix_title, _L("Color Mixing"), LB_PROPAGATE_MOUSE_EVENT);
@@ -6285,6 +6501,9 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
     // Content panel — match physical filament content panel (sizer set dynamically in update)
     p->m_panel_color_mix_content = new wxPanel(p->m_scrolled_color_mix, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
     p->m_panel_color_mix_content->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
+    // Blank-space clicks between/around the mixed filament rows must not land on a combo box.
+    p->park_focus_on_click(p->m_scrolled_color_mix);
+    p->park_focus_on_click(p->m_panel_color_mix_content);
 
     // Add content panel to scrolled window
     auto* scrolled_sizer = new wxBoxSizer(wxVERTICAL);
@@ -7633,6 +7852,11 @@ void Sidebar::merge_mixed_filament(size_t from_id, size_t to_id,
     
     BOOST_LOG_TRIVIAL(info) << "Mixed filament merge completed. Total filaments after: " << total_after;
     
+    // The merge remap may have changed feature-filament options in the edited
+    // process preset; refresh the Params tab like the plain delete path does.
+    if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+        print_tab->update();
+
     // Update UI
     update_color_mix_panel();
     if (!skip_update) {
@@ -7899,12 +8123,35 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
         auto guard_config_ref = [&kept_mixed, num_physical](const ModelConfig &cfg) {
             if (cfg.has("extruder") && cfg.extruder() > static_cast<int>(num_physical))
                 kept_mixed.push_back(static_cast<unsigned int>(cfg.extruder()));
+            // Feature-filament overrides accept mixed virtual ids just like
+            // "extruder"; a row referenced by any of them must survive cleanup.
+            for (const std::string &key : mixed_filament_feature_keys()) {
+                if (!cfg.has(key))
+                    continue;
+                const int id = cfg.opt_int(key);
+                if (id > static_cast<int>(num_physical))
+                    kept_mixed.push_back(static_cast<unsigned int>(id));
+            }
         };
         guard_config_ref(mo->config);
         for (const ModelVolume *mv : mo->volumes)
             guard_config_ref(mv->config);
         for (const auto &lr : mo->layer_config_ranges)
             guard_config_ref(lr.second);
+    }
+
+    // Preset-level feature-filament references pin a mixed row the same way:
+    // batch cleanup must not silently reset a support/interface selection that
+    // is still in use.
+    {
+        const DynamicPrintConfig &print_config = pb->prints.get_edited_preset().config;
+        for (const std::string &key : mixed_filament_feature_keys()) {
+            if (!print_config.has(key))
+                continue;
+            const int id = print_config.opt_int(key);
+            if (id > static_cast<int>(num_physical))
+                kept_mixed.push_back(static_cast<unsigned int>(id));
+        }
     }
 
     // A rejected match leaves its original assignment in the model. Its physical
@@ -8157,43 +8404,34 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
                 if (mv->type() == ModelVolumeType::MODEL_PART)
                     mv->remap_extruder_ids(t3_total, state_map);
 
-        // Config "extruder" references (object/volume/layer) must follow the same
-        // remap as painting — remap_extruder_ids above touches triangle data only,
-        // so a config entry on a mixed row would stay on its stale pre-deletion id
-        // (the config side of the merged-slot regression). In the table, physical
-        // ids are identity, a deleted row maps to 0 (default), a survivor keeps
-        // its shifted id, and out-of-range/absent keys are left untouched. EPOCH
+        // Config references (object/volume/layer "extruder" plus the
+        // feature-filament overrides) must follow the same remap as painting —
+        // remap_extruder_ids above touches triangle data only, so a config
+        // entry on a mixed row would stay on its stale pre-deletion id (the
+        // config side of the merged-slot regression). The shared helper keeps
+        // "extruder" present-and-zero for a deleted row and erases feature
+        // keys whose row is gone so the global default takes effect. EPOCH
         // NOTE: config values are naive-decremented per physical deletion while
-        // the table is cascade-aware (T2) — consistent only with no cascade removal
-        // (the batch-match flow's case); if a cascade ever fires, skip via
-        // cascade_mixed_count == 0 or normalise first.
-        auto remap_config_extruder = [&mixed_deletion_remap](ModelConfig &cfg) {
-            if (!cfg.has("extruder")) return;
-            const int old = cfg.extruder();
-            if (old <= 0) return;
-            const size_t idx = static_cast<size_t>(old);
-            if (idx >= mixed_deletion_remap.size()) return;
-            const unsigned int mapped = mixed_deletion_remap[idx];
-            if (mapped == 0) {
-                // Deleted row: revert to default.  Set the key to 0 rather than
-                // erasing it — a missing "extruder" would make cfg.extruder()
-                // (opt_int, nullptr on absent key) a dangling dereference for
-                // any unprotected reader (GUI_ObjectList's delete path writes 0
-                // to layer ranges too).  Objects/volumes with extruder 0 resolve
-                // to "default" via ModelVolume::extruder_id()'s inherit-from-
-                // object fallback, so inheriting children stay "default".
-                cfg.set("extruder", 0);
-            } else if (mapped != static_cast<unsigned int>(old)) {
-                cfg.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(mapped)));
-            }
-        };
+        // the table is cascade-aware (T2) — consistent only with no cascade
+        // removal (the batch-match flow's case); if a cascade ever fires, skip
+        // via cascade_mixed_count == 0 or normalise first.
         for (ModelObject* mo : wxGetApp().model().objects) {
-            remap_config_extruder(mo->config);
+            remap_model_config_filament_ids(mo->config, mixed_deletion_remap, t3_total);
             for (ModelVolume* mv : mo->volumes)
-                remap_config_extruder(mv->config);
+                remap_model_config_filament_ids(mv->config, mixed_deletion_remap, t3_total);
             for (auto &lr : mo->layer_config_ranges)
-                remap_config_extruder(lr.second);
+                remap_model_config_filament_ids(lr.second, mixed_deletion_remap, t3_total);
         }
+
+        // The edited process preset follows the same table; complete configs
+        // keep every key and reset deleted references to their defaults.
+        remap_complete_config_feature_filament_ids(
+            pb->prints.get_edited_preset().config, mixed_deletion_remap, t3_total);
+
+        // Keep the Plater mirror config in the same epoch. Single deletions
+        // resync it through TabPrint::update() -> on_config_change, but this
+        // batch path never triggers that propagation.
+        wxGetApp().plater()->remap_feature_filament_ids(mixed_deletion_remap, t3_total);
     }
 
     // Final authoritative serialization of the post-cleanup state (it must
@@ -8210,6 +8448,16 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
     update_color_mix_panel();
     obj_list()->update_objects_list_filament_column(pb->filament_presets.size());
     obj_list()->refresh_layer_range_filament_items();
+
+    // The per-deletion loop skipped the Params tab refresh; reload edited
+    // process preset values once here so open fields cannot show stale ids.
+    if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+        // The loop skipped the per-deletion support check too; run the unified
+        // recommendation/pair/restore logic once against the pre-batch baseline.
+        print_tab->notify_support_interface_preset_changed();
+        print_tab->update_dirty();
+        print_tab->reload_config();
+    }
 }
 
 void Sidebar::add_custom_filament(wxColour new_col) {
@@ -8669,6 +8917,9 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
         const size_t num_filaments = effective_size;
         wxGetApp().plater()->on_filaments_change(num_filaments);
 
+        if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+            print_tab->notify_support_interface_preset_changed();
+
         // Single-filament projects slice from the edited filament preset, which
         // set_filament_preset() above does not switch. Deferred via CallAfter:
         // running the switch and the config propagation inline inside the sync
@@ -8770,6 +9021,9 @@ void Sidebar::update_nozzle_settings(bool switch_machine)
     for (size_t i = 0; i < new_nozzle_count; i++) {
         wxPanel* nozzle_panel = new wxPanel(p->m_nozzle_notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                             wxTAB_TRAVERSAL | wxBORDER_NONE);
+        // Blank-space clicks on the page must not be forwarded to the combo box that had the focus
+        // last. Bound here because the pages are recreated on every rebuild.
+        p->park_focus_on_click(nozzle_panel);
         // nozzle_panel->SetBackgroundColour(wxColour(255, 255, 255));
 
         wxBoxSizer* tab_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -9394,6 +9648,12 @@ struct Plater::priv
         bool                  is_collapsed{false};
         bool                  show{false};
     } sidebar_layout;
+    // A floating sidebar frame must not be shown until startup has settled: wxAUI creates and
+    // shows it as soon as the pane is marked shown, which during startup yields a white,
+    // unpainted window that disappears again once the notebook restores its tab.
+    bool     m_sidebar_ready{false};
+    wxTimer  m_sidebar_ready_timer;
+    static constexpr int ID_SIDEBAR_READY_TIMER = wxID_HIGHEST + 1000;
     Bed3D bed;
     Camera camera;
     //BBS: partplate related structure
@@ -9410,6 +9670,7 @@ struct Plater::priv
 
     bool m_need_update{false};
     int  m_batch_physical_deletion{0}; // >0: skip per-deletion painting remap in on_filaments_delete
+    bool m_in_on_select_preset{false}; // guards the base-update selection-change re-entry
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
@@ -9457,6 +9718,12 @@ struct Plater::priv
 
     std::chrono::steady_clock::time_point m_slice_start_time;
     bool                                  m_slice_timing_active = false;
+    std::string                           m_slice_duration_ms = "0";
+    std::string                           m_slice_trigger = "auto";
+    std::string                           m_slice_next_trigger = "auto";
+    bool                                  m_slice_session_active = false;
+    bool                                  m_slice_result_reported = false;
+    bool                                  m_gcode_export_active = false;
 
     // Last filament rule mismatch flags (for CustomNotification debouncing).
     bool m_prev_filament_nozzle_rule_mismatch{ false };
@@ -9546,6 +9813,7 @@ struct Plater::priv
     void enable_sidebar(bool enabled);
     void collapse_sidebar(bool collapse);
     void update_sidebar(bool force_update = false);
+    void on_sidebar_ready_timer(wxTimerEvent& evt);
     void reset_window_layout();
     Sidebar::DockingState get_sidebar_docking_state();
 
@@ -9720,6 +9988,8 @@ struct Plater::priv
     void on_export_began(wxCommandEvent&);
     void on_export_finished(wxCommandEvent&);
     void on_slicing_began();
+    void report_slice_telemetry(const std::string& reason);
+    void report_gcode_export_telemetry(bool cancelled);
 
     void clear_warnings();
     void add_warning(const Slic3r::PrintStateBase::Warning &warning, size_t oid);
@@ -9943,7 +10213,7 @@ bool PlaterDropTarget::OnDropFiles(wxCoord x, wxCoord y, const wxArrayString &fi
             return emboss_svg(m_plater, filename, mouse_position);
         }
     }
-    bool res = m_plater.load_files(filenames);
+    bool res = m_plater.load_files(filenames, "drag_drop");
     m_mainframe.update_title();
     return res;
 }
@@ -10453,7 +10723,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
             input_files.push_back(from_u8(evt.data[i].string()));
         }
         wxGetApp().mainframe->Raise();
-        this->q->load_files(input_files);
+        this->q->load_files(input_files, "other_instance");
     });
     
     this->q->Bind(EVT_START_DOWNLOAD_OTHER_INSTANCE, [](StartDownloadOtherInstanceEvent& evt) {
@@ -10474,13 +10744,22 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
     //    bool is_collapsed = wxGetApp().app_config->get("collapsed_sidebar") == "1";
     //    sidebar->collapse(is_collapsed);
     //}
+
+    // The notebook has no selection yet at this point (-1), so the initial visibility is
+    // decided by the timer once the tab has been restored.
     update_sidebar(true);
+    // Release the gate once the notebook has restored its tab: the sidebar is then shown (or
+    // not) according to the settled tab instead of flapping during startup.
+    m_sidebar_ready_timer.SetOwner(this->q, ID_SIDEBAR_READY_TIMER);
+    this->q->Bind(wxEVT_TIMER, &priv::on_sidebar_ready_timer, this, ID_SIDEBAR_READY_TIMER);
+    m_sidebar_ready_timer.StartOnce(8000);
 }
 
 Plater::priv::~priv()
 {
     if (config != nullptr)
         delete config;
+    this->q->Unbind(wxEVT_TIMER, &priv::on_sidebar_ready_timer, this, ID_SIDEBAR_READY_TIMER);
     // Saves the database of visited (already shown) hints into hints.ini.
     notification_manager->deactivate_loaded_hints();
     main_frame->m_tabpanel->Unbind(wxEVT_NOTEBOOK_PAGE_CHANGING, &priv::on_tab_selection_changing, this);
@@ -10672,6 +10951,15 @@ void Plater::priv::collapse_sidebar(bool collapse)
     update_sidebar();
 }
 
+void Plater::priv::on_sidebar_ready_timer(wxTimerEvent& evt)
+{
+    // Deliberately no evt.Skip(): the wildcard wxEVT_TIMER handler bound earlier on this
+    // window (background_process_timer) does not filter by id and would otherwise treat this
+    // timer as a background-process tick and restart the background process.
+    m_sidebar_ready = true;
+    update_sidebar(true);
+}
+
 void Plater::priv::update_sidebar(bool force_update) {
     auto& sidebar = m_aui_mgr.GetPane(this->sidebar);
     if (!sidebar.IsOk() || this->current_panel == nullptr) {
@@ -10679,13 +10967,38 @@ void Plater::priv::update_sidebar(bool force_update) {
     }
     bool  needs_update = force_update;
 
+    // Do not apply visibility changes to a floating sidebar until startup has settled: wxAUI
+    // creates and shows the floating frame as soon as the pane is marked shown, which during
+    // startup yields a white, unpainted window that is hidden again once the notebook
+    // restores its tab. A docked sidebar is not affected by this gate.
+    // The dock layout itself must still be applied here: the constructor loads the saved
+    // perspective with update = false, and this call is what performs the layout. The pane is
+    // hidden at this point (the constructor hides it explicitly before this call, verified as
+    // IsShown() == false in the startup trace), so m_aui_mgr.Update() cannot create a floating
+    // frame.
+    if (!m_sidebar_ready && sidebar.IsFloating()) {
+        // Keep the pane hidden while the gate is closed. Some startup paths (gcode-only load,
+        // switching to Preview from load_files) mark the pane shown or disable the sidebar
+        // without going through the visibility decision below; a later Update() would then
+        // create and show the floating frame, which is exactly the window this change removes.
+        if (sidebar.IsShown()) {
+            sidebar.Hide();
+            needs_update = true;
+        }
+        if (needs_update)
+            m_aui_mgr.Update();
+        return;
+    }
+
     if (!sidebar_layout.is_enabled) {
         if (sidebar.IsShown()) {
             sidebar.Hide();
             needs_update = true;
         }
     } else {
-        // Only hide if collapsed or is floating and is not 3d view
+        // Only hide if collapsed, or if it is floating and the current tab is not a 3D or
+        // preview tab. The startup flicker this rule used to cause is gone because the
+        // floating frame is not shown at all until the tab selection has settled.
         const bool should_hide = sidebar_layout.is_collapsed || (sidebar.IsFloating() && !sidebar_layout.show);
         const bool should_show = !should_hide;
         if (should_show != sidebar.IsShown()) {
@@ -13125,10 +13438,14 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
         view3D->reload_scene(false);
 
     if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) != 0)
+    {
+        report_gcode_export_telemetry(false);
         return;
+    }
 
     show_warning_dialog = true;
     if (! output_path.empty()) {
+        m_gcode_export_active = true;
         background_process.schedule_export(output_path.string(), output_path_on_removable_media);
         notification_manager->push_delayed_notification(NotificationType::ExportOngoing, []() {return true; }, 1000, 0);
     } else {
@@ -13137,7 +13454,14 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
 
     // If the SLA processing of just a single object's supports is running, restart slicing for the whole object.
     this->background_process.set_task(PrintBase::TaskParams());
-    this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT);
+    if (!this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT) && m_gcode_export_active) {
+        // restart_background_process() can refuse to start while an export is
+        // already scheduled; on_process_completed() still owns that result.
+        if (!background_process.is_export_scheduled()) {
+            report_gcode_export_telemetry(false);
+            m_gcode_export_active = false;
+        }
+    }
 }
 void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job)
 {
@@ -13157,10 +13481,14 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
         view3D->reload_scene(false);
 
     if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) != 0)
+    {
+        report_gcode_export_telemetry(false);
         return;
+    }
 
     show_warning_dialog = true;
     if (! output_path.empty()) {
+        m_gcode_export_active = true;
         background_process.schedule_export(output_path.string(), output_path_on_removable_media);
         notification_manager->push_delayed_notification(NotificationType::ExportOngoing, []() {return true; }, 1000, 0);
     } else {
@@ -13169,7 +13497,14 @@ void Plater::priv::export_gcode(fs::path output_path, bool output_path_on_remova
 
     // If the SLA processing of just a single object's supports is running, restart slicing for the whole object.
     this->background_process.set_task(PrintBase::TaskParams());
-    this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT);
+    if (!this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT) && m_gcode_export_active) {
+        // restart_background_process() can refuse to start while an export is
+        // already scheduled; on_process_completed() still owns that result.
+        if (!background_process.is_export_scheduled()) {
+            report_gcode_export_telemetry(false);
+            m_gcode_export_active = false;
+        }
+    }
 }
 unsigned int Plater::priv::update_restart_background_process(bool force_update_scene, bool force_update_preview)
 {
@@ -13913,7 +14248,7 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
                         GUI::FlowType::sync_filament_volume_types_for_slice();
                     }
                     if (guard_passed && grouping_confirmed)
-                        slice_cancelled = !(this->q->reslice());
+                        slice_cancelled = !(this->q->reslice("auto"));
                     else {
                         slice_cancelled = true;
                         if (wxGetApp().mainframe != nullptr)
@@ -13930,7 +14265,7 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
             else if (only_has_gcode_need_preview)
             {
                 this->m_slice_all = false;
-                slice_cancelled = !this->q->reslice();
+                slice_cancelled = !this->q->reslice("auto");
             }
             //BBS: process empty plate, reset previous toolpath
             else
@@ -14123,7 +14458,7 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
                 if (!this->background_process.running())
                 {
                     m_slice_all = false;
-                    this->q->reslice();
+                    this->q->reslice("auto");
                 }
             }
             // keeps current gcode preview, if any
@@ -14272,6 +14607,17 @@ void Plater::priv::on_select_bed_type(wxCommandEvent &evt)
 
 void Plater::priv::on_select_preset(wxCommandEvent &evt)
 {
+    // The base combo update can emit a selection change that re-enters this
+    // handler; a nested run would repeat the support dialog.
+    if (m_in_on_select_preset)
+        return;
+
+    struct ReentryGuard {
+        bool& flag;
+        explicit ReentryGuard(bool& f) : flag(f) { flag = true; }
+        ~ReentryGuard() { flag = false; }
+    } reentry_guard(m_in_on_select_preset);
+
     PlaterPresetComboBox* combo = static_cast<PlaterPresetComboBox*>(evt.GetEventObject());
     Preset::Type preset_type    = combo->get_type();
 
@@ -14323,6 +14669,13 @@ void Plater::priv::on_select_preset(wxCommandEvent &evt)
         wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
         sidebar->update_dynamic_filament_list();
         sidebar->update_color_mix_panel();
+        if (const Preset* selected_preset = wxGetApp().preset_bundle->filaments.find_preset(preset_name)) {
+            show_support_filament_guide_if_needed(*selected_preset);
+            // Swapping the preset of the support interface extruder changes its
+            // material kind without touching support_interface_filament itself.
+            if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                print_tab->on_support_interface_filament_preset_changed(*selected_preset, idx);
+        }
         bool flag_is_change = is_support_filament(idx);
         if (flag != flag_is_change) {
             sidebar->auto_calc_flushing_volumes(idx);
@@ -14541,8 +14894,29 @@ void Plater::priv::on_export_finished(wxCommandEvent& evt)
 
 void Plater::priv::on_slicing_began()
 {
-    if(!m_slice_timing_active)
-        m_slice_start_time    = std::chrono::steady_clock::now();
+    if(!m_slice_timing_active) {
+        m_slice_start_time = std::chrono::steady_clock::now();
+        m_slice_duration_ms = "0";
+        m_slice_trigger = m_slice_next_trigger;
+        m_slice_next_trigger = "auto";
+        m_slice_session_active = true;
+        m_slice_result_reported = false;
+
+        const SnapLog::v1::SnapLogExt ext{{
+            {"trigger", m_slice_trigger},
+            {"plateCount", std::to_string(partplate_list.get_plate_count())},
+            {"objectCount", std::to_string(model.objects.size())},
+            {"filamentCount", std::to_string(telemetry_filament_count())},
+            {"filamentTypes", telemetry_filament_types()},
+            {"printerModel", telemetry_printer_model()},
+            {"processPresetType", telemetry_process_preset_type()},
+            {"infillPattern", telemetry_infill_pattern()},
+            {"infillDensity", telemetry_infill_density()},
+            {"supportType", telemetry_support_type()},
+            {"bedType", telemetry_bed_type()},
+        }};
+        SNAP_LOG_INFO(SnapLog::v1::SnapEvent::SLICE_START, ext, "slice start");
+    }
     m_slice_timing_active = true;
     clear_warnings();
     notification_manager->close_notification_of_type(NotificationType::SignDetected);
@@ -14552,6 +14926,48 @@ void Plater::priv::on_slicing_began()
     bool need_change_dailytips = !(slice_all && !is_first_plate);
     notification_manager->set_slicing_progress_began();
     notification_manager->update_slicing_notif_dailytips(need_change_dailytips);
+}
+
+void Plater::priv::report_slice_telemetry(const std::string& reason)
+{
+    const SnapLog::v1::SnapLogExt ext{
+        {
+            {"trigger", m_slice_trigger},
+            {"sliceDurationMs", m_slice_duration_ms},
+            {"success", "false"},
+            {"result", SnapTelemetry::operation_result(false, false)},
+            {"reason", reason},
+            {"plateCount", std::to_string(partplate_list.get_plate_count())},
+            {"objectCount", std::to_string(model.objects.size())},
+            {"filamentCount", std::to_string(telemetry_filament_count())},
+            {"filamentTypes", telemetry_filament_types()},
+            {"printerModel", telemetry_printer_model()},
+            {"processPresetType", telemetry_process_preset_type()},
+            {"infillPattern", telemetry_infill_pattern()},
+            {"infillDensity", telemetry_infill_density()},
+            {"supportType", telemetry_support_type()},
+            {"bedType", telemetry_bed_type()},
+        },
+    };
+    SNAP_LOG_ERROR(SnapLog::v1::SnapEvent::SLICE_FAILED, ext, "slice result");
+}
+
+void Plater::priv::report_gcode_export_telemetry(bool cancelled)
+{
+    const SnapLog::v1::SnapLogExt ext{
+        {
+            {"fileType", "gcode"},
+            {"fileSizeBytes", last_output_path.empty() ? "0" : SnapTelemetry::file_size_bytes(fs::path(last_output_path))},
+            {"success", "false"},
+            {"result", SnapTelemetry::operation_result(false, cancelled)},
+            {"reason", cancelled ? "cancelled" : "export_failed"},
+            {"plateCount", std::to_string(partplate_list.get_plate_count())},
+            {"objectCount", std::to_string(model.objects.size())},
+            {"filamentCount", std::to_string(telemetry_filament_count())},
+            {"printerModel", telemetry_printer_model()},
+        },
+    };
+    SNAP_LOG_WARNING(SnapLog::v1::SnapEvent::GCODE_EXPORT_RESULT, ext, "gcode export result");
 }
 void Plater::priv::add_warning(const Slic3r::PrintStateBase::Warning& warning, size_t oid)
 {
@@ -14738,10 +15154,9 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     {
         if (m_slice_timing_active) {
             auto end_time    = std::chrono::steady_clock::now();
-            auto duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - m_slice_start_time).count();
-            auto timess      = duration_ms;
+            m_slice_duration_ms = SnapTelemetry::elapsed_ms(m_slice_start_time, end_time);
             if (evt.cancelled()) {
-                BOOST_LOG_TRIVIAL(info) << "Slicing cancelled after " << duration_ms << " ms";
+                BOOST_LOG_TRIVIAL(info) << "Slicing cancelled after " << m_slice_duration_ms << " ms";
                 m_slice_start_time    = {};
                 m_slice_timing_active = false;
             } else if (evt.error())
@@ -14876,7 +15291,6 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
         has_error = true;
         is_finished = true;
-        SNAP_LOG_BATCH(Error, "slice failed", {"eventName","slice_failed"}, {"reason", evt.format_error_message().first});
     }
     if (evt.cancelled()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", cancel event, status: %1%") % evt.status();
@@ -14967,6 +15381,20 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         }
     }
 
+    if (is_finished && m_slice_session_active && !m_slice_result_reported) {
+        if (!evt.cancelled() && (evt.error() || !evt.success()))
+            report_slice_telemetry(evt.critical_error() ? "critical_error" : "slice_error");
+        m_slice_result_reported = true;
+        m_slice_session_active = false;
+    }
+
+    if (is_finished && m_gcode_export_active) {
+        const bool export_ok = !has_error && !evt.cancelled() && evt.success();
+        if (!export_ok)
+            report_gcode_export_telemetry(evt.cancelled());
+        m_gcode_export_active = false;
+    }
+
     exporting_status = ExportingStatus::NOT_EXPORTING;
 
 
@@ -14985,9 +15413,6 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
     {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(":finished, reload print soon");
         // success (not when is_finished was forced true by error/cancel above).
-        if (!has_error && !evt.cancelled() && evt.success()) {
-            SNAP_LOG_BATCH(Info, "slice completed", {"eventName","slice_completed"});
-        }
         m_slice_all = false;
         m_is_slicing = false;
         // Refresh the button right after m_is_slicing clears: in the cancelled branch
@@ -15233,6 +15658,10 @@ void Plater::priv::on_tab_selection_changing(wxBookCtrlEvent& e)
 
     const int new_sel = e.GetSelection();
     sidebar_layout.show = new_sel == MainFrame::tp3DEditor || new_sel == MainFrame::tpPreview;
+    // While startup is still settling, every tab change postpones the release, so the
+    // sidebar is applied only once the notebook has stopped restoring its tab.
+    if (!m_sidebar_ready)
+        m_sidebar_ready_timer.StartOnce(1500);
     update_sidebar();
     int old_sel = e.GetOldSelection();
     if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->use_bbl_device_tab() && new_sel == MainFrame::tpMonitor &&
@@ -17310,6 +17739,7 @@ int Plater::save_project(bool saveAs)
 
     //BBS export 3mf without gcode
     if (export_3mf(into_path(filename), SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::FullPathSources) < 0) {
+        report_project_save_result(into_path(filename), false, saveAs);
         MessageDialog(this, _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file."),
             _L("Save project"), wxOK | wxICON_WARNING).ShowModal();
         return wxID_CANCEL;
@@ -17336,6 +17766,7 @@ int Plater::save_project(bool saveAs)
     catch (...) {}
 
     update_title_dirty_status();
+    report_project_save_result(into_path(filename), true, saveAs);
     return wxID_YES;
 }
 
@@ -17555,7 +17986,7 @@ void Plater::import_model_id(wxString download_info)
         /* load project */
         // Orca: If download is a zip file, treat it as if file has been drag and dropped on the plater
         if (target_path.extension() == ".zip")
-            this->load_files(wxArrayString(1, target_path.string()));
+            this->load_files(wxArrayString(1, target_path.string()), "model_library");
         else
             this->load_project(target_path.wstring());
         /*BBS set project info after load project, project info is reset in load project */
@@ -17627,6 +18058,38 @@ void Plater::add_model(bool imperial_units, std::string fname)
         paths.emplace_back(fname);
     }
 
+    if (fname.empty()) {
+        const auto first_3mf = std::find_if(paths.begin(), paths.end(), [](const fs::path& path) {
+            return boost::algorithm::iends_with(path.filename().string(), ".3mf");
+        });
+        if (first_3mf != paths.end()) {
+            const wxString project_filename_before = get_project_filename(".3mf");
+            const size_t object_count_before = model().objects.size();
+            if (!open_3mf_file(*first_3mf))
+                return;
+
+            const bool opened_as_project = get_project_filename(".3mf") != project_filename_before;
+            const size_t object_count_after_3mf = model().objects.size();
+            std::vector<fs::path> remaining_paths;
+            remaining_paths.reserve(paths.size() - 1);
+            remaining_paths.insert(remaining_paths.end(), paths.begin(), first_3mf);
+            remaining_paths.insert(remaining_paths.end(), first_3mf + 1, paths.end());
+            if (!remaining_paths.empty())
+                load_files(remaining_paths, LoadStrategy::LoadModel);
+
+            const bool loaded_objects = !opened_as_project &&
+                (model().objects.size() > object_count_after_3mf || object_count_after_3mf > object_count_before);
+            if (loaded_objects && get_project_name() == _L("Untitled") && !paths.empty()) {
+                boost::filesystem::path full_path(paths[0].string());
+                p->set_project_name(from_u8(full_path.stem().string()));
+            }
+            if (loaded_objects)
+                wxGetApp().mainframe->update_title();
+
+            return;
+        }
+    }
+
     std::string snapshot_label;
     assert(! paths.empty());
     if (paths.size() == 1) {
@@ -17662,7 +18125,10 @@ void Plater::add_model(bool imperial_units, std::string fname)
 
     auto strategy = LoadStrategy::LoadModel;
     if (imperial_units) strategy = strategy | LoadStrategy::ImperialUnits;
-    if (!load_files(paths, strategy, ask_multi).empty()) {
+    const std::string telemetry_source = fname.empty() ? "dialog" : "internal";
+    const bool        loaded           = !load_files(paths, strategy, ask_multi).empty();
+    report_file_import_result(paths, loaded, telemetry_source);
+    if (loaded) {
 
         if (get_project_name() == _L("Untitled") && paths.size() > 0) {
             boost::filesystem::path full_path(paths[0].string());
@@ -18561,7 +19027,7 @@ void Plater::import_zip_archive()
 
     wxArrayString arr;
     arr.Add(input_file);
-    load_files(arr);
+    load_files(arr, "archive_import");
 }
 
 void Plater::import_sl1_archive()
@@ -18976,7 +19442,7 @@ bool Plater::preview_zip_archive(const boost::filesystem::path& archive_path)
     {
         wxArrayString aux;
         aux.Add(from_u8(project_paths.front().string()));
-        bool loaded3mf = load_files(aux);
+        bool loaded3mf = load_files(aux, "archive_sub_import");
         load_files(non_project_paths, LoadStrategy::LoadModel);
         boost::system::error_code ec;
         if (loaded3mf) {
@@ -18991,7 +19457,7 @@ bool Plater::preview_zip_archive(const boost::filesystem::path& archive_path)
             if (ec)
                 BOOST_LOG_TRIVIAL(error) << ec.message();
         }
-        return true;
+        return loaded3mf;
     }
 
     // load all projects and all models as geometry
@@ -19055,7 +19521,7 @@ ProjectDropDialog::ProjectDropDialog(const std::string &filename)
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
-    , m_action(2)
+    , m_action(static_cast<int>(LoadType::OpenProject))
 {
     // def setting
     SetBackgroundColour(m_def_color);
@@ -19221,8 +19687,14 @@ void ProjectDropDialog::on_dpi_changed(const wxRect& suggested_rect)
 }
 
 //BBS: remove GCodeViewer as seperate APP logic
-bool Plater::load_files(const wxArrayString& filenames)
+bool Plater::load_files(const wxArrayString& filenames, const std::string& telemetry_source)
 {
+    std::vector<fs::path> telemetry_files;
+    telemetry_files.reserve(filenames.size());
+    for (const auto& filename : filenames)
+        telemetry_files.push_back(into_path(filename));
+    ScopedFileImportTelemetry file_import_telemetry(std::move(telemetry_files), telemetry_source);
+
     const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip)", std::regex::icase);
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
@@ -19252,6 +19724,7 @@ bool Plater::load_files(const wxArrayString& filenames)
             return false;
         }
         load_gcode(from_path(gcode_paths.front()));
+        file_import_telemetry.set_success(true);
         return true;
     }
 
@@ -19316,26 +19789,30 @@ bool Plater::load_files(const wxArrayString& filenames)
     // Orca: Iters through given paths and imports files from zip then remove zip from paths
     // returns true if zip files were found
     auto handle_zips = [this](vector<fs::path>& paths) { // NOLINT(*-no-recursion) - Recursion is intended and should be managed properly
-        bool res = false;
+        bool found = false;
+        bool ok    = true;
         for (auto it = paths.begin(); it != paths.end();) {
             if (boost::algorithm::iends_with(it->string(), ".zip")) {
-                res = true;
-                preview_zip_archive(*it);
+                found = true;
+                ok    = preview_zip_archive(*it) && ok;
                 it = paths.erase(it);
             } else
                 it++;
         }
-        return res;
+        return found && ok;
     };
 
     switch (loadfiles_type) {
     case LoadFilesType::Single3MF:
-        open_3mf_file(normal_paths[0]);
+        if (!open_3mf_file(normal_paths[0])) { res = false; }
         break;
 
     case LoadFilesType::SingleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
-        if (handle_zips(normal_paths)) return true;
+        if (handle_zips(normal_paths)) {
+            file_import_telemetry.set_success(true);
+            return true;
+        }
         if (load_files(normal_paths, LoadStrategy::LoadModel, false).empty()) { res = false; }
         break;
     }
@@ -19345,14 +19822,17 @@ bool Plater::load_files(const wxArrayString& filenames)
             if (i > 0) { other_file.push_back(normal_paths[i]); }
         };
 
-        open_3mf_file(first_file[0]);
+        if (!open_3mf_file(first_file[0])) { res = false; }
         if (load_files(other_file, LoadStrategy::LoadModel).empty()) {  res = false;  }
         break;
 
     case LoadFilesType::MultipleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
         if (handle_zips(normal_paths)) {
-            if (normal_paths.empty()) return true;
+            if (normal_paths.empty()) {
+                file_import_telemetry.set_success(true);
+                return true;
+            }
         }
         if (load_files(normal_paths, LoadStrategy::LoadModel, true).empty()) { res = false; }
         break;
@@ -19370,16 +19850,20 @@ bool Plater::load_files(const wxArrayString& filenames)
             }
         }
 
-        open_3mf_file(first_file[0]);
+        if (!open_3mf_file(first_file[0])) { res = false; }
         if (load_files(tmf_file, LoadStrategy::LoadModel).empty()) {  res = false;  }
         if (res && handle_zips(other_file)) {
-            if (normal_paths.empty()) return true;
+            if (normal_paths.empty()) {
+                file_import_telemetry.set_success(true);
+                return true;
+            }
         }
         if (load_files(other_file, LoadStrategy::LoadModel, false).empty()) {  res = false;  }
         break;
     default: break;
     }
 
+    file_import_telemetry.set_success(res);
     return res;
 }
 
@@ -20094,7 +20578,8 @@ void Plater::export_gcode_3mf(bool export_all)
         int plate_idx = get_partplate_list().get_curr_plate_index();
         if (export_all)
             plate_idx = PLATE_ALL_IDX;
-        export_3mf(output_path, SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode | SaveStrategy::SkipModel, plate_idx); // BBS: silence
+        const int export_result = export_3mf(output_path, SaveStrategy::Silence | SaveStrategy::SplitModel | SaveStrategy::WithGcode | SaveStrategy::SkipModel, plate_idx); // BBS: silence
+        report_gcode_3mf_export_result(output_path, export_result >= 0);
 
         RemovableDriveManager& removable_drive_manager = *wxGetApp().removable_drive_manager();
 
@@ -20815,7 +21300,7 @@ void Plater::export_toolpaths_to_obj() const
 }
 
 //BBS: add multiple plate reslice logic
-bool Plater::reslice()
+bool Plater::reslice(const std::string& trigger)
 {
     p->partplate_list.set_filament_group_dirty(false);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter, process_completed_with_error=%2%")%__LINE__ %p->process_completed_with_error;
@@ -20929,10 +21414,13 @@ bool Plater::reslice()
     }
 
     this->p->background_process.set_task(PrintBase::TaskParams());
+    p->m_slice_next_trigger = trigger;
     // Only restarts if the state is valid.
     //BBS: jusdge the result
     bool result = this->p->restart_background_process(state | priv::UPDATE_BACKGROUND_PROCESS_FORCE_RESTART);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: restart background,state=%2%, result=%3%")%__LINE__%state %result;
+    if (!result && !p->m_slice_all)
+        p->m_slice_next_trigger = "auto";
     if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) != 0)
     {
         //BBS: add logs
@@ -21712,21 +22200,33 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
     // update UI
     sidebar().on_filaments_delete(filament_id);
 
-    // An explicit remap also covers mixed-row deletion/cascade cases that cannot
-    // be expressed by the naive decrement path below.
-    if (should_remap_states) {
-        remap_dynamic_config_feature_filament_ids(*p->config, id_remap, num_filaments);
-    } else {
-        for (const std::string &key : mixed_filament_feature_keys()) {
-            if (!p->config->has(key))
-                continue;
-
-            if (p->config->opt_int(key) == static_cast<int>(filament_id + 1)) {
-                p->config->erase(key);
-            } else {
-                const int old_id = p->config->opt_int(key);
-                const int new_id = old_id > static_cast<int>(filament_id) ? old_id - 1 : old_id;
-                p->config->set(key, new_id);
+    // Feature-filament options must track the surviving filament entity instead
+    // of stale indices. Apply one remap to both the Plater mirror config and
+    // the edited process preset: the Params UI, full_config() and project
+    // serialization read the preset, not the mirror. An explicit remap also
+    // covers mixed-row deletion/cascade cases that a plain decrement cannot.
+    std::vector<unsigned int> config_id_remap = id_remap;
+    if (config_id_remap.empty()) {
+        const unsigned int replace_1based = replace_filament_id >= 0
+            ? unsigned(replace_filament_id + 1)
+            : 0u;
+        config_id_remap = build_delete_filament_id_remap(
+            num_filaments + 1, unsigned(filament_id + 1), replace_1based);
+    }
+    remap_dynamic_config_feature_filament_ids(*p->config, config_id_remap, num_filaments);
+    if (preset_bundle != nullptr) {
+        DynamicPrintConfig &print_config = preset_bundle->prints.get_edited_preset().config;
+        // A preset config must stay complete: the Params UI reads its scalar
+        // options unconditionally, so reset deleted references to defaults.
+        remap_complete_config_feature_filament_ids(print_config, config_id_remap, num_filaments);
+        if (p->m_batch_physical_deletion == 0) {
+            if (Tab *print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+                // Deleting the interface filament can retire support-specific
+                // settings. Run the unified check before reload_config(), which
+                // refreshes the previous interface state and would hide the change.
+                print_tab->notify_support_interface_preset_changed();
+                print_tab->update_dirty();
+                print_tab->reload_config();
             }
         }
     }
@@ -21767,6 +22267,13 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
                 item.extruder--;
         }
     }
+}
+
+void Plater::remap_feature_filament_ids(const std::vector<unsigned int> &id_remap, size_t total_filaments)
+{
+    if (id_remap.empty())
+        return;
+    remap_dynamic_config_feature_filament_ids(*p->config, id_remap, total_filaments);
 }
 
 
@@ -21825,6 +22332,13 @@ void Plater::on_filaments_change(size_t num_filaments, bool mixed_edit)
     if (preset_bundle != nullptr)
         total_filaments = preset_bundle->mixed_filaments.total_filaments(num_filaments);
 
+    // Keep the edited process preset and the Plater mirror in the same
+    // filament-id epoch as the painting/MMU remap below.
+    if (preset_bundle != nullptr && !id_remap.empty()) {
+        remap_complete_config_feature_filament_ids(preset_bundle->prints.get_edited_preset().config, id_remap, total_filaments);
+        remap_dynamic_config_feature_filament_ids(*p->config, id_remap, total_filaments);
+    }
+
     EnforcerBlockerStateMap state_map;
     for (size_t i = 0; i < state_map.size(); ++i)
         state_map[i] = EnforcerBlockerType(i);
@@ -21846,9 +22360,7 @@ void Plater::on_filaments_change(size_t num_filaments, bool mixed_edit)
     // Manage publishes a complete recipe edit. Remap all config references as
     // well as painted facets, and keep the saved recipe order during UI refresh.
     if (mixed_edit && have_explicit_remap) {
-        remap_dynamic_config_feature_filament_ids(*p->config, id_remap, total_filaments);
         remap_dynamic_config_feature_filament_ids(preset_bundle->project_config, id_remap, total_filaments);
-        remap_dynamic_config_feature_filament_ids(preset_bundle->prints.get_edited_preset().config, id_remap, total_filaments);
         for (ModelObject* object : wxGetApp().model().objects) {
             remap_model_config_filament_ids(object->config, id_remap, total_filaments);
             for (ModelVolume* volume : object->volumes)
@@ -23493,7 +24005,7 @@ int Plater::select_plate(int plate_index, bool need_slice)
                         reset_gcode_toolpaths();
                         if (!guard_before_slice_plate())
                             return ret;
-                        if (!reslice())
+                        if (!reslice("auto"))
                             return ret;
                     }
                     else {
@@ -23555,7 +24067,7 @@ int Plater::select_plate(int plate_index, bool need_slice)
                     {
                         if (!guard_before_slice_plate())
                             return ret;
-                        if (!reslice())
+                        if (!reslice("auto"))
                             return ret;
                     }
                     else

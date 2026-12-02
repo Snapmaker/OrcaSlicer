@@ -291,6 +291,7 @@ filament_type_map:
   "PLA-High-Speed": "PLA High Speed"
   "PLA-Rapid": "PLA High Speed"
   "PLA-Hyper": "PLA High Speed"
+  "Hyper-PLA": "PLA High Speed"
   "PLA-Translucent": "PLA Translucent"
   "PLA-Glow": "PLA Glow"
   "PLA-Wood": "PLA Wood"
@@ -320,11 +321,13 @@ filament_type_map:
   "PA-CF": "PA-CF"
   "PC-CF": "PC"
   "Support For PLA W": "Support For PLA"
+  "Support For PA/PET": "PA"
   "Support For PLA": "Support For PLA"
   "Support W": "Support For PLA"
   BVOH: "BVOH"
   PLA: "PLA"
   PETG: "PETG"
+  PCTG: "PCTG"
   ABS: "ABS"
   ASA: "ASA"
   TPU: "TPU"
@@ -350,6 +353,7 @@ filament_subtypes:
   "PETG HF": PETG
   "PETG-CF": PETG
   "PETG-GF": PETG
+  "PCTG": PCTG
   "ABS": ABS
   "ASA": ASA
   "TPU": TPU
@@ -365,11 +369,17 @@ filament_subtypes:
 # ── Filament dynamic template mapping (preset-driven, no slot pairing) ──
 filament_dynamic:
   # Explicit base families only; unavailable or incompatible families fall through
-  # Matching order: same preset name, Snapmaker material name, Snapmaker base, Generic base, Generic PLA
+  # Registered grades are matched on Snapmaker, then Generic, before base families.
+  material_aliases:
+    "pla-silk+": "PLA Silk"
+    "hyper-pla": "PLA High Speed"
+    "abs-fr": "ABS-FR"
+    "support-for-pa/pet": "Support For PA/PET"
   # 指定各大类的 Snapmaker 基础回退预设
   category_presets:
     PLA: "Snapmaker PLA Basic"
     PETG: "Snapmaker PETG"
+    PCTG: "Snapmaker PCTG"
     ABS: "Snapmaker ABS"
     ASA: "Snapmaker ASA"
     TPU: "Snapmaker TPU"
@@ -381,6 +391,7 @@ filament_dynamic:
   generic_category_presets:
     PLA: "Generic PLA"
     PETG: "Generic PETG"
+    PCTG: "Generic PCTG"
     ABS: "Generic ABS"
     ASA: "Generic ASA"
     TPU: "Generic TPU"

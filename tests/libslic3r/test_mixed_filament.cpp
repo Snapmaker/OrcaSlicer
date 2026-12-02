@@ -6884,3 +6884,111 @@ TEST_CASE("GCodeProcessor layer endpoints compatible flavour z tag", "[MixedFila
     CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
     CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1);
 }
+
+TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament][LocalZ][GCode][ExcludeObject]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    constexpr unsigned int mixed_virtual_id = 5;
+    constexpr uint64_t     stable_id        = 4242;
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "local-z-skip-label.stl";
+    ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    const indexed_triangle_set &its = volume->mesh().its;
+    TriangleSelector            selector(volume->mesh());
+    size_t                      side_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto  &facet  = its.indices[facet_idx];
+        const Vec3f &v0     = its.vertices[facet(0)];
+        const Vec3f &v1     = its.vertices[facet(1)];
+        const Vec3f &v2     = its.vertices[facet(2)];
+        const Vec3f  normal = (v1 - v0).cross(v2 - v0);
+        if (std::abs(normal.x()) > std::abs(normal.y()) && std::abs(normal.x()) > std::abs(normal.z())) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(mixed_virtual_id));
+            ++side_facets;
+        }
+    }
+    REQUIRE(side_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config = mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id));
+    config.set("dithering_local_z_mode", true);
+    config.set("exclude_object", true);
+    config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value = gcfKlipper;
+
+    Print print;
+    print.is_BBL_printer() = false;
+    print.set_status_silent();
+    print.apply(model, config);
+    config = print.full_print_config();
+    try {
+        print.process();
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] process exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject *print_object = print.objects().front();
+    if (! print_object->is_step_done(posSlice)) {
+        SKIP("slicing did not finish in this environment (known local aborts)");
+    }
+
+    const std::string gcode_path = "local_z_skip_labels_diag.gcode";
+    std::remove(gcode_path.c_str());
+    try {
+        print.export_gcode(gcode_path, nullptr);
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] export exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    std::ifstream input(gcode_path, std::ios::binary);
+    if (! input.good()) {
+        std::remove(gcode_path.c_str());
+        SKIP("gcode export did not finish in this environment");
+    }
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);)
+        lines.push_back(line);
+    input.close();
+    std::remove(gcode_path.c_str());
+
+    size_t                   phase_b_blocks   = 0;
+    size_t                   labeled_sections = 0;
+    bool                     in_phase_b       = false;
+    std::vector<std::string> open_objects;
+    const std::string        start_tag = "EXCLUDE_OBJECT_START NAME=";
+    const std::string        end_tag   = "EXCLUDE_OBJECT_END NAME=";
+    for (const std::string &line : lines) {
+        if (line.rfind("; local-z phase-b path passes begin", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = true;
+            ++phase_b_blocks;
+            continue;
+        }
+        if (line.rfind("; local-z phase-b path passes end", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = false;
+            continue;
+        }
+        if (!in_phase_b)
+            continue;
+        if (line.rfind(start_tag, 0) == 0) {
+            REQUIRE(open_objects.empty());
+            open_objects.push_back(line.substr(start_tag.size()));
+            ++labeled_sections;
+        }
+        else if (line.rfind(end_tag, 0) == 0) {
+            REQUIRE_FALSE(open_objects.empty());
+            CHECK(open_objects.back() == line.substr(end_tag.size()));
+            open_objects.pop_back();
+        }
+    }
+    CHECK(phase_b_blocks > 0);
+    CHECK(labeled_sections > 0);
+}

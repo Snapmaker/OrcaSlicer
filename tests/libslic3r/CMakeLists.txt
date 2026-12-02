@@ -31,6 +31,7 @@ add_executable(${_TEST_NAME}_tests
 	test_triangle_selector.cpp
 	test_local_z_order_optimizer.cpp
     test_local_z_plan.cpp
+	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
 	test_region_expansion.cpp

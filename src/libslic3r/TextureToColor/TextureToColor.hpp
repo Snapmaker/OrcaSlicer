@@ -66,7 +66,11 @@ struct TextureToColorSettings {
  */
 bool TextureToColor(const TriMesh& texture_mesh, const std::vector<std::vector<Vec2f>>& uv_coords, const cv::Mat& texture, TriMesh& color_mesh,
                     std::vector<std::array<std::size_t, 3>>& face_colors, const TextureToColorSettings& settings = TextureToColorSettings(),
-                    AlgoProgressCallback progress_callback = nullptr, AlgoCancelCallback cancel_callback = nullptr);
+                    AlgoProgressCallback progress_callback = nullptr, AlgoCancelCallback cancel_callback = nullptr,
+                    std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors = nullptr,
+                    TriMesh* out_repaired_mesh = nullptr,
+                    std::vector<std::array<std::size_t, 3>>* out_repaired_face_colors = nullptr,
+                    bool* out_mesh_repaired = nullptr);
 
 /**
  * @brief Turn pre-computed per-face colors into a clustered color mesh (no texture/UV).

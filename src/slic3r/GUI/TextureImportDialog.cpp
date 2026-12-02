@@ -1220,6 +1220,10 @@ TexturePreviewCanvas::~TexturePreviewCanvas()
             if (id) glDeleteTextures(1, &id);
         for (auto& g : m_orig_group_vbos)
             if (g.vbo) glDeleteBuffers(1, &g.vbo);
+        if (m_orig_flat_vbo)
+            glDeleteBuffers(1, &m_orig_flat_vbo);
+        if (m_orig_flat_color_vbo)
+            glDeleteBuffers(1, &m_orig_flat_color_vbo);
         if (m_painted_vbo)
             glDeleteBuffers(1, &m_painted_vbo);
         if (m_painted_color_vbo)
@@ -1361,6 +1365,15 @@ void TexturePreviewCanvas::set_face_colors(const std::vector<std::array<std::siz
 void TexturePreviewCanvas::set_original_face_colors(const std::vector<std::array<std::size_t, 3>>& face_colors)
 {
     convert_face_colors(face_colors, m_original_face_colors_rgb);
+    m_orig_vbos_dirty = true;
+    Refresh();
+}
+
+void TexturePreviewCanvas::set_original_flat_mode(bool on)
+{
+    if (m_original_flat_mode == on)
+        return;
+    m_original_flat_mode = on;
     m_orig_vbos_dirty = true;
     Refresh();
 }
@@ -1728,9 +1741,58 @@ void TexturePreviewCanvas::rebuild_original_vbos()
     for (auto& g : m_orig_group_vbos)
         if (g.vbo) glDeleteBuffers(1, &g.vbo);
     m_orig_group_vbos.clear();
+    if (m_orig_flat_vbo) { glDeleteBuffers(1, &m_orig_flat_vbo); m_orig_flat_vbo = 0; }
+    if (m_orig_flat_color_vbo) { glDeleteBuffers(1, &m_orig_flat_color_vbo); m_orig_flat_color_vbo = 0; }
+    m_orig_flat_corner_count = 0;
 
     if (!vbo_supported() || m_vertices.empty() || m_indices.empty())
         return;
+
+    if (m_original_flat_mode) {
+        // Mirror the painted-pane packing: (pos, true face normal) interleaved,
+        // one entry per corner, so the repaired preview shades exactly like the
+        // simplified pane instead of interpolating vertex normals.
+        std::vector<float> buf;
+        std::vector<float> color_buf;
+        buf.reserve(m_indices.size() * 3 * 6);
+        color_buf.reserve(m_indices.size() * 3 * 3);
+        for (size_t fi = 0; fi < m_indices.size(); ++fi) {
+            const auto& face = m_indices[fi];
+            bool face_ok = true;
+            for (int vi = 0; vi < 3; ++vi)
+                if (face[vi] < 0 || face[vi] >= (int)m_vertices.size()) { face_ok = false; break; }
+            if (!face_ok)
+                continue;
+            const auto& v0 = m_vertices[face[0]];
+            const auto& v1 = m_vertices[face[1]];
+            const auto& v2 = m_vertices[face[2]];
+            float nx = (v1[1]-v0[1])*(v2[2]-v0[2]) - (v1[2]-v0[2])*(v2[1]-v0[1]);
+            float ny = (v1[2]-v0[2])*(v2[0]-v0[0]) - (v1[0]-v0[0])*(v2[2]-v0[2]);
+            float nz = (v1[0]-v0[0])*(v2[1]-v0[1]) - (v1[1]-v0[1])*(v2[0]-v0[0]);
+            const float len = std::sqrt(nx*nx + ny*ny + nz*nz);
+            if (len < 1e-8f) { nx = 0.f; ny = 0.f; nz = 1.f; }
+            else { nx /= len; ny /= len; nz /= len; }
+            const std::array<float, 3> rgb = fi < m_original_face_colors_rgb.size()
+                                             ? m_original_face_colors_rgb[fi]
+                                             : std::array<float, 3>{0.7f, 0.7f, 0.7f};
+            for (int vi = 0; vi < 3; ++vi) {
+                const auto& p = m_vertices[face[vi]];
+                buf.insert(buf.end(), {p[0], p[1], p[2], nx, ny, nz});
+                color_buf.insert(color_buf.end(), {rgb[0], rgb[1], rgb[2]});
+            }
+        }
+        if (buf.empty())
+            return;
+        m_orig_flat_corner_count = (int)(buf.size() / 6);
+        glGenBuffers(1, &m_orig_flat_vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &m_orig_flat_color_vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_color_vbo);
+        glBufferData(GL_ARRAY_BUFFER, color_buf.size() * sizeof(float), color_buf.data(), GL_STATIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return;
+    }
 
     const bool has_smooth = (m_vertex_normals.size() == m_vertices.size());
     const bool any_uv     = !m_face_uvs.empty() && m_face_uvs.size() == m_indices.size();
@@ -1943,6 +2005,34 @@ void TexturePreviewCanvas::draw_original_pane()
 {
     if (m_vertices.empty() || m_indices.empty())
         return;
+
+    if (m_original_flat_mode && m_orig_flat_vbo != 0) {
+        // Same state setup as draw_painted_vbos(): true face normals plus a
+        // per-face color buffer, so the repaired preview shades like the
+        // simplified pane.
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_LIGHTING);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        const GLsizei stride = 6 * sizeof(float);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_NORMAL_ARRAY);
+        glVertexPointer(3, GL_FLOAT, stride, (const void*)0);
+        glNormalPointer(GL_FLOAT, stride, (const void*)(3 * sizeof(float)));
+        if (m_orig_flat_color_vbo != 0) {
+            glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_color_vbo);
+            glEnableClientState(GL_COLOR_ARRAY);
+            glColorPointer(3, GL_FLOAT, 0, (const void*)0);
+            glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        } else {
+            glColor3f(0.7f, 0.7f, 0.7f);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, m_orig_flat_corner_count);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_NORMAL_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);
+        return;
+    }
 
     if (!m_orig_group_vbos.empty()) {
         draw_original_vbos();
@@ -3698,6 +3788,13 @@ TextureImportDialog::TextureImportDialog(
     wxGetApp().UpdateDlgDarkUI(this);
 
     m_preview_canvas->set_mesh_data(m_textured_mesh.vertices, m_textured_mesh.indices);
+    m_preview_canvas->set_original_flat_mode(false);
+
+    // Distinct texel colors of the decoded textures, for the default-color-count
+    // heuristic below. The "before simplification" label itself is filled after
+    // the first computation with the distinct unclustered sampled face colors,
+    // so textured models start with no count until then.
+    long long texel_color_count = 0;
 
     // Pre-computed face colors (OBJ vertex colors / MTL face colors):
     // use them directly as the Original preview, skip texture decode.
@@ -3770,8 +3867,10 @@ TextureImportDialog::TextureImportDialog(
         m_preview_canvas->set_texture_render_data(
             tex_pixels_rgb, tex_widths, tex_heights, face_uvs, face_tex_ids);
 
-        // Color count shown under the original-project pane (§3.2): the number of distinct
-        // colors the input actually carries, before any clustering.
+        // Distinct texel colors of the decoded textures, counted here only to
+        // feed the default-color-count heuristic below. The "before
+        // simplification" label is filled after the first computation with the
+        // distinct unclustered sampled face colors.
         std::unordered_set<uint32_t> unique_tex_colors;
         for (const auto& pixels : tex_pixels_rgb) {
             if (pixels.empty()) continue;
@@ -3779,25 +3878,40 @@ TextureImportDialog::TextureImportDialog(
                 unique_tex_colors.insert((uint32_t(pixels[p]) << 16) | (uint32_t(pixels[p + 1]) << 8) | uint32_t(pixels[p + 2]));
         }
         if (!unique_tex_colors.empty())
-            m_original_color_count = (long long)unique_tex_colors.size();
+            texel_color_count = (long long)unique_tex_colors.size();
 
-        // Still sample per-face colors as fallback preview colors; only use
-        // their count when the finer texture-pixel count was unavailable.
+        // Per-face sampled colors still feed the Original pane's fallback layer.
         std::vector<std::array<std::size_t, 3>> orig_colors;
-        if (Slic3r::sample_original_face_colors(m_textured_mesh, orig_colors)) {
-            if (m_original_color_count <= 0)
-                m_original_color_count = unique_face_color_count(orig_colors);
+        if (Slic3r::sample_original_face_colors(m_textured_mesh, orig_colors))
             m_preview_canvas->set_original_face_colors(orig_colors);
-        }
     }
 
     // Doc §3.3.1: default color count is 4 (matching 4-tool machines), or the
     // original model's color count when it carries fewer.
     {
-        int default_color_count = 4;
-        if (m_original_color_count > 0)
-            default_color_count = (int)std::min<long long>(4, m_original_color_count);
-        set_color_count_value(std::clamp(default_color_count, 1, (int)max_filament_count()), true);
+        long long default_color_count = 4;
+        if (texel_color_count > 0)
+            default_color_count = std::min<long long>(4, texel_color_count);
+
+        // The texture's unique-pixel count misses solid-color materials: a
+        // model whose texture is a single colour (e.g. the solid_green repro)
+        // but which also declares a solid red material must not collapse to
+        // k=1 — that simplifies the whole model to the one winning colour
+        // (the red cube comes out green). Count the distinct base colours of
+        // face-used materials into the palette as well.
+        std::set<std::array<int, 3>> used_mat_colors;
+        for (size_t fi = 0; fi < m_textured_mesh.indices.size(); ++fi) {
+            const int mat_idx = (fi < m_textured_mesh.material_ids.size()) ? m_textured_mesh.material_ids[fi] : -1;
+            if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= m_textured_mesh.material_colors.size())
+                continue;
+            const auto &c = m_textured_mesh.material_colors[mat_idx];
+            used_mat_colors.insert({(int) std::lround(c[0] * 255.f), (int) std::lround(c[1] * 255.f), (int) std::lround(c[2] * 255.f)});
+        }
+        if (!used_mat_colors.empty())
+            default_color_count = std::max(default_color_count,
+                                           std::min<long long>(4, (long long) used_mat_colors.size()));
+
+        set_color_count_value((int) std::clamp<long long>(default_color_count, 1, (int) max_filament_count()), true);
     }
 
     set_state(TextureImportState::Idle);
@@ -4917,11 +5031,18 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
         bool mesh_repair_decision_required = false;
         worker_settings.mesh_repair_decision_required = &mesh_repair_decision_required;
         bool ok;
+        std::vector<std::array<std::size_t, 3>> sampled_face_colors;
+        std::vector<std::array<float, 3>>       repaired_vertices;
+        std::vector<std::array<int, 3>>         repaired_indices;
+        std::vector<std::array<std::size_t, 3>> repaired_face_colors;
+        bool                                    mesh_repaired = false;
         if (!mesh_copy.precomputed_face_colors.empty()) {
             ok = Slic3r::face_colors_to_painting(
                 mesh_copy, result, worker_settings, progress_cb, cancel_cb);
         } else {
-            ok = Slic3r::texture_to_painting(mesh_copy, result, worker_settings, progress_cb, cancel_cb);
+            ok = Slic3r::texture_to_painting(
+                mesh_copy, result, worker_settings, progress_cb, cancel_cb, &sampled_face_colors,
+                &repaired_vertices, &repaired_indices, &repaired_face_colors, &mesh_repaired);
         }
 
         if (m_cancel_flag.load()) {
@@ -4953,6 +5074,11 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
             std::lock_guard<std::mutex> lock(m_result_mutex);
             m_pending_result       = std::move(result);
             m_pending_gap_preview  = std::move(gap_state);
+            m_pending_sampled_face_colors = std::move(sampled_face_colors);
+            m_pending_repaired_vertices    = std::move(repaired_vertices);
+            m_pending_repaired_indices     = std::move(repaired_indices);
+            m_pending_repaired_face_colors = std::move(repaired_face_colors);
+            m_pending_mesh_repaired        = mesh_repaired;
         }
 
         if (ok) {
@@ -5006,7 +5132,26 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
     {
         std::lock_guard<std::mutex> lock(m_result_mutex);
         m_painted = std::move(m_pending_result);
+        // The "before simplification" count is the number of distinct unclustered
+        // per-face samples from this computation; when the repair stage rebuilt
+        // the mesh, it is counted on the repaired state so it matches the preview.
+        if (m_pending_mesh_repaired && !m_pending_repaired_face_colors.empty())
+            m_original_color_count = unique_face_color_count(m_pending_repaired_face_colors);
+        else if (!m_pending_sampled_face_colors.empty())
+            m_original_color_count = unique_face_color_count(m_pending_sampled_face_colors);
+        // When the repair stage rebuilt the mesh, preview the repaired mesh with
+        // its resampled colors in the Original pane; the raw texture render is
+        // indexed by the original faces and no longer matches.
+        if (m_pending_mesh_repaired && !m_pending_repaired_vertices.empty()) {
+            m_preview_canvas->set_mesh_data(m_pending_repaired_vertices, m_pending_repaired_indices);
+            m_preview_canvas->set_original_face_colors(m_pending_repaired_face_colors);
+            m_preview_canvas->set_texture_render_data({}, {}, {}, {}, {});
+            m_preview_canvas->set_original_flat_mode(true);
+        } else if (m_preview_canvas) {
+            m_preview_canvas->set_original_flat_mode(false);
+        }
     }
+    update_preview_color_labels();
 
     // Install the worker-built gap patch set, replay it at the current slider
     // value (a recompute keeps the user's gap setting — fork divergence,

@@ -76,6 +76,8 @@ using cgalutils::CGALMesh;
 using CGALKernel = cgalutils::Kernel;
 
 static constexpr double TOPO_SMOOTH_WEIGHT_THRESHOLD = 0.3;
+// Skip adaptive clustering when unique colors are already at or below this count.
+static constexpr std::size_t ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT = 32;
 
 namespace detail {
 template<typename Mesh>
@@ -619,7 +621,7 @@ static double ciede2000(const std::array<double, 3>& lab1, const std::array<doub
 
     // Compute T
     double T = 1.0 - 0.17 * std::cos(h_prime_avg - M_PI / 6.0) + 0.24 * std::cos(2.0 * h_prime_avg) + 0.32 * std::cos(3.0 * h_prime_avg + M_PI / 30.0) -
-               0.20 * std::cos(4.0 * h_prime_avg - 3.0 * M_PI / 6.0);
+               0.20 * std::cos(4.0 * h_prime_avg - 63.0 * M_PI / 180.0);
 
     // Compute rotation term R_T = -R_C * sin(2*delta_theta), where delta_theta = 30 * exp(-((h_bar'-275)/25)^2)
     // h_prime_avg is in radians; convert to degrees for delta_theta; 2*delta_theta = 60 * exp(...), convert back to radians for sin
@@ -1265,7 +1267,9 @@ std::vector<Color> cluster_adaptive(const std::vector<Color>& colors, const Clus
                              << " unique=" << unique_colors.size()
                              << " max_color_distance=" << max_color_distance;
 
-    if (unique_colors.size() <= 1) {
+    if (unique_colors.size() <= ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT) {
+        BOOST_LOG_TRIVIAL(debug) << "skip clustering, unique=" << unique_colors.size()
+                                 << " <= " << ADAPTIVE_CLUSTER_SKIP_UNIQUE_COUNT;
         return unique_colors;
     }
 

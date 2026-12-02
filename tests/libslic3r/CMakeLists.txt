@@ -33,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
     test_local_z_plan.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_region_expansion.cpp
 	test_profile_load_util.cpp
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
@@ -57,6 +58,8 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_variable_width.cpp
 	test_arachne.cpp
+	test_line_split.cpp
+	test_svg.cpp
 	test_split_painting.cpp
     ../libnest2d/printer_parts.cpp
 	)

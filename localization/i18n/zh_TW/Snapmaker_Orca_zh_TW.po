@@ -8376,10 +8376,11 @@ msgstr ""
 "注意：顏色已選擇，您可以點擊確定繼續，\n"
 "或者手動進行調整。"
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
-msgstr "警告：新增的擠出機量與目前擠出機總數超過 16。"
+"current extruders exceeds %u."
+msgstr "警告：新增的擠出機量與目前擠出機總數超過 %u。"
 
 msgid "Ramming customization"
 msgstr "自訂尖端成型"

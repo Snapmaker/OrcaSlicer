@@ -8814,12 +8814,13 @@ msgstr ""
 "Примітка: Колір вже вибрано. Ви можете вибрати ОК \n"
 "щоб продовжити або вручну відкоригувати його."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Попередження: Кількість новостворених та \n"
-"поточних екструдерів перевищує 16."
+"поточних екструдерів перевищує %u."
 
 msgid "Ramming customization"
 msgstr "Налаштування раммінгу"

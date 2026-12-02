@@ -8851,12 +8851,13 @@ msgstr ""
 "Nota: a cor foi selecionada, você pode escolher OK \n"
 "para continuar ou ajustá-la manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Aviso: A contagem de extrusoras \n"
-"novas e atuais excede 16."
+"novas e atuais excede %u."
 
 msgid "Ramming customization"
 msgstr "Customização de moldeamento"

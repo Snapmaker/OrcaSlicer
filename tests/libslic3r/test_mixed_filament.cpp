@@ -4799,12 +4799,16 @@ TEST_CASE("add_batch at the filament cap emits per-entry zero ids instead of tru
     CHECK(mgr.total_filaments(4) == kMax);
 }
 
-TEST_CASE("Saved mixes have priority over new automatic pairs at the 64-recipe limit", "[MixedFilament][MixedManage]")
+TEST_CASE("Saved mixes have priority over new automatic pairs at the recipe limit", "[MixedFilament][MixedManage]")
 {
-    MixedAutoGenerateGuard         guard(true);
-    const std::vector<std::string> colors(16, "#808080");
-    // Pair 15/16 is outside the first 64 generated pairs. Its saved index must survive reopening.
-    auto late_pair        = make_row(15, 16);
+    MixedAutoGenerateGuard guard(true);
+    // The smallest palette whose automatic pairs overflow the mixed limit.
+    unsigned int physical = 2;
+    while (size_t(physical) * (physical - 1) / 2 <= MAXIMUM_MIXED_FILAMENT_NUMBER)
+        ++physical;
+    const std::vector<std::string> colors(physical, "#808080");
+    // The last pair is outside the generated pairs that fit. Its saved index must survive reopening.
+    auto late_pair        = make_row(physical - 1, physical);
     late_pair.custom      = false;
     late_pair.origin_auto = true;
     late_pair.stable_id   = 1000;
@@ -4814,10 +4818,10 @@ TEST_CASE("Saved mixes have priority over new automatic pairs at the 64-recipe l
 
     MixedFilamentManager reopened;
     reopened.auto_generate(colors);
-    REQUIRE(reopened.registered_count() == 64);
+    REQUIRE(reopened.registered_count() == MAXIMUM_MIXED_FILAMENT_NUMBER);
     reopened.load_custom_entries(saved.serialize_custom_entries(), colors);
-    CHECK(reopened.registered_count() == 64);
-    CHECK(reopened.filament_id_from_stable_id(1000, colors.size()).value_or(0) == 17);
+    CHECK(reopened.registered_count() == MAXIMUM_MIXED_FILAMENT_NUMBER);
+    CHECK(reopened.filament_id_from_stable_id(1000, colors.size()).value_or(0) == physical + 1);
     const auto before = reopened.serialize_custom_entries();
     CHECK_FALSE(reopened.add_custom_filament(2, 3, 40, colors));
     CHECK(reopened.serialize_custom_entries() == before);

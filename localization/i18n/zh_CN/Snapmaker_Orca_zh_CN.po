@@ -17,6 +17,54 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: Poedit 3.8\n"
 
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+msgid "Suggestion"
+msgstr "建议"
+
+msgid "Current Value"
+msgstr "当前值"
+
+msgid "Recommended Value"
+msgstr "推荐值"
+
+msgid "Default Value"
+msgstr "默认值"
+
+msgid "When a support material is used as the support interface, we recommend the following settings:"
+msgstr "当使用支撑材料作为支撑接触面时，我们推荐以下设置:"
+
+msgid "You are no longer using support material. Restore these settings to the preset defaults?"
+msgstr "您已经不再使用支撑耗材。是否将以下设置恢复为预设默认值？"
+
+msgid "Are you sure you want to change to the recommended values?"
+msgstr "是否确认修改为推荐值？"
+
+msgid "Support Material Usage Guide"
+msgstr "支撑材料使用指南"
+
+msgid "Using support material for the first time? We strongly recommend reading the official guide first to avoid unexpected print results."
+msgstr "首次使用支撑材料？我们强烈建议您先阅读官方指南,以免不符合预期的打印效果；"
+
+msgid "If you want to use this material for support printing, you can go to the process parameters and change the \"Support/Raft Interface\" parameter to the corresponding material number. We will recommend suitable support settings for you."
+msgstr "若您想要使用该材料来打印支撑，您可以前往工艺参数中将“支撑/筏层界面”参数改为对应编号的耗材，我们将为您推荐合适的支撑参数。"
+
+msgid "Support for PLA is brittle and may break when it is used as the support base.\nUse it as the support base anyway?"
+msgstr "Support for PLA 较脆，用作支撑主体时可能断裂。\n仍要将其用作支撑主体吗？"
+
+msgid "PLA and PETG do not bond together. The following support settings are recommended:"
+msgstr "PLA 和 PETG 无法粘接在一起。推荐以下支撑设置："
+
+msgid "Change these settings automatically?"
+msgstr "自动更改这些设置？"
+
+msgid "View User Guide"
+msgstr "查看用户指南"
+
+msgid "Don't remind me again"
+msgstr "不再提醒"
+
 msgid "Enable model shadows"
 msgstr "显示模型阴影"
 
@@ -31,6 +79,9 @@ msgstr "\"%s\" 细分后面数将超过 100 万，可能增加切片时间。是
 
 msgid "\"%s\" part's mesh contains errors. Please repair it first."
 msgstr "\"%s\" 零件的网格存在错误，请先修复。"
+
+msgid "Subdivision discarded: the model changed while it was running"
+msgstr "细分结果已丢弃：运行期间模型发生了变化"
 
 msgid "Current AMS humidity"
 msgstr "当前AMS湿度"
@@ -2055,7 +2106,7 @@ msgstr "当前需要重启以使预设生效"
 msgid "Print Preprocessing"
 msgstr "打印预处理"
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr "上传预处理"
 
 msgid "Wait for the temperature when changing tools"
@@ -15354,8 +15405,8 @@ msgstr "面和面组装"
 msgid "Point and point assembly"
 msgstr "点和点组装"
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
-msgstr "在文件名中勿使用特殊字符#, *, ;, \\, /, :, \", <, >或|。"
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "文件名不得包含以下字符：# * ; \\ / : \" < > |"
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
 msgstr "文件名'%s'包含特殊字符（# * ; \\ / : \" < > |）可能会导致问题。是否继续？"
@@ -15939,6 +15990,78 @@ msgstr "  • 接触面图案 → 交叠直线\n"
 msgid "  • Interface spacing: %.2f → 0 mm\n"
 msgstr "  • 接触面间距：%.2f → 0 mm\n"
 
+msgid "Local Subdivision"
+msgstr "局部细分"
+
+msgid "Global Subdivision"
+msgstr "全局细分"
+
+msgid "Subdivision level"
+msgstr "细分层数"
+
+msgid "Subdivide"
+msgstr "细分"
+
+msgid "Selected facets"
+msgstr "已选面数"
+
+msgid "Select facets"
+msgstr "选择面片"
+
+msgid "Unselect facets"
+msgstr "取消选择面片"
+
+msgid "Erase all selection"
+msgstr "清除所有选择"
+
+msgid "Detect geometry edge"
+msgstr "检测几何边缘"
+
+msgid "Entering Local subdivision"
+msgstr "进入局部细分"
+
+msgid "Leaving Local subdivision"
+msgstr "退出局部细分"
+
+msgid "Local subdivision facet selection"
+msgstr "局部细分面选择"
+
+msgid "Subdivision started"
+msgstr "细分开始"
+
+msgid "Subdivision finished"
+msgstr "细分完成"
+
+msgid "Subdivision failed"
+msgstr "细分失败"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域无法细分（存在非流形边或退化几何）。"
+
+#, c-format
+msgid "Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry; reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域无法细分（存在非流形边或退化几何；到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains non-manifold edges."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在非流形边。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains degenerate geometry."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在退化几何。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains non-manifold edges (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在非流形边（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains degenerate geometry (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在退化几何（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+msgid "The selected region has no faces that can be subdivided."
+msgstr "所选区域没有可细分的面。"
+
 msgid "Enable Snapmaker Space"
 msgstr "开启模型站"
 
@@ -15988,6 +16111,26 @@ msgstr "参与冷却降速的悬垂阈值"
 
 msgid "Decide which overhang part join the cooling function to slow down the speed. Expressed as percentage which indicates how much width of the line is without support from the lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree."
 msgstr "决定哪部分悬垂结构参与冷却降速。以线宽无下层支撑的比例表示。100% 表示无论悬垂程度如何，所有外墙都强制参与冷却降速。"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion"
+msgstr "环境光遮蔽"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion unavailable"
+msgstr "环境光遮蔽不可用"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion is unavailable with software rendering."
+msgstr "软件渲染不支持环境光遮蔽。"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion requires OpenGL 3.1 or later."
+msgstr "环境光遮蔽需要 OpenGL 3.1 或更高版本。"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Adds contact shading in the Prepare and Assemble views. Auto uses Medium quality. Strength is fixed at 50%. Clipping and specialized editing modes use the original rendering."
+msgstr "在准备和装配视图中添加接触阴影。自动模式采用中等画质，强度固定为 50%。裁剪和特殊编辑模式保持原有渲染。"
 
 msgid "Split top interface speeds"
 msgstr "支撑顶部接触面速度细分"
@@ -16336,3 +16479,114 @@ msgstr "更改应用于选中的对象（共 %d 个）。\n"
 
 msgid " (%d of %d objects change)"
 msgstr "（%d / %d 个对象会更改）"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr "查看转换报告"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr "U1 转换报告"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr "无法显示转换报告。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr "工艺预设"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr "已迁移工艺参数：%s 项"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr "耗材映射"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr "警告（%d）"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file path is invalid."
+msgstr "源文件路径无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file was not found."
+msgstr "未找到源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file could not be read."
+msgstr "无法读取源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is damaged or invalid."
+msgstr "3MF 文件已损坏或无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains duplicate entries."
+msgstr "3MF 文件包含重名条目。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is missing required content."
+msgstr "3MF 文件缺少必需的内容。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains invalid model references."
+msgstr "3MF 文件包含无效的模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains circular model references."
+msgstr "3MF 文件包含循环模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains invalid data."
+msgstr "源文件包含无效数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "This file format version is not supported."
+msgstr "暂不支持此文件格式版本。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains unsupported data or features."
+msgstr "源文件包含暂不支持的数据或功能。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid geometry."
+msgstr "模型包含无效几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid position, rotation, or scale data."
+msgstr "模型的位置、旋转或缩放数据无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The file contains no valid model geometry."
+msgstr "文件中没有有效的模型几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model hierarchy is invalid."
+msgstr "模型层级结构无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model nesting depth or instance count exceeds the supported limit."
+msgstr "模型嵌套层级或实例数量超出支持范围。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The project filament configuration could not be recognized."
+msgstr "无法识别项目耗材配置。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Internal error."
+msgstr "内部错误。"

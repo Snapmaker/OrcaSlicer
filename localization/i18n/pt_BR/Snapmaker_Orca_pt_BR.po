@@ -19846,3 +19846,9 @@ msgstr ""
 "Foram detectadas saliências sem suporte.\n"
 "O modelo “%1%” possui %2% região(ões) de saliência que não puderam receber suporte. Tente ajustar as configurações de suporte ou reorientar o objeto."
 
+msgid "Upload Preprocessing"
+msgstr "Pré-processamento do envio"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "O nome do arquivo não pode conter os seguintes caracteres: # * ; \\ / : \" < > |"
+

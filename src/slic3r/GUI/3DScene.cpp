@@ -839,9 +839,9 @@ void GLVolume::simple_render(GLShaderProgram*            shader,
                 }
             }
             if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
-                m.render();
+                m.render(shader);
             else
-                m.render(this->tverts_range);
+                m.render(this->tverts_range, shader);
         }
     } else if (gradient_allowed &&
                render_product_gradient(model, tverts_range, shader, gradient_box(std::max(1, int(extruder_id)), transformed_bounding_box()),
@@ -861,7 +861,7 @@ void GLVolume::simple_render(GLShaderProgram*            shader,
                 const ColorRGBA previousColor = m_modelSmall->get_color();
                 m_modelSmall->set_color(picking ? model.get_color() : render_color);
                 //m_modelSmall->set_color(ColorRGBA::GREEN());
-                m_modelSmall->render();
+                m_modelSmall->render(shader);
                 if (picking)
                     m_modelSmall->set_color(previousColor);
             } else if (!ban_light && m_curLodLevel == LODLevel::Middle && m_modelMiddle && !m_modelMiddle->is_render_disabled() &&
@@ -871,12 +871,12 @@ void GLVolume::simple_render(GLShaderProgram*            shader,
                 const ColorRGBA previousColor = m_modelMiddle->get_color();
                 m_modelMiddle->set_color(picking ? model.get_color() : render_color);
                 //m_modelMiddle->set_color(ColorRGBA::BLUE());
-                m_modelMiddle->render();
+                m_modelMiddle->render(shader);
                 if (picking)
                     m_modelMiddle->set_color(previousColor);
             } else if (picking && color_volume) {
                 // Painted volume: the main pass never uploads the full mesh, so reuse its segment models.
-                RenderMmuSegmentsForPicking();
+                RenderMmuSegmentsForPicking(shader);
             } else {
                 if (lodRenderLogCounter % 180 == 0) {
                     BOOST_LOG_TRIVIAL(debug) << "LOD: HIGH fallback '" << name
@@ -887,9 +887,9 @@ void GLVolume::simple_render(GLShaderProgram*            shader,
                 // model.set_color() already called in render loop line 1301
                 //model.set_color(ColorRGBA::RED());
                 if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
-                    model.render();
+                    model.render(shader);
                 else
-                    model.render(this->tverts_range);
+                    model.render(this->tverts_range, shader);
             }
         }
     }
@@ -897,7 +897,7 @@ void GLVolume::simple_render(GLShaderProgram*            shader,
         glFrontFace(GL_CCW);
 }
 
-void GLVolume::RenderMmuSegmentsForPicking()
+void GLVolume::RenderMmuSegmentsForPicking(GLShaderProgram* shader)
 {
     const ColorRGBA pickingColor = model.get_color();
     const bool fullRange = tverts_range == std::make_pair<size_t, size_t>(0, -1);
@@ -909,9 +909,9 @@ void GLVolume::RenderMmuSegmentsForPicking()
         const ColorRGBA previousColor = segmentModel.get_color();
         segmentModel.set_color(pickingColor);
         if (fullRange)
-            segmentModel.render();
+            segmentModel.render(shader);
         else
-            segmentModel.render(tverts_range);
+            segmentModel.render(tverts_range, shader);
         segmentModel.set_color(previousColor);
     }
 }
@@ -1558,6 +1558,40 @@ bool GLVolumeCollection::render(GLVolumeCollection::ERenderType      type,
         glsafe(::glDisable(GL_BLEND));
 
     return lodStateChanged;
+}
+
+void GLVolumeCollection::render_sinking_contours(ERenderType type, const GUI::Camera& camera,
+    std::function<bool(const GLVolume&)> filter_func) const
+{
+    GLShaderProgram* shader = GUI::wxGetApp().get_shader("flat");
+    if (shader == nullptr) return;
+    // Classify the candidates after the opaque pass updates the volume colors.
+    // Most scenes have no contours, so avoid allocating or sorting the opaque list again.
+    GLVolumePtrs candidates;
+    for (GLVolume* volume : volumes) {
+        if (volume->is_sinking() && !volume->is_below_printbed() && camera.GetFrustum().Intersects(volume->transformed_bounding_box()))
+            candidates.push_back(volume);
+    }
+    if (candidates.empty())
+        return;
+    const auto to_render = volumes_to_render(candidates, type, camera.get_view_matrix(), filter_func);
+    if (to_render.empty())
+        return;
+
+    GLint program = 0, depth_func = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_DEPTH_FUNC, &depth_func);
+    const GLboolean depth_enabled = glIsEnabled(GL_DEPTH_TEST);
+    glEnable(GL_DEPTH_TEST);
+    shader->start_using();
+    for (const auto& entry : to_render) {
+        GLVolume& volume = *entry.first;
+        glDepthFunc(volume.hover != GLVolume::HS_None || volume.force_sinking_contours ? GL_ALWAYS : GL_LESS);
+        volume.render_sinking_contours();
+    }
+    glDepthFunc(depth_func);
+    if (!depth_enabled) glDisable(GL_DEPTH_TEST);
+    glUseProgram(program);
 }
 
 bool GLVolumeCollection::check_outside_state(const BuildVolume& build_volume, ModelInstanceEPrintVolumeState* out_state) const

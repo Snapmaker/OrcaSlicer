@@ -16,7 +16,59 @@ add_subdirectory(mqtt)
 set(PAHO_MQTT_CPP_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt" CACHE PATH "Paho MQTT C++ path")
 set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CACHE PATH "Paho MQTT C path")
 
+set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
+
+# Both GUI and non-GUI builds require the kernel's public headers.
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Sync3mfEngine.cmake"
+    RESULT_VARIABLE _u1c_sync_result)
+if(NOT _u1c_sync_result STREQUAL "0")
+    message(FATAL_ERROR "U1C kernel preparation failed (${_u1c_sync_result})")
+endif()
+unset(_u1c_sync_result)
+
+# The GUI imports projects through the U1C kernel submodule.
+if(SLIC3R_GUI)
+    set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_CONVERT ON CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_STL OFF CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_MESH OFF CACHE BOOL "" FORCE)
+    set(U1C_FEATURE_GLB OFF CACHE BOOL "" FORCE)
+    # Deploy beside the executable without depending on the application target.
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_u1c_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
+    else()
+        set(_u1c_deploy_dir "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+    if(APPLE AND CMAKE_MACOSX_BUNDLE)
+        string(APPEND _u1c_deploy_dir "/Snapmaker_Orca.app/Contents/Frameworks")
+    endif()
+    set(U1C_DLL_DEPLOY_DIR "${_u1c_deploy_dir}" CACHE PATH "" FORCE)
+    unset(_u1c_deploy_dir)
+    add_subdirectory(projectcore/3mf_engine EXCLUDE_FROM_ALL)
+
+    set(_u1c_resources "${SLIC3R_RESOURCES_DIR}/u1c")
+
+    add_custom_target(sync_u1c_entry_assets
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_u1c_resources}/rules"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_u1c_kernel}/rules/u1_craft_migration.yaml"
+            "${_u1c_kernel}/rules/orca_override_fields.json"
+            "${_u1c_resources}/rules"
+        DEPENDS 3mf_engine
+        COMMENT "Syncing U1 conversion rules into resources/u1c"
+        VERBATIM)
+endif()
+
 add_subdirectory(libslic3r)
+target_sources(libslic3r PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/libslic3r/Format/U1EntryConversion.hpp")
+target_include_directories(libslic3r PRIVATE "${_u1c_kernel}/include")
+if(UNIX AND NOT APPLE)
+    file(RELATIVE_PATH _u1c_install_library_dir "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/Snapmaker_Orca")
+    target_compile_definitions(libslic3r PRIVATE U1C_INSTALL_LIBRARY_DIR="${_u1c_install_library_dir}")
+    unset(_u1c_install_library_dir)
+endif()
 
 if (SLIC3R_BUILD_PERF_TEST)
     add_subdirectory(slicer_perf_test)
@@ -277,6 +329,8 @@ if (SLIC3R_GUI)
 #    list(REMOVE_ITEM wxWidgets_LIBRARIES oleacc)
     message(STATUS "wx libs: ${wxWidgets_LIBRARIES}")
 
+
+    add_subdirectory(widgets)
     add_subdirectory(slic3r)
 endif()
 
@@ -377,10 +431,58 @@ encoding_check(app_common)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/Snapmaker_Orca.rc.in ${CMAKE_CURRENT_BINARY_DIR}/Snapmaker_Orca.rc @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/msw/Snapmaker_Orca.manifest.in ${CMAKE_CURRENT_BINARY_DIR}/Snapmaker_Orca.manifest @ONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/dev-utils/platform/osx/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.plist @ONLY)
+if (APPLE AND NOT (XCODE AND CMAKE_MACOSX_BUNDLE))
+    if (CMAKE_VERSION VERSION_LESS 3.19)
+        message(FATAL_ERROR "Staging the macOS uninstall watcher requires CMake 3.19 or newer for this build")
+    endif()
+    # Set this before creating Snapmaker_Orca so TARGET_FILE_DIR does not add a dependency on it.
+    cmake_policy(SET CMP0112 NEW)
+endif()
 if (WIN32)
     add_library(Snapmaker_Orca SHARED Snapmaker_Orca.cpp Snapmaker_Orca.hpp)
 else ()
     add_executable(Snapmaker_Orca Snapmaker_Orca.cpp Snapmaker_Orca.hpp)
+endif ()
+
+if (APPLE)
+    add_executable(UninstallWatcher macos/UninstallWatcher.cpp)
+    target_include_directories(UninstallWatcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(UninstallWatcher PRIVATE cxx_std_17)
+    set_target_properties(UninstallWatcher PROPERTIES
+        OUTPUT_NAME "Snapmaker Orca Monitor"
+        MACOSX_BUNDLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/uninstall-watcher"
+        BUILD_RPATH ""
+        INSTALL_RPATH "")
+    target_link_options(UninstallWatcher PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_SOURCE_DIR}/macos/UninstallWatcher-Info.plist")
+    add_custom_command(TARGET UninstallWatcher POST_BUILD
+        COMMAND /usr/bin/codesign --force --sign - "$<TARGET_FILE:UninstallWatcher>"
+        COMMENT "Signing Snapmaker Orca Monitor"
+        VERBATIM)
+
+    if (XCODE AND CMAKE_MACOSX_BUNDLE)
+        # Let Xcode copy the watcher so it also re-signs the bundle when the watcher changes.
+        set(watcher_stage_dir "${CMAKE_CURRENT_BINARY_DIR}/watcher-stage")
+        set(watcher_stage_file "${watcher_stage_dir}/Snapmaker Orca Monitor")
+        add_custom_command(OUTPUT "${watcher_stage_file}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${watcher_stage_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:UninstallWatcher>" "${watcher_stage_file}"
+            DEPENDS UninstallWatcher
+            VERBATIM)
+        set_source_files_properties("${watcher_stage_file}" PROPERTIES MACOSX_PACKAGE_LOCATION MacOS)
+        target_sources(Snapmaker_Orca PRIVATE "${watcher_stage_file}")
+    else()
+        # Refresh the copy even when only the watcher was rebuilt.
+        add_custom_target(StageUninstallWatcher
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Snapmaker_Orca>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:UninstallWatcher>" "$<TARGET_FILE_DIR:Snapmaker_Orca>/Snapmaker Orca Monitor"
+            DEPENDS UninstallWatcher
+            COMMENT "Copying Snapmaker Orca Monitor next to Snapmaker Orca"
+            VERBATIM)
+        add_dependencies(Snapmaker_Orca StageUninstallWatcher)
+    endif()
 endif ()
 
 if (MINGW)
@@ -423,6 +525,9 @@ target_link_libraries(Snapmaker_Orca libslic3r_gui)
 # Building this target directly (as IDEs do) must still mirror the Snapmaker
 # profiles into the source resources tree before the app runs.
 add_dependencies(Snapmaker_Orca sync_snapmaker_profiles)
+if(TARGET sync_u1c_entry_assets)
+    add_dependencies(Snapmaker_Orca sync_u1c_entry_assets)
+endif()
     if (MSVC)
         # Generate debug symbols even in release mode.
         target_link_options(Snapmaker_Orca PUBLIC "$<$<CONFIG:RELEASE>:/DEBUG>")
@@ -604,6 +709,13 @@ else ()
             COMMAND ${CMAKE_COMMAND} -E create_symlink "${SLIC3R_RESOURCES_DIR}" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Resources"
             COMMENT "Symlinking the resources directory into the build tree"
             VERBATIM)
+        if(APPLE AND TARGET 3mf_engine)
+            # Sign the deployed kernel before Xcode signs the enclosing application bundle.
+            add_custom_command(TARGET Snapmaker_Orca POST_BUILD
+                COMMAND /usr/bin/codesign --force --sign - "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/$<TARGET_FILE_NAME:3mf_engine>"
+                COMMENT "Signing the bundled U1C conversion library"
+                VERBATIM)
+        endif()
         # Copy Sentry crashpad_handler to MacOS directory (same directory as executable)
         if (SLIC3R_SENTRY)
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD
@@ -646,6 +758,9 @@ if (WIN32)
         install(TARGETS Snapmaker_Orca_app_gui RUNTIME DESTINATION ".")
     endif ()
     install(FILES ${output_dlls_${build_type}} DESTINATION ".")
+    if(TARGET 3mf_engine)
+        install(FILES $<TARGET_FILE:3mf_engine> DESTINATION ".")
+    endif()
     # MESA llvmpipe software-OpenGL fallback: the snapmaker-orca.exe shim loads
     # <install>/mesa/opengl32.dll before Snapmaker_Orca.dll whenever the system
     # OpenGL driver is unusable (< 2.0, e.g. disabled GPU -> GDI generic 1.1),
@@ -657,4 +772,14 @@ if (WIN32)
     endif ()
 else ()
     install(TARGETS Snapmaker_Orca RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" BUNDLE DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(TARGET 3mf_engine)
+        if(APPLE)
+            # Bundles already contain the library in Contents/Frameworks.
+            if(NOT CMAKE_MACOSX_BUNDLE)
+                install(TARGETS 3mf_engine LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}")
+            endif()
+        else()
+            install(TARGETS 3mf_engine LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/Snapmaker_Orca")
+        endif()
+    endif()
 endif ()

@@ -112,23 +112,120 @@ WXWIDGETS_DIR="${ORCA_ROOT}/Orca-deps-wxWidgets"
 SENTRY_DIR="${ORCA_ROOT}/sentry-native"
 
 # ============================================================
-# Restore patched cmake files on script exit
+# Clean stale deps CMakeCache if source dir changed
+# (e.g. migrating from gitlab_vendor/gitlab_deps to deps/)
 # ============================================================
-function restore_vendor_cmake() {
-    if [ -d "${VENDOR_DIR}/.git" ]; then
-        echo "Restoring patched vendor cmake files..."
-        pushd "${VENDOR_DIR}" > /dev/null
-        git checkout -- gitlab_deps/wxWidgets/wxWidgets.cmake 2>/dev/null || true
-        git checkout -- gitlab_deps/Sentry/Sentry.cmake 2>/dev/null || true
-        git checkout -- gitlab_deps/OpenVDB/OpenVDB.cmake 2>/dev/null || true
-        popd > /dev/null
+function clean_stale_deps_cache() {
+    local build_dir="$1"
+    local expected_src="$2"
+    local cache_file="${build_dir}/CMakeCache.txt"
+    if [ -f "${cache_file}" ]; then
+        local cached_src
+        cached_src="$(grep -m1 '^CMAKE_HOME_DIRECTORY:INTERNAL=' "${cache_file}" | cut -d= -f2- || true)"
+        if [ -n "${cached_src}" ] && [ "${cached_src}" != "${expected_src}" ]; then
+            echo "  Deps source dir changed (${cached_src} -> ${expected_src}); cleaning ${build_dir}..."
+            rm -rf "${build_dir}"
+        fi
     fi
 }
-trap restore_vendor_cmake EXIT
 
 # ============================================================
 # Clone / sync GitLab sub-repositories
+# gitlab_vendor.ref is key=value. No file, or an empty commitid,
+# uses the tip of vendor main. branch=main with a commitid checks
+# out that commit on main. Unknown keys are ignored.
 # ============================================================
+function load_gitlab_vendor_pin() {
+    local root="$1"
+    local ref_file="${root}/gitlab_vendor.ref"
+    local line key value commit_len
+    VENDOR_PIN_BRANCH="main"
+    VENDOR_PIN_COMMIT=""
+    if [ ! -f "${ref_file}" ]; then
+        return 0
+    fi
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%%#*}"
+        line="$(printf '%s' "${line}" | tr -d '[:space:]')"
+        [ -z "${line}" ] && continue
+        case "${line}" in
+            *=*) ;;
+            *)
+                echo "Invalid gitlab_vendor.ref line '${line}'. Expected key=value." >&2
+                exit 1
+                ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "${key}" in
+            branch) VENDOR_PIN_BRANCH="${value}" ;;
+            commitid) VENDOR_PIN_COMMIT="${value}" ;;
+        esac
+    done < "${ref_file}"
+    case "${VENDOR_PIN_BRANCH}" in
+        ""|-*|.*|*..*|/*|*/|*//*|*[!A-Za-z0-9._/-]*)
+            echo "Invalid vendor branch '${VENDOR_PIN_BRANCH}' in gitlab_vendor.ref." >&2
+            exit 1
+            ;;
+    esac
+    if [ -n "${VENDOR_PIN_COMMIT}" ]; then
+        case "${VENDOR_PIN_COMMIT}" in
+            *[!0-9a-fA-F]*)
+                echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+                exit 1
+                ;;
+        esac
+        commit_len="$(printf '%s' "${VENDOR_PIN_COMMIT}" | wc -c | tr -d '[:space:]')"
+        if [ "${commit_len}" -lt 7 ] || [ "${commit_len}" -gt 40 ]; then
+            echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+            exit 1
+        fi
+    fi
+}
+
+function pin_gitlab_vendor_checkout() {
+    local dir="$1"
+    local branch="$2"
+    local commit="$3"
+    local branch_tip
+
+    pushd "${dir}" > /dev/null
+
+    # A plain fetch never changes an existing clone's depth.
+    git fetch origin "${branch}"
+    branch_tip="$(git rev-parse FETCH_HEAD)"
+
+    if [ -z "${commit}" ]; then
+        git checkout -f --detach "${branch_tip}"
+        echo "  vendor: ${branch} @ ${branch_tip}"
+        popd > /dev/null
+        return 0
+    fi
+
+    # A shallow clone can only verify ancestry inside its fetched window.
+    if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+       ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+        if [ ! -f .git/shallow ]; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+        echo "  vendor: deepening the shallow clone to verify ${commit}"
+        git fetch --unshallow origin "${branch}"
+        branch_tip="$(git rev-parse FETCH_HEAD)"
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+           ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+    fi
+
+    commit="$(git rev-parse "${commit}^{commit}")"
+    # Detach instead of reset: a pinned build must not move a local branch ref.
+    git checkout -f --detach "${commit}"
+    echo "  vendor commitid on ${branch}: ${commit}"
+    popd > /dev/null
+}
+
 function sync_gitlab_repos() {
     echo "============================================================"
     echo "  Syncing GitLab sub-repositories..."
@@ -141,17 +238,15 @@ function sync_gitlab_repos() {
     echo
 
     # --- gitlab_vendor ---
-    if [ -d "${VENDOR_DIR}/.git" ]; then
-        echo "  vendor: fetching latest..."
-        pushd "${VENDOR_DIR}" > /dev/null
-        git fetch origin
-        git reset --hard FETCH_HEAD
-        popd > /dev/null
-    else
+    load_gitlab_vendor_pin "${ORCA_ROOT}"
+    echo "  vendor branch: ${VENDOR_PIN_BRANCH}"
+    echo "  vendor commitid: ${VENDOR_PIN_COMMIT:-main tip}"
+    if [ ! -d "${VENDOR_DIR}/.git" ]; then
         rm -rf "${VENDOR_DIR}"
-        echo "  vendor: cloning ${GITLAB_VENDOR} ..."
-        git clone --depth 50 --reference-if-able "${LOCAL_REF_BASE}/gitlab_vendor" "${GITLAB_VENDOR}" "${VENDOR_DIR}"
+        echo "  vendor: cloning ${GITLAB_VENDOR} (${VENDOR_PIN_BRANCH}) ..."
+        git clone --depth 50 -b "${VENDOR_PIN_BRANCH}" --reference-if-able "${LOCAL_REF_BASE}/gitlab_vendor" "${GITLAB_VENDOR}" "${VENDOR_DIR}"
     fi
+    pin_gitlab_vendor_checkout "${VENDOR_DIR}" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}"
 
     # --- Orca-deps-wxWidgets ---
     if [ -d "${WXWIDGETS_DIR}/.git" ]; then
@@ -211,74 +306,33 @@ function sync_gitlab_repos() {
 }
 
 # ============================================================
-# Patch vendor cmake files to use local source dirs
-# Instead of letting ExternalProject git-clone from GitHub,
-# we point it to the already-cloned local repos from GitLab.
+# Verify local repos and offline cache are usable
 # ============================================================
-function patch_cmake_for_local_sources() {
-    echo "Patching cmake files for local sources..."
+function verify_repos() {
+    echo "Verifying local repos..."
 
-    local WX_CMAKE="${VENDOR_DIR}/gitlab_deps/wxWidgets/wxWidgets.cmake"
-    local SENTRY_CMAKE="${VENDOR_DIR}/gitlab_deps/Sentry/Sentry.cmake"
-
-    # wxWidgets: replace GIT_REPOSITORY with SOURCE_DIR, remove GIT_SHALLOW
-    if [ -f "$WX_CMAKE" ]; then
-        sed -i '' \
-            -e 's|GIT_REPOSITORY "https://github\.com/SoftFever/Orca-deps-wxWidgets"|SOURCE_DIR "'"${WXWIDGETS_DIR}"'"|' \
-            -e '/GIT_SHALLOW ON/d' \
-            "$WX_CMAKE"
-        echo "  wxWidgets -> SOURCE_DIR"
+    if [ ! -f "${WXWIDGETS_DIR}/CMakeLists.txt" ]; then
+        echo "  [ERROR] wxWidgets: CMakeLists.txt NOT found at ${WXWIDGETS_DIR}"
+        exit 1
+    fi
+    if [ ! -f "${SENTRY_DIR}/CMakeLists.txt" ]; then
+        echo "  [ERROR] Sentry: CMakeLists.txt NOT found at ${SENTRY_DIR}"
+        exit 1
+    fi
+    if [ ! -f "${ORCA_ROOT}/deps/CMakeLists.txt" ]; then
+        echo "  [ERROR] Deps: CMakeLists.txt NOT found at ${ORCA_ROOT}/deps"
+        exit 1
+    fi
+    if [ ! -f "${ORCA_ROOT}/deps_src/CMakeLists.txt" ]; then
+        echo "  [ERROR] Deps src: CMakeLists.txt NOT found at ${ORCA_ROOT}/deps_src"
+        exit 1
+    fi
+    if [ ! -d "${VENDOR_DIR}/gitlab_deps/DL_CACHE" ]; then
+        echo "  [ERROR] DL_CACHE NOT found at ${VENDOR_DIR}/gitlab_deps/DL_CACHE"
+        exit 1
     fi
 
-    # Sentry: replace GIT_REPOSITORY with SOURCE_DIR, remove GIT_TAG + GIT_SHALLOW
-    if [ -f "$SENTRY_CMAKE" ]; then
-        sed -i '' -E \
-            -e 's|GIT_REPOSITORY[[:space:]]+https://github\.com/getsentry/sentry-native\.git|SOURCE_DIR "'"${SENTRY_DIR}"'"|' \
-            -e '/GIT_TAG[[:space:]]+[0-9.]+/d' \
-            -e '/GIT_SHALLOW[[:space:]]+ON/d' \
-            "$SENTRY_CMAKE"
-        echo "  Sentry    -> SOURCE_DIR"
-    fi
-
-    # OpenVDB: fix Apple Clang 17+ compatibility (-Wmissing-template-arg-list-after-template-kw)
-    local OPENVDB_CMAKE="${VENDOR_DIR}/gitlab_deps/OpenVDB/OpenVDB.cmake"
-    if [ -f "$OPENVDB_CMAKE" ]; then
-        if grep -q "Wno-missing-template-arg-list-after-template-kw" "$OPENVDB_CMAKE"; then
-            echo "  OpenVDB   -> already patched"
-        else
-            sed -i '' 's|-DDISABLE_DEPENDENCY_VERSION_CHECKS=ON|-DDISABLE_DEPENDENCY_VERSION_CHECKS=ON\n        -DCMAKE_CXX_FLAGS=-Wno-missing-template-arg-list-after-template-kw|' "$OPENVDB_CMAKE"
-            echo "  OpenVDB   -> add Clang 17 compat flag"
-        fi
-    fi
-
-    echo
-}
-
-# ============================================================
-# Prepare gitlab_deps_src from vendor
-# The slicer build uses deps_src/ via add_subdirectory().
-# We copy the vendor's version to gitlab_deps_src/ and
-# pass -DDEPS_SRC_DIR=gitlab_deps_src to CMake.
-# The original deps_src/ is NOT touched.
-# ============================================================
-function prepare_deps_src() {
-    echo "Preparing vendored library sources..."
-
-    if [ -d "${VENDOR_DIR}/gitlab_deps_src" ]; then
-        # Remove stale copy from previous run
-        if [ -d "${ORCA_ROOT}/gitlab_deps_src" ]; then
-            echo "  Removing stale gitlab_deps_src/..."
-            rm -rf "${ORCA_ROOT}/gitlab_deps_src"
-        fi
-
-        # Copy vendor version to root as gitlab_deps_src/
-        echo "  Copying vendor/gitlab_deps_src/ to gitlab_deps_src/..."
-        cp -R "${VENDOR_DIR}/gitlab_deps_src" "${ORCA_ROOT}/gitlab_deps_src"
-    else
-        echo "  [WARNING] Vendor repo has no gitlab_deps_src/, using original deps_src/"
-    fi
-
-    echo "  deps_src ready."
+    echo "  All repos verified."
     echo
 }
 
@@ -326,13 +380,16 @@ echo
 
 # ============================================================
 # Paths for GitLab build
-# deps source: gitlab_vendor/gitlab_deps (patched cmake files)
-# deps build:  gitlab_vendor/gitlab_deps/build/$ARCH
-# deps output: gitlab_vendor/gitlab_deps/build/$ARCH/OrcaSlicer_dep
+# deps recipes: deps/ (main repo)
+# deps cache:   gitlab_vendor/gitlab_deps/DL_CACHE
+# deps build:   gitlab_vendor/gitlab_deps/build/$ARCH
+# deps output:  gitlab_vendor/gitlab_deps/build/$ARCH/OrcaSlicer_dep
 # slicer build: gitlab_build/$ARCH
 # slicer output: gitlab_build/$ARCH/Snapmaker_Orca/
 # ============================================================
+DEPS_CMAKE_DIR="${ORCA_ROOT}/deps"
 DEPS_DIR="${ORCA_ROOT}/gitlab_vendor/gitlab_deps"
+DEP_DOWNLOAD_DIR="${DEPS_DIR}/DL_CACHE"
 DEPS_BUILD_DIR="$DEPS_DIR/build/$ARCH"
 DEPS="$DEPS_BUILD_DIR/OrcaSlicer_dep"
 PROJECT_BUILD_DIR="$ORCA_ROOT/gitlab_build/$ARCH"
@@ -349,15 +406,20 @@ function build_deps() {
             DEPS_BUILD_DIR="$DEPS_DIR/build/$_ARCH"
             DEPS="$DEPS_BUILD_DIR/OrcaSlicer_dep"
 
+            clean_stale_deps_cache "$DEPS_BUILD_DIR" "$DEPS_CMAKE_DIR"
+
             echo "Building deps for $_ARCH..."
             (
                 set -x
                 mkdir -p "$DEPS"
                 cd "$DEPS_BUILD_DIR"
-                if [ "1." != "$BUILD_ONLY". ] || [ -n "${CLEAN_BUILD}" ]; then
-                    cmake "${DEPS_DIR}" \
+                if [ "1." != "$BUILD_ONLY". ] || [ -n "${CLEAN_BUILD}" ] || [ ! -f "$DEPS_BUILD_DIR/CMakeCache.txt" ]; then
+                    cmake "${DEPS_CMAKE_DIR}" \
                         -G "${DEPS_CMAKE_GENERATOR}" \
                         -DDESTDIR="$DEPS" \
+                        -DDEP_DOWNLOAD_DIR="${DEP_DOWNLOAD_DIR}" \
+                        -DDEP_WXWIDGETS_SOURCE_DIR="${WXWIDGETS_DIR}" \
+                        -DDEP_SENTRY_SOURCE_DIR="${SENTRY_DIR}" \
                         -DOPENSSL_ARCH="darwin64-${_ARCH}-cc" \
                         -DCMAKE_BUILD_TYPE="$BUILD_CONFIG" \
                         -DCMAKE_OSX_ARCHITECTURES:STRING="${_ARCH}" \
@@ -405,7 +467,7 @@ function build_slicer() {
                     -DBBL_RELEASE_TO_PUBLIC=1 \
                     -DORCA_TOOLS=ON \
                     ${ORCA_UPDATER_SIG_KEY:+-DORCA_UPDATER_SIG_KEY="$ORCA_UPDATER_SIG_KEY"} \
-                    -DDEPS_SRC_DIR=gitlab_deps_src \
+                    -U DEPS_SRC_DIR \
                     -DCMAKE_PREFIX_PATH="$DEPS/usr/local" \
                     -DCMAKE_INSTALL_PREFIX="$PWD/Snapmaker_Orca" \
                     -DCMAKE_BUILD_TYPE="$BUILD_CONFIG" \
@@ -557,6 +619,35 @@ function build_universal() {
 
     echo "Universal binary created at $UNIVERSAL_APP"
 
+    # The bundle copy above is the arm64 app, so Snapmaker Orca Monitor is arm64-only until this merge.
+    WATCHER_ARM64="${ORCA_ROOT}/gitlab_build/arm64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/Snapmaker Orca Monitor"
+    WATCHER_X86="${ORCA_ROOT}/gitlab_build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/Snapmaker Orca Monitor"
+    WATCHER_UNIVERSAL="${UNIVERSAL_APP}/Contents/MacOS/Snapmaker Orca Monitor"
+    if [ ! -f "${WATCHER_ARM64}" ] || [ ! -f "${WATCHER_X86}" ]; then
+        echo "Error: Snapmaker Orca Monitor is missing for arm64 or x86_64. Refusing a universal app with a single-architecture helper." >&2
+        exit 1
+    fi
+    echo "Creating universal Snapmaker Orca Monitor..."
+    lipo -create "${WATCHER_X86}" "${WATCHER_ARM64}" -output "${WATCHER_UNIVERSAL}"
+    lipo -info "${WATCHER_UNIVERSAL}"
+    codesign --force --sign - "${WATCHER_UNIVERSAL}" 2>/dev/null || true
+
+    local kernel_path="Contents/Frameworks/lib3mf_engine.dylib"
+    local kernel_arm64="$ORCA_ROOT/gitlab_build/arm64/Snapmaker_Orca/Snapmaker Orca.app/$kernel_path"
+    local kernel_x86_64="$ORCA_ROOT/gitlab_build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/$kernel_path"
+    local kernel_output="$UNIVERSAL_APP/$kernel_path"
+    local kernel
+    for kernel in "$kernel_arm64" "$kernel_x86_64"; do
+        if [ ! -f "$kernel" ]; then
+            echo "Error: missing U1 conversion library: $kernel" >&2
+            return 1
+        fi
+    done
+    echo "Creating universal lib3mf_engine.dylib..."
+    lipo -create "$kernel_x86_64" "$kernel_arm64" -output "$kernel_output"
+    lipo -verify_arch arm64 x86_64 "$kernel_output"
+    codesign --force --sign - "$kernel_output"
+
     # Create universal crashpad_handler if both architectures have it
     CRASHPAD_ARM64="${ORCA_ROOT}/gitlab_build/arm64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"
     CRASHPAD_X86="${ORCA_ROOT}/gitlab_build/x86_64/Snapmaker_Orca/Snapmaker Orca.app/Contents/MacOS/crashpad_handler"
@@ -623,6 +714,12 @@ function build_universal() {
         dsymutil "$UNIVERSAL_APP/$BINARY_PATH" -o "${DSYM_DIR}/Snapmaker_Orca.dSYM" 2>/dev/null || echo "Warning: Failed to generate dSYM for universal Snapmaker_Orca"
     fi
 
+    # Generate dSYM for universal Snapmaker Orca Monitor if it exists
+    if [ -f "$UNIVERSAL_APP/Contents/MacOS/Snapmaker Orca Monitor" ]; then
+        echo "Generating dSYM for universal Snapmaker Orca Monitor..."
+        dsymutil "$UNIVERSAL_APP/Contents/MacOS/Snapmaker Orca Monitor" -o "${DSYM_DIR}/Snapmaker Orca Monitor.dSYM" 2>/dev/null || true
+    fi
+
     # Generate dSYM for universal crashpad_handler if it exists
     if [ -f "$UNIVERSAL_APP/Contents/MacOS/crashpad_handler" ]; then
         echo "Generating dSYM for universal crashpad_handler..."
@@ -646,11 +743,10 @@ function build_universal() {
 }
 
 # ============================================================
-# GitLab build: sync repos, patch cmake, prepare sources
+# GitLab build: sync repos and verify sources
 # ============================================================
 sync_gitlab_repos
-patch_cmake_for_local_sources
-prepare_deps_src
+verify_repos
 
 # cleanBuild must drop compiled deps. git fetch updates sources, but an existing
 # gitlab_deps/build keeps the previous ExternalProject stamps and objects.

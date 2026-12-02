@@ -48,6 +48,8 @@
 #include "EditGCodeDialog.hpp"
 #include "MsgDialog.hpp"
 #include "Notebook.hpp"
+#include "SupportFilamentDialogs.hpp"
+#include "libslic3r/SupportFilamentRules.hpp"
 
 #include "Widgets/Label.hpp"
 #include "Widgets/TabCtrl.hpp"
@@ -273,14 +275,18 @@ void Tab::create_preset_tab()
         m_presets_choice = new TabPresetComboBox(panel, m_type);
         // m_presets_choice->SetFont(Label::Body_10); // BBS
         m_presets_choice->set_selection_changed_function([this](int selection) {
-            if (!m_presets_choice->selection_is_changed_according_to_physical_printers())
-            {
+            if (!m_presets_choice->selection_is_changed_according_to_physical_printers()) {
                 if (m_type == Preset::TYPE_PRINTER && !m_presets_choice->is_selected_physical_printer())
                     m_preset_bundle->physical_printers.unselect_printer();
 
                 // select preset
                 std::string preset_name = m_presets_choice->GetString(selection).ToUTF8().data();
-                select_preset(Preset::remove_suffix_modified(preset_name));
+                if (select_preset(Preset::remove_suffix_modified(preset_name)) && m_type == Preset::TYPE_FILAMENT) {
+                    show_support_filament_guide_if_needed(m_presets->get_edited_preset());
+                    if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT))
+                        print_tab->on_support_interface_filament_preset_changed(m_presets->get_edited_preset(),
+                                                                                m_presets_choice->get_filament_idx());
+                }
             }
         });
     }
@@ -633,6 +639,9 @@ void Tab::add_scaled_bitmap(wxWindow* parent,
 void Tab::load_initial_data()
 {
     m_config = &m_presets->get_edited_preset().config;
+    if (m_config != nullptr && m_config->has("support_filament"))
+        m_previous_support_filament = m_config->opt_int("support_filament");
+    refresh_support_interface_kind();
     bool has_parent = m_presets->get_selected_preset_parent() != nullptr;
     m_bmp_non_system = has_parent ? &m_bmp_value_unlock : &m_bmp_white_bullet;
     m_ttg_non_system = has_parent ? &m_ttg_value_unlock : &m_ttg_white_bullet_ns;
@@ -781,6 +790,11 @@ void Tab::update_label_colours()
             else
                 color = &m_modified_label_clr;
         }
+        // value differs from the last saved preset while matching the parent/system
+        // value: keep the modified colour so the label agrees with the revert icon
+        else if ((opt.second & osInitValue) == 0) {
+            color = &m_modified_label_clr;
+        }
         if (opt.first == "printable_area"            ||
             opt.first == "compatible_prints"    || opt.first == "compatible_printers"           ) {
             if (Line* line = get_line(opt.first))
@@ -803,8 +817,8 @@ void Tab::update_label_colours()
             if (translate_category(page->title(), m_type) != title)
                 continue;
 
-            const wxColor *clr = !page->m_is_nonsys_values ? &m_sys_label_clr :
-                page->m_is_modified_values ? &m_modified_label_clr :
+            const wxColor *clr = page->m_is_modified_values ? &m_modified_label_clr :
+                !page->m_is_nonsys_values ? &m_sys_label_clr :
                 (m_type < Preset::TYPE_COUNT ? &m_default_text_clr : &m_modified_label_clr);
 
             m_tabctrl->SetItemTextColour(cur_item, clr == &m_modified_label_clr ? *clr : StateColor(
@@ -856,6 +870,11 @@ void Tab::decorate()
             // value is modified
             else
                 color = &m_modified_label_clr;
+        }
+        // value differs from the last saved preset while matching the parent/system
+        // value: keep the modified colour so the label agrees with the revert icon
+        else if ((opt.second & osInitValue) == 0) {
+            color = &m_modified_label_clr;
         }
         if ((opt.second & osInitValue) != 0)
         {
@@ -1315,8 +1334,9 @@ void Tab::update_changed_tree_ui()
                 }
             }
 
-            const wxColor *clr = sys_page ? (m_is_default_preset ? &m_default_text_clr : &m_sys_label_clr) :
-                                 (modified_page || m_type >= Preset::TYPE_COUNT) ? &m_modified_label_clr : &m_default_text_clr;
+            const wxColor *clr = modified_page ? &m_modified_label_clr :
+                                 sys_page ? (m_is_default_preset ? &m_default_text_clr : &m_sys_label_clr) :
+                                 (m_type >= Preset::TYPE_COUNT) ? &m_modified_label_clr : &m_default_text_clr;
 
             if (page->set_item_colour(clr))
                 m_tabctrl->SetItemTextColour(cur_item, clr == &m_modified_label_clr ? *clr : StateColor(
@@ -1467,6 +1487,9 @@ void Tab::load_config(const DynamicPrintConfig& config)
 // Reload current $self->{config} (aka $self->{presets}->edited_preset->config) into the UI fields.
 void Tab::reload_config()
 {
+    if (m_config != nullptr && m_config->has("support_filament"))
+        m_previous_support_filament = m_config->opt_int("support_filament");
+    refresh_support_interface_kind();
     if (m_active_page)
         m_active_page->reload_config();
 }
@@ -1693,61 +1716,293 @@ static wxString pad_combo_value_for_config(const DynamicPrintConfig &config)
     return config.opt_bool("pad_enable") ? (config.opt_bool("pad_around_object") ? _("Around object") : _("Below object")) : _("None");
 }
 
-//---------------------------------------------------------------------------
-// Build the parameter recommendation dialog message body.
-// Returns the complete wxString ready for MessageDialog display.
-//---------------------------------------------------------------------------
-namespace {
-wxString build_support_recommendation_message(
-    bool                is_support_material,
-    const std::string  &interface_filament_type,
-    const DynamicPrintConfig &filtered_conf,
-    const DynamicPrintConfig &current_config,
-    const std::map<std::string, int>& object_counts = {}, int selected_count = 0)
+static wxString support_dialog_option_name(const ConfigOptionDef& definition)
 {
-    wxString msg_text;
+    return definition.full_label.empty() ? _(definition.label) : _(definition.full_label);
+}
 
-    if (is_support_material) {
-        msg_text = _L(
-            "When using support material for the support interface, "
-            "we recommend the following settings:\n"
-            "0 top Z distance, 0 interface spacing, interlaced "
-            "rectilinear pattern and disable independent support "
-            "layer height");
-    } else {
-        wxString model_type =
-            (interface_filament_type == "PLA") ? "PETG" : "PLA";
-        msg_text = wxString::Format(
-            _L("Detected %s as support interface material for %s "
-               "models. PLA and PETG do not bond together — we "
-               "recommend adjusting the following parameters:"),
-            from_u8(interface_filament_type), model_type);
-        msg_text += "\n\n";
-        if (selected_count > 1)
-            msg_text += wxString::Format(_L("Changes apply to the selected objects (%d total).\n"), selected_count);
-        for (const t_config_option_key &key : filtered_conf.keys()) {
-            const wxString label = _L(print_config_def.get(key)->label);
-            wxString before;
-            wxString after;
-            if (key == "support_base_pattern") {
-                after = _L("Default");
-            } else if (key == "support_interface_pattern") {
-                after = _L("Rectilinear Interlaced");
-            } else if (key == "support_interface_top_layers") {
-                before = wxString::Format("%d", current_config.opt_int(key));
-                after = wxString::Format("%d", filtered_conf.opt_int(key));
-            } else {
-                before = format_support_recommendation_distance(current_config.opt_float(key));
-                after = format_support_recommendation_distance(filtered_conf.opt_float(key)) + " mm";
+static wxString support_dialog_option_value(const ConfigOptionDef& definition, const ConfigOption& option)
+{
+    switch (definition.type) {
+    case coEnum: {
+        const int value = option.getInt();
+        if (definition.enum_keys_map != nullptr) {
+            for (size_t i = 0; i < definition.enum_values.size(); ++i) {
+                const auto it = definition.enum_keys_map->find(definition.enum_values[i]);
+                if (it != definition.enum_keys_map->end() && it->second == value && i < definition.enum_labels.size())
+                    return _(definition.enum_labels[i]);
             }
-            msg_text += wxString::Format(wxS("  \u2022 %s: "), label);
-            if (selected_count <= 1 && !before.empty())
-                msg_text += before + wxS(" \u2192 ");
-            msg_text += after;
-            if (selected_count > 1)
-                msg_text += wxString::Format(_L(" (%d of %d objects change)"), object_counts.at(key), selected_count);
-            msg_text += "\n";
         }
+        break;
+    }
+    case coBool:
+        return option.getBool() ? _L("Enabled") : _L("Disabled");
+    case coFloat:
+        return double_to_string(option.getFloat());
+    case coInt:
+        return from_u8((boost::format("%1%") % option.getInt()).str());
+    default:
+        break;
+    }
+    return from_u8(option.serialize());
+}
+
+static std::unique_ptr<ConfigOption> support_dialog_target_option(const std::string& key, const std::string& value)
+{
+    const ConfigOptionDef* definition = print_config_def.get(key);
+    if (definition == nullptr || definition->default_value.get() == nullptr)
+        return nullptr;
+
+    std::unique_ptr<ConfigOption> option(definition->default_value->clone());
+    if (option == nullptr || !option->deserialize(value))
+        return nullptr;
+    return option;
+}
+
+static std::vector<SupportParameterDiffDialog::Item> support_dialog_items(const DynamicPrintConfig&                 config,
+                                                                          const std::map<std::string, std::string>& diff)
+{
+    std::vector<SupportParameterDiffDialog::Item> items;
+    items.reserve(diff.size());
+    for (const auto& entry : diff) {
+        const ConfigOptionDef* definition = print_config_def.get(entry.first);
+        const ConfigOption*    current    = config.option(entry.first);
+        if (definition == nullptr || current == nullptr)
+            continue;
+
+        std::unique_ptr<ConfigOption> target = support_dialog_target_option(entry.first, entry.second);
+        if (target == nullptr)
+            continue;
+
+        SupportParameterDiffDialog::Item item;
+        item.name          = support_dialog_option_name(*definition);
+        item.current_value = support_dialog_option_value(*definition, *current);
+        item.target_value  = support_dialog_option_value(*definition, *target);
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+static void apply_support_dialog_diff(DynamicPrintConfig& config, const std::map<std::string, std::string>& diff)
+{
+    for (const auto& entry : diff) {
+        if (config.option(entry.first) == nullptr)
+            continue;
+        std::unique_ptr<ConfigOption> target = support_dialog_target_option(entry.first, entry.second);
+        if (target != nullptr)
+            config.set_key_value(entry.first, target.release());
+    }
+}
+
+void Tab::check_support_restore_defaults()
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr)
+        return;
+
+    const SupportFilamentKind current_kind = support_interface_filament_kind();
+    const SupportFilamentKind previous_kind = m_previous_support_interface_kind;
+    if (current_kind != SupportFilamentKind::None || previous_kind == SupportFilamentKind::None)
+        return;
+
+    const SupportParameterRule* rule = SupportFilamentRules::instance().rule(previous_kind);
+    if (rule == nullptr)
+        return;
+
+    const std::map<std::string, std::string> diff = support_restore_default_diff(*m_config,
+                                                                                 m_preset_bundle->prints.get_selected_preset().config,
+                                                                                 rule->restore_check_keys);
+    if (diff.empty())
+        return;
+
+    std::vector<SupportParameterDiffDialog::Item> items = support_dialog_items(*m_config, diff);
+    if (items.empty())
+        return;
+
+    SupportParameterDiffDialog dialog(SupportParameterDiffDialog::Mode::RestoreDefaults, std::move(items));
+    if (dialog.ShowModal() != wxID_YES)
+        return;
+
+    DynamicPrintConfig new_conf = *m_config;
+    apply_support_dialog_diff(new_conf, diff);
+    m_config_manipulation.apply(m_config, &new_conf);
+    wxGetApp().plater()->update();
+}
+
+SupportFilamentKind Tab::support_interface_filament_kind() const
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return SupportFilamentKind::None;
+
+    const int interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
+    if (interface_filament_id < 0 || interface_filament_id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return SupportFilamentKind::None;
+
+    const Preset* interface_preset = m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[interface_filament_id]);
+    if (interface_preset == nullptr)
+        return SupportFilamentKind::None;
+
+    return classify_support_filament(m_preset_bundle->filaments.get_config_for_preset(*interface_preset));
+}
+
+const Preset* Tab::support_interface_preset() const
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return nullptr;
+
+    const int id = m_config->opt_int("support_interface_filament") - 1;
+    if (id < 0 || id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return nullptr;
+
+    return m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[id]);
+}
+
+void Tab::refresh_support_interface_kind()
+{
+    m_previous_support_interface_kind = support_interface_filament_kind();
+    const Preset* preset = support_interface_preset();
+    m_previous_support_interface_preset = preset != nullptr ? preset->name : std::string();
+}
+
+bool Tab::is_support_interface_filament(const Preset& preset) const
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return false;
+
+    const int interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
+    if (interface_filament_id < 0 || interface_filament_id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return false;
+
+    const Preset* interface_preset = m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[interface_filament_id]);
+    return interface_preset != nullptr && interface_preset->name == preset.name;
+}
+
+void Tab::show_support_recommendation_dialog(const std::map<std::string, std::string>& diff)
+{
+    if (diff.empty())
+        return;
+
+    std::vector<SupportParameterDiffDialog::Item> items = support_dialog_items(*m_config, diff);
+    if (items.empty())
+        return;
+
+    SupportParameterDiffDialog dialog(SupportParameterDiffDialog::Mode::ApplyRecommendation, std::move(items));
+    if (dialog.ShowModal() == wxID_YES) {
+        DynamicPrintConfig new_conf = *m_config;
+        apply_support_dialog_diff(new_conf, diff);
+        m_config_manipulation.apply(m_config, &new_conf);
+    }
+    wxGetApp().plater()->update();
+}
+
+void Tab::check_support_interface_recommendation(const Preset& edited_preset)
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return;
+
+    const int interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
+    if (interface_filament_id < 0 || interface_filament_id >= static_cast<int>(m_preset_bundle->filament_presets.size()))
+        return;
+
+    const Preset* interface_preset = m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[interface_filament_id]);
+    if (interface_preset == nullptr || interface_preset->name != edited_preset.name)
+        return;
+
+    const SupportFilamentKind kind = classify_support_filament(edited_preset.config);
+    if (kind == SupportFilamentKind::None)
+        return;
+
+    const SupportParameterRule* rule = SupportFilamentRules::instance().rule(kind);
+    if (rule == nullptr)
+        return;
+
+    show_support_recommendation_dialog(support_recommendation_diff(*m_config, rule->recommendations));
+}
+
+void Tab::on_support_interface_filament_preset_changed(const Preset& edited_preset, int extruder_id)
+{
+    if (m_postpone_update_ui)
+        return;
+
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return;
+
+    // Only the interface extruder's own preset swap can change its kind. Prefer
+    // the extruder index; fall back to the preset name when the index is unknown.
+    const int  interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
+    const bool is_interface          = extruder_id >= 0 ? extruder_id == interface_filament_id
+                                                        : is_support_interface_filament(edited_preset);
+    if (!is_interface)
+        return;
+
+    check_support_interface_recommendation(edited_preset);
+
+    if (support_interface_filament_kind() == SupportFilamentKind::None &&
+        !maybe_show_pla_petg_support_recommendation())
+        check_support_restore_defaults();
+
+    refresh_support_interface_kind();
+}
+
+void Tab::notify_support_interface_preset_changed()
+{
+    if (m_preset_bundle == nullptr || m_config == nullptr || !m_config->has("support_interface_filament"))
+        return;
+
+    const Preset* preset = support_interface_preset();
+    if (preset == nullptr) {
+        // Interface filament was removed/unset: restore-only is the right transition.
+        check_support_restore_defaults();
+        refresh_support_interface_kind();
+        return;
+    }
+
+    // Color-only sync or an unrelated deletion leaves the interface preset
+    // unchanged; do not replay the recommendation dialog in that case.
+    const SupportFilamentKind current_kind = support_interface_filament_kind();
+    if (preset->name == m_previous_support_interface_preset && current_kind == m_previous_support_interface_kind)
+        return;
+
+    on_support_interface_filament_preset_changed(*preset, m_config->opt_int("support_interface_filament") - 1);
+    // Keep the baseline current even when m_postpone_update_ui suppresses the dialog.
+    refresh_support_interface_kind();
+}
+
+namespace {
+wxString build_pla_petg_support_recommendation_message(const std::string& interface_filament_type,
+    const DynamicPrintConfig& filtered_conf, const DynamicPrintConfig& current_config,
+    const std::map<std::string, int>& object_counts, int selected_count)
+{
+    const wxString model_type = interface_filament_type == "PLA" ? "PETG" : "PLA";
+    wxString msg_text = wxString::Format(
+        _L("Detected %s as support interface material for %s "
+           "models. PLA and PETG do not bond together — we "
+           "recommend adjusting the following parameters:"),
+        from_u8(interface_filament_type), model_type);
+    msg_text += "\n\n";
+    if (selected_count > 1)
+        msg_text += wxString::Format(_L("Changes apply to the selected objects (%d total).\n"), selected_count);
+    for (const t_config_option_key &key : filtered_conf.keys()) {
+        const wxString label = _L(print_config_def.get(key)->label);
+        wxString before;
+        wxString after;
+        if (key == "support_base_pattern") {
+            after = _L("Default");
+        } else if (key == "support_interface_pattern") {
+            after = _L("Rectilinear Interlaced");
+        } else if (key == "support_interface_top_layers") {
+            before = wxString::Format("%d", current_config.opt_int(key));
+            after = wxString::Format("%d", filtered_conf.opt_int(key));
+        } else {
+            before = format_support_recommendation_distance(current_config.opt_float(key));
+            after = format_support_recommendation_distance(filtered_conf.opt_float(key)) + " mm";
+        }
+        msg_text += wxString::Format(wxS("  \u2022 %s: "), label);
+        if (selected_count <= 1 && !before.empty())
+            msg_text += before + wxS(" \u2192 ");
+        msg_text += after;
+        if (selected_count > 1)
+            msg_text += wxString::Format(_L(" (%d of %d objects change)"), object_counts.at(key), selected_count);
+        msg_text += "\n";
     }
 
     msg_text += "\n" + _L(
@@ -1784,6 +2039,88 @@ SupportRecommendationPlates support_recommendation_plates(Plater& plater, const 
 }
 } // anonymous namespace
 
+bool Tab::maybe_show_pla_petg_support_recommendation()
+{
+    auto* object_tab = dynamic_cast<TabPrintObject*>(this);
+    auto* plater = wxGetApp().plater();
+    if (plater == nullptr || m_preset_bundle == nullptr || !m_config->has("support_interface_filament") ||
+        (m_type != Preset::TYPE_PRINT && object_tab == nullptr))
+        return false;
+
+    const int interface_filament = m_config->opt_int("support_interface_filament");
+    if (interface_filament <= 0 || size_t(interface_filament) > m_preset_bundle->filament_presets.size())
+        return false;
+
+    std::vector<std::string> types;
+    for (const auto& name : m_preset_bundle->filament_presets) {
+        const auto* preset = m_preset_bundle->filaments.find_preset(name);
+        const auto* type = preset
+            ? m_preset_bundle->filaments.get_config_for_preset(*preset).opt<ConfigOptionStrings>("filament_type")
+            : nullptr;
+        types.push_back(type && !type->values.empty() ? type->values.front() : std::string());
+    }
+    const auto& interface_type = types[interface_filament - 1];
+    const auto& process = m_preset_bundle->prints.get_edited_preset().config;
+    const auto total_filaments = m_preset_bundle->mixed_filaments.total_filaments(types.size());
+    DynamicPrintConfig changes;
+    DynamicPrintConfig current = process;
+    ModelObjectPtrs selected;
+    SupportRecommendationObjectChanges object_changes;
+    std::map<std::string, int> object_counts;
+    if (object_tab == nullptr) {
+        const auto& objects = plater->model().objects;
+        const auto plates = support_recommendation_plates(*plater, nullptr);
+        if (assess_pla_petg_support(interface_filament, objects, process, types, total_filaments,
+                SupportRecommendationScope::Global, plates) != SupportRecommendation::Automatic)
+            return false;
+        changes = pla_petg_global_support_changes(process, objects);
+    } else {
+        selected = object_tab->selected_support_objects();
+        const bool safe_selection = std::all_of(selected.begin(), selected.end(), [&](ModelObject* object) {
+            // Restoring inheritance removes the interface override before this callback.
+            if (object == nullptr || !object->config.has("support_interface_filament"))
+                return false;
+            const auto plates = support_recommendation_plates(*plater, object);
+            return !plates.empty() && assess_pla_petg_support(interface_filament,
+                {object}, process, types, total_filaments,
+                SupportRecommendationScope::SingleObject, plates) == SupportRecommendation::Automatic;
+        });
+        if (selected.empty() || !safe_selection)
+            return false;
+        if (selected.size() == 1)
+            current.apply(selected.front()->config.get());
+        for (ModelObject* object : selected) {
+            auto patch = pla_petg_object_support_changes(process, *object);
+            if (!patch.empty()) {
+                for (const auto& key : patch.keys())
+                    ++object_counts[key];
+                changes.apply(patch);
+                object_changes.emplace_back(object, std::move(patch));
+            }
+        }
+    }
+
+    if (!changes.empty()) {
+        MessageDialog dialog(plater,
+            build_pla_petg_support_recommendation_message(interface_type, changes, current,
+                object_counts, int(selected.size())),
+            "Suggestion", wxICON_WARNING | wxYES | wxNO);
+        if (dialog.ShowModal() == wxID_YES) {
+            if (object_tab != nullptr) {
+                if (selected == object_tab->selected_support_objects()) {
+                    // The enclosing object edit already captured undo and will notify affected views.
+                    apply_pla_petg_support_object_settings(object_changes);
+                    object_tab->update_model_config();
+                }
+            } else {
+                m_config_manipulation.apply(m_config, &changes);
+            }
+        }
+        plater->update();
+    }
+    return true;
+}
+
 void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 {
     if (wxGetApp().plater() == nullptr) {
@@ -1791,6 +2128,18 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     }
     if (m_config == nullptr) {
         return;
+    }
+
+    if (m_type == Preset::TYPE_FILAMENT && opt_key == "filament_is_support" && !m_postpone_update_ui) {
+        if (Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT)) {
+            const auto* is_support = m_config->option<ConfigOptionBools>("filament_is_support");
+            const bool checked = is_support != nullptr && !is_support->empty() && is_support->get_at(0);
+            if (checked)
+                print_tab->check_support_interface_recommendation(m_presets->get_edited_preset());
+            else if (print_tab->is_support_interface_filament(m_presets->get_edited_preset()))
+                print_tab->check_support_restore_defaults();
+            print_tab->refresh_support_interface_kind();
+        }
     }
 
     if (opt_key == "compatible_prints")
@@ -2001,124 +2350,68 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 
     // BBS: warn when non-soluble support material is used as support base
     if (opt_key == "support_filament") {
-        int support_filament_id =
-            m_config->opt_int("support_filament") - 1;
-        if (check_pla_petg_support_pair(support_filament_id)) {
-            wxString msg_text = _L(
-                "Non-soluble support materials are not recommended for "
-                "support base.\nAre you sure to use them for support "
-                "base?");
-            MessageDialog dialog(wxGetApp().plater(), msg_text, "",
-                                 wxICON_WARNING | wxYES | wxNO);
-            DynamicPrintConfig new_conf = *m_config;
-            if (dialog.ShowModal() == wxID_NO) {
-                new_conf.set_key_value("support_filament",
-                                       new ConfigOptionInt(0));
-                m_config_manipulation.apply(m_config, &new_conf);
+        const bool suppress_dialog = m_postpone_update_ui;
+
+        if (!suppress_dialog) {
+            int           support_filament_id = m_config->opt_int("support_filament") - 1;
+            const int     previous_support_filament = m_previous_support_filament;
+            const Preset* support_preset      = nullptr;
+            if (support_filament_id >= 0 && support_filament_id < static_cast<int>(m_preset_bundle->filament_presets.size())) {
+                support_preset = m_preset_bundle->filaments.find_preset(m_preset_bundle->filament_presets[support_filament_id]);
             }
-            wxGetApp().plater()->update();
+
+            if (support_preset != nullptr && classify_support_filament(m_preset_bundle->filaments.get_config_for_preset(*support_preset)) ==
+                                                 SupportFilamentKind::SupportPla) {
+                MessageDialog dialog(wxGetApp().plater(),
+                                     _L("Support for PLA is brittle and may break when it is used as the "
+                                        "support base.\nUse it as the support base anyway?"),
+                                     "",
+                                     wxYES | wxNO);
+                if (dialog.ShowModal() != wxID_YES) {
+                    DynamicPrintConfig new_conf = *m_config;
+                    new_conf.set_key_value("support_filament", new ConfigOptionInt(previous_support_filament));
+                    m_config_manipulation.apply(m_config, &new_conf);
+                }
+                wxGetApp().plater()->update();
+            } else if (check_pla_petg_support_pair(support_filament_id)) {
+                wxString           msg_text = _L("Non-soluble support materials are not recommended for "
+                                                 "support base.\nAre you sure to use them for support "
+                                                 "base?");
+                MessageDialog      dialog(wxGetApp().plater(), msg_text, "", wxYES | wxNO);
+                DynamicPrintConfig new_conf = *m_config;
+                if (dialog.ShowModal() == wxID_NO) {
+                    new_conf.set_key_value("support_filament", new ConfigOptionInt(previous_support_filament));
+                    m_config_manipulation.apply(m_config, &new_conf);
+                }
+                wxGetApp().plater()->update();
+            }
         }
+
+        m_previous_support_filament = m_config->opt_int("support_filament");
     }
 
     // BBS popup a message to ask the user to set optimum parameters
     // for support interface if support materials are used
     if (opt_key == "support_interface_filament") {
-        // The two guards only suppress the recommendation dialog; they must
-        // NOT return early. The update() at the end of on_value_change is the
-        // only path that propagates this edit to the plater (background
+        // The postpone guard only suppresses the recommendation dialog; it
+        // must NOT return early. The update() at the end of on_value_change is
+        // the only path that propagates this edit to the plater (background
         // slicing process -> re-slice prompt), so an early return here makes a
         // changed support interface filament a silent no-op: the slice button
-        // never lights up even though the config value changed. The reload
-        // case is already handled by the m_postpone_update_ui guard at the end
-        // of on_value_change.
-        const t_config_option_keys &applying = m_config_manipulation.applying_keys();
-        const bool suppress_dialog =
-            // during config reload/rollback
-            m_postpone_update_ui ||
-            // or cascaded from programmatic apply()
-            std::find(applying.begin(), applying.end(),
-                      "support_interface_filament") != applying.end();
+        // never lights up even though the config value changed.
+        const bool suppress_dialog = m_postpone_update_ui;
 
         if (!suppress_dialog) {
-            const int interface_filament = m_config->opt_int("support_interface_filament");
-            const bool dedicated_support = is_support_filament(interface_filament - 1);
-            auto* object_tab = dynamic_cast<TabPrintObject*>(this);
-            auto* plater = wxGetApp().plater();
-            if (dedicated_support) {
-                auto changes = support_recommendation_changes(true, *m_config);
-                if (!changes.empty()) {
-                    MessageDialog dialog(plater, build_support_recommendation_message(true, {}, changes, *m_config),
-                        "Suggestion", wxICON_WARNING | wxYES | wxNO);
-                    if (dialog.ShowModal() == wxID_YES)
-                        m_config_manipulation.apply(m_config, &changes);
-                    plater->update();
-                }
-            } else if (interface_filament > 0 &&
-                size_t(interface_filament) <= m_preset_bundle->filament_presets.size() &&
-                (m_type == Preset::TYPE_PRINT || object_tab != nullptr)) {
-                std::vector<std::string> types;
-                for (const auto& name : m_preset_bundle->filament_presets) {
-                    const auto* preset = m_preset_bundle->filaments.find_preset(name);
-                    const auto* type = preset ? preset->config.opt<ConfigOptionStrings>("filament_type") : nullptr;
-                    types.push_back(type && !type->values.empty() ? type->values.front() : std::string());
-                }
-                const auto& interface_type = types[interface_filament - 1];
-                const auto& process = m_preset_bundle->prints.get_edited_preset().config;
-                const auto total_filaments = m_preset_bundle->mixed_filaments.total_filaments(types.size());
-                DynamicPrintConfig changes;
-                ModelObjectPtrs selected;
-                SupportRecommendationObjectChanges object_changes;
-                std::map<std::string, int> object_counts;
-                if (object_tab == nullptr) {
-                    const auto& objects = plater->model().objects;
-                    const auto plates = support_recommendation_plates(*plater, nullptr);
-                    if (assess_pla_petg_support(interface_filament, objects, process, types, total_filaments,
-                            SupportRecommendationScope::Global, plates) == SupportRecommendation::Automatic)
-                        changes = pla_petg_global_support_changes(process, objects);
-                } else {
-                    selected = object_tab->selected_support_objects();
-                    const bool safe_selection = std::all_of(selected.begin(), selected.end(), [&](ModelObject* object) {
-                        // Restoring inheritance removes the interface override before this callback.
-                        if (object == nullptr || !object->config.has("support_interface_filament"))
-                            return false;
-                        const auto plates = support_recommendation_plates(*plater, object);
-                        return !plates.empty() && assess_pla_petg_support(interface_filament,
-                            {object}, process, types, total_filaments,
-                            SupportRecommendationScope::SingleObject, plates) == SupportRecommendation::Automatic;
-                    });
-                    if (safe_selection) {
-                        for (ModelObject* object : selected) {
-                            auto patch = pla_petg_object_support_changes(process, *object);
-                            if (!patch.empty()) {
-                                for (const auto& key : patch.keys())
-                                    ++object_counts[key];
-                                changes.apply(patch);
-                                object_changes.emplace_back(object, std::move(patch));
-                            }
-                        }
-                    }
-                }
-
-                if (!changes.empty()) {
-                    MessageDialog dialog(plater,
-                        build_support_recommendation_message(false, interface_type, changes, *m_config,
-                            object_counts, int(selected.size())),
-                        "Suggestion", wxICON_WARNING | wxYES | wxNO);
-                    if (dialog.ShowModal() == wxID_YES) {
-                        if (object_tab != nullptr) {
-                            if (selected == object_tab->selected_support_objects()) {
-                                // The enclosing object edit already captured undo and will notify affected views.
-                                apply_pla_petg_support_object_settings(object_changes);
-                                object_tab->update_model_config();
-                            }
-                        } else {
-                            m_config_manipulation.apply(m_config, &changes);
-                        }
-                    }
-                    plater->update();
-                }
+            const SupportFilamentKind support_kind = support_interface_filament_kind();
+            if (support_kind != SupportFilamentKind::None) {
+                const SupportParameterRule* rule = SupportFilamentRules::instance().rule(support_kind);
+                if (rule != nullptr)
+                    show_support_recommendation_dialog(support_recommendation_diff(*m_config, rule->recommendations));
+            } else if (!maybe_show_pla_petg_support_recommendation()) {
+                check_support_restore_defaults();
             }
         }
+        refresh_support_interface_kind();
     }
 
     if(opt_key == "make_overhang_printable"){
@@ -3304,7 +3597,27 @@ void TabPrint::update()
         if (m_type != Preset::TYPE_MODEL && !wxGetApp().plater()->inside_snapshot_capture())
             wxGetApp().obj_list()->update_and_show_object_settings_item();
 
-        wxGetApp().mainframe->on_config_changed(m_config);
+        // For object-scope tabs (TYPE_MODEL: object / part / layer-range),
+        // m_config is an aggregated "global + object overrides" view (see
+        // TabPrintModel::update_model_config). Forwarding it through
+        // on_config_changed would write object-level values (e.g. one
+        // object's support_filament) into the Plater working config, where
+        // every consumer that expects global values gets polluted - most
+        // visibly the per-plate pre-slice gates, which then block unrelated
+        // plates. Forward the global print tab's config instead: a pure
+        // object edit yields an empty diff (nothing is written), while the
+        // change-notification tail of Plater::on_config_change
+        // (background-process scheduling, dirty title, filament usage
+        // notification) still runs, so object edits keep invalidating the
+        // slice via ModelConfig::touch().
+        if (m_type == Preset::TYPE_MODEL) {
+            Tab* global_print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+            if (global_print_tab != nullptr)
+                wxGetApp().mainframe->on_config_changed(global_print_tab->get_config());
+        }
+        else {
+            wxGetApp().mainframe->on_config_changed(m_config);
+        }
     }
 }
 
@@ -3508,7 +3821,24 @@ void TabPrintModel::reset_model_config()
         notify_changed(config.first);
     }
     update_model_config();
-    wxGetApp().mainframe->on_config_changed(m_config);
+    // m_config is the aggregated "global + object overrides" view; for the
+    // object-scope tabs forwarding it would push object-level values into
+    // the Plater working config (see TabPrint::update). Forward the global
+    // print tab's config so only global values propagate. The plate tab
+    // (TYPE_PLATE) keeps forwarding its own aggregated config: its overrides
+    // (bed type, print sequence) are plate-scope state that the plater
+    // consumes intentionally.
+    if (m_type == Preset::TYPE_MODEL) {
+        Tab* global_print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
+        if (global_print_tab != nullptr)
+            wxGetApp().mainframe->on_config_changed(global_print_tab->get_config());
+    }
+    else {
+        wxGetApp().mainframe->on_config_changed(m_config);
+    }
+    // Reset erases the overrides directly; the pill tab colour is set only by
+    // notify_object_config_changed(), so refresh it here as the other paths do.
+    wxGetApp().params_panel()->notify_object_config_changed();
 }
 
 bool TabPrintModel::has_key(std::string const& key)

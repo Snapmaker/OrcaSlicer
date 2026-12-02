@@ -1848,7 +1848,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change_new(const WipeTowerInfo::Too
         // G-code generation matches these results against the planned tool changes.
         BOOST_LOG_TRIVIAL(warning) << "WipeTower2::tool_change_new: no wipe tower block for adhesiveness category "
             << m_filpar[new_tool].category << ", emitting an empty tool change result";
-        WipeTower::ToolChangeResult result;
+        WipeTower::ToolChangeResult result{};
         result.initial_tool = int(old_tool);
         result.new_tool = int(new_tool);
         result.print_z = m_z_pos;
@@ -4492,10 +4492,12 @@ int WipeTower2::get_max_used_category_for_all_layer()
     if(category_counts.empty()){
         return -1;
     }
-    int max_used_category = category_counts.begin()->first;
+    int max_used_category = -1;
+    int max_used_count = 0;
     for(const auto& it : category_counts){
-        if(it.second > category_counts[max_used_category]){
+        if(it.second > max_used_count || (it.second == max_used_count && it.first > max_used_category)){
             max_used_category = it.first;
+            max_used_count = it.second;
         }
     }
     return max_used_category;

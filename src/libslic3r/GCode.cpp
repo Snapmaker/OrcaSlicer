@@ -1238,7 +1238,7 @@ Polyline WipeTowerIntegration::generate_path_to_wipe_tower(const Point& start_po
     bool is_bbx_in_bed = true;
     Points avoid_points = avoid_polygon_inner.polygon().points;
     for (auto& wipe_tower_bbx_p : avoid_points) {
-        if (ClipperLib::PointInPolygon(wipe_tower_bbx_p, bed_polygon.points) != 1) {
+        if (! contains(bed_polygon, wipe_tower_bbx_p, false)) {
             is_bbx_in_bed = false;
             break;
         }
@@ -6511,7 +6511,50 @@ LayerResult GCode::process_layer(const Print& print,
                                 << " print_z=" << print_z
                                 << " path_passes=" << local_z_pass_refs.size();
         gcode += "; local-z phase-b path passes begin\n";
+        auto local_z_object_start = [&](const InstanceToPrint& instance_to_print) {
+            const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+            if (!m_enable_exclude_object)
+                return;
+            if (is_BBL_Printer()) {
+                m_writer.set_object_start_str(std::string("; start printing object, unique label id: ") +
+                                              std::to_string(instance_to_print.label_object_id) + "\n" + "M624 " +
+                                              _encode_label_ids_to_base64({instance_to_print.label_object_id}) + "\n");
+            }
+            else {
+                const auto gflavor = print.config().gcode_flavor.value;
+                if (gflavor == gcfKlipper) {
+                    m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
+                                                  cached_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                }
+                else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                    m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
+                }
+            }
+        };
+        auto local_z_object_end = [&](const InstanceToPrint& instance_to_print) {
+            const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+            if (!m_writer.is_object_start_str_empty()) {
+                m_writer.set_object_start_str("");
+            }
+            else if (m_enable_exclude_object) {
+                if (is_BBL_Printer()) {
+                    m_writer.set_object_end_str(std::string("; stop printing object, unique label id: ") +
+                                                std::to_string(instance_to_print.label_object_id) + "\n" + "M625\n");
+                }
+                else {
+                    const auto gflavor = print.config().gcode_flavor.value;
+                    if (gflavor == gcfKlipper) {
+                        m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
+                                                    cached_instance_name(&instance_to_print.print_object, inst.id) + "\n");
+                    }
+                    else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        m_writer.set_object_end_str(std::string("M486 S-1\n"));
+                    }
+                }
+            }
+        };
         auto emit_local_z_toolchange = [&](unsigned int extruder_id, double toolchange_print_z) {
+            m_writer.add_object_end_labels(gcode);
             if (has_wipe_tower && m_wipe_tower) {
                 gcode += m_wipe_tower->tool_change(*this, int(extruder_id), false, true, print_z + m_config.z_offset.value);
                 // Local-Z phase-b uses the wipe tower outside the normal per-layer
@@ -6553,6 +6596,7 @@ LayerResult GCode::process_layer(const Print& print,
                                      << " pass_print_z=" << pass_plan.print_z
                                      << " pass_flow_height=" << pass_plan.flow_height
                                      << " extruder=" << local_extruder_id;
+            m_writer.add_object_end_labels(gcode);
             if (std::abs(m_writer.get_position().z() - pass_z) > EPSILON) {
                 gcode += this->retract(false, false, LiftType::NormalLift);
                 m_writer.travel_to_z(gcode, pass_z, "Local-Z path pass");
@@ -6589,19 +6633,22 @@ LayerResult GCode::process_layer(const Print& print,
                 m_config.reduce_crossing_wall.value = false;
                 m_avoid_crossing_perimeters.disable_once();
 
-                const Point& offset = instance_to_print.print_object.instances()[instance_to_print.instance_id].shift;
+                const auto& inst  = instance_to_print.print_object.instances()[instance_to_print.instance_id];
+                const Point& offset = inst.shift;
                 std::pair<const PrintObject*, Point> this_object_copy(&instance_to_print.print_object, offset);
                 if (m_last_obj_copy != this_object_copy)
                     m_avoid_crossing_perimeters.use_external_mp_once();
                 m_last_obj_copy = this_object_copy;
                 this->set_origin(unscale(offset));
 
+                local_z_object_start(instance_to_print);
                 for (ObjectByExtruder::Island& island : instance_to_print.object_by_extruder.islands) {
                     this->extrude_perimeters(gcode, print, island.by_region, first_layer, false);
                     this->extrude_infill(gcode, print, island.by_region, false);
                     this->extrude_perimeters(gcode, print, island.by_region, first_layer, true);
                     this->extrude_infill(gcode, print, island.by_region, true);
                 }
+                local_z_object_end(instance_to_print);
                 m_config.reduce_crossing_wall.value = saved_reduce_crossing_wall;
             }
 
@@ -6632,6 +6679,7 @@ LayerResult GCode::process_layer(const Print& print,
         }
         nominal_layer_start_extruder = local_z_phase_b_active_extruder;
 
+        m_writer.add_object_end_labels(gcode);
         if (std::abs(m_writer.get_position().z() - nominal_layer_z) > EPSILON) {
             gcode += this->retract(false, false, LiftType::NormalLift);
             m_writer.travel_to_z(gcode, nominal_layer_z, "Local-Z return to nominal layer");
@@ -8874,7 +8922,7 @@ void GCode::travel_to(GCodeString &gcode, const Point& point, ExtrusionRole role
         // use a lower acceleration for short travel moves near external perimeters to reduce ringing / VFA (vertical fine artifacts).
         double short_travel_accel   = process_flow_value(m_config.travel_short_distance_acceleration);
         bool use_short_travel_accel = short_travel_accel > 0.5 &&  (role == erExternalPerimeter || role == erOverhangPerimeter) &&
-                                      unscaled(travel.length()) < EXTRUDER_CONFIG(retraction_minimum_travel);
+                                      unscaled(travel.length()) < get_value_at(m_config, m_config.retraction_minimum_travel, ConfigFlowDomain::Filament, m_writer.extruder()->id());
         if (use_short_travel_accel) {
             acceleration_to_set = (unsigned int) floor(short_travel_accel + 0.5);
         } else if (process_flow_value(m_config.default_acceleration) > 0 && process_flow_value(m_config.travel_acceleration) > 0) {
@@ -9069,7 +9117,7 @@ GCode::OverhangQueryData& GCode::overhang_query(float start, float end, Overhang
 
 bool GCode::needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type)
 {
-    if (travel.length() < scale_(EXTRUDER_CONFIG(retraction_minimum_travel))) {
+    if (travel.length() < scale_(get_value_at(m_config, m_config.retraction_minimum_travel, ConfigFlowDomain::Filament, m_writer.extruder()->id()))) {
         // skip retraction if the move is shorter than the configured threshold
         return false;
     }

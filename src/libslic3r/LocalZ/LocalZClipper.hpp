@@ -8,6 +8,10 @@
 
 namespace Slic3r {
 
+namespace ClipperUtils {
+class ClipEdgesIndex;
+}
+
 class LocalZClipIndex;
 
 // One export layer's bounded memoization. Bind masks before querying them, and
@@ -48,18 +52,17 @@ public:
     static Polylines clip_path(const Polyline& subject, const LocalZClipper* include_masks, const LocalZClipper* exclude_masks);
 
 private:
-    const ExPolygons*                      m_masks = nullptr;
-    BoundingBox                            m_bounds;
-    std::vector<BoundingBox>               m_polygon_bounds;
-    size_t                                 m_path_count = 0;
-    std::shared_ptr<const LocalZClipIndex> m_empty_index;
-    uint32_t                               m_edge_count = 0;
-    LocalZClipCache*                       m_cache      = nullptr;
-    size_t                                 m_cache_mask = 0;
+    const ExPolygons*                                   m_masks = nullptr;
+    BoundingBox                                         m_bounds;
+    std::vector<BoundingBox>                            m_polygon_bounds;
+    std::shared_ptr<const ClipperUtils::ClipEdgesIndex> m_clip_index;
+    std::shared_ptr<const LocalZClipIndex>              m_empty_index;
+    uint32_t                                            m_edge_count = 0;
+    LocalZClipCache*                                    m_cache      = nullptr;
+    size_t                                              m_cache_mask = 0;
 
-    bool                       may_intersect(const BoundingBox& subject_bounds) const;
-    bool                       proven_empty(const Points& subject, bool difference) const;
-    std::vector<const Points*> candidates(const BoundingBox& subject_bounds) const;
+    bool may_intersect(const BoundingBox& subject_bounds) const;
+    bool proven_empty(const Points& subject, bool difference) const;
 };
 
 } // namespace Slic3r

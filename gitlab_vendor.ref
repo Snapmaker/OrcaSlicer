@@ -9,5 +9,5 @@
 #           branch=main with a commitid checks out that commit on main.
 # Add later pins as new key=value lines. Unknown keys are ignored.
 
-branch=chenq_clipper2_sync
-commitid=6216438b93328bcaf5e53ef4b921254fb23fe469
+branch=main
+commitid=

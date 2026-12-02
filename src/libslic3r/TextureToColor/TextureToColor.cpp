@@ -593,8 +593,12 @@ static bool repair_cluster_smooth(
     const TextureToColorSettings& settings,
     AlgoProgressCallback progress_callback,
     AlgoCancelCallback cancel_callback,
-    const char* log_prefix)
+    const char* log_prefix,
+    TriMesh* out_repaired_mesh = nullptr,
+    std::vector<RGB>* out_repaired_face_colors = nullptr,
+    bool* out_mesh_repaired = nullptr)
 {
+    bool mesh_repaired = false;
     auto report = [&](int pct, const char* msg) {
         if (progress_callback)
             progress_callback({pct, msg});
@@ -676,6 +680,7 @@ static bool repair_cluster_smooth(
                     BOOST_LOG_TRIVIAL(info) << log_prefix << ": mesh repair finished.";
                     if (!resample_face_colors(TriMesh(std::move(repaired_its))))
                         return false;
+                    mesh_repaired = true;
                 } else {
                     BOOST_LOG_TRIVIAL(warning) << log_prefix << ": mesh repair failed: " << repair_error;
                 }
@@ -689,7 +694,18 @@ static bool repair_cluster_smooth(
         BOOST_LOG_TRIVIAL(info) << log_prefix << ": mesh not halfedge-compatible, attempting RepairMesh.";
         if (!repair_and_resample())
             return false;
+        mesh_repaired = true;
     }
+
+    // Optional capture of the post-repair mesh and its resampled per-face colors
+    // (the state clustering is about to consume); the import dialog uses it to
+    // preview a repaired model in the Original pane.
+    if (out_repaired_mesh)
+        *out_repaired_mesh = mesh;
+    if (out_repaired_face_colors)
+        *out_repaired_face_colors = face_colors;
+    if (out_mesh_repaired)
+        *out_mesh_repaired = mesh_repaired;
 
 #ifdef OUTPUT_TEST_RESULT
     SaveToOFF(std::string(log_prefix) + "_1_repair.off", mesh, face_colors);
@@ -799,7 +815,9 @@ static bool repair_cluster_smooth(
 
 bool TextureToColor(const TriMesh& texture_mesh, const std::vector<std::vector<Vec2f>>& texture_mesh_uv_coords, const cv::Mat& texture, TriMesh& color_mesh,
                     std::vector<std::array<std::size_t, 3>>& face_colors, const TextureToColorSettings& settings, AlgoProgressCallback progress_callback,
-                    AlgoCancelCallback cancel_callback, std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors) {
+                    AlgoCancelCallback cancel_callback, std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors,
+                    TriMesh* out_repaired_mesh, std::vector<std::array<std::size_t, 3>>* out_repaired_face_colors,
+                    bool* out_mesh_repaired) {
     auto report = [&](int pct, const char* msg) {
         if (progress_callback) {
             progress_callback({pct, msg});
@@ -958,9 +976,19 @@ bool TextureToColor(const TriMesh& texture_mesh, const std::vector<std::vector<V
     // "before simplification" count.
     if (out_sampled_face_colors)
         *out_sampled_face_colors = face_colors;
+    TriMesh repaired_mesh_snapshot;
+    std::vector<RGB> repaired_colors_snapshot;
+    bool mesh_repaired = false;
     if (!repair_cluster_smooth(color_mesh, face_colors, clustered_face_colors,
-                               settings, rcs_progress, cancel_callback, "TextureToColor"))
+                               settings, rcs_progress, cancel_callback, "TextureToColor",
+                               &repaired_mesh_snapshot, &repaired_colors_snapshot, &mesh_repaired))
         return false;
+    if (out_repaired_mesh)
+        *out_repaired_mesh = std::move(repaired_mesh_snapshot);
+    if (out_repaired_face_colors)
+        *out_repaired_face_colors = std::move(repaired_colors_snapshot);
+    if (out_mesh_repaired)
+        *out_mesh_repaired = mesh_repaired;
 
     face_colors = std::move(clustered_face_colors);
     lap("Repair + Clustering + Smoothing");

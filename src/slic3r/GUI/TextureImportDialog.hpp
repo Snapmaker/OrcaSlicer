@@ -521,6 +521,13 @@ private:
     // Pre-cluster per-face sampled colors of the latest computation; the
     // "before simplification" count is the number of distinct entries.
     std::vector<std::array<std::size_t, 3>> m_pending_sampled_face_colors;
+    // Post-repair mesh + resampled colors of the latest computation, plus
+    // whether the repair stage actually rebuilt the mesh; when it did, the
+    // Original pane switches to this preview.
+    std::vector<std::array<float, 3>>       m_pending_repaired_vertices;
+    std::vector<std::array<int, 3>>         m_pending_repaired_indices;
+    std::vector<std::array<std::size_t, 3>> m_pending_repaired_face_colors;
+    bool                                    m_pending_mesh_repaired = false;
     // Deep copy of the whole filament/mapping state taken right before a
     // one-click auto mix is applied; reset_auto_mix() restores it verbatim.
     struct AutoMixSnapshot {

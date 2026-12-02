@@ -95,7 +95,11 @@ bool texture_to_painting(
     const TexturePaintingSettings& settings = {},
     PaintProgressCallback progress = nullptr,
     PaintCancelCallback cancel = nullptr,
-    std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors = nullptr);
+    std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors = nullptr,
+    std::vector<std::array<float, 3>>* out_repaired_vertices = nullptr,
+    std::vector<std::array<int, 3>>* out_repaired_indices = nullptr,
+    std::vector<std::array<std::size_t, 3>>* out_repaired_face_colors = nullptr,
+    bool* out_mesh_repaired = nullptr);
 // Turn pre-computed per-face colors into a painted mesh, skipping texture decode
 // and UV sampling. A low-poly mesh that also carries precomputed_vertex_colors is
 // split along quantized color boundaries, which replaces its geometry.

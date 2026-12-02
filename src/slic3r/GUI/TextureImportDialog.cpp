@@ -4941,12 +4941,17 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
         worker_settings.mesh_repair_decision_required = &mesh_repair_decision_required;
         bool ok;
         std::vector<std::array<std::size_t, 3>> sampled_face_colors;
+        std::vector<std::array<float, 3>>       repaired_vertices;
+        std::vector<std::array<int, 3>>         repaired_indices;
+        std::vector<std::array<std::size_t, 3>> repaired_face_colors;
+        bool                                    mesh_repaired = false;
         if (!mesh_copy.precomputed_face_colors.empty()) {
             ok = Slic3r::face_colors_to_painting(
                 mesh_copy, result, worker_settings, progress_cb, cancel_cb);
         } else {
             ok = Slic3r::texture_to_painting(
-                mesh_copy, result, worker_settings, progress_cb, cancel_cb, &sampled_face_colors);
+                mesh_copy, result, worker_settings, progress_cb, cancel_cb, &sampled_face_colors,
+                &repaired_vertices, &repaired_indices, &repaired_face_colors, &mesh_repaired);
         }
 
         if (m_cancel_flag.load()) {
@@ -4979,6 +4984,10 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
             m_pending_result       = std::move(result);
             m_pending_gap_preview  = std::move(gap_state);
             m_pending_sampled_face_colors = std::move(sampled_face_colors);
+            m_pending_repaired_vertices    = std::move(repaired_vertices);
+            m_pending_repaired_indices     = std::move(repaired_indices);
+            m_pending_repaired_face_colors = std::move(repaired_face_colors);
+            m_pending_mesh_repaired        = mesh_repaired;
         }
 
         if (ok) {
@@ -5033,9 +5042,20 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
         std::lock_guard<std::mutex> lock(m_result_mutex);
         m_painted = std::move(m_pending_result);
         // The "before simplification" count is the number of distinct unclustered
-        // per-face samples from this computation.
-        if (!m_pending_sampled_face_colors.empty())
+        // per-face samples from this computation; when the repair stage rebuilt
+        // the mesh, it is counted on the repaired state so it matches the preview.
+        if (m_pending_mesh_repaired && !m_pending_repaired_face_colors.empty())
+            m_original_color_count = unique_face_color_count(m_pending_repaired_face_colors);
+        else if (!m_pending_sampled_face_colors.empty())
             m_original_color_count = unique_face_color_count(m_pending_sampled_face_colors);
+        // When the repair stage rebuilt the mesh, preview the repaired mesh with
+        // its resampled colors in the Original pane; the raw texture render is
+        // indexed by the original faces and no longer matches.
+        if (m_pending_mesh_repaired && !m_pending_repaired_vertices.empty()) {
+            m_preview_canvas->set_mesh_data(m_pending_repaired_vertices, m_pending_repaired_indices);
+            m_preview_canvas->set_original_face_colors(m_pending_repaired_face_colors);
+            m_preview_canvas->set_texture_render_data({}, {}, {}, {}, {});
+        }
     }
     update_preview_color_labels();
 

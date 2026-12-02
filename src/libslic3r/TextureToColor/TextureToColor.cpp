@@ -799,7 +799,7 @@ static bool repair_cluster_smooth(
 
 bool TextureToColor(const TriMesh& texture_mesh, const std::vector<std::vector<Vec2f>>& texture_mesh_uv_coords, const cv::Mat& texture, TriMesh& color_mesh,
                     std::vector<std::array<std::size_t, 3>>& face_colors, const TextureToColorSettings& settings, AlgoProgressCallback progress_callback,
-                    AlgoCancelCallback cancel_callback) {
+                    AlgoCancelCallback cancel_callback, std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors) {
     auto report = [&](int pct, const char* msg) {
         if (progress_callback) {
             progress_callback({pct, msg});
@@ -953,6 +953,11 @@ bool TextureToColor(const TriMesh& texture_mesh, const std::vector<std::vector<V
     }
 
     std::vector<RGB> clustered_face_colors;
+    // Snapshot the per-face sampled colors before the repair/clustering stages
+    // rewrite them; the import dialog counts its distinct entries as the
+    // "before simplification" count.
+    if (out_sampled_face_colors)
+        *out_sampled_face_colors = face_colors;
     if (!repair_cluster_smooth(color_mesh, face_colors, clustered_face_colors,
                                settings, rcs_progress, cancel_callback, "TextureToColor"))
         return false;

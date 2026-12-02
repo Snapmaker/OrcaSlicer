@@ -518,6 +518,9 @@ private:
     std::atomic<bool>                  m_cancel_flag{false};
     std::mutex                         m_result_mutex;
     Slic3r::PaintedMesh               m_pending_result;
+    // Pre-cluster per-face sampled colors of the latest computation; the
+    // "before simplification" count is the number of distinct entries.
+    std::vector<std::array<std::size_t, 3>> m_pending_sampled_face_colors;
     // Deep copy of the whole filament/mapping state taken right before a
     // one-click auto mix is applied; reset_auto_mix() restores it verbatim.
     struct AutoMixSnapshot {

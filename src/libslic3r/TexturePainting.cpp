@@ -367,7 +367,8 @@ bool texture_to_painting(
     PaintedMesh& painted,
     const TexturePaintingSettings& settings,
     PaintProgressCallback progress,
-    PaintCancelCallback cancel)
+    PaintCancelCallback cancel,
+    std::vector<std::array<std::size_t, 3>>* out_sampled_face_colors)
 {
     if (textured.vertices.empty() || textured.indices.empty() || textured.textures.empty())
         return false;
@@ -458,7 +459,7 @@ bool texture_to_painting(
     bool ok = tex2color::TextureToColor(
         input_mesh, uv_coords, texture,
         color_mesh, face_colors,
-        algo_settings, algo_progress, algo_cancel);
+        algo_settings, algo_progress, algo_cancel, out_sampled_face_colors);
 
     if (!ok)
         return false;

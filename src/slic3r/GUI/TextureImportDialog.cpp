@@ -3699,6 +3699,12 @@ TextureImportDialog::TextureImportDialog(
 
     m_preview_canvas->set_mesh_data(m_textured_mesh.vertices, m_textured_mesh.indices);
 
+    // Distinct texel colors of the decoded textures, for the default-color-count
+    // heuristic below. The "before simplification" label itself is filled after
+    // the first computation with the distinct unclustered sampled face colors,
+    // so textured models start with no count until then.
+    long long texel_color_count = 0;
+
     // Pre-computed face colors (OBJ vertex colors / MTL face colors):
     // use them directly as the Original preview, skip texture decode.
     if (!m_textured_mesh.precomputed_face_colors.empty()) {
@@ -3770,49 +3776,31 @@ TextureImportDialog::TextureImportDialog(
         m_preview_canvas->set_texture_render_data(
             tex_pixels_rgb, tex_widths, tex_heights, face_uvs, face_tex_ids);
 
-        // Color count shown under the original-project pane (§3.2): the number of distinct
-        // colors the input actually carries, before any clustering.
+        // Distinct texel colors of the decoded textures, counted here only to
+        // feed the default-color-count heuristic below. The "before
+        // simplification" label is filled after the first computation with the
+        // distinct unclustered sampled face colors.
         std::unordered_set<uint32_t> unique_tex_colors;
         for (const auto& pixels : tex_pixels_rgb) {
             if (pixels.empty()) continue;
             for (size_t p = 0; p + 2 < pixels.size(); p += 3)
                 unique_tex_colors.insert((uint32_t(pixels[p]) << 16) | (uint32_t(pixels[p + 1]) << 8) | uint32_t(pixels[p + 2]));
         }
-        // Solid-color materials (face-used materials without a texture) also carry
-        // colours the texture does not; merge them into the same set so a model with
-        // a single-colour texture plus a solid material (e.g. the red/green two-cube
-        // repro) reports its real palette instead of "1 color".
-        for (size_t fi = 0; fi < m_textured_mesh.indices.size(); ++fi) {
-            const int mat_idx = (fi < m_textured_mesh.material_ids.size()) ? m_textured_mesh.material_ids[fi] : -1;
-            if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= m_textured_mesh.material_colors.size())
-                continue;
-            if (static_cast<size_t>(mat_idx) >= m_textured_mesh.material_texture_map.size() ||
-                m_textured_mesh.material_texture_map[mat_idx] >= 0)
-                continue; // textured material: its texture pixels are already counted above
-            const auto& c = m_textured_mesh.material_colors[mat_idx];
-            unique_tex_colors.insert((uint32_t(std::clamp(std::lround(c[0] * 255.f), 0L, 255L)) << 16) |
-                                     (uint32_t(std::clamp(std::lround(c[1] * 255.f), 0L, 255L)) << 8) |
-                                      uint32_t(std::clamp(std::lround(c[2] * 255.f), 0L, 255L)));
-        }
         if (!unique_tex_colors.empty())
-            m_original_color_count = (long long)unique_tex_colors.size();
+            texel_color_count = (long long)unique_tex_colors.size();
 
-        // Still sample per-face colors as fallback preview colors; only use
-        // their count when the finer texture-pixel count was unavailable.
+        // Per-face sampled colors still feed the Original pane's fallback layer.
         std::vector<std::array<std::size_t, 3>> orig_colors;
-        if (Slic3r::sample_original_face_colors(m_textured_mesh, orig_colors)) {
-            if (m_original_color_count <= 0)
-                m_original_color_count = unique_face_color_count(orig_colors);
+        if (Slic3r::sample_original_face_colors(m_textured_mesh, orig_colors))
             m_preview_canvas->set_original_face_colors(orig_colors);
-        }
     }
 
     // Doc §3.3.1: default color count is 4 (matching 4-tool machines), or the
     // original model's color count when it carries fewer.
     {
         long long default_color_count = 4;
-        if (m_original_color_count > 0)
-            default_color_count = std::min<long long>(4, m_original_color_count);
+        if (texel_color_count > 0)
+            default_color_count = std::min<long long>(4, texel_color_count);
 
         // The texture's unique-pixel count misses solid-color materials: a
         // model whose texture is a single colour (e.g. the solid_green repro)
@@ -4952,11 +4940,13 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
         bool mesh_repair_decision_required = false;
         worker_settings.mesh_repair_decision_required = &mesh_repair_decision_required;
         bool ok;
+        std::vector<std::array<std::size_t, 3>> sampled_face_colors;
         if (!mesh_copy.precomputed_face_colors.empty()) {
             ok = Slic3r::face_colors_to_painting(
                 mesh_copy, result, worker_settings, progress_cb, cancel_cb);
         } else {
-            ok = Slic3r::texture_to_painting(mesh_copy, result, worker_settings, progress_cb, cancel_cb);
+            ok = Slic3r::texture_to_painting(
+                mesh_copy, result, worker_settings, progress_cb, cancel_cb, &sampled_face_colors);
         }
 
         if (m_cancel_flag.load()) {
@@ -4988,6 +4978,7 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
             std::lock_guard<std::mutex> lock(m_result_mutex);
             m_pending_result       = std::move(result);
             m_pending_gap_preview  = std::move(gap_state);
+            m_pending_sampled_face_colors = std::move(sampled_face_colors);
         }
 
         if (ok) {
@@ -5041,7 +5032,12 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
     {
         std::lock_guard<std::mutex> lock(m_result_mutex);
         m_painted = std::move(m_pending_result);
+        // The "before simplification" count is the number of distinct unclustered
+        // per-face samples from this computation.
+        if (!m_pending_sampled_face_colors.empty())
+            m_original_color_count = unique_face_color_count(m_pending_sampled_face_colors);
     }
+    update_preview_color_labels();
 
     // Install the worker-built gap patch set, replay it at the current slider
     // value (a recompute keeps the user's gap setting — fork divergence,

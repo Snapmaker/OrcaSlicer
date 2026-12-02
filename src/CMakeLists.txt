@@ -19,7 +19,7 @@ set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CA
 set(_u1c_kernel "${CMAKE_CURRENT_SOURCE_DIR}/projectcore/3mf_engine")
 
 # Both GUI and non-GUI builds require the kernel's public headers.
-execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SyncU1CKernel.cmake"
+execute_process(COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Sync3mfEngine.cmake"
     RESULT_VARIABLE _u1c_sync_result)
 if(NOT _u1c_sync_result STREQUAL "0")
     message(FATAL_ERROR "U1C kernel preparation failed (${_u1c_sync_result})")

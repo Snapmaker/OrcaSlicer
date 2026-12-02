@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "cmake" / "SyncU1CKernel.cmake"
+SCRIPT = Path(__file__).resolve().parents[2] / "cmake" / "Sync3mfEngine.cmake"
 SUBMODULE = "src/projectcore/3mf_engine"
 BASH = shutil.which("bash")
 if os.name == "nt" and shutil.which("git"):

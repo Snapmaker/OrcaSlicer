@@ -552,7 +552,7 @@ pack_flatpak() {
     echo -e "${BLUE}===== Flatpak =====${NC}"
     # Populate the kernel checkout and Git objects before entering the offline build sandbox.
     echo -e "${YELLOW}Preparing U1C kernel for Flatpak...${NC}"
-    cmake -P "$REPO_DIR/cmake/SyncU1CKernel.cmake" || return 1
+    cmake -P "$REPO_DIR/cmake/Sync3mfEngine.cmake" || return 1
 
     local MANIFEST_REL="scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.yml"
     local MANIFEST="$REPO_DIR/$MANIFEST_REL"

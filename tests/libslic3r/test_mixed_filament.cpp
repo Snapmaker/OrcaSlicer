@@ -6890,25 +6890,25 @@ TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament]
     MixedAutoGenerateGuard guard(false);
 
     constexpr unsigned int mixed_virtual_id = 5;
-    constexpr uint64_t     stable_id        = 4242;
+    constexpr uint64_t stable_id = 4242;
 
-    Model        model;
+    Model model;
     ModelObject *object = model.add_object();
-    object->name        = "local-z-skip-label.stl";
+    object->name = "local-z-skip-label.stl";
     ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
     object->add_instance();
     object->ensure_on_bed();
     object->config.set("extruder", 1);
 
     const indexed_triangle_set &its = volume->mesh().its;
-    TriangleSelector            selector(volume->mesh());
-    size_t                      side_facets = 0;
+    TriangleSelector selector(volume->mesh());
+    size_t side_facets = 0;
     for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
-        const auto  &facet  = its.indices[facet_idx];
-        const Vec3f &v0     = its.vertices[facet(0)];
-        const Vec3f &v1     = its.vertices[facet(1)];
-        const Vec3f &v2     = its.vertices[facet(2)];
-        const Vec3f  normal = (v1 - v0).cross(v2 - v0);
+        const auto &facet = its.indices[facet_idx];
+        const Vec3f &v0 = its.vertices[facet(0)];
+        const Vec3f &v1 = its.vertices[facet(1)];
+        const Vec3f &v2 = its.vertices[facet(2)];
+        const Vec3f normal = (v1 - v0).cross(v2 - v0);
         if (std::abs(normal.x()) > std::abs(normal.y()) && std::abs(normal.x()) > std::abs(normal.z())) {
             selector.set_facet(int(facet_idx), EnforcerBlockerType(mixed_virtual_id));
             ++side_facets;
@@ -6958,12 +6958,12 @@ TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament]
     input.close();
     std::remove(gcode_path.c_str());
 
-    size_t                   phase_b_blocks   = 0;
-    size_t                   labeled_sections = 0;
-    bool                     in_phase_b       = false;
+    size_t phase_b_blocks = 0;
+    size_t labeled_sections = 0;
+    bool in_phase_b = false;
     std::vector<std::string> open_objects;
-    const std::string        start_tag = "EXCLUDE_OBJECT_START NAME=";
-    const std::string        end_tag   = "EXCLUDE_OBJECT_END NAME=";
+    const std::string start_tag = "EXCLUDE_OBJECT_START NAME=";
+    const std::string end_tag = "EXCLUDE_OBJECT_END NAME=";
     for (const std::string &line : lines) {
         if (line.rfind("; local-z phase-b path passes begin", 0) == 0) {
             REQUIRE(open_objects.empty());

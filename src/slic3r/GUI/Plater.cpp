@@ -199,7 +199,7 @@
 #include <wx/glcanvas.h>    // Needs to be last because reasons :-/
 #include <libslic3r/miniz_extension.hpp>
 #include "WipeTowerDialog.hpp"
-#include "ObjColorDialog.hpp"
+#include "TextureImportDialog.hpp"
 
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Platform.hpp"
@@ -850,6 +850,20 @@ static void collect_used_filament_slots_on_plate(
         if (extruder_opt != nullptr && extruder_opt->value >= 1 && extruder_opt->value <= num_filaments)
             used_slots_0_based.insert(extruder_opt->value - 1);
     }
+}
+
+// A textured mesh is only worth routing through the import dialog when it actually carries
+// decoded image data; UV-only meshes have nothing to sample.
+static bool has_importable_texture(const Slic3r::TexturedMesh& textured_mesh)
+{
+    if (textured_mesh.vertices.empty() || textured_mesh.indices.empty())
+        return false;
+
+    if (!textured_mesh.precomputed_face_colors.empty())
+        return true;
+
+    return std::any_of(textured_mesh.textures.begin(), textured_mesh.textures.end(),
+        [](const Slic3r::TextureImage& texture) { return !texture.data.empty(); });
 }
 
 wxDEFINE_EVENT(EVT_SCHEDULE_BACKGROUND_PROCESS,     SimpleEvent);
@@ -3104,13 +3118,35 @@ Sidebar::Sidebar(Plater *parent)
                 target->mix_b_percent              = r.mix_b_percent;
                 target->gradient_component_ids     = r.gradient_component_ids;
                 target->gradient_component_weights = r.gradient_component_weights;
-                target->distribution_mode          = r.gradient_component_ids.empty()
-                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
-                target->gradient_enabled           = !r.gradient_component_ids.empty();
-                target->manual_pattern.clear();   // MATCH recipes carry no manual pattern
-                target->ratio_a = 1;              // MATCH recipes are 1:1 (equal-ratio blend)
+                target->manual_pattern.clear();   // color-match recipes carry no manual pattern
+                target->ratio_a = 1;              // color-match recipes are 1:1 (equal-ratio blend)
                 target->ratio_b = 1;
-                target->ui_mode = 2;              // MATCH
+                // 4-color matches are stored as cycle rows (weights -> manual
+                // pattern), mirroring add_batch_custom_filaments. Note: manual
+                // cycles are excluded from Local-Z sublayer planning
+                // (mixed_filament_definition_uses_local_z), so a rematched
+                // region previously planned with Local-Z switches to
+                // whole-layer filament cycling.
+                const size_t component_count = r.gradient_component_ids.empty()
+                    ? 2u : MixedFilamentManager::decode_gradient_component_ids(r.gradient_component_ids).size();
+                if (component_count >= 4) {
+                    const std::string cycle_pattern = mixed_filament_cycle_pattern_from_weighted_recipe(
+                        r.gradient_component_ids, r.gradient_component_weights);
+                    if (!cycle_pattern.empty()) {
+                        // Cycle-mode invariant (component_a==1, component_b==2).
+                        target->component_a = 1;
+                        target->component_b = 2;
+                        target->manual_pattern = cycle_pattern;
+                        target->gradient_component_ids.clear();
+                        target->gradient_component_weights.clear();
+                    }
+                }
+                target->distribution_mode = target->gradient_component_ids.empty()
+                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
+                target->gradient_enabled = !target->gradient_component_ids.empty();
+                // RATIO for 2-color, MATCH for 3-color, CYCLE for 4-color recipes.
+                target->ui_mode = target->manual_pattern.empty()
+                    ? mixed_filament_ui_mode_from_component_count(component_count) : 1;
                 mgr.set_mixed_filament_legacy_row(size_t(target - editable_rows.data()), *target);
                 // Keep the mapping in the list, flagged: batch_entries and the
                 // assigned-id fixup skip it, apply no-ops on it (source ==
@@ -6531,7 +6567,7 @@ void Sidebar::init_color_mix_panel(wxWindow* parent, wxSizer* sizer)
     p->m_color_mix_icon = new ScalableButton(p->m_panel_color_mix_title, wxID_ANY, "color_palette");
     auto* label = new Label(p->m_panel_color_mix_title, _L("Color Mixing"), LB_PROPAGATE_MOUSE_EVENT);
 
-    p->m_btn_manage_color_mix = new Button(p->m_panel_color_mix_title, _L("Manage"), "color_palette", 0, 14);
+    p->m_btn_manage_color_mix = new Button(p->m_panel_color_mix_title, _L("Manage"), "", 0, 0);
     p->m_btn_manage_color_mix->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
     p->m_btn_manage_color_mix->SetToolTip(_L("Browse mixed colors made from the current filaments and choose combinations to add."));
     p->m_btn_manage_color_mix->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_mixed_filament_manager(this); });
@@ -8523,19 +8559,39 @@ void Sidebar::cleanup_unused_filaments_after_batch_match(const BatchMatchResult 
     }
 }
 
-void Sidebar::add_custom_filament(wxColour new_col) {
-    if (p->combos_filament.size() >= MAXIMUM_PHYSICAL_FILAMENT_NUMBER) return;
+bool Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_name) {
+    if (p->combos_filament.size() >= MAXIMUM_PHYSICAL_FILAMENT_NUMBER) return false;
     PresetBundle* pb = wxGetApp().preset_bundle;
-    if (!pb || pb->mixed_filaments.total_filaments(p->combos_filament.size()) >= MAXIMUM_FILAMENT_NUMBER) return;
+    if (!pb || pb->mixed_filaments.total_filaments(p->combos_filament.size()) >= MAXIMUM_FILAMENT_NUMBER) return false;
 
     int         filament_count = p->combos_filament.size() + 1;
     wxGetApp().plater()->confirm_auto_generated_gradients(filament_count);
     std::string new_color      = new_col.GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
     pb->set_num_filaments(filament_count, new_color);
+    if (!preset_name.empty()) {
+        pb->set_filament_preset(filament_count - 1, preset_name);
+        // Install-on-add keyed on the CONFIG's installed list, not the
+        // runtime visibility flag: loading an older project that references
+        // the preset makes it visible for the session only, while the
+        // install record stays missing - the preset list then shows it
+        // unchecked and a restart falls back to the default filament.
+        // Write "true" (the same value the filament-management page writes)
+        // so an unchanged confirm there compares equal, and sync the
+        // runtime visibility before the sidebar refresh.
+        if (AppConfig* app_config = wxGetApp().app_config) {
+            if (const Preset* preset = pb->filaments.find_preset(preset_name, false)) {
+                if (app_config->get(AppConfig::SECTION_FILAMENTS, preset->name).empty()) {
+                    app_config->set(AppConfig::SECTION_FILAMENTS, preset->name, "true");
+                    const_cast<Preset*>(preset)->is_visible = true;
+                }
+            }
+        }
+    }
     wxGetApp().plater()->on_filaments_change(filament_count);
     wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
     pb->export_selections(*wxGetApp().app_config);
     auto_calc_flushing_volumes(filament_count - 1);
+    return true;
 }
 
 void Sidebar::on_bed_type_change(BedType bed_type)
@@ -9932,6 +9988,30 @@ struct Plater::priv
     std::vector<size_t> load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi = false);
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false);
 
+    using LoadProgressCallback = std::function<bool(int, const wxString&)>;
+
+    // Texture-to-color import: a mesh loaded with UVs + a texture map gets its faces clustered
+    // into printable colours, which are then matched against (or added to) the filament list.
+    struct TextureImportResult {
+        Slic3r::PaintedMesh                  painted;
+        std::vector<Slic3r::FilamentMatch>   matches;
+        std::vector<std::array<float, 4>>    new_filament_colors;
+        std::vector<std::string>             new_filament_preset_names;
+        std::vector<TextureNewMixedFilament> new_mixed_filaments;
+        std::vector<TextureFilamentEntry>    filament_entries;
+        size_t                               existing_filament_count = 0;
+        bool                                 skipped = false;
+        bool                                 fallback_to_geometry_only = false;
+        wxString                             fallback_warning;
+    };
+
+    bool run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, TextureImportResult& result,
+                                         std::function<bool()> cancel_callback = {},
+                                         std::function<bool(int)> progress_callback = {});
+    void apply_textured_mesh_import_result(Slic3r::Model& loaded_model, const std::vector<size_t>& obj_idxs,
+                                           const TextureImportResult& result,
+                                           LoadProgressCallback progress_callback = {}, bool update_scene = true);
+
     fs::path get_export_file_path(GUI::FileType file_type);
     wxString get_export_file(GUI::FileType file_type);
 
@@ -11212,6 +11292,461 @@ void read_binary_stl(const std::string& filename, std::string& model_id, std::st
     return;
 }
 
+// Texture-to-color import (ported from upstream OrcaSlicer, Plater.cpp run/apply flow).
+// A model loaded with UVs + a decoded texture (or precomputed face colors) gets its faces
+// clustered into printable colours, which are then matched against (or added to) the
+// filament list, before the objects are handed to the plater. Inert for every other model.
+
+bool Plater::priv::run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, TextureImportResult& result,
+                                                   std::function<bool()> cancel_callback,
+                                                   std::function<bool(int)> progress_callback)
+{
+    if (!loaded_model.texture_mesh || !has_importable_texture(*loaded_model.texture_mesh)) return false;
+
+    // Defense in depth: if all geometry got dropped earlier (e.g. by a future
+    // regression of the zero-volume cleanup) but the textured mesh is still
+    // alive, there is nothing for the dialog to paint onto. Skip the dialog
+    // gracefully so load_files() can fall through to its "no geometry"
+    // message instead of making the user round-trip a meaningless matcher.
+    if (loaded_model.objects.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: skipping dialog because the loaded model has no geometry objects";
+        loaded_model.texture_mesh.reset();
+        result.skipped = true;
+        return true;
+    }
+
+    const wxString fallback_warning = _L("Texture import failed. The model appears to contain texture data, but the texture import process could not be completed. The model will be imported as geometry only.");
+
+    BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: opening texture import dialog";
+
+    std::vector<TextureFilamentEntry> filament_entries;
+    {
+        auto& preset_bundle = *wxGetApp().preset_bundle;
+        auto& project_config = preset_bundle.project_config;
+        auto* colours_opt = project_config.option<ConfigOptionStrings>("filament_colour");
+        auto* type_opt = project_config.option<ConfigOptionStrings>("filament_type");
+        const size_t total = preset_bundle.filament_presets.size();
+        filament_entries.reserve(total);
+        for (size_t i = 0; i < total; ++i) {
+            TextureFilamentEntry entry;
+            // Fork has no filament_is_mixed option (upstream marks ExistingMixed here),
+            // so every project filament is physical.
+            entry.kind = TextureFilamentKind::ExistingPhysical;
+            entry.dialog_index = (int)filament_entries.size();
+            entry.project_config_index = i;
+            entry.color_hex = (colours_opt && i < colours_opt->values.size()) ? colours_opt->values[i] : "#808080";
+            entry.type = (type_opt && i < type_opt->values.size()) ? type_opt->values[i] : "";
+
+            std::string name;
+            if (i < preset_bundle.filament_presets.size()) {
+                auto* preset = preset_bundle.filaments.find_preset(preset_bundle.filament_presets[i]);
+                if (preset) {
+                    name = preset->label(false);
+                    // The texture dialog merges auto-added filaments into an
+                    // existing one when type (preset) + color both match.
+                    entry.preset_name = preset->name;
+                }
+            }
+            if (name.empty())
+                name = into_u8(wxString::Format(_L("Filament %d"), int(i + 1)));
+            entry.name = name;
+            filament_entries.push_back(std::move(entry));
+        }
+
+        // Project mixed filaments follow the physical slots as virtual ids
+        // (num_physical + row + 1). Only active rows are listed: deleted or
+        // disabled rows are skipped by the manager when numbering, so listing
+        // them would shift every following id. The row's stable id is carried
+        // into the dialog and resolved to the final id at confirm time via
+        // filament_id_from_stable_id(), after the physical slots change.
+        size_t mixed_row_index = 0;
+        for (const Slic3r::MixedFilament& mf : preset_bundle.mixed_filaments.mixed_filament_legacy_rows()) {
+            if (mf.deleted || !mf.enabled)
+                continue;
+            TextureFilamentEntry entry;
+            entry.kind = TextureFilamentKind::ExistingMixed;
+            entry.dialog_index = (int)filament_entries.size();
+            entry.project_config_index = total + mixed_row_index; // display-order slot
+            entry.stable_id = mf.stable_id;
+            entry.color_hex = mf.display_color;
+
+            if (!mf.gradient_component_ids.empty()) {
+                const std::vector<unsigned int> ids = MixedFilamentManager::decode_gradient_component_ids(mf.gradient_component_ids, 0);
+                std::vector<int> weights;
+                {
+                    std::string token;
+                    for (const char c : mf.gradient_component_weights) {
+                        if (c >= '0' && c <= '9') {
+                            token.push_back(c);
+                            continue;
+                        }
+                        if (!token.empty()) {
+                            weights.emplace_back(std::max(0, std::atoi(token.c_str())));
+                            token.clear();
+                        }
+                    }
+                    if (!token.empty())
+                        weights.emplace_back(std::max(0, std::atoi(token.c_str())));
+                    if (weights.size() != ids.size())
+                        weights.assign(ids.size(), int(100 / std::max<size_t>(ids.size(), 1)));
+                }
+                for (size_t k = 0; k < ids.size(); ++k) {
+                    entry.mixed_components.push_back(ids[k]);
+                    entry.mixed_ratios.push_back(k < weights.size() ? weights[k] : 0);
+                }
+            }
+            else if (!mf.manual_pattern.empty()) {
+                // Cycle rows carry their recipe as a manual pattern. Expose the
+                // full component list with token-frequency ratios so texture
+                // re-import recognizes them instead of misreading the symbolic
+                // A/B pair as a two-color blend.
+                std::map<unsigned int, int> counts;
+                int total_tokens = 0;
+                for (const std::string& group : MixedFilamentManager::split_pattern_groups(mf.manual_pattern)) {
+                    for (const std::string& token : MixedFilamentManager::split_pattern_group_to_tokens(group, total)) {
+                        const unsigned int id = MixedFilamentManager::physical_filament_from_token(token, mf, total);
+                        if (id >= 1 && id <= total) {
+                            ++counts[id];
+                            ++total_tokens;
+                        }
+                    }
+                }
+                for (const auto& [id, count] : counts) {
+                    entry.mixed_components.push_back(id);
+                    entry.mixed_ratios.push_back(total_tokens > 0
+                        ? int((count * 100 + total_tokens / 2) / total_tokens) : 0);
+                }
+            }
+            else {
+                entry.mixed_components.push_back(mf.component_a);
+                entry.mixed_components.push_back(mf.component_b);
+                entry.mixed_ratios.push_back(100 - std::clamp(mf.mix_b_percent, 0, 100));
+                entry.mixed_ratios.push_back(std::clamp(mf.mix_b_percent, 0, 100));
+            }
+
+            entry.name = into_u8(wxString::Format(_L("Mixed Filament %d"), int(total + mixed_row_index + 1)));
+            filament_entries.push_back(std::move(entry));
+            ++mixed_row_index;
+        }
+    }
+
+    TextureImportDialog dlg(q, *loaded_model.texture_mesh, filament_entries,
+                            std::move(cancel_callback), std::move(progress_callback));
+    if (dlg.ShowModal() != wxID_OK) {
+        if (dlg.was_skipped()) {
+            BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: user skipped texture matching";
+            result.skipped = true;
+            loaded_model.texture_mesh.reset();
+            return true;
+        }
+        if (dlg.fallback_to_geometry_only()) {
+            BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: texture import failed, falling back to geometry-only import";
+            result.fallback_to_geometry_only = true;
+            result.fallback_warning = fallback_warning;
+            loaded_model.texture_mesh.reset();
+            return true;
+        }
+        BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: user cancelled";
+        loaded_model.texture_mesh.reset();
+        return false;
+    }
+
+    auto painted = dlg.get_painted_mesh();
+    auto final_matches = dlg.get_matches();
+
+    if (painted.face_colors.empty() || final_matches.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: no painting result";
+        result.fallback_to_geometry_only = true;
+        result.fallback_warning = fallback_warning;
+        loaded_model.texture_mesh.reset();
+        return true;
+    }
+
+    BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: got " << painted.cluster_colors.size()
+                            << " clusters, skipped=" << dlg.was_skipped();
+
+    result.painted = std::move(painted);
+    result.matches = std::move(final_matches);
+    result.new_filament_colors = dlg.get_new_filament_colors();
+    result.new_filament_preset_names = dlg.get_new_filament_preset_names();
+    result.new_mixed_filaments = dlg.get_new_mixed_filaments();
+    result.filament_entries = dlg.get_filament_entries();
+    result.existing_filament_count = dlg.get_existing_filament_count();
+    result.skipped = dlg.was_skipped();
+    return true;
+}
+
+void Plater::priv::apply_textured_mesh_import_result(Slic3r::Model& loaded_model, const std::vector<size_t>& obj_idxs,
+                                                     const TextureImportResult& result,
+                                                     LoadProgressCallback progress_callback, bool update_scene)
+{
+    auto update_apply_progress = [&progress_callback](int percent, const wxString& message) {
+        return !progress_callback || progress_callback(std::clamp(percent, 0, 100), message);
+    };
+
+    const auto& painted = result.painted;
+    const auto& final_matches = result.matches;
+
+    if (painted.face_colors.empty() || final_matches.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: no painting result";
+        loaded_model.texture_mesh.reset();
+        return;
+    }
+
+    BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: got " << painted.cluster_colors.size()
+                            << " clusters, skipped=" << result.skipped;
+    if (!update_apply_progress(0, _L("Applying texture colors...")))
+        return;
+
+    const auto& entries = result.filament_entries;
+    std::vector<int> filament_index_remap(entries.size(), -1);
+
+    // Project physical filaments map straight to their slots.
+    for (const auto& entry : entries) {
+        if (entry.dialog_index < 0 || entry.dialog_index >= (int)filament_index_remap.size())
+            continue;
+        if (entry.kind == TextureFilamentKind::ExistingPhysical)
+            filament_index_remap[entry.dialog_index] = (int)entry.project_config_index;
+    }
+
+    // Create the new physical filaments. The final slot index is read from
+    // the bundle AFTER each successful add: when the sidebar refuses an add
+    // (physical or total filament cap), the entry keeps -1 and its mixes are
+    // skipped below instead of silently registering wrong slot numbers.
+    PresetBundle* texture_pb = wxGetApp().preset_bundle;
+    for (const auto& entry : entries) {
+        if (entry.kind != TextureFilamentKind::NewPhysical)
+            continue;
+        wxColour new_col(entry.color_hex);
+        // Pass entry.preset_name so new filaments keep their chosen preset
+        // (e.g. the CMYW base colours keep Snapmaker PLA Full Spectrum)
+        // instead of the fork default of copying the last project preset.
+        if (texture_pb) {
+            const size_t before = texture_pb->filament_presets.size();
+            sidebar->add_custom_filament(new_col, entry.preset_name);
+            const size_t after = texture_pb->filament_presets.size();
+            if (after > before && entry.dialog_index >= 0 && entry.dialog_index < (int)filament_index_remap.size()) {
+                filament_index_remap[entry.dialog_index] = (int)(after - 1);
+                BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: created pending physical filament dialog="
+                                        << entry.dialog_index << " final=" << (after - 1)
+                                        << " color=" << entry.color_hex;
+                continue;
+            }
+        }
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: physical filament creation refused for dialog="
+                                   << entry.dialog_index << " color=" << entry.color_hex;
+    }
+
+    // Create the pending *mixed* filaments (CMYW Color Mixing Match). Each
+    // NewMixed entry becomes a custom mixed filament whose components are the
+    // final 1-based physical ids; the row matches then reference it like any
+    // other filament. Components reference only slots that were actually
+    // created above; a mix whose component slot is missing keeps the original
+    // mapping and is reported to the user.
+    size_t new_mixed_count = 0;
+    bool mixed_creation_failed = false;
+    if (texture_pb && !result.new_mixed_filaments.empty()) {
+        auto& mgr = texture_pb->mixed_filaments;
+
+        // dialog index -> 1-based final physical id (ExistingPhysical slots
+        // and the NewPhysical entries registered just above; -1 means the
+        // slot was refused and does not exist).
+        std::vector<int> physical_id_1based(entries.size(), -1);
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (filament_index_remap[i] >= 0)
+                physical_id_1based[i] = filament_index_remap[i] + 1;
+
+        std::vector<MixedFilamentBatchEntry> batch_entries;
+        std::vector<int> batch_dialog_indices;
+        for (const auto& mixed : result.new_mixed_filaments) {
+            std::vector<unsigned int> comp_ids;
+            std::vector<int> weights;
+            bool component_missing = false;
+            for (size_t k = 0; k < mixed.component_dialog_indices.size(); ++k) {
+                const int di = mixed.component_dialog_indices[k];
+                const int w = k < mixed.ratios.size() ? mixed.ratios[k] : 0;
+                if (w <= 0)
+                    continue;
+                if (di < 0 || di >= (int)physical_id_1based.size() || physical_id_1based[di] < 1) {
+                    component_missing = true;
+                    break;
+                }
+                comp_ids.push_back(static_cast<unsigned int>(physical_id_1based[di]));
+                weights.push_back(w);
+            }
+            if (component_missing || comp_ids.size() < 2) {
+                // A required base slot could not be created: keep the row's
+                // original mapping instead of registering a wrong recipe.
+                mixed_creation_failed = true;
+                BOOST_LOG_TRIVIAL(warning)
+                    << "handle_textured_mesh_import: skipping mixed filament dialog=" << mixed.dialog_index
+                    << " because a component slot could not be created";
+                continue;
+            }
+
+            MixedFilamentBatchEntry batch_entry;
+            batch_entry.component_a = comp_ids[0];
+            batch_entry.component_b = comp_ids[1];
+            const int total = std::accumulate(weights.begin(), weights.end(), 0);
+            batch_entry.mix_b_percent = comp_ids.size() == 2 && total > 0
+                                            ? (weights[1] * 100 + total / 2) / total : 50;
+            batch_entry.display_color = mixed.color_hex;
+            if (comp_ids.size() > 2) {
+                batch_entry.gradient_component_ids = MixedFilamentManager::encode_gradient_component_ids(comp_ids);
+                std::ostringstream weight_stream;
+                for (size_t k = 0; k < weights.size(); ++k) {
+                    if (k > 0) 
+                        weight_stream << '/';
+                    weight_stream << weights[k];
+                }
+                batch_entry.gradient_component_weights = weight_stream.str();
+                batch_entry.distribution_mode = static_cast<int>(Slic3r::MixedFilament::LayerCycle);
+            }
+            batch_entries.push_back(std::move(batch_entry));
+            batch_dialog_indices.push_back(mixed.dialog_index);
+        }
+
+        std::vector<unsigned int> assigned_ids;
+        if (!batch_entries.empty()) {
+            if (auto* co = texture_pb->project_config.option<ConfigOptionStrings>("filament_colour"))
+                mgr.add_batch_custom_filaments(batch_entries, co->values, &assigned_ids);
+            if (auto* opt = texture_pb->project_config.option<ConfigOptionString>("mixed_filament_definitions"))
+                opt->value = mgr.serialize_custom_entries();
+        }
+        for (size_t i = 0; i < assigned_ids.size() && i < batch_dialog_indices.size(); ++i) {
+            const int di = batch_dialog_indices[i];
+            if (assigned_ids[i] == 0)
+                mixed_creation_failed = true;
+            if (di >= 0 && di < (int)filament_index_remap.size())
+                filament_index_remap[di] = assigned_ids[i] > 0 ? static_cast<int>(assigned_ids[i]) - 1 : -1;
+        }
+        new_mixed_count = assigned_ids.size();
+    }
+
+    // Resolve project mixed filaments to their final ids AFTER the physical
+    // slots changed: a mixed row's virtual id shifts when new physicals are
+    // inserted, so use the manager's stable-id lookup with the final count.
+    if (texture_pb) {
+        auto& mgr = texture_pb->mixed_filaments;
+        const size_t final_physical = texture_pb->filament_presets.size();
+        for (const auto& entry : entries) {
+            if (entry.kind != TextureFilamentKind::ExistingMixed || entry.stable_id == 0)
+                continue;
+            if (entry.dialog_index < 0 || entry.dialog_index >= (int)filament_index_remap.size())
+                continue;
+            const auto final_id = mgr.filament_id_from_stable_id(entry.stable_id, final_physical);
+            filament_index_remap[entry.dialog_index] = final_id.has_value() ? (int)*final_id - 1 : -1;
+        }
+    }
+
+    if (new_mixed_count > 0 && q) {
+        q->post_slice_state_change_update();
+        // num_filaments is the *physical* filament count; the mixed rows are
+        // derived from the manager, so the current combo count is the right
+        // value here (the new physicals already updated it via add_custom_filament).
+        q->on_filaments_change(sidebar->combos_filament().size(), true);
+        sidebar->update_color_mix_panel();
+    }
+
+    if (mixed_creation_failed) {
+        MessageDialog dlg(q,
+            _L("Some mixed filaments could not be created (physical filament or mix quota reached). The affected rows keep their original mapping."),
+            _L("Texture Import Warning"), wxOK | wxICON_WARNING);
+        dlg.ShowModal();
+    }
+
+    std::vector<Slic3r::FilamentMatch> remapped_matches = final_matches;
+    for (auto& m : remapped_matches) {
+        if (m.filament_index < 0)
+            continue;
+        if (m.filament_index < (int)filament_index_remap.size() && filament_index_remap[m.filament_index] >= 0) {
+            m.filament_index = filament_index_remap[m.filament_index];
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: invalid filament index "
+                                       << m.filament_index << " in texture mapping";
+            m.filament_index = -1;
+        }
+    }
+
+    int min_used_filament_1based = -1;
+    {
+        std::map<std::array<std::size_t, 3>, int> color_to_filament;
+        for (const auto& m : remapped_matches) {
+            if (m.cluster_index >= 0 && m.cluster_index < (int)painted.cluster_colors.size() && m.filament_index >= 0)
+                color_to_filament[painted.cluster_colors[m.cluster_index]] = m.filament_index + 1;
+        }
+        for (const auto& face_color : painted.face_colors) {
+            auto it = color_to_filament.find(face_color);
+            if (it == color_to_filament.end())
+                continue;
+            if (min_used_filament_1based < 0 || it->second < min_used_filament_1based)
+                min_used_filament_1based = it->second;
+        }
+    }
+    if (min_used_filament_1based < 0)
+        BOOST_LOG_TRIVIAL(warning) << "handle_textured_mesh_import: cannot determine base filament from painted faces";
+
+    if (!update_apply_progress(25, _L("Applying texture colors...")))
+        return;
+
+    for (size_t obj_order = 0; obj_order < obj_idxs.size(); ++obj_order) {
+        size_t idx = obj_idxs[obj_order];
+        if (idx >= loaded_model.objects.size()) continue;
+        ModelObject* obj = loaded_model.objects[idx];
+        if (!obj) continue;
+
+        // painted is derived from the whole textured mesh and is meaningful
+        // only against a single MODEL_PART volume. Applying it to every
+        // volume of a multi-part / modifier object would overwrite each
+        // volume with the same painted geometry. Restrict to the first
+        // model_part and warn when the object holds more than one.
+        ModelVolume* target = nullptr;
+        int part_count = 0;
+        for (ModelVolume* vol : obj->volumes) {
+            if (vol && vol->is_model_part()) {
+                ++part_count;
+                if (!target) target = vol;
+            }
+        }
+        if (!target) continue;
+        if (part_count > 1) {
+            BOOST_LOG_TRIVIAL(warning)
+                << "handle_textured_mesh_import: object has " << part_count
+                << " model parts; painting only applied to the first part.";
+        }
+        if (Slic3r::apply_painted_mesh_to_volume(painted, remapped_matches, *target)
+            && min_used_filament_1based > 0) {
+            target->config.set("extruder", min_used_filament_1based);
+            obj->config.set("extruder", min_used_filament_1based);
+            if (update_scene) {
+                if (auto* obj_list = wxGetApp().obj_list()) {
+                    obj_list->update_objects_list_filament_column(std::max<size_t>(
+                        wxGetApp().filaments_cnt(), (size_t)min_used_filament_1based));
+                    obj_list->update_info_items(idx);
+                }
+            }
+            BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: set base filament to "
+                                    << min_used_filament_1based << " for object index " << idx
+                                    << ", object extruder=" << obj->config.extruder()
+                                    << ", volume extruder=" << target->config.extruder();
+        }
+        // bbox invalidation is performed inside apply_painted_mesh_to_volume.
+        obj->ensure_on_bed();
+        const int object_percent = 25 + (int)(60 * (obj_order + 1) / std::max<size_t>(obj_idxs.size(), 1));
+        if (!update_apply_progress(object_percent, _L("Applying texture colors...")))
+            return;
+    }
+
+    BOOST_LOG_TRIVIAL(info) << "handle_textured_mesh_import: painting applied to model volumes";
+    loaded_model.texture_mesh.reset();
+    if (update_scene) {
+        if (!update_apply_progress(90, _L("Updating 3D view...")))
+            return;
+        update();
+    }
+    update_apply_progress(100, _L("Texture colors applied."));
+}
+
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi)
 {
@@ -11892,19 +12427,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 std::vector<Preset *> project_presets;
                 bool                  is_xxx;
                 Semver                file_version;
-                
-                //ObjImportColorFn obj_color_fun=nullptr;
-                auto obj_color_fun = [this, &path](std::vector<RGBA>& input_colors, bool is_single_color,
-                                                   std::vector<unsigned int>& filament_ids, unsigned int& first_extruder_id) {
-                    if (!boost::iends_with(path.string(), ".obj")) {
-                        return;
-                    }
-                    const std::vector<std::string> extruder_colours = wxGetApp().plater()->get_extruder_colors_from_plater_config();
-                    ObjColorDialog                 color_dlg(nullptr, input_colors, is_single_color, extruder_colours, filament_ids, first_extruder_id);
-                    if (color_dlg.ShowModal() != wxID_OK) { 
-                        filament_ids.clear();
-                    }
-                };
+
                 if (boost::iends_with(path.string(), ".stp") ||
                     boost::iends_with(path.string(), ".step")) {
                         double linear = string_to_double_decimal_point(wxGetApp().app_config->get("linear_defletion"));
@@ -11971,7 +12494,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             cont          = dlg.Update(progress_percent, msg);
                             cancel        = !cont;
                     },
-                    nullptr, 0, obj_color_fun);
+                    nullptr, 0);
                 }
 
                 if (designer_model_id.empty() && boost::algorithm::iends_with(path.string(), ".stl")) {
@@ -12024,7 +12547,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             return empty_result;
         }
 
-        if (load_model) {
+        // Model-load prompts (unit conversion + multipart detection). For a single-file textured
+        // import they are deferred until after the texture dialog (see the one_by_one branch):
+        // the painted mesh replaces the volume in the file's original units there, and scaling
+        // afterwards keeps both frames consistent. Every other path runs them here, unchanged.
+        const bool defer_load_prompts = load_model && one_by_one && model.texture_mesh && has_importable_texture(*model.texture_mesh);
+        auto run_model_load_prompts = [&]() {
             // The model should now be initialized
             auto convert_from_imperial_units = [](Model &model, bool only_small_volumes) { model.convert_from_imperial_units(only_small_volumes); };
 
@@ -12088,6 +12616,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     model.convert_multipart_object(filaments_cnt);
                 }
             }
+        };
+        if (load_model && !defer_load_prompts) {
+            run_model_load_prompts();
         }
         // else if ((wxGetApp().get_mode() == comSimple) && (type_3mf || type_any_amf) && model_has_advanced_features(model)) {
         //    MessageDialog msg_dlg(q, _L("This file cannot be loaded in a simple mode. Do you want to switch to an advanced mode?")+"\n",
@@ -12151,6 +12682,42 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 q->model().load_from(model);
                 load_auxiliary_files();
             }
+            // Texture-to-color: a mesh that arrived with UVs and a decoded texture gets its
+            // faces clustered into printable colours and matched against the filament list,
+            // before the objects are handed to the plater. Inert for every other model.
+            // Inside one_by_one only (same as upstream): a multi-file batch add never opens
+            // the per-model texture dialog and imports geometry-only.
+            if (model.texture_mesh && has_importable_texture(*model.texture_mesh)) {
+                TextureImportResult texture_import_result;
+                auto cancel_cb = [&dlg]() { return dlg.WasCancelled(); };
+                auto progress_cb = [&dlg, &progress_percent](int percent) {
+                    progress_percent = std::clamp(percent, 0, 100);
+                    return dlg.Update(progress_percent, _L("Matching textures to filaments"));
+                };
+                if (!run_textured_mesh_import_dialog(model, texture_import_result, cancel_cb, progress_cb)) {
+                    q->skip_thumbnail_invalid = false;
+                    return empty_result;
+                }
+                if (texture_import_result.fallback_to_geometry_only && !texture_import_result.fallback_warning.empty()) {
+                    MessageDialog(q, texture_import_result.fallback_warning,
+                                  _L("Texture Import Warning"),
+                                  wxOK | wxICON_WARNING).ShowModal();
+                }
+                if (!texture_import_result.painted.face_colors.empty()) {
+                    std::vector<size_t> texture_object_idxs(model.objects.size());
+                    std::iota(texture_object_idxs.begin(), texture_object_idxs.end(), 0);
+                    auto apply_progress_cb = [&dlg](int percent, const wxString& msg) {
+                        dlg.Update(std::clamp(percent, 0, 100), msg);
+                        return true;
+                    };
+                        apply_textured_mesh_import_result(model, texture_object_idxs, texture_import_result,
+                                                          apply_progress_cb, false);
+                    }
+                }
+            if (defer_load_prompts)
+                // Same prompts as the non-textured path, but after the texture dialog so the
+                // painted mesh and the unit conversion never meet in different unit frames.
+                run_model_load_prompts();
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
             auto loaded_idxs = load_model_objects(model.objects, is_project_file);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
@@ -13987,17 +14554,6 @@ void Plater::priv::reload_from_disk()
     // load one file at a time
     for (size_t i = 0; i < input_paths.size(); ++i) {
         const auto& path = input_paths[i].string();
-        auto obj_color_fun = [this, &path](std::vector<RGBA>& input_colors, bool is_single_color, std::vector<unsigned int>& filament_ids,
-                                           unsigned int& first_extruder_id) {
-            if (!boost::iends_with(path, ".obj")) {
-                return;
-            }
-            const std::vector<std::string> extruder_colours = wxGetApp().plater()->get_extruder_colors_from_plater_config();
-            ObjColorDialog                 color_dlg(nullptr, input_colors, is_single_color, extruder_colours, filament_ids, first_extruder_id);
-            if (color_dlg.ShowModal() != wxID_OK) {
-                filament_ids.clear();
-            }
-        };
         wxBusyCursor wait;
         GLCanvas3D* canvas = q->get_current_canvas3D();
         if (!canvas)
@@ -14005,27 +14561,61 @@ void Plater::priv::reload_from_disk()
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << "canvas is nullptr";
             continue;
         }
-        wxBusyInfo info(_L("Reload from:") + " " + from_u8(path), canvas->get_wxglcanvas());
+        
 
         Model new_model;
         try
         {
-            //BBS: add plate data related logic
+            // BBS: add plate data related logic
             PlateDataPtrs plate_data;
-            //BBS: project embedded settings
+            // BBS: project embedded settings
             std::vector<Preset*> project_presets;
-
-            // BBS: backup
-            if (boost::iends_with(path, ".stp") ||
-                boost::iends_with(path, ".step")) {
-                double linear = string_to_double_decimal_point(wxGetApp().app_config->get("linear_defletion"));
-                double angle = string_to_double_decimal_point(wxGetApp().app_config->get("angle_defletion"));
-                bool   is_split = wxGetApp().app_config->get_bool("is_split_compound");
-                new_model       = Model::read_from_step(path, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, nullptr, nullptr, nullptr, linear, angle, is_split);
-            }else {
-                new_model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, &plate_data, &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0, obj_color_fun);
+            {
+                wxBusyInfo info(_L("Reload from:") + " " + from_u8(path), canvas->get_wxglcanvas());
+                
+                // BBS: backup
+                if (boost::iends_with(path, ".stp") || boost::iends_with(path, ".step")) {
+                    double linear   = string_to_double_decimal_point(wxGetApp().app_config->get("linear_defletion"));
+                    double angle    = string_to_double_decimal_point(wxGetApp().app_config->get("angle_defletion"));
+                    bool   is_split = wxGetApp().app_config->get_bool("is_split_compound");
+                    new_model = Model::read_from_step(path, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, nullptr, nullptr,
+                                                      nullptr, linear, angle, is_split);
+                } else {
+                    new_model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel,
+                                                      &plate_data, &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+                }
             }
-
+            
+            // Texture-to-color: reload goes through the same read_from_file as load_files, so a
+            // textured OBJ/GLB/glTF/FBX arrives with new_model.texture_mesh set. Run the import
+            // dialog here, before any centering, so the painted mesh stays aligned with the raw
+            // file geometry exactly like the load_files path. Inert for every other model.
+            if (new_model.texture_mesh && has_importable_texture(*new_model.texture_mesh)) {
+                TextureImportResult texture_import_result;
+                const auto  loading = _L("Loading") + dots;
+                ProgressDialog  dlg(loading, "", 100, find_toplevel_parent(q), wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_APP_MODAL);
+                int progress_percent = 0;
+                auto    cancel_cb   = [&dlg]() { return dlg.WasCancelled(); };
+                auto    progress_cb = [&dlg, &progress_percent](int percent) {
+                    progress_percent = std::clamp(percent, 0, 100);
+                    return dlg.Update(progress_percent, _L("Matching textures to filaments"));
+                };
+                if (!run_textured_mesh_import_dialog(new_model, texture_import_result, [] { return false; }, {})) {
+                    // user cancelled: abort this reload like the load-error path below
+                    return;
+                }
+                if (texture_import_result.fallback_to_geometry_only && !texture_import_result.fallback_warning.empty()) {
+                    MessageDialog(q, texture_import_result.fallback_warning,
+                                  _L("Texture Import Warning"),
+                                  wxOK | wxICON_WARNING).ShowModal();
+                }
+                if (!texture_import_result.painted.face_colors.empty()) {
+                    std::vector<size_t> texture_object_idxs(new_model.objects.size());
+                    std::iota(texture_object_idxs.begin(), texture_object_idxs.end(), 0);
+                    apply_textured_mesh_import_result(new_model, texture_object_idxs, texture_import_result,
+                                                      nullptr, false);
+                }
+            }
 
             for (ModelObject* model_object : new_model.objects)
             {
@@ -19835,7 +20425,7 @@ bool Plater::load_files(const wxArrayString& filenames, const std::string& telem
         telemetry_files.push_back(into_path(filename));
     ScopedFileImportTelemetry file_import_telemetry(std::move(telemetry_files), telemetry_source);
 
-    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip)", std::regex::icase);
+    const std::regex pattern_drop(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|gltf|glb|fbx)", std::regex::icase);
     const std::regex pattern_gcode_drop(".*[.](gcode|g)", std::regex::icase);
 
     std::vector<fs::path> normal_paths;

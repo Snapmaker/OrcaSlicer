@@ -8828,12 +8828,13 @@ msgstr ""
 "Nota: El color ha estat seleccionat, podeu triar D'acord \n"
 "per continuar-lo o ajustar-lo manualment."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Advertència:El recompte de nous afegits i \n"
-"Els extrusors de corrent superen els 16."
+"Els extrusors de corrent superen els %u."
 
 msgid "Ramming customization"
 msgstr "Configuració de Moldejat de punta( Ramming )"

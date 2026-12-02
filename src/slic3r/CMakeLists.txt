@@ -370,6 +370,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/MixedFilamentManageDialog.hpp
     GUI/MixedFilamentManageWidgets.cpp
     GUI/MixedFilamentManageWidgets.hpp
+    GUI/TextureImportDialog.cpp
+    GUI/TextureImportDialog.hpp
     GUI/OG_CustomCtrl.cpp
     GUI/OG_CustomCtrl.hpp
     GUI/ObjColorDialog.cpp

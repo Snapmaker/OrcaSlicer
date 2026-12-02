@@ -751,8 +751,39 @@ ModelConfig& ObjectList::get_item_config(const wxDataViewItem& item) const
                             (*m_objects)[obj_idx]->config;
 }
 
+void ObjectList::begin_bulk_update(wxDataViewItemArray& expanded, wxDataViewItemArray& selected)
+{
+#ifdef __WXOSX__
+    wxDataViewItemArray all;
+    m_objects_model->GetAllChildren(wxDataViewItem(nullptr), all);
+    for (const wxDataViewItem& item : all)
+        if (m_objects_model->IsContainer(item) && IsExpanded(item))
+            expanded.Add(item);
+    GetSelections(selected);
+    AssociateModel(nullptr);
+#endif
+}
+
+void ObjectList::end_bulk_update(const wxDataViewItemArray& expanded, const wxDataViewItemArray& selected)
+{
+#ifdef __WXOSX__
+    AssociateModel(m_objects_model);
+    const bool is_prevent_list_events = m_prevent_list_events;
+    m_prevent_list_events = true;
+    for (const wxDataViewItem& item : expanded)
+        Expand(item);
+    if (!selected.empty())
+        SetSelections(selected);
+    m_prevent_list_events = is_prevent_list_events;
+#endif
+}
+
 void ObjectList::update_filament_values_for_items(const size_t filaments_count)
 {
+    // SetExtruder() notifies the control for every object and volume.
+    wxDataViewItemArray expanded, selected;
+    begin_bulk_update(expanded, selected);
+
     for (size_t i = 0; i < m_objects->size(); ++i)
     {
         wxDataViewItem item = m_objects_model->GetItemById(i);
@@ -795,6 +826,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
             }
         }
     }
+
+    end_bulk_update(expanded, selected);
 
     // BBS
     wxGetApp().plater()->update();
@@ -6277,6 +6310,10 @@ void ObjectList::reload_all_plates(bool notify_partplate)
      * */
     m_prevent_list_events = true;
     this->UnselectAll();
+#ifdef __WXOSX__
+    // Same as in add_objects_to_list(): don't let the native control follow every added item.
+    AssociateModel(nullptr);
+#endif
     m_objects_model->ResetAll();
     m_prevent_list_events = false;
 
@@ -6294,6 +6331,20 @@ void ObjectList::reload_all_plates(bool notify_partplate)
         obj_idxs.push_back(obj_idx);
         ++obj_idx;
     }
+
+#ifdef __WXOSX__
+    AssociateModel(m_objects_model);
+    // Expand() does nothing while the model is detached, so expand the items now.
+    {
+        wxDataViewItemArray all;
+        m_objects_model->GetAllChildren(wxDataViewItem(nullptr), all);
+        m_prevent_list_events = true;
+        for (const wxDataViewItem& item : all)
+            if (m_objects_model->IsContainer(item))
+                Expand(item);
+        m_prevent_list_events = false;
+    }
+#endif
 
     update_selections();
 

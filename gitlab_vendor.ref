@@ -1,0 +1,13 @@
+# Pin for snapmaker_orca_vendor.
+# No file uses the tip of vendor main.
+# An empty commitid uses the tip of branch. branch defaults to main.
+# Other Orca branches that must stay on vendor main keep branch=main and commitid empty.
+#
+# branch    Vendor branch name. Default: main
+# commitid  Commit on that branch. Empty means the branch tip.
+#           Use 7 to 40 hexadecimal characters.
+#           branch=main with a commitid checks out that commit on main.
+# Add later pins as new key=value lines. Unknown keys are ignored.
+
+branch=chenq_clipper2_sync
+commitid=6216438b93328bcaf5e53ef4b921254fb23fe469

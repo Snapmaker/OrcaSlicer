@@ -50,6 +50,8 @@ namespace Slic3r {
 class ModelConfig;
 class ObjectBase;
 
+class ModelObject;
+
 namespace GUI {
 
 class TabPresetComboBox;
@@ -190,7 +192,7 @@ protected:
     std::string m_previous_support_interface_preset;
     const Preset* support_interface_preset() const;
     void show_support_recommendation_dialog(const std::map<std::string, std::string>& diff);
-    void show_pla_petg_support_recommendation();
+    bool maybe_show_pla_petg_support_recommendation();
 
 	ScalableButton*			m_undo_btn;
 	ScalableButton*			m_undo_to_sys_btn;
@@ -569,6 +571,9 @@ public:
 	//BBS: GUI refactor
 	TabPrintObject(ParamsPanel* parent);
 	~TabPrintObject() {}
+
+    std::vector<ModelObject*> selected_support_objects() const;
+
 protected:
 	virtual void    notify_changed(ObjectBase * object) override;
 };

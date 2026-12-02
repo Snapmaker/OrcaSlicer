@@ -184,6 +184,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoBrimEars.hpp
     GUI/Gizmos/GLGizmoCut.cpp
     GUI/Gizmos/GLGizmoCut.hpp
+    GUI/Gizmos/GLGizmoLocalSubdivision.cpp
+    GUI/Gizmos/GLGizmoLocalSubdivision.hpp
     GUI/Gizmos/GLGizmoEmboss.cpp
     GUI/Gizmos/GLGizmoEmboss.hpp
     GUI/Gizmos/GLGizmoFdmSupports.cpp
@@ -337,6 +339,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/NotificationManager.hpp
     GUI/OAuthDialog.cpp
     GUI/OAuthDialog.hpp
+    GUI/MixedFilamentManageDialog.cpp
+    GUI/MixedFilamentManageDialog.hpp
+    GUI/MixedFilamentManageWidgets.cpp
+    GUI/MixedFilamentManageWidgets.hpp
     GUI/OG_CustomCtrl.cpp
     GUI/OG_CustomCtrl.hpp
     GUI/ObjColorDialog.cpp
@@ -442,6 +448,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/SurfaceDrag.cpp
     GUI/SurfaceDrag.hpp
     GUI/Tab.cpp
+    GUI/SupportMaterialRecommendation.cpp
     GUI/Tab.hpp
     GUI/TabButton.cpp
     GUI/TabButton.hpp
@@ -486,6 +493,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/AMSControl.hpp
     GUI/Widgets/AMSItem.cpp
     GUI/Widgets/AMSItem.hpp
+    GUI/Widgets/Accordion.cpp
+    GUI/Widgets/Accordion.hpp
     GUI/Widgets/FanControl.cpp
     GUI/Widgets/FanControl.hpp
     GUI/Widgets/ProgressDialog.cpp

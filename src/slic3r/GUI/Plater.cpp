@@ -8568,8 +8568,25 @@ bool Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
     wxGetApp().plater()->confirm_auto_generated_gradients(filament_count);
     std::string new_color      = new_col.GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
     pb->set_num_filaments(filament_count, new_color);
-    if (!preset_name.empty())
+    if (!preset_name.empty()) {
         pb->set_filament_preset(filament_count - 1, preset_name);
+        // Install-on-add keyed on the CONFIG's installed list, not the
+        // runtime visibility flag: loading an older project that references
+        // the preset makes it visible for the session only, while the
+        // install record stays missing - the preset list then shows it
+        // unchecked and a restart falls back to the default filament.
+        // Write "true" (the same value the filament-management page writes)
+        // so an unchanged confirm there compares equal, and sync the
+        // runtime visibility before the sidebar refresh.
+        if (AppConfig* app_config = wxGetApp().app_config) {
+            if (const Preset* preset = pb->filaments.find_preset(preset_name, false)) {
+                if (app_config->get(AppConfig::SECTION_FILAMENTS, preset->name).empty()) {
+                    app_config->set(AppConfig::SECTION_FILAMENTS, preset->name, "true");
+                    const_cast<Preset*>(preset)->is_visible = true;
+                }
+            }
+        }
+    }
     wxGetApp().plater()->on_filaments_change(filament_count);
     wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
     pb->export_selections(*wxGetApp().app_config);

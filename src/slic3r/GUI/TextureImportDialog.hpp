@@ -377,6 +377,14 @@ private:
     void dismiss_filament_popup_on_wheel(wxMouseEvent& evt);
     void apply_auto_standard_mix(TextureAutoMixMode mode);
     void reset_auto_mix();
+    // Restore the pre-mix baseline WITHOUT touching the selected mode or
+    // rebuilding the rows - the mode-preserving Reset path re-applies the
+    // mix on top of the restored baseline.
+    void restore_auto_mix_snapshot();
+    // Drop every virtual filament (and the pending creations/matches) and
+    // renumber the project-baseline entries. Shared by the first computation
+    // and the direct-mode Reset so both rebuild the identical baseline.
+    void truncate_filaments_to_project();
     // Step-2 mix mode selector (custom dropdown: the shared ComboBox's popup
     // cannot be forced to open downward). 0 = Direct Filament Mapping,
     // 1 = CMYW Auto Mix. select_* applies the mode; set_* only syncs the UI.
@@ -398,7 +406,7 @@ private:
     // if a previous match had dropped (no historical accumulation).
     void update_drop_warning_visibility();
     void compact_used_virtual_filaments();
-    int  find_closest_filament_index(const std::array<std::size_t, 3>& color) const;
+    int  find_closest_filament_index(const std::array<std::size_t, 3>& color, bool physical_only = false) const;
     // Returns a vector indexed by dialog_index whose value is the 1-based
     // display number that mirrors the final sidebar ordering produced by
     // apply_textured_mesh_import_result (Plater.cpp): ExistingPhysical,

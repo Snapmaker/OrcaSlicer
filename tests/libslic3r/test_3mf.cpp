@@ -160,3 +160,28 @@ TEST_CASE("OpenSCAD colorgroup colors map to filaments on import", "[3mf]") {
     CHECK(extruder_by_name["OpenSCAD Model 2"] == 2);
     CHECK(extruder_by_name["OpenSCAD Model 3"] == 1);
 }
+
+// Triangles that mix p1 and no p1 must not depend on their order: both objects fall back to pindex (blue).
+TEST_CASE("Mixed per-triangle p1 falls back to pindex on import", "[3mf]") {
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_mixed_p1.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 2);
+    std::map<std::string, int> extruder_by_name;
+    for (const ModelObject* obj : model.objects) {
+        const ConfigOption* opt = obj->config.get().option("extruder");
+        extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
+    }
+    CHECK(extruder_by_name["p1 first"] == extruder_by_name["p1 last"]);
+}

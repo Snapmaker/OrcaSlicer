@@ -20,8 +20,10 @@
 #include <float.h>
 #include <assert.h>
 #include <regex>
+#include <locale>
 #include <charconv>
 #include <string>
+#include <array>
 #include <system_error>
 
 #if __has_include(<charconv>)
@@ -1155,6 +1157,7 @@ void GCodeProcessor::reset()
     // BBS: arc move related data
     m_move_path_type = EMovePathType::Noop_move;
     m_arc_center = Vec3f::Zero();
+    m_interpolation_points.clear();
 
     m_line_id = 0;
     m_last_line_id = 0;
@@ -1310,12 +1313,17 @@ void GCodeProcessor::initialize(const std::string& filename)
     m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
 }
 
-void GCodeProcessor::process_buffer(const std::string& buffer) { process_buffer(buffer.c_str(), buffer.size()); }
-
-void GCodeProcessor::process_buffer(const char* buffer, size_t size)
+void GCodeProcessor::process_buffer(std::string_view buffer)
 {
-    //FIXME maybe cache GCodeLine gline to be over multiple parse_buffer() invocations.
-    m_parser.parse_buffer(buffer, size, [this](GCodeReader&, const GCodeReader::GCodeLine& line) { this->process_gcode_line(line, false); });
+    GCodeReader::GCodeLine scratch;
+    this->process_buffer(buffer, scratch);
+}
+
+void GCodeProcessor::process_buffer(std::string_view buffer, GCodeReader::GCodeLine &scratch)
+{
+    m_parser.parse_buffer(buffer, scratch, [this](GCodeReader&, const GCodeReader::GCodeLine& line) {
+        this->process_gcode_line(line, false);
+    });
 }
 
 void GCodeProcessor::finalize(bool post_process)
@@ -1860,7 +1868,7 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         if (comment.length() > 2 && comment.front() == ';')
             // Process tags embedded into comments. Tag comments always start at the start of a line
             // with a comment and continue with a tag without any whitespace separator.
-            process_tags(comment.substr(1), producers_enabled);
+            process_tags(std::string_view(comment).substr(1), producers_enabled);
     }
 }
 
@@ -3940,52 +3948,134 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
     }
 }
 
+namespace {
+struct VelocityLimitPattern
+{
+    const std::regex expression;
+    const bool       classic;
+    explicit VelocityLimitPattern(const char* text) : expression(text), classic(expression.getloc() == std::locale::classic()) {}
+};
+struct VelocityLimitFields
+{
+    std::array<std::string_view, 3> value{}; // square corner, acceleration, velocity
+    unsigned                        found = 0;
+};
+// Only short canonical generated records use the matcher. Everything else,
+// including unusual whitespace/numbers/comments, retains legacy regex behavior
+// and its implementation-defined resource-limit failures.
+bool parse_fast_velocity_limit_fields(std::string_view text, VelocityLimitFields& fields)
+{
+    constexpr std::string_view command = "SET_VELOCITY_LIMIT";
+    constexpr std::string_view comment = " ; adjust VELOCITY_LIMIT(accel/jerk)";
+    if (text.size() > 256 || text.substr(0, command.size()) != command)
+        return false;
+    size_t   cursor = command.size();
+    unsigned seen   = 0;
+    while (cursor < text.size()) {
+        if (text.substr(cursor) == comment)
+            return seen != 0;
+        if (text[cursor++] != ' ')
+            return false;
+        const size_t key_begin = cursor;
+        while (cursor < text.size() && text[cursor] != '=')
+            ++cursor;
+        if (cursor == text.size())
+            return false;
+        const auto key   = text.substr(key_begin, cursor - key_begin);
+        const int  index = key == "SQUARE_CORNER_VELOCITY" ? 0 :
+                           key == "ACCEL"                  ? 1 :
+                           key == "VELOCITY"               ? 2 :
+                           key == "ACCEL_TO_DECEL"         ? 3 :
+                                                             -1;
+        if (index < 0 || (seen & (1u << index)))
+            return false;
+        seen |= 1u << index;
+        const size_t begin = ++cursor;
+        while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9')
+            ++cursor;
+        if (cursor == begin)
+            return false;
+        if (cursor < text.size() && text[cursor] == '.') {
+            const size_t decimal = ++cursor;
+            while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9')
+                ++cursor;
+            if (cursor == decimal)
+                return false;
+        }
+        if (cursor - begin > 32 || (cursor < text.size() && text[cursor] != ' '))
+            return false;
+        if (index != 3) {
+            fields.value[size_t(index)] = text.substr(begin, cursor - begin);
+            fields.found |= 1u << index;
+        }
+    }
+    return seen != 0;
+}
+bool match_velocity_limit_field(const std::string&          raw,
+                                const VelocityLimitPattern& pattern,
+                                size_t                      index,
+                                const VelocityLimitFields*  fields,
+                                std::string_view&           capture,
+                                std::smatch&                fallback)
+{
+    if (fields != nullptr) {
+        if ((fields->found & (1u << index)) == 0)
+            return false;
+        capture = fields->value[index];
+        return true;
+    }
+    if (!std::regex_search(raw, fallback, pattern.expression) || fallback.size() != 2)
+        return false;
+    capture = std::string_view(raw).substr(size_t(fallback.position(1)), size_t(fallback.length(1)));
+    return true;
+}
+} // namespace
+
 void GCodeProcessor::process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line)
 {
     // handle SQUARE_CORNER_VELOCITY
-    std::regex pattern("\\sSQUARE_CORNER_VELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    std::smatch matches;
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    // These patterns are used for every Klipper acceleration/jerk change. Keep
+    // the compiled expressions while retaining the existing matching semantics.
+    static const VelocityLimitPattern square_corner_velocity_pattern("\\sSQUARE_CORNER_VELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    static const VelocityLimitPattern acceleration_pattern("\\sACCEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    static const VelocityLimitPattern velocity_pattern("\\sVELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    VelocityLimitFields               fields;
+    const bool fast = square_corner_velocity_pattern.classic && acceleration_pattern.classic && velocity_pattern.classic &&
+                      parse_fast_velocity_limit_fields(line.raw(), fields);
+    std::smatch      matches;
+    std::string_view capture;
+    if (match_velocity_limit_field(line.raw(), square_corner_velocity_pattern, 0, fast ? &fields : nullptr, capture, matches)) {
         float _jerk = 0;
-        try
-        {
-            _jerk = std::stof(matches[1]);
-        }
-        catch (...){}
+        try {
+            _jerk = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_x, i, _jerk);
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_y, i, _jerk);
         }
     }
 
-    pattern = std::regex("\\sACCEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    if (match_velocity_limit_field(line.raw(), acceleration_pattern, 1, fast ? &fields : nullptr, capture, matches)) {
         float _accl = 0;
-        try
-        {
-            _accl = std::stof(matches[1]);
-        }
-        catch (...) {}
+        try {
+            _accl = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
             set_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
         }
     }
 
-    pattern = std::regex("\\sVELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    if (match_velocity_limit_field(line.raw(), velocity_pattern, 2, fast ? &fields : nullptr, capture, matches)) {
         float _speed = 0;
-        try
-        {
-            _speed = std::stof(matches[1]);
-        }
-        catch (...) {}
+        try {
+            _speed = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
-                set_option_value(m_time_processor.machine_limits.machine_max_speed_x, i, _speed);
-                set_option_value(m_time_processor.machine_limits.machine_max_speed_y, i, _speed);
+            set_option_value(m_time_processor.machine_limits.machine_max_speed_x, i, _speed);
+            set_option_value(m_time_processor.machine_limits.machine_max_speed_y, i, _speed);
         }
     }
-
 }
 
 void GCodeProcessor::process_M221(const GCodeReader::GCodeLine& line)
@@ -4302,6 +4392,20 @@ void GCodeProcessor::run_post_process()
 
         size_t m_times_cache_id{ 0 };
         size_t m_out_file_pos{ 0 };
+        // Fixed slots plus retained character capacities consume at most 64 KiB
+        // (requested storage, excluding allocator bookkeeping). No per-line
+        // pool metadata allocation or slot scan is needed.
+        enum : size_t {
+            REUSABLE_LINE_BUDGET = 65536,
+            REUSABLE_LINE_SLOTS = (REUSABLE_LINE_BUDGET / 2) / sizeof(std::string)
+        };
+        std::array<std::string, REUSABLE_LINE_SLOTS> m_reusable_lines;
+        size_t m_reusable_line_count{ 0 };
+        size_t m_reusable_line_capacity{ 0 };
+
+        // Reuse output allocation across writes, including the 64KiB BySize
+        // batch's last-line and allocator-rounding overshoot.
+        std::string m_output_scratch;
 
 
     public:
@@ -4360,7 +4464,15 @@ void GCodeProcessor::run_post_process()
         void append_line(const std::string& line, const bool ignore_from_move = false) {
             if (line.empty()) return;
 
-            m_lines.push_back({ line, m_times });
+            LineData data;
+            if (m_reusable_line_count != 0) {
+                std::string& reused = m_reusable_lines[--m_reusable_line_count];
+                m_reusable_line_capacity -= reused.capacity() + 1;
+                data.line.swap(reused);
+            }
+            data.line.assign(line);
+            data.times = m_times;
+            m_lines.push_back(std::move(data));
 #ifndef NDEBUG
             m_statistics.add_line(line.length());
 #endif // NDEBUG
@@ -4438,14 +4550,15 @@ void GCodeProcessor::run_post_process()
                 return;
 
             // collect lines to write into a single string
-            std::string out_string;
+            std::string& out_string = m_output_scratch;
+            out_string.clear();
             if (!m_lines.empty()) {
                 if (m_write_type == EWriteType::ByTime) {
                     while (m_lines.front().times[Normal] < m_times[Normal] - backtrace_time) {
                         const LineData& data = m_lines.front();
                         out_string += data.line;
                         m_size -= data.line.length();
-                        m_lines.pop_front();
+                        recycle_front_line();
 #ifndef NDEBUG
                         m_statistics.remove_line();
 #endif // NDEBUG
@@ -4455,7 +4568,7 @@ void GCodeProcessor::run_post_process()
                     if (m_size > 65535) {
                         while (!m_lines.empty()) {
                             out_string += m_lines.front().line;
-                            m_lines.pop_front();
+                            recycle_front_line();
                         }
                         m_size = 0;
 #ifndef NDEBUG
@@ -4468,16 +4581,18 @@ void GCodeProcessor::run_post_process()
             {
                 write_to_file(out, out_string, result, out_path);
                 update_lines_ends_and_out_file_pos(out_string, result.lines_ends, &m_out_file_pos);
+                release_output_scratch();
             }
         }
 
         // flush the current content of the cache to file
         void flush(FilePtr& out, GCodeProcessorResult& result, const std::string& out_path) {
             // collect lines to flush into a single string
-            std::string out_string;
+            std::string& out_string = m_output_scratch;
+            out_string.clear();
             while (!m_lines.empty()) {
                 out_string += m_lines.front().line;
-                m_lines.pop_front();
+                recycle_front_line();
             }
             m_size = 0;
 #ifndef NDEBUG
@@ -4487,6 +4602,7 @@ void GCodeProcessor::run_post_process()
             {
                 write_to_file(out, out_string, result, out_path);
                 update_lines_ends_and_out_file_pos(out_string, result.lines_ends, &m_out_file_pos);
+                release_output_scratch();
             }
         }
 
@@ -4504,6 +4620,30 @@ void GCodeProcessor::run_post_process()
         size_t get_size() const { return m_size; }
 
     private:
+        void recycle_front_line() noexcept {
+            std::string& line = m_lines.front().line;
+            const size_t remaining = REUSABLE_LINE_BUDGET - sizeof(m_reusable_lines) -
+                                     2 * sizeof(size_t) - m_reusable_line_capacity;
+            if (m_reusable_line_count < REUSABLE_LINE_SLOTS &&
+                line.capacity() > std::string{}.capacity() && line.capacity() < remaining) {
+                line.clear();
+                std::string& reused = m_reusable_lines[m_reusable_line_count++];
+                reused.swap(line);
+                m_reusable_line_capacity += reused.capacity() + 1;
+            }
+            m_lines.pop_front();
+        }
+
+        void release_output_scratch() noexcept {
+            m_output_scratch.clear();
+            // At most 128KiB of requested character capacity including NUL is
+            // retained; giant custom lines only require transient storage.
+            if (m_output_scratch.capacity() >= 2 * 65536) {
+                std::string empty;
+                m_output_scratch.swap(empty);
+            }
+        }
+
         void write_to_file(FilePtr& out, const std::string& out_string, GCodeProcessorResult& result, const std::string& out_path) {
             if (!out_string.empty()) {
                 if (true) {
@@ -4923,9 +5063,9 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type)
         m_line_id + 1 :
         ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
 
+    const bool is_arc = path_type == EMovePathType::Arc_move_cw || path_type == EMovePathType::Arc_move_ccw;
     //BBS: apply plate's and extruder's offset to arc interpolation points
-    if (path_type == EMovePathType::Arc_move_cw ||
-        path_type == EMovePathType::Arc_move_ccw) {
+    if (is_arc) {
         for (size_t i = 0; i < m_interpolation_points.size(); i++)
             m_interpolation_points[i] =
                 Vec3f(m_interpolation_points[i].x() + m_x_offset,
@@ -4955,7 +5095,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type)
         //BBS: add arc move related data
         path_type,
         Vec3f(m_arc_center(0, 0) + m_x_offset, m_arc_center(1, 0) + m_y_offset, m_arc_center(2, 0)) + m_extruder_offsets[m_extruder_id],
-        m_interpolation_points,
+        is_arc ? m_interpolation_points : std::vector<Vec3f>{},
     });
 
     if (type == EMoveType::Seam) {

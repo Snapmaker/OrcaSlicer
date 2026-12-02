@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
     slicing/test_painted_projection.cpp
 	test_custom_gcode.cpp
 	test_gcode_layer_count.cpp
+	test_gcode_string.cpp
 	test_elephant_foot_compensation.cpp
 	test_extrusion_entity.cpp
 	test_overlap_carving.cpp
@@ -33,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_local_z_plan.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp
 	test_mutable_polygon.cpp

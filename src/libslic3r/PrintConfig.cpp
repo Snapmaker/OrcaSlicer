@@ -7,6 +7,7 @@
 #include "I18N.hpp"
 
 #include "GCode/Thumbnails.hpp"
+#include <initializer_list>
 #include <set>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/format.hpp>
@@ -7880,15 +7881,20 @@ const char* flow_support_key(ConfigFlowDomain domain)
     }
 }
 
-static std::vector<std::string> flow_variant_list(const char *list_name)
+static std::vector<std::string> flow_variant_list(const char* list_name, std::initializer_list<const char*> required_options = {})
 {
-    const FilamentRulesManager::StringList list = FilamentRulesManager::instance().get_list("flow_variants", list_name);
+    auto list = FilamentRulesManager::instance().get_list("flow_variants", list_name);
+    for (const char* key : required_options)
+        if (std::find(list.begin(), list.end(), key) == list.end())
+            list.emplace_back(key);
     return std::vector<std::string>(list.begin(), list.end());
 }
 
 const std::vector<std::string>& filament_flow_variant_options()
 {
-    static const std::vector<std::string> options = flow_variant_list("filament");
+    // Wipe tower timing and pre-cooling remain per flow variant for older rule bundles.
+    static const std::vector<std::string> options = flow_variant_list("filament",
+                                                                      {"filament_ramming_travel_time", "filament_pre_cooling_temperature"});
     return options;
 }
 
@@ -7900,7 +7906,13 @@ bool is_filament_flow_variant_option(const std::string &key)
 
 const std::vector<std::string>& process_flow_variant_options()
 {
-    static const std::vector<std::string> options = flow_variant_list("process");
+    static const std::vector<std::string> options = [] {
+        auto keys = flow_variant_list("process", {"support_top_interface_top_speed", "support_top_interface_middle_speed",
+                                                  "support_top_interface_first_speed"});
+        // Some rule bundles still list ironing_speed, which is a scalar in this schema.
+        keys.erase(std::remove(keys.begin(), keys.end(), "ironing_speed"), keys.end());
+        return keys;
+    }();
     return options;
 }
 
@@ -7924,8 +7936,20 @@ bool is_machine_flow_variant_option(const std::string &key)
 
 size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigned int filament_id)
 {
-    const ConfigOptionEnumsGeneric* volume_types = enums_option(config, "filament_volume_type");
-    const ConfigOptionStrings*      flow_support = strings_option(config, flow_support_key(domain));
+    // Cache only immutable option names; configuration values are read on every call.
+    static const std::string volume_type_key("filament_volume_type");
+    static const std::string filament_support_key("filament_flow_support");
+    static const std::string process_support_key("process_flow_support");
+    static const std::string printer_support_key("printer_flow_support");
+    static const std::string step_size_key("filament_flow_step_size");
+    const std::string& support_key = domain == ConfigFlowDomain::Filament ? filament_support_key :
+                                     domain == ConfigFlowDomain::Process ? process_support_key : printer_support_key;
+    const ConfigOption* volume_option = config.option(volume_type_key);
+    const ConfigOptionEnumsGeneric* volume_types = volume_option != nullptr && volume_option->type() == coEnums ?
+        static_cast<const ConfigOptionEnumsGeneric*>(volume_option) : nullptr;
+    const ConfigOption* support_option = config.option(support_key);
+    const ConfigOptionStrings* flow_support = support_option != nullptr && support_option->type() == coStrings ?
+        static_cast<const ConfigOptionStrings*>(support_option) : nullptr;
 
     switch (domain) {
     case ConfigFlowDomain::Process:
@@ -7940,7 +7964,9 @@ size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigne
         return flow_variant_index(flow_support->values, flow_type);
     }
     case ConfigFlowDomain::Filament: {
-        const ConfigOptionInts* step_sizes = ints_option(config, "filament_flow_step_size");
+        const ConfigOption* step_option = config.option(step_size_key);
+        const ConfigOptionInts* step_sizes = step_option != nullptr && step_option->type() == coInts ?
+            static_cast<const ConfigOptionInts*>(step_option) : nullptr;
         if (step_sizes == nullptr || step_sizes->values.empty())
             return filament_id;
 

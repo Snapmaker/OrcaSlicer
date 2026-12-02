@@ -10,6 +10,11 @@ add_executable(${_TEST_NAME}_tests
 	test_config.cpp
 	test_support_filament_rules.cpp
 	test_preset_collection.cpp
+    slicing/test_cpu_preparation.cpp
+    slicing/test_local_z_clipper.cpp
+    slicing/test_local_z_clip_replay.cpp
+    slicing/test_painted_outline_cache.cpp
+    slicing/test_painted_projection.cpp
 	test_custom_gcode.cpp
 	test_gcode_layer_count.cpp
 	test_elephant_foot_compensation.cpp
@@ -18,9 +23,14 @@ add_executable(${_TEST_NAME}_tests
 	test_geometry.cpp
 	test_icns.cpp
 	test_mixed_filament.cpp
+    test_mixed_filament_serialization.cpp
+    test_mixed_filament_recommendations.cpp
+	test_full_spectrum_ks_pair_residual.cpp
+    test_product_port.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp
 	test_local_z_order_optimizer.cpp
+    test_local_z_plan.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
 	test_profile_load_util.cpp
@@ -47,6 +57,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_variable_width.cpp
 	test_arachne.cpp
+	test_split_painting.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

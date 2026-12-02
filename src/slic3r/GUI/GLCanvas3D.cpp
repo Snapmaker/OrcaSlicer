@@ -34,6 +34,7 @@
 #include "NotificationManager.hpp"
 #include "format.hpp"
 #include "DailyTips.hpp"
+#include "ModelMove.hpp"
 
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
@@ -3528,7 +3529,7 @@ void GLCanvas3D::render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w,
                                   bool                      ban_light)
 {
     GLShaderProgram* shader = nullptr;
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         shader = wxGetApp().get_shader("flat");
     else
         shader = wxGetApp().get_shader("thumbnail");
@@ -3567,7 +3568,7 @@ void GLCanvas3D::render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w,
                                   bool                      ban_light)
 {
     GLShaderProgram* shader = nullptr;
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         shader = wxGetApp().get_shader("flat");
     else
         shader = wxGetApp().get_shader("thumbnail");
@@ -4223,23 +4224,23 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 const Print* current_print = part_plate->fff_print();
                 if (current_print == nullptr)
                     continue;
-                // Configured support/interface filaments may never be used. Once
-                // slicing has finished, an absent tower is not an estimated tower.
-                const bool tower_generation_done = current_print->is_step_done(psWipeTower);
-                if (tower_generation_done && current_print->wipe_tower_data().tool_changes.empty() &&
-                    current_print->wipe_tower_data().local_z_tool_changes.empty())
-                    continue;
                 int extruder_nums = part_plate->get_extruders(true).size();
                 if (!need_wipe_tower && extruder_nums < 2)
                     continue;
                 if (part_plate->get_objects_on_this_plate().empty())
                     continue;
 
+                // Slicing finished but no wipe tower was actually generated (e.g. every extrusion ended up on a
+                // single filament, so no tool change ever happens): keep the estimated tower box hidden instead
+                // of falling back to it on the prepare page.
+                if (current_print->is_step_done(psWipeTower) && !current_print->wipe_tower_data().wipe_tower_mesh_data)
+                    continue;
+
                 const auto&               wipe_tower_data = current_print->wipe_tower_data(extruder_nums);
                 float brim_width = wipe_tower_data.brim_width;
                 Vec3d wipe_tower_size = ppl.get_plate(plate_id)->estimate_wipe_tower_size(full_cfg, w, v, extruder_nums);
 
-                if (!tower_generation_done || !current_print->wipe_tower_data().wipe_tower_mesh_data) {
+                if (!current_print->is_step_done(psWipeTower) || !current_print->wipe_tower_data().wipe_tower_mesh_data) {
                     int volume_idx_wipe_tower_new = m_volumes.load_wipe_tower_preview(1000 + plate_id, x + plate_origin(0), y + plate_origin(1),
                         (float)wipe_tower_size(0), (float)wipe_tower_size(1), (float)wipe_tower_size(2),a,true, brim_width);
                     int volume_idx_wipe_tower_old = volume_idxs_wipe_tower_old[plate_id];
@@ -5617,7 +5618,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 (fff_print()->config().print_sequence == PrintSequence::ByObject)) {
                 if (can_sequential_clearance_show_in_gizmo())
                     update_sequential_clearance();
-            } else {
+            }
+            else {
+                if (current_printer_technology() == ptFFF && can_sequential_clearance_show_in_gizmo())
+                    update_no_sparse_layers_clearance();
                 if (c == GLGizmosManager::EType::Move ||
                     c == GLGizmosManager::EType::Scale ||
                     c == GLGizmosManager::EType::Rotate)
@@ -5829,6 +5833,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 InvalidateSceneCache();
                 if (current_printer_technology() == ptFFF && (fff_print()->config().print_sequence == PrintSequence::ByObject))
                     update_sequential_clearance();
+                else if (current_printer_technology() == ptFFF)
+                    update_no_sparse_layers_clearance();
                 // BBS
                 //wxGetApp().obj_manipul()->set_dirty();
                 m_dirty = true;
@@ -6223,8 +6229,8 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
     if (!snapshot_type.empty())
         wxGetApp().plater()->take_snapshot(snapshot_type);
 
-    std::set<std::pair<int, int>> done;  // keeps track of modified instances
-    bool object_moved = false;
+    ModelMove model_move(*m_model);
+    bool assembly_moved = false;
 
     // BBS: support wipe-tower for multi-plates
     int n_plates = wxGetApp().plater()->get_partplate_list().get_plate_count();
@@ -6240,34 +6246,24 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
         if (volume_idx < 0)
             continue;
 
-        std::pair<int, int> done_id(object_idx, instance_idx);
-
         if (0 <= object_idx && object_idx < (int)m_model->objects.size()) {
-            done.insert(done_id);
-
-            // Move instances/volumes
             ModelObject* model_object = m_model->objects[object_idx];
-            if (model_object != nullptr) {
-                if (selection_mode == Selection::Instance) {
-                    if (m_canvas_type == GLCanvas3D::ECanvasType::CanvasAssembleView) {
-                        if ((model_object->instances[instance_idx]->get_assemble_offset() - v->get_instance_offset()).norm() > 1e-2) {
-                            model_object->instances[instance_idx]->set_assemble_transformation(v->get_instance_transformation());
-                        }
-                    } else {
-                        model_object->instances[instance_idx]->set_transformation(v->get_instance_transformation());
-                    }
-                }
-                else if (selection_mode == Selection::Volume) {
-                    auto cur_mv = model_object->volumes[volume_idx];
-                    if (cur_mv->get_transformation() != v->get_volume_transformation()) {
-                        cur_mv->set_transformation(v->get_volume_transformation());
-                        // BBS: backup
-                        Slic3r::save_object_mesh(*model_object);
-                    }
-                }
+            if (model_object == nullptr)
+                continue;
 
-                object_moved = true;
-                model_object->invalidate_bounding_box();
+            if (selection_mode == Selection::Instance) {
+                const Geometry::Transformation& transform = v->get_instance_transformation();
+                if (m_canvas_type == CanvasAssembleView) {
+                    ModelInstance* instance = model_object->instances[instance_idx];
+                    if ((instance->get_assemble_offset() - v->get_instance_offset()).norm() > 1e-2) {
+                        instance->set_assemble_transformation(transform);
+                        assembly_moved = true;
+                    }
+                } else {
+                    model_move.set_instance_transform(object_idx, instance_idx, transform);
+                }
+            } else if (model_move.set_volume_transform(object_idx, volume_idx, v->get_volume_transformation())) {
+                Slic3r::save_object_mesh(*model_object);
             }
         }
         else if (object_idx >= 1000 && object_idx < 1000 + n_plates) {
@@ -6276,27 +6272,20 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
         }
     }
 
-    //BBS: notify instance updates to part plater list
-    m_selection.notify_instance_update(-1, 0);
+    const bool wipe_tower_selected = m_selection.is_wipe_tower();
+    if (wipe_tower_selected)
+        m_selection.notify_instance_update(-1, 0);
 
-    // Fixes flying instances
-    for (const std::pair<int, int>& i : done) {
-        ModelObject* m = m_model->objects[i.first];
-        const double shift_z = m->get_instance_min_z(i.second);
-        //BBS: don't call translate if the z is zero
-        if ((current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
-            m_selection.translate(i.first, i.second, shift);
-            m->translate_instance(i.second, shift);
-            //BBS: notify instance updates to part plater list
-            m_selection.notify_instance_update(i.first, i.second);
-        }
-        wxGetApp().obj_list()->update_info_items(static_cast<size_t>(i.first));
-    }
+    const bool model_moved = model_move.commit(current_printer_technology(), [this](int object_idx, int instance_idx, double correction) {
+        if (correction != 0.0)
+            m_selection.translate(object_idx, instance_idx, Vec3d(0.0, 0.0, correction));
+        m_selection.notify_instance_update(object_idx, instance_idx);
+        wxGetApp().obj_list()->update_info_items(static_cast<size_t>(object_idx));
+    });
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
-    if (object_moved)
+    if (model_moved || assembly_moved || wipe_tower_selected)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
 
     // BBS: support wipe-tower for multi-plates
@@ -6791,6 +6780,93 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point, const Ve
     }
     std::sort(cells_ret.begin(), cells_ret.end(), [start](const Vec2f& cell1, const Vec2f& cell2) {return (cell1 - start).norm() < (cell2 - start).norm(); });
     return cells_ret;
+}
+
+// Live arranging preview of the no-sparse-layers tower clearance, the by-layer counterpart of
+// update_sequential_clearance(). Print::no_sparse_layers_arrange_valid() answers the same
+// question at validate time, but it reads the tower position from the config, which only
+// catches up once the drag is released; recomputing from the volumes here is what makes the
+// keep-out zone follow the tower and the objects under the cursor. The rejection rule is the
+// two preview boxes meeting, exactly like sequential printing: the tower keep-out ring and the
+// per-object outline each carry half of that object's clearance, so an outline touching a tower
+// ring is precisely the moment validate() rejects. There is no height tier under this rule, so
+// no height limit planes are drawn.
+void GLCanvas3D::update_no_sparse_layers_clearance()
+{
+    if (current_printer_technology() != ptFFF)
+        return;
+    const Print *print = fff_print();
+    if (print == nullptr)
+        return;
+    const PrintConfig &config = print->config();
+    if (! config.wipe_tower_no_sparse_layers || config.print_sequence != PrintSequence::ByLayer || ! print->has_wipe_tower())
+        return;
+
+    PartPlateList &plate_list = wxGetApp().plater()->get_partplate_list();
+    PartPlate *plate = plate_list.get_curr_plate();
+    if (plate == nullptr)
+        return;
+    const int plate_id = plate_list.get_curr_plate_index();
+
+    // Once the tower has been generated the scene shows its real mesh with the brim merged in
+    // (load_real_wipe_tower_preview), otherwise it is a bare estimated cube; only the latter needs
+    // the brim added here, and the width comes from WipeTowerData, the same source the preview box
+    // is sized from, so the zone cannot be padded against a brim the preview was not built with.
+    const bool   preview_carries_brim = print->is_step_done(psWipeTower) && print->wipe_tower_data().wipe_tower_mesh_data.has_value();
+    const double brim                 = preview_carries_brim ? 0. : double(print->wipe_tower_data(print->extruders().size()).brim_width);
+    const double padding              = compacted_tower_footprint_padding(config, brim);
+
+    // Tower footprint straight from the volume the user sees, so dragging either the tower or
+    // an object updates the zone on the very next frame.
+    Polygon tower_footprint;
+    for (const GLVolume *v : m_volumes.volumes) {
+        if (! v->is_wipe_tower || v->object_idx() - 1000 != plate_id)
+            continue;
+        const BoundingBoxf3 bbox = v->transformed_convex_hull_bounding_box();
+        tower_footprint = Polygon({ Point(scale_(bbox.min.x() - padding), scale_(bbox.min.y() - padding)),
+                                    Point(scale_(bbox.max.x() + padding), scale_(bbox.min.y() - padding)),
+                                    Point(scale_(bbox.max.x() + padding), scale_(bbox.max.y() + padding)),
+                                    Point(scale_(bbox.min.x() - padding), scale_(bbox.max.y() + padding)) });
+        break;
+    }
+
+    const CompactedTowerZone zone = compacted_wipe_tower_zone(config, tower_footprint);
+    if (zone.empty()) {
+        reset_sequential_print_clearance();
+        return;
+    }
+
+    // Outline every on-plate instance next to the tower ring, the way sequential print outlines
+    // every object. Both carry half of the clearance, so the two outlines meeting is precisely
+    // the moment that object goes over its limit. The tier is per object, so a short object
+    // gets the narrow nozzle outline rather than the wide body one it is not subject to.
+    Polygons    outlines;
+    bool        body_tier_used = false;
+    const BoundingBox plate_bb = plate->get_bounding_box_crd();
+    for (const ModelObject *model_object : m_model->objects) {
+        for (size_t i = 0; i < model_object->instances.size(); ++i) {
+            Geometry::Transformation trafo(model_object->instances[i]->get_transformation());
+            const Vec3d              offset = trafo.get_offset();
+            trafo.set_offset(Vec3d(offset.x(), offset.y(), 0.0));
+            const Polygon inst_hull = model_object->convex_hull_2d(trafo.get_matrix());
+            if (inst_hull.points.empty() || ! plate_bb.overlap(inst_hull.bounding_box()))
+                continue;
+
+            const double                  object_top = model_object->get_instance_max_z(i);
+            const CompactedTowerClearance clearance  = compacted_wipe_tower_clearance(config, zone, inst_hull, object_top);
+            body_tier_used                           = body_tier_used || compacted_tower_body_tier(clearance);
+
+            const Polygon outline = compacted_wipe_tower_offender_outline(inst_hull, clearance.body_clearance);
+            outlines.emplace_back(outline);
+        }
+    }
+
+    Polygons polygons = compacted_wipe_tower_rings(zone, body_tier_used);
+    append(polygons, outlines);
+
+    set_sequential_print_clearance_visible(true);
+    set_sequential_print_clearance_render_fill(false);
+    set_sequential_print_clearance_polygons(polygons, {});
 }
 
 Vec2f GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point, const Vec2f step)
@@ -7659,13 +7735,20 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
     }
     const Transform3d &projection_matrix = camera.get_projection_matrix();
 
-    if (for_picking) {
+    if (for_picking || thumbnail_params.material_ids) {
         //if (OpenGLManager::can_multisample())
               // This flag is often ignored by NVIDIA drivers if rendering into a screen buffer.
         //    glsafe(::glDisable(GL_MULTISAMPLE));
         shader->start_using();
 
         glsafe(::glDisable(GL_BLEND));
+        const GLboolean dither      = glIsEnabled(GL_DITHER);
+        const bool      multisample = thumbnail_params.material_ids && OpenGLManager::can_multisample() && glIsEnabled(GL_MULTISAMPLE);
+        if (thumbnail_params.material_ids) {
+            glsafe(::glDisable(GL_DITHER));
+            if (multisample)
+                glsafe(::glDisable(GL_MULTISAMPLE));
+        }
 
         static const GLfloat INV_255 = 1.0f / 255.0f;
 
@@ -7683,7 +7766,8 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             unsigned int g = (id & (0x000000FF << 8)) >> 8;
             unsigned int b = (id & (0x000000FF << 16)) >> 16;
             unsigned int a = 0xFF;
-            vol->model.set_color({(GLfloat)r * INV_255, (GLfloat)g * INV_255, (GLfloat)b * INV_255, (GLfloat)a * INV_255});
+            if (!thumbnail_params.material_ids)
+                vol->model.set_color({(GLfloat) r * INV_255, (GLfloat) g * INV_255, (GLfloat) b * INV_255, (GLfloat) a * INV_255});
             /*curr_color[0] = (GLfloat)r * INV_255;
             curr_color[1] = (GLfloat)g * INV_255;
             curr_color[2] = (GLfloat)b * INV_255;
@@ -7695,22 +7779,30 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             const Transform3d model_matrix = vol->world_matrix();
             shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
             shader->set_uniform("projection_matrix", projection_matrix);
-            vol->simple_render(shader, model_objects, extruder_colors);
+            vol->simple_render(shader, model_objects, extruder_colors, false, nullptr, thumbnail_params.material_ids);
             vol->is_active = is_active;
         }
 
         //glsafe(::glDisableClientState(GL_NORMAL_ARRAY));
         //glsafe(::glDisableClientState(GL_VERTEX_ARRAY));
 
+        if (thumbnail_params.material_ids) {
+            if (dither)
+                glsafe(::glEnable(GL_DITHER));
+            if (multisample)
+                glsafe(::glEnable(GL_MULTISAMPLE));
+            shader->stop_using();
+        }
         glsafe(::glEnable(GL_CULL_FACE));
 
         //if (OpenGLManager::can_multisample())
         //    glsafe(::glEnable(GL_MULTISAMPLE));
-    }
-    else {
+    } else {
         shader->start_using();
         shader->set_uniform("emission_factor", 0.1f);
         shader->set_uniform("ban_light", ban_light);
+        shader->set_uniform("z_range", std::array<float, 2>{0.f, std::numeric_limits<float>::max()});
+        const auto domains = ban_light ? GLVolumeCollection::InstanceGradientDomains{} : volumes.collect_gradient_domains(model_objects);
         for (GLVolume* vol : visible_volumes) {
             //BBS set render color for thumbnails
             curr_color = vol->color;
@@ -7737,7 +7829,9 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
-            vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            const auto it = domains.find({vol->object_idx(), vol->instance_idx()});
+            vol->simple_render(shader, model_objects, extruder_colors, ban_light, nullptr, false,
+                               it == domains.end() ? nullptr : &it->second);
             vol->is_active = is_active;
         }
         shader->stop_using();
@@ -7763,7 +7857,7 @@ void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, uns
         return;
 
     bool multisample = OpenGLManager::can_multisample();
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         multisample = false;
     //if (!multisample)
     //    glsafe(::glEnable(GL_MULTISAMPLE));
@@ -7848,6 +7942,8 @@ void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, uns
     }
     else {
         BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail prepare: GL_FRAMEBUFFER not complete");
+        if (thumbnail_params.material_ids)
+            thumbnail_data.reset();
     }
 
     glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
@@ -7872,7 +7968,7 @@ void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data,
         return;
 
     bool multisample = OpenGLManager::can_multisample();
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         multisample = false;
     //if (!multisample)
     //    glsafe(::glEnable(GL_MULTISAMPLE));
@@ -7953,6 +8049,8 @@ void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data,
 #if ENABLE_THUMBNAIL_GENERATOR_DEBUG_OUTPUT
         debug_output_thumbnail(thumbnail_data);
 #endif // ENABLE_THUMBNAIL_GENERATOR_DEBUG_OUTPUT
+    } else if (thumbnail_params.material_ids) {
+        thumbnail_data.reset();
     }
 
     glsafe(::glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0));

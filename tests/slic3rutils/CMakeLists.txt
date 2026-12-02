@@ -9,6 +9,7 @@ add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
     SnapLogClient_test.cpp
     SnapTelemetry_test.cpp
+    SupportMaterialRecommendation_test.cpp
     )
 snapmaker_orca_apply_snaplog_definitions(${_TEST_NAME}_tests)
 
@@ -29,7 +30,10 @@ if(UNIX AND NOT APPLE)
     target_link_options(${_TEST_NAME}_tests PRIVATE "-Wl,--no-as-needed")
 endif()
 if(TARGET libslic3r_gui)
-    target_link_libraries(${_TEST_NAME}_tests PRIVATE libslic3r_gui ${TEST_LINK_LIBS})
+    # The GUI already supplies the nanoSVG implementation.
+    set(_SLIC3RUTILS_LINK_LIBS ${TEST_LINK_LIBS})
+    list(REMOVE_ITEM _SLIC3RUTILS_LINK_LIBS test_nanosvg_impl)
+    target_link_libraries(${_TEST_NAME}_tests PRIVATE libslic3r_gui ${_SLIC3RUTILS_LINK_LIBS})
 else()
     target_link_libraries(${_TEST_NAME}_tests PRIVATE ${TEST_LINK_LIBS})
 endif()

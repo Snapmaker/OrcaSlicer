@@ -8,6 +8,7 @@
 #include "Plater.hpp"
 #include "BitmapComboBox.hpp"
 #include "MixedFilamentBadge.hpp"
+#include "MixedColorMatchHelpers.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/MixedFilament.hpp"
@@ -113,30 +114,20 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
             const size_t mixed_idx = color_idx - num_physical;
             const auto* pb = Slic3r::GUI::wxGetApp().preset_bundle;
             if (pb != nullptr) {
-                const auto &mfs = pb->mixed_filaments.mixed_filaments();
+                const auto& mfs = pb->mixed_filaments.mixed_filament_legacy_rows();
                 size_t visible = 0;
                 for (const auto &mf : mfs) {
                     if (mf.deleted || !mf.enabled) continue;
                     if (visible == mixed_idx) {
-                        const bool is_gradient = is_simple_gradient(mf);
-                        if (is_gradient) {
-                            auto get_c = [&](unsigned fid) -> wxColour {
-                                if (fid == 0 || fid > physical_colors.size())
-                                    return wxColour("#26A69A");
-                                wxColour parsed(physical_colors[fid - 1]);
-                                return parsed.IsOk() ? parsed : wxColour("#26A69A");
-                            };
-                            const wxColour ca = get_c(mf.component_a);
-                            const wxColour cb = get_c(mf.component_b);
-                            const bool a_to_b = mf.gradient_start >= mf.gradient_end;
-
+                        if (Slic3r::is_layer_gradient(mf)) {
                             Slic3r::GUI::ColorBlockParams params;
                             params.mode   = Slic3r::GUI::ColorBlockParams::Gradient;
                             params.width  = icon_width;
                             params.height = icon_height;
                             params.label  = label;
-                            params.gradient_colors.push_back(a_to_b ? ca : cb);
-                            params.gradient_colors.push_back(a_to_b ? cb : ca);
+                            const auto context = Slic3r::GUI::build_mixed_filament_display_context(physical_colors);
+                            for (int i = 0; i <= 32; ++i)
+                                params.gradient_colors.emplace_back(Slic3r::mixed_gradient_display_color(mf, context, double(i) / 32.0));
 
                             bmps.push_back(Slic3r::GUI::get_color_block_bitmap_cached(params));
                         }

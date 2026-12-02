@@ -131,6 +131,11 @@ public:
 
     void set_original_face_colors(const std::vector<std::array<std::size_t, 3>>& face_colors);
 
+    // Render the Original pane exactly like the simplified pane: true geometric
+    // face normals plus flat per-face colors. Used for the repaired-mesh preview
+    // so both panes shade identically.
+    void set_original_flat_mode(bool on);
+
     // Right pane (simplified): remeshed geometry with per-face colors.
     void set_painted_mesh_data(
         const std::vector<std::array<float, 3>>& vertices,
@@ -253,6 +258,13 @@ private:
     };
     std::vector<OriginalGroupVBO> m_orig_group_vbos;
     bool                          m_orig_vbos_dirty = true;
+
+    // Flat-mode original-pane VBOs (pos + true face normal), mirroring the
+    // painted-pane buffers; colors come from m_original_face_colors_rgb.
+    unsigned int m_orig_flat_vbo         = 0;
+    unsigned int m_orig_flat_color_vbo    = 0;
+    int          m_orig_flat_corner_count = 0;
+    bool         m_original_flat_mode    = false;
 
     // Simplified-pane VBOs: geometry (pos, flat normal) is separate from colors
     // so remapping filaments only re-uploads the small color buffer.

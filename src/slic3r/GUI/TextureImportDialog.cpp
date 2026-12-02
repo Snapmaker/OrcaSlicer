@@ -1220,6 +1220,10 @@ TexturePreviewCanvas::~TexturePreviewCanvas()
             if (id) glDeleteTextures(1, &id);
         for (auto& g : m_orig_group_vbos)
             if (g.vbo) glDeleteBuffers(1, &g.vbo);
+        if (m_orig_flat_vbo)
+            glDeleteBuffers(1, &m_orig_flat_vbo);
+        if (m_orig_flat_color_vbo)
+            glDeleteBuffers(1, &m_orig_flat_color_vbo);
         if (m_painted_vbo)
             glDeleteBuffers(1, &m_painted_vbo);
         if (m_painted_color_vbo)
@@ -1361,6 +1365,15 @@ void TexturePreviewCanvas::set_face_colors(const std::vector<std::array<std::siz
 void TexturePreviewCanvas::set_original_face_colors(const std::vector<std::array<std::size_t, 3>>& face_colors)
 {
     convert_face_colors(face_colors, m_original_face_colors_rgb);
+    m_orig_vbos_dirty = true;
+    Refresh();
+}
+
+void TexturePreviewCanvas::set_original_flat_mode(bool on)
+{
+    if (m_original_flat_mode == on)
+        return;
+    m_original_flat_mode = on;
     m_orig_vbos_dirty = true;
     Refresh();
 }
@@ -1728,9 +1741,58 @@ void TexturePreviewCanvas::rebuild_original_vbos()
     for (auto& g : m_orig_group_vbos)
         if (g.vbo) glDeleteBuffers(1, &g.vbo);
     m_orig_group_vbos.clear();
+    if (m_orig_flat_vbo) { glDeleteBuffers(1, &m_orig_flat_vbo); m_orig_flat_vbo = 0; }
+    if (m_orig_flat_color_vbo) { glDeleteBuffers(1, &m_orig_flat_color_vbo); m_orig_flat_color_vbo = 0; }
+    m_orig_flat_corner_count = 0;
 
     if (!vbo_supported() || m_vertices.empty() || m_indices.empty())
         return;
+
+    if (m_original_flat_mode) {
+        // Mirror the painted-pane packing: (pos, true face normal) interleaved,
+        // one entry per corner, so the repaired preview shades exactly like the
+        // simplified pane instead of interpolating vertex normals.
+        std::vector<float> buf;
+        std::vector<float> color_buf;
+        buf.reserve(m_indices.size() * 3 * 6);
+        color_buf.reserve(m_indices.size() * 3 * 3);
+        for (size_t fi = 0; fi < m_indices.size(); ++fi) {
+            const auto& face = m_indices[fi];
+            bool face_ok = true;
+            for (int vi = 0; vi < 3; ++vi)
+                if (face[vi] < 0 || face[vi] >= (int)m_vertices.size()) { face_ok = false; break; }
+            if (!face_ok)
+                continue;
+            const auto& v0 = m_vertices[face[0]];
+            const auto& v1 = m_vertices[face[1]];
+            const auto& v2 = m_vertices[face[2]];
+            float nx = (v1[1]-v0[1])*(v2[2]-v0[2]) - (v1[2]-v0[2])*(v2[1]-v0[1]);
+            float ny = (v1[2]-v0[2])*(v2[0]-v0[0]) - (v1[0]-v0[0])*(v2[2]-v0[2]);
+            float nz = (v1[0]-v0[0])*(v2[1]-v0[1]) - (v1[1]-v0[1])*(v2[0]-v0[0]);
+            const float len = std::sqrt(nx*nx + ny*ny + nz*nz);
+            if (len < 1e-8f) { nx = 0.f; ny = 0.f; nz = 1.f; }
+            else { nx /= len; ny /= len; nz /= len; }
+            const std::array<float, 3> rgb = fi < m_original_face_colors_rgb.size()
+                                             ? m_original_face_colors_rgb[fi]
+                                             : std::array<float, 3>{0.7f, 0.7f, 0.7f};
+            for (int vi = 0; vi < 3; ++vi) {
+                const auto& p = m_vertices[face[vi]];
+                buf.insert(buf.end(), {p[0], p[1], p[2], nx, ny, nz});
+                color_buf.insert(color_buf.end(), {rgb[0], rgb[1], rgb[2]});
+            }
+        }
+        if (buf.empty())
+            return;
+        m_orig_flat_corner_count = (int)(buf.size() / 6);
+        glGenBuffers(1, &m_orig_flat_vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        glBufferData(GL_ARRAY_BUFFER, buf.size() * sizeof(float), buf.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &m_orig_flat_color_vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_color_vbo);
+        glBufferData(GL_ARRAY_BUFFER, color_buf.size() * sizeof(float), color_buf.data(), GL_STATIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return;
+    }
 
     const bool has_smooth = (m_vertex_normals.size() == m_vertices.size());
     const bool any_uv     = !m_face_uvs.empty() && m_face_uvs.size() == m_indices.size();
@@ -1943,6 +2005,34 @@ void TexturePreviewCanvas::draw_original_pane()
 {
     if (m_vertices.empty() || m_indices.empty())
         return;
+
+    if (m_original_flat_mode && m_orig_flat_vbo != 0) {
+        // Same state setup as draw_painted_vbos(): true face normals plus a
+        // per-face color buffer, so the repaired preview shades like the
+        // simplified pane.
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_LIGHTING);
+        glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        const GLsizei stride = 6 * sizeof(float);
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_NORMAL_ARRAY);
+        glVertexPointer(3, GL_FLOAT, stride, (const void*)0);
+        glNormalPointer(GL_FLOAT, stride, (const void*)(3 * sizeof(float)));
+        if (m_orig_flat_color_vbo != 0) {
+            glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_color_vbo);
+            glEnableClientState(GL_COLOR_ARRAY);
+            glColorPointer(3, GL_FLOAT, 0, (const void*)0);
+            glBindBuffer(GL_ARRAY_BUFFER, m_orig_flat_vbo);
+        } else {
+            glColor3f(0.7f, 0.7f, 0.7f);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, m_orig_flat_corner_count);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        glDisableClientState(GL_NORMAL_ARRAY);
+        glDisableClientState(GL_COLOR_ARRAY);
+        return;
+    }
 
     if (!m_orig_group_vbos.empty()) {
         draw_original_vbos();
@@ -3698,6 +3788,7 @@ TextureImportDialog::TextureImportDialog(
     wxGetApp().UpdateDlgDarkUI(this);
 
     m_preview_canvas->set_mesh_data(m_textured_mesh.vertices, m_textured_mesh.indices);
+    m_preview_canvas->set_original_flat_mode(false);
 
     // Distinct texel colors of the decoded textures, for the default-color-count
     // heuristic below. The "before simplification" label itself is filled after
@@ -5055,6 +5146,9 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
             m_preview_canvas->set_mesh_data(m_pending_repaired_vertices, m_pending_repaired_indices);
             m_preview_canvas->set_original_face_colors(m_pending_repaired_face_colors);
             m_preview_canvas->set_texture_render_data({}, {}, {}, {}, {});
+            m_preview_canvas->set_original_flat_mode(true);
+        } else if (m_preview_canvas) {
+            m_preview_canvas->set_original_flat_mode(false);
         }
     }
     update_preview_color_labels();

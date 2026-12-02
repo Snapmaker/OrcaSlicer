@@ -6686,6 +6686,12 @@ msgstr ""
 msgid "Skip AMS blacklist check"
 msgstr ""
 
+msgid "(Experimental) Keep painted feature after mesh change"
+msgstr ""
+
+msgid "Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifact."
+msgstr ""
+
 msgid "Home page and daily tips"
 msgstr ""
 

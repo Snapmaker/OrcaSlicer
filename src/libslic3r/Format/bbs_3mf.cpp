@@ -3718,9 +3718,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
         if (m_curr_object) {
-            if (const char *p1 = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR); p1 != nullptr && m_curr_object->triangles_p1 != -2) {
-                int pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : m_curr_object->pid;
-                int idx = pid == m_curr_object->pid ? atoi(p1) : -2;
+            if (m_curr_object->triangles_p1 != -2) {
+                // a triangle without p1 counts as "no override" (-1), so mixed p1 / no p1 falls back to pindex in any order
+                const char *p1  = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR);
+                int         pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : m_curr_object->pid;
+                int         idx = p1 == nullptr ? -1 : pid == m_curr_object->pid ? atoi(p1) : -2;
                 m_curr_object->triangles_p1 = (m_curr_object->geometry.triangles.empty() || m_curr_object->triangles_p1 == idx) ? idx : -2;
             }
             m_curr_object->geometry.triangles.emplace_back(
@@ -5386,9 +5388,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // appends the triangle's vertices indices
         // missing values are set equal to ZERO
         if (current_object) {
-            if (const char *p1 = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR); p1 != nullptr && current_object->triangles_p1 != -2) {
-                int pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : current_object->pid;
-                int idx = pid == current_object->pid ? atoi(p1) : -2;
+            if (current_object->triangles_p1 != -2) {
+                // a triangle without p1 counts as "no override" (-1), so mixed p1 / no p1 falls back to pindex in any order
+                const char *p1  = bbs_get_attribute_value_charptr(attributes, num_attributes, P1_ATTR);
+                int         pid = bbs_get_attribute_value_charptr(attributes, num_attributes, PID_ATTR) ? bbs_get_attribute_value_int(attributes, num_attributes, PID_ATTR) : current_object->pid;
+                int         idx = p1 == nullptr ? -1 : pid == current_object->pid ? atoi(p1) : -2;
                 current_object->triangles_p1 = (current_object->geometry.triangles.empty() || current_object->triangles_p1 == idx) ? idx : -2;
             }
             current_object->geometry.triangles.emplace_back(

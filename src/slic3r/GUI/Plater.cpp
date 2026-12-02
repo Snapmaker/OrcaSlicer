@@ -3118,13 +3118,35 @@ Sidebar::Sidebar(Plater *parent)
                 target->mix_b_percent              = r.mix_b_percent;
                 target->gradient_component_ids     = r.gradient_component_ids;
                 target->gradient_component_weights = r.gradient_component_weights;
-                target->distribution_mode          = r.gradient_component_ids.empty()
-                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
-                target->gradient_enabled           = !r.gradient_component_ids.empty();
-                target->manual_pattern.clear();   // MATCH recipes carry no manual pattern
-                target->ratio_a = 1;              // MATCH recipes are 1:1 (equal-ratio blend)
+                target->manual_pattern.clear();   // color-match recipes carry no manual pattern
+                target->ratio_a = 1;              // color-match recipes are 1:1 (equal-ratio blend)
                 target->ratio_b = 1;
-                target->ui_mode = 2;              // MATCH
+                // 4-color matches are stored as cycle rows (weights -> manual
+                // pattern), mirroring add_batch_custom_filaments. Note: manual
+                // cycles are excluded from Local-Z sublayer planning
+                // (mixed_filament_definition_uses_local_z), so a rematched
+                // region previously planned with Local-Z switches to
+                // whole-layer filament cycling.
+                const size_t component_count = r.gradient_component_ids.empty()
+                    ? 2u : MixedFilamentManager::decode_gradient_component_ids(r.gradient_component_ids).size();
+                if (component_count >= 4) {
+                    const std::string cycle_pattern = mixed_filament_cycle_pattern_from_weighted_recipe(
+                        r.gradient_component_ids, r.gradient_component_weights);
+                    if (!cycle_pattern.empty()) {
+                        // Cycle-mode invariant (component_a==1, component_b==2).
+                        target->component_a = 1;
+                        target->component_b = 2;
+                        target->manual_pattern = cycle_pattern;
+                        target->gradient_component_ids.clear();
+                        target->gradient_component_weights.clear();
+                    }
+                }
+                target->distribution_mode = target->gradient_component_ids.empty()
+                    ? int(MixedFilament::Simple) : int(MixedFilament::LayerCycle);
+                target->gradient_enabled = !target->gradient_component_ids.empty();
+                // RATIO for 2-color, MATCH for 3-color, CYCLE for 4-color recipes.
+                target->ui_mode = target->manual_pattern.empty()
+                    ? mixed_filament_ui_mode_from_component_count(component_count) : 1;
                 mgr.set_mixed_filament_legacy_row(size_t(target - editable_rows.data()), *target);
                 // Keep the mapping in the list, flagged: batch_entries and the
                 // assigned-id fixup skip it, apply no-ops on it (source ==
@@ -11354,6 +11376,28 @@ bool Plater::priv::run_textured_mesh_import_dialog(Slic3r::Model& loaded_model, 
                 for (size_t k = 0; k < ids.size(); ++k) {
                     entry.mixed_components.push_back(ids[k]);
                     entry.mixed_ratios.push_back(k < weights.size() ? weights[k] : 0);
+                }
+            }
+            else if (!mf.manual_pattern.empty()) {
+                // Cycle rows carry their recipe as a manual pattern. Expose the
+                // full component list with token-frequency ratios so texture
+                // re-import recognizes them instead of misreading the symbolic
+                // A/B pair as a two-color blend.
+                std::map<unsigned int, int> counts;
+                int total_tokens = 0;
+                for (const std::string& group : MixedFilamentManager::split_pattern_groups(mf.manual_pattern)) {
+                    for (const std::string& token : MixedFilamentManager::split_pattern_group_to_tokens(group, total)) {
+                        const unsigned int id = MixedFilamentManager::physical_filament_from_token(token, mf, total);
+                        if (id >= 1 && id <= total) {
+                            ++counts[id];
+                            ++total_tokens;
+                        }
+                    }
+                }
+                for (const auto& [id, count] : counts) {
+                    entry.mixed_components.push_back(id);
+                    entry.mixed_ratios.push_back(total_tokens > 0
+                        ? int((count * 100 + total_tokens / 2) / total_tokens) : 0);
                 }
             }
             else {

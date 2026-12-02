@@ -4477,10 +4477,12 @@ int WipeTower2::get_max_used_category_for_all_layer()
     if(category_counts.empty()){
         return -1;
     }
-    int max_used_category = category_counts.begin()->first;
+    int max_used_category = -1;
+    int max_used_count = 0;
     for(const auto& it : category_counts){
-        if(it.second > category_counts[max_used_category]){
+        if(it.second > max_used_count || (it.second == max_used_count && it.first > max_used_category)){
             max_used_category = it.first;
+            max_used_count = it.second;
         }
     }
     return max_used_category;

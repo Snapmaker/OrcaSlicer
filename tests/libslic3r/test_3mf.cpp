@@ -2,6 +2,8 @@
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/Format/STL.hpp"
 
 #include <boost/filesystem/operations.hpp>
@@ -129,3 +131,32 @@ SCENARIO("2D convex hull of sinking object", "[3mf]") {
     }
 }
 
+
+// OpenSCAD (lazy union, "color" 3MF material type) writes one m:colorgroup holding every color,
+// leaves the object pindex at 0 ("Default") and sets the real color per triangle with p1.
+TEST_CASE("OpenSCAD colorgroup colors map to filaments on import", "[3mf]") {
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_colorgroup.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 3);
+    std::map<std::string, int> extruder_by_name;
+    for (const ModelObject* obj : model.objects) {
+        const ConfigOption* opt = obj->config.get().option("extruder");
+        extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
+    }
+    // red, blue, red; the unused "Default" color does not take filament 1
+    CHECK(extruder_by_name["OpenSCAD Model 1"] == 1);
+    CHECK(extruder_by_name["OpenSCAD Model 2"] == 2);
+    CHECK(extruder_by_name["OpenSCAD Model 3"] == 1);
+}

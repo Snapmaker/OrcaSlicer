@@ -21128,3 +21128,9 @@ msgstr ""
 "Desteksiz çıkıntılar tespit edildi.\n"
 "\"%1%\" modelinde destek oluşturulamayan %2% çıkıntı bölgesi var. Destek ayarlarını değiştirmeyi veya nesnenin yönünü değiştirmeyi dene."
 
+msgid "Upload Preprocessing"
+msgstr "Yükleme Ön İşleme"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Dosya adı aşağıdaki karakterleri içeremez: # * ; \\ / : \" < > |"
+

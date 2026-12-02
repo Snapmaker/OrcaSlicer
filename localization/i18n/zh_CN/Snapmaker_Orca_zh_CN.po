@@ -2106,7 +2106,7 @@ msgstr "当前需要重启以使预设生效"
 msgid "Print Preprocessing"
 msgstr "打印预处理"
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr "上传预处理"
 
 msgid "Wait for the temperature when changing tools"
@@ -15405,8 +15405,8 @@ msgstr "面和面组装"
 msgid "Point and point assembly"
 msgstr "点和点组装"
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
-msgstr "在文件名中勿使用特殊字符#, *, ;, \\, /, :, \", <, >或|。"
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "文件名不得包含以下字符：# * ; \\ / : \" < > |"
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
 msgstr "文件名'%s'包含特殊字符（# * ; \\ / : \" < > |）可能会导致问题。是否继续？"

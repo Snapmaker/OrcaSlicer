@@ -2036,7 +2036,7 @@ msgstr ""
 msgid "Print Preprocessing"
 msgstr ""
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr ""
 
 msgid "Wait for the temperature when changing tools"
@@ -16280,7 +16280,7 @@ msgstr ""
 msgid "Point and point assembly"
 msgstr ""
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
 msgstr ""
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"

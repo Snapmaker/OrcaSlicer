@@ -4,7 +4,7 @@ runtime-version: "49"
 sdk: org.gnome.Sdk
 command: entrypoint
 separate-locales: true
-rename-icon: Snapmaker_Orca 
+rename-icon: Snapmaker_Orca
 finish-args:
   - --share=ipc
   - --socket=x11
@@ -25,7 +25,6 @@ build-options:
     CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 modules:
-
   # JPEG codec for the liveview
   - name: gst-plugins-good
     buildsystem: meson
@@ -62,7 +61,7 @@ modules:
         url: https://github.com/KDE/extra-cmake-modules
         tag: v5.249.0
     cleanup:
-      - / 
+      - /
 
   - name: libspnav
     sources:
@@ -141,12 +140,12 @@ modules:
         test -f /app/include/openvdb/version.h
         test -f /app/lib/libopenvdb.a -o -f /app/lib64/libopenvdb.a
         rm -rf /run/build/orca_deps/external-packages
-    
+
     cleanup:
       # Keep headers and static libs in /app for the Snapmaker_Orca module (SLIC3R_STATIC=ON).
       - "*.la"
       - "/share/pkgconfig"
-    
+
     sources:
       # -
       # Section bellow fetches all Snapmaker_Orca dependencies before the build process and stores them in external-packages/*/* .
@@ -154,9 +153,9 @@ modules:
       #
       # NOTE: The url, dest folder name and sha256 must match from Snapmaker_Orca's cmake scripts and folder names in Snapmaker_Orca/deps/
       # -
-      
+
       # Snapmaker_Orca Source Archive
-      - type: dir 
+      - type: dir
         path: ../../
 
       # Blosc
@@ -248,7 +247,7 @@ modules:
         url: https://github.com/oneapi-src/oneTBB/archive/refs/tags/v2021.5.0.zip
         dest: external-packages/TBB
         sha256: 83ea786c964a384dd72534f9854b419716f412f9d43c0be88d41874763e7bb47
-      
+
       # Boost
       - type: file
         url: https://github.com/boostorg/boost/releases/download/boost-1.84.0/boost-1.84.0.tar.gz
@@ -265,8 +264,13 @@ modules:
         url: https://github.com/SoftFever/Orca-deps-libnoise/archive/refs/tags/1.0.zip
         dest: external-packages/libnoise
         sha256: 96ffd6cc47898dd8147aab53d7d1b1911b507d9dbaecd5613ca2649468afd8b6
+      # Assimp
+      - type: file
+        path: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 
-  - name: Snapmaker_Orca 
+  - name: Snapmaker_Orca
     buildsystem: simple
     build-commands:
       - |
@@ -330,7 +334,7 @@ modules:
       # -
 
       # Snapmaker_Orca Source Archive
-      - type: dir 
+      - type: dir
         path: ../../
 
       # AppData metainfo for Gnome Software & Co.

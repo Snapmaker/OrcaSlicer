@@ -5268,16 +5268,43 @@ size_t TextureImportDialog::max_filament_count() const
     return MAXIMUM_EXTRUDER_NUMBER;
 }
 
+/// Entries that represent physical filaments (existing or pending).
+size_t TextureImportDialog::physical_filament_entry_count() const
+{
+    size_t count = 0;
+    for (const auto& entry : m_filament_entries)
+        if (texture_entry_is_physical(entry.kind))
+            ++count;
+    return count;
+}
+
+/// A pending physical slot needs BOTH a free physical slot (64) and room in
+/// the project total (320) - the same pair the sidebar's add_custom_filament
+/// enforces on confirmation. Counting every dialog entry against the 64
+/// physical cap let 60 mixed recipes starve the physical quota: a project
+/// with 4 physical slots left refused a new target color (2026-12 review).
 bool TextureImportDialog::can_add_virtual_filament() const
 {
-    return m_filament_colors_rgba.size() < max_filament_count();
+    return physical_filament_entry_count() < MAXIMUM_PHYSICAL_FILAMENT_NUMBER &&
+           m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
+}
+
+/// A pending mixed recipe needs room in the mixed quota (256) and the
+/// project total - mirrors the mixed manager's registered-count limit.
+bool TextureImportDialog::can_add_virtual_mixed_filament() const
+{
+    return m_filament_entries.size() - physical_filament_entry_count() < MAXIMUM_MIXED_FILAMENT_NUMBER &&
+           m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
 }
 
 int TextureImportDialog::find_closest_filament_index(const std::array<std::size_t, 3>& color, bool physical_only) const
 {
     int best_idx = -1;
     double best_delta = std::numeric_limits<double>::max();
-    const size_t filament_count = std::min(m_filament_colors_rgba.size(), max_filament_count());
+    // Entry-universe bound: the project may hold up to MAXIMUM_FILAMENT_NUMBER
+    // entries (64 physical + 256 mixed). A virtual physical appended after
+    // mixed entries sits past index 64, so the old 64 cap skipped it.
+    const size_t filament_count = std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
     for (size_t i = 0; i < filament_count; ++i) {
         // physical_only: skip mixed recipes. Used by the direct-mapping
         // fallback when the pending filament could not be created - a mixed
@@ -5384,7 +5411,7 @@ int TextureImportDialog::add_virtual_mixed_filament(const std::string& color_hex
             return -1;
         }
     }
-    if (!can_add_virtual_filament()) {
+    if (!can_add_virtual_mixed_filament()) {
         m_filaments_dropped = true;
         return -1;
     }
@@ -5559,7 +5586,9 @@ void TextureImportDialog::compact_used_virtual_filaments()
     auto find_closest_physical_filament_index = [this](const std::array<std::size_t, 3>& color) {
         int best_idx = -1;
         double best_delta = std::numeric_limits<double>::max();
-        const size_t filament_count = std::min(m_filament_colors_rgba.size(), max_filament_count());
+        // Entry-universe bound (64 physical + 256 mixed): a virtual physical
+        // appended after mixed entries sits past index 64.
+        const size_t filament_count = std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
         for (size_t i = 0; i < filament_count && i < m_filament_entries.size(); ++i) {
             if (!texture_entry_is_physical(m_filament_entries[i].kind))
                 continue;
@@ -6210,13 +6239,13 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
     GetSizer()->Layout();
 }
 
-// Reset the filament state to the project baseline loaded at dialog
-// construction: drop every virtual entry (physical and mixed), clear the
-// pending creations and the matches, and renumber the surviving entries.
-// Shared by the first computation and the direct-mode Reset so both rebuild
-// the exact same baseline - reusing virtual entries left over from manual
-// edits let previous_virtual_by_cluster() resurrect them on Reset (2026-12
-// review: a manually picked slot survived and the row order flipped).
+/// Reset the filament state to the project baseline loaded at dialog
+/// construction: drop every virtual entry (physical and mixed), clear the
+/// pending creations and the matches, and renumber the surviving entries.
+/// Shared by the first computation and the direct-mode Reset so both rebuild
+/// the exact same baseline - reusing virtual entries left over from manual
+/// edits let previous_virtual_by_cluster() resurrect them on Reset (2026-12
+/// review: a manually picked slot survived and the row order flipped).
 void TextureImportDialog::truncate_filaments_to_project()
 {
     m_current_matches.clear();
@@ -6231,12 +6260,12 @@ void TextureImportDialog::truncate_filaments_to_project()
     while (m_filament_entries.size() < m_existing_filament_count) {
         TextureFilamentEntry entry;
         entry.kind = TextureFilamentKind::ExistingPhysical;
-        entry.dialog_index = (int)m_filament_entries.size();
+        entry.dialog_index = static_cast<int>(m_filament_entries.size());
         entry.project_config_index = m_filament_entries.size();
         m_filament_entries.push_back(entry);
     }
     for (size_t i = 0; i < m_filament_entries.size(); ++i) {
-        m_filament_entries[i].dialog_index = (int)i;
+        m_filament_entries[i].dialog_index = static_cast<int>(i);
         m_filament_entries[i].color_hex = i < m_filament_color_strs.size() ?
             texture_normalize_color_hex(m_filament_color_strs[i]) : "#808080";
         m_filament_entries[i].name = i < m_filament_names.size() ?
@@ -6247,8 +6276,8 @@ void TextureImportDialog::truncate_filaments_to_project()
     m_new_mixed_filaments.clear();
 }
 
-// Restore the pre-mix baseline captured by apply_auto_standard_mix without
-// touching the selected mode and without rebuilding the rows.
+/// Restore the pre-mix baseline captured by apply_auto_standard_mix without
+/// touching the selected mode and without rebuilding the rows.
 void TextureImportDialog::restore_auto_mix_snapshot()
 {
     if (m_auto_mix_snapshot) {
@@ -8120,7 +8149,10 @@ bool TextureImportDialog::has_valid_result() const
     if (m_mapping_rows.size() != m_current_matches.size())
         return false;
 
-    const int filament_count = (int)std::min(m_filament_colors_rgba.size(), max_filament_count());
+    // Entry-universe bound (64 physical + 256 mixed): rows may target mixed
+    // entries past index 64 in CMYW mode, so the old 64 cap made Confirm
+    // unavailable in mixed-heavy projects.
+    const int filament_count = (int)std::min(m_filament_colors_rgba.size(), MAXIMUM_FILAMENT_NUMBER);
     for (const auto& row : m_mapping_rows) {
         if (row.target_filament_idx < 0 || row.target_filament_idx >= filament_count)
             return false;

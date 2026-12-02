@@ -73,7 +73,8 @@ bool needs_y_up_to_z_up(const std::string& path)
 bool should_flip_uvs(const std::string& path)
 {
     return boost::algorithm::iends_with(path, ".fbx") ||
-           boost::algorithm::iends_with(path, ".glb");
+           boost::algorithm::iends_with(path, ".glb") ||
+           boost::algorithm::iends_with(path, ".gltf");
 }
 
 unsigned int assimp_import_flags(const std::string& path)
@@ -182,6 +183,13 @@ bool get_material_texture(const aiMaterial& material, aiString& texture_path)
 
     if (material.GetTextureCount(aiTextureType_BASE_COLOR) > 0 &&
         material.GetTexture(aiTextureType_BASE_COLOR, 0, &texture_path) == AI_SUCCESS) {
+        return true;
+    }
+
+    // Materials that carry their visible texture only on the emissive channel
+    // (e.g. a display screen) otherwise come out untextured.
+    if (material.GetTextureCount(aiTextureType_EMISSIVE) > 0 &&
+        material.GetTexture(aiTextureType_EMISSIVE, 0, &texture_path) == AI_SUCCESS) {
         return true;
     }
 

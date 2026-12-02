@@ -17,6 +17,54 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: Poedit 3.8\n"
 
+msgid "Restore defaults"
+msgstr "恢复默认"
+
+msgid "Suggestion"
+msgstr "建议"
+
+msgid "Current Value"
+msgstr "当前值"
+
+msgid "Recommended Value"
+msgstr "推荐值"
+
+msgid "Default Value"
+msgstr "默认值"
+
+msgid "When a support material is used as the support interface, we recommend the following settings:"
+msgstr "当使用支撑材料作为支撑接触面时，我们推荐以下设置:"
+
+msgid "You are no longer using support material. Restore these settings to the preset defaults?"
+msgstr "您已经不再使用支撑耗材。是否将以下设置恢复为预设默认值？"
+
+msgid "Are you sure you want to change to the recommended values?"
+msgstr "是否确认修改为推荐值？"
+
+msgid "Support Material Usage Guide"
+msgstr "支撑材料使用指南"
+
+msgid "Using support material for the first time? We strongly recommend reading the official guide first to avoid unexpected print results."
+msgstr "首次使用支撑材料？我们强烈建议您先阅读官方指南,以免不符合预期的打印效果；"
+
+msgid "If you want to use this material for support printing, you can go to the process parameters and change the \"Support/Raft Interface\" parameter to the corresponding material number. We will recommend suitable support settings for you."
+msgstr "若您想要使用该材料来打印支撑，您可以前往工艺参数中将“支撑/筏层界面”参数改为对应编号的耗材，我们将为您推荐合适的支撑参数。"
+
+msgid "Support for PLA is brittle and may break when it is used as the support base.\nUse it as the support base anyway?"
+msgstr "Support for PLA 较脆，用作支撑主体时可能断裂。\n仍要将其用作支撑主体吗？"
+
+msgid "PLA and PETG do not bond together. The following support settings are recommended:"
+msgstr "PLA 和 PETG 无法粘接在一起。推荐以下支撑设置："
+
+msgid "Change these settings automatically?"
+msgstr "自动更改这些设置？"
+
+msgid "View User Guide"
+msgstr "查看用户指南"
+
+msgid "Don't remind me again"
+msgstr "不再提醒"
+
 msgid "Enable model shadows"
 msgstr "显示模型阴影"
 
@@ -31,6 +79,9 @@ msgstr "\"%s\" 细分后面数将超过 100 万，可能增加切片时间。是
 
 msgid "\"%s\" part's mesh contains errors. Please repair it first."
 msgstr "\"%s\" 零件的网格存在错误，请先修复。"
+
+msgid "Subdivision discarded: the model changed while it was running"
+msgstr "细分结果已丢弃：运行期间模型发生了变化"
 
 msgid "Current AMS humidity"
 msgstr "当前AMS湿度"
@@ -8829,6 +8880,9 @@ msgstr "当前仅支持使用相对挤出器寻址（use_relative_e_distances=1�
 msgid "Ooze prevention is only supported with the wipe tower when 'single_extruder_multi_material' is off."
 msgstr "只有当'single_extruder_multi_material'关闭时，擦拭塔才支持防渗。"
 
+msgid "Ooze prevention is enabled: the standby temperature variation (%1%°C) would drive the nozzle temperature of filament %2% (nozzle temperature %3%°C, first layer nozzle temperature %4%°C) below zero. Please reduce the absolute value of the temperature variation or raise the nozzle temperature."
+msgstr "已启用 Ooze 预防：待机温差（%1%°C）会使耗材 %2% 的喷嘴温度降至零度以下（喷嘴温度 %3%°C，首层喷嘴温度 %4%°C）。请减小温度变化的绝对值或提高喷嘴温度。"
+
 msgid "The prime tower is currently only supported for the Marlin, RepRap/Sprinter, RepRapFirmware and Repetier G-code flavors."
 msgstr "擦拭塔目前仅支持Marlin、RepRap/Sprinter、RepRapFirmware和Repetier G-code风格。"
 
@@ -9277,6 +9331,93 @@ msgid ""
 "The actual bottom solid infill flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio."
 msgstr ""
 
+msgid "Set other flow ratios"
+msgstr "设置其他流量比"
+
+msgid "Change flow ratios for other extrusion path types."
+msgstr "更改其他挤出路径类型的流量比。"
+
+msgid "First layer flow ratio"
+msgstr "第一层流量比"
+
+msgid ""
+"This factor affects the amount of material on the first layer for the extrusion path roles listed in this section.\n"
+"\n"
+"For the first layer, the actual flow ratio for each path role (does not affect brims and skirts) will be multiplied by this value."
+msgstr "此因素会影响本节中列出的挤出路径角色的第一层上的材料量。 对于第一层，每个路径角色的实际流量比（不影响Brim和​裙边）将乘以该值。"
+
+msgid "Outer wall flow ratio"
+msgstr "外壁流量比"
+
+msgid ""
+"This factor affects the amount of material for outer walls.\n"
+"\n"
+"The actual outer wall flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响外墙材料的用量。 实际使用的外壁流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Inner wall flow ratio"
+msgstr "内壁流量比"
+
+msgid ""
+"This factor affects the amount of material for inner walls.\n"
+"\n"
+"The actual inner wall flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响内壁材料的用量。 实际使用的内壁流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Overhang flow ratio"
+msgstr "悬垂流量比"
+
+msgid ""
+"This factor affects the amount of material for overhangs.\n"
+"\n"
+"The actual overhang flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响悬垂材料的数量。 实际使用的悬垂流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Sparse infill flow ratio"
+msgstr "稀疏填充流量比"
+
+msgid ""
+"This factor affects the amount of material for sparse infill.\n"
+"\n"
+"The actual sparse infill flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响稀疏填充的材料量。 实际使用的稀疏填充流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Internal solid infill flow ratio"
+msgstr "内部固体填充流动比"
+
+msgid ""
+"This factor affects the amount of material for internal solid infill.\n"
+"\n"
+"The actual internal solid infill flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响内部固体填充材料的数量。 实际使用的内部固体填充流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Gap fill flow ratio"
+msgstr "间隙填充流量比"
+
+msgid ""
+"This factor affects the amount of material for filling the gaps.\n"
+"\n"
+"The actual gap filling flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响填充间隙的材料量。 实际使用的间隙填充流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Support flow ratio"
+msgstr "支撑流量比"
+
+msgid ""
+"This factor affects the amount of material for support.\n"
+"\n"
+"The actual support flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响支撑材料的数量。 实际使用的支撑流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
+msgid "Support interface flow ratio"
+msgstr "支撑面流量比例"
+
+msgid ""
+"This factor affects the amount of material for the support interface.\n"
+"\n"
+"The actual support interface flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio."
+msgstr "该因素影响支撑界面的材料量。 实际使用的支撑界面流量是通过将该值乘以耗材流量比以及对象的流量比（如果已设置）来计算的。"
+
 msgid "Precise wall"
 msgstr "精准外墙尺寸"
 
@@ -9440,6 +9581,22 @@ msgstr "Brim与模型的间隙"
 
 msgid "A gap between innermost brim line and object can make brim be removed more easily."
 msgstr "在brim和模型之间设置间隙，能够让brim更容易剥离"
+
+msgid "Brim flow ratio"
+msgstr "Brim流量比例"
+
+msgid ""
+"This factor affects the amount of material for brims.\n"
+"\n"
+"The actual brim flow used is calculated by multiplying this value by the filament flow ratio, and if set, the object's flow ratio.\n"
+"\n"
+"Note: The resulting value will not be affected by the first-layer flow ratio."
+msgstr ""
+"此系数影响Brim的材料用量。\n"
+"\n"
+"实际使用的Brim流量是将此值乘以耗材丝流量比例，以及（如已设置）对象的流量比例计算得出的。\n"
+"\n"
+"注意：所得的值不会受首层流量比例的影响。"
 
 msgid "Brim ears"
 msgstr "圆盘"
@@ -9812,6 +9969,12 @@ msgstr "顺时针"
 msgid "Height to rod"
 msgstr "到横杆高度"
 
+msgid "Distance to rod"
+msgstr "到横杆的距离"
+
+msgid "Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing."
+msgstr "喷嘴尖端到横杆较远一侧边缘的水平距离。用于逐件打印时的避障。"
+
 msgid "Distance of the nozzle tip to the lower rod. Used for collision avoidance in by-object printing."
 msgstr "喷嘴尖端到下方滑杆的距离。用于在逐件打印中避免碰撞。"
 
@@ -10128,6 +10291,18 @@ msgstr "多色尖端成型流量"
 
 msgid "Flow used for ramming the filament before the tool change."
 msgstr "换色前耗材尖端成型的流量"
+
+msgid "Travel time after ramming"
+msgstr "尖端成型后的空驶时间"
+
+msgid "To prevent oozing, the nozzle will travel in reverse for a period of time after the ramming is completed. This setting defines the travel time. Set to 0 to disable. Valid range is 0-5 seconds."
+msgstr "为了防止溢料，尖端成型完成后，喷嘴会进行一段时间的反向空驶，该设置用于定义空驶时间，0表示禁用。有效范围为 0-5 秒。"
+
+msgid "Pre-cooling target temperature"
+msgstr "预降温目标温度"
+
+msgid "To prevent oozing, the nozzle temperature is lowered when printing the ramming line. Therefore, the ramming line time must be longer than the cooling time. Set to 0 to disable."
+msgstr "为了防止溢料，打印尖端成型线时会降低喷嘴温度。因此，尖端成型线时间必须大于冷却时间。0表示禁用。"
 
 msgid "Density"
 msgstr "密度"
@@ -10501,8 +10676,14 @@ msgstr "所有墙"
 msgid "Fuzzy skin thickness"
 msgstr "绒毛表面厚度"
 
-msgid "The width within which to jitter. It's advised to be below outer wall line width."
-msgstr "产生绒毛的抖动的宽度。建议小于外圈墙的线宽。"
+msgid ""
+"The width of jittering: it’s recommended to keep this lower than the outer "
+"wall line width.\n"
+"The allowed range is [0,2] mm. If the value is below 0.001 mm, fuzzy skin "
+"will be turned off automatically when slicing."
+msgstr ""
+"产生绒毛的抖动的宽度。建议小于外圈墙的线宽。\n"
+"允许范围：[0,2] mm。低于 0.001 mm 时切片会自动关闭绒毛表面。"
 
 msgid "Fuzzy skin point distance"
 msgstr "绒毛表面点间距"
@@ -10547,14 +10728,16 @@ msgid ""
 "Perlin: Perlin noise, which gives a more consistent texture.\n"
 "Billow: Similar to perlin noise, but clumpier.\n"
 "Ridged Multifractal: Ridged noise with sharp, jagged features. Creates marble-like textures.\n"
-"Voronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture."
+"Voronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture.\n"
+"Ripple: Uniform ripple pattern that ripples left and right of the original path. Repeating pattern, woven appearance."
 msgstr ""
 "用于生成绒毛效果的噪声类型。\n"
 "经典: 经典的均匀随机噪声。\n"
 "柏林噪声: 能产生更均匀纹理的柏林噪声。\n"
 "云状噪声: 类似柏林噪声，但更聚集。\n"
 "脊状多重分形: 具有锋利锯齿特性的脊状噪声，呈现大理石般纹理。\n"
-"维诺图: 将表面划分为维诺单元，每个单元依随机量位移，形成拼贴纹理。"
+"维诺图: 将表面划分为维诺单元，每个单元依随机量位移，形成拼贴纹理。\n"
+"波纹: 在原始路径左右起伏的均匀波纹图案。重复图案，呈编织外观。"
 
 msgid "Classic"
 msgstr "经典"
@@ -10570,6 +10753,9 @@ msgstr "脊状多重分形"
 
 msgid "Voronoi"
 msgstr "维诺图"
+
+msgid "Ripple"
+msgstr "波纹"
 
 msgid "Fuzzy skin feature size"
 msgstr "绒毛表面特征尺寸"
@@ -10588,6 +10774,44 @@ msgstr "绒毛噪声持续性"
 
 msgid "The decay rate for higher octaves of the coherent noise. Lower values will result in smoother noise."
 msgstr "相干噪声高倍频的衰减速率。较低的数值会产生更平滑的噪声。"
+
+msgid "Number of ripples per layer"
+msgstr "每层的波纹数量"
+
+msgid "Controls how many full cycles of ripples will be added per layer."
+msgstr "控制每层添加多少个完整周期的波纹。"
+
+msgid "Ripple offset"
+msgstr "波纹偏移"
+
+msgid ""
+"Shifts the ripple phase forward along the print path by the specified percentage of a wavelength each layer period.\n"
+"- 0% keeps every layer identical.\n"
+"- 50% shifts the pattern by half a wavelength, effectively inverting the phase.\n"
+"- 100% shifts the pattern by a full wavelength, returning to the original phase.\n"
+"\n"
+"The shift is applied once every number of layers set by Layers between ripple offset, so layers within the same group are printed identically."
+msgstr ""
+"每个层周期沿打印路径将波纹相位向前移动指定百分比的波长。\n"
+"- 0% 使每一层都保持相同。\n"
+"- 50% 将图案移动半个波长，相当于反转相位。\n"
+"- 100% 将图案移动一个完整波长，回到原始相位。\n"
+"\n"
+"该偏移每隔“波纹偏移之间的层数”所设置的层数应用一次，因此同一组内的各层会以相同方式打印。"
+
+msgid "Layers between ripple offset"
+msgstr "波纹偏移之间的层数"
+
+msgid ""
+"Specifies how many consecutive layers share the same ripple phase before the offset is applied.\n"
+"For example:\n"
+"- 1 = Layer 1 is printed with the base ripple pattern, then layer 2 is shifted by the configured offset, then layer 3 returns to the base pattern, and so on.\n"
+"- 3 = Layers 1 to 3 are printed with the base ripple pattern, then layers 4 to 6 are shifted by the configured offset, then layers 7 to 9 return to the base pattern, etc."
+msgstr ""
+"指定在应用偏移之前，有多少连续的层共享相同的波纹相位。\n"
+"例如：\n"
+"- 1 = 第 1 层以基础波纹图案打印，然后第 2 层按配置的偏移移动，然后第 3 层回到基础图案，依此类推。\n"
+"- 3 = 第 1 至 3 层以基础波纹图案打印，然后第 4 至 6 层按配置的偏移移动，然后第 7 至 9 层回到基础图案，依此类推。"
 
 msgid "Filter out tiny gaps"
 msgstr "忽略微小间隙"
@@ -11880,6 +12104,9 @@ msgstr "无稀疏层 （实验）"
 msgid "If enabled, the wipe tower will not be printed on layers with no tool changes. On layers with a tool change, extruder will travel downward to print the wipe tower. User is responsible for ensuring there is no collision with the print."
 msgstr "如果启用，将不会在没有换色的层打印擦拭塔。存在换色的层时，挤出机将降低高度打印擦拭塔。用户应该确保不会与打印内容发生冲突。"
 
+msgid "The relative position of the model and the prime tower does not meet the requirements of the \"No sparse layers\" feature. Please adjust their relative positions, lower the model height, or turn off \"No sparse layers\"."
+msgstr "模型与擦料塔的相对位置不满足“无稀疏层”功能的要求。请调整它们的相对位置、降低模型高度，或关闭“无稀疏层”。"
+
 msgid "Prime all printing extruders"
 msgstr "所有挤出机画线"
 
@@ -12028,9 +12255,11 @@ msgid "Top interface spacing"
 msgstr "顶部接触面线距"
 
 msgid ""
-"Spacing of interface lines. Zero means solid interface.\n"
-"Force using solid interface when support ironing is enabled."
+"Spacing of top interface lines. Zero means solid interface.\n"
+"Support ironing makes the top and raft interfaces solid. The bottom interface keeps its own spacing."
 msgstr ""
+"顶部接触面走线的线距。0 表示实心接触面。\n"
+"开启支撑熨烫后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Bottom interface spacing"
 msgstr "底部接触面线距"
@@ -12222,8 +12451,8 @@ msgstr "这个设置决定是否为树状支撑内部的空腔生成填充。"
 msgid "Ironing Support Interface"
 msgstr "支撑界面熨烫"
 
-msgid "Ironing is using small flow to print on same height of support interface again to make it more smooth. This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too."
-msgstr ""
+msgid "Ironing smooths the support interface with a low-flow pass at the same height. When enabled, the top and raft interfaces are printed solid. The bottom interface keeps its own spacing."
+msgstr "熨烫会在同一高度以低流量再铺一遍，使支撑接触面更平滑。开启后，顶部和筏层接触面使用实心铺线，底部接触面继续使用独立线距。"
 
 msgid "Support Ironing Pattern"
 msgstr "支撑熨烫图案"
@@ -15761,6 +15990,78 @@ msgstr "  • 接触面图案 → 交叠直线\n"
 msgid "  • Interface spacing: %.2f → 0 mm\n"
 msgstr "  • 接触面间距：%.2f → 0 mm\n"
 
+msgid "Local Subdivision"
+msgstr "局部细分"
+
+msgid "Global Subdivision"
+msgstr "全局细分"
+
+msgid "Subdivision level"
+msgstr "细分层数"
+
+msgid "Subdivide"
+msgstr "细分"
+
+msgid "Selected facets"
+msgstr "已选面数"
+
+msgid "Select facets"
+msgstr "选择面片"
+
+msgid "Unselect facets"
+msgstr "取消选择面片"
+
+msgid "Erase all selection"
+msgstr "清除所有选择"
+
+msgid "Detect geometry edge"
+msgstr "检测几何边缘"
+
+msgid "Entering Local subdivision"
+msgstr "进入局部细分"
+
+msgid "Leaving Local subdivision"
+msgstr "退出局部细分"
+
+msgid "Local subdivision facet selection"
+msgstr "局部细分面选择"
+
+msgid "Subdivision started"
+msgstr "细分开始"
+
+msgid "Subdivision finished"
+msgstr "细分完成"
+
+msgid "Subdivision failed"
+msgstr "细分失败"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域无法细分（存在非流形边或退化几何）。"
+
+#, c-format
+msgid "Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry; reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域无法细分（存在非流形边或退化几何；到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains non-manifold edges."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在非流形边。"
+
+#, c-format
+msgid "Local subdivision stopped at level %d of %d: the selected region contains degenerate geometry."
+msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在退化几何。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains non-manifold edges (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在非流形边（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+#, c-format
+msgid "Subdivision failed: the selected region contains degenerate geometry (reached level %d of %d). No changes were applied."
+msgstr "细分失败：所选区域存在退化几何（到达第 %d 级，共 %d 级）。未应用任何更改。"
+
+msgid "The selected region has no faces that can be subdivided."
+msgstr "所选区域没有可细分的面。"
+
 msgid "Enable Snapmaker Space"
 msgstr "开启模型站"
 
@@ -15830,3 +16131,351 @@ msgstr "环境光遮蔽需要 OpenGL 3.1 或更高版本。"
 #: src/slic3r/GUI/Preferences.cpp
 msgid "Adds contact shading in the Prepare and Assemble views. Auto uses Medium quality. Strength is fixed at 50%. Clipping and specialized editing modes use the original rendering."
 msgstr "在准备和装配视图中添加接触阴影。自动模式采用中等画质，强度固定为 50%。裁剪和特殊编辑模式保持原有渲染。"
+
+msgid "Split top interface speeds"
+msgstr "支撑顶部接触面速度细分"
+
+msgid "Split the top support interface speed per actual interface layer group of each separate horizontal contact area.\n\nApplies only to horizontal (bed-parallel) model undersides. Sloped and curved undersides always keep the original support interface speed, as do areas that cannot be reliably identified as horizontal.\n\nWhen enabled, the top interface layers below each separate horizontal contact area are classified independently: the interface layer closest to the model underside is printed with the top interface speed, the deepest interface layer of that group with the first layer speed, and the layers in between with the middle layer speed. This also applies when a top Z distance is configured; the outermost interface layer below the gap is still the top layer.\n\nWhen the interface group is a single layer, the top speed is used; when it has two layers, the first and the top speeds are used. Contact areas that are geometrically separate are always classified independently, even when the support body below them is connected, and the same applies to separate tips of the same tree support."
+msgstr "按每个独立水平接触区域实际生成的界面层组细分支撑顶部界面速度。\n\n仅适用于水平（平行于打印平台）的模型下表面。倾斜与曲面下表面始终使用原有支撑界面速度，无法可靠识别为水平面的区域同样回退。\n\n开启后，每个独立水平接触区域下方的顶部界面层独立分类：最靠近模型下表面的界面层使用顶层接触面速度，该层组最深的界面层使用第一层接触面速度，中间各层使用中间层接触面速度。设置顶部 Z 间距时同样适用；间隙下方最外侧的界面层仍为顶层。\n\n界面层组只有一层时使用顶层速度；两层时使用第一层与顶层速度。几何上独立的接触区域始终独立分类，即使下方支撑主体相连；同一树支撑的不同树尖同样如此。"
+
+msgid "Top interface top layer"
+msgstr "顶层接触面速度"
+
+msgid "Speed of the top interface layer closest to a horizontal model underside. Sloped and curved undersides are not affected and keep the support interface speed. Requires \"Split top interface speeds\" to be enabled."
+msgstr "距水平模型下表面最近的顶部界面层速度。倾斜与曲面下表面不受影响，继续使用支撑界面速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface middle layers"
+msgstr "中间层接触面速度"
+
+msgid "Speed of the top interface layers between the deepest one and the one closest to a horizontal model underside. Requires \"Split top interface speeds\" to be enabled."
+msgstr "水平接触组中最深层与最靠近模型下表面的界面层之间各层的速度。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Top interface first layer"
+msgstr "第一层接触面速度"
+
+msgid "Speed of the bottommost actual printed layer of each horizontal top interface layer group: the lowest layer of the group, whether or not it touches the support body. The \"first layer\" here is a layer of this interface stack, not the first layer of the print job. Requires \"Split top interface speeds\" to be enabled."
+msgstr "每个水平顶部接触面层组最底部实际打印层的速度，无论该层是否接触支撑主体。这里的“第一层”指该界面层组中的层，而非打印任务首层。需开启“支撑顶部接触面速度细分”。"
+
+msgid "Jump to: Support on build plate only"
+msgstr "跳转到：仅在打印板上生成支撑"
+
+msgid "Jump to: Support"
+msgstr "跳转到：支撑"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"检测到悬空部分未加支撑。\n"
+"模型\"%1%\"有 %2% 处垂悬区域。由于开启了\"仅在打印板上生成支撑\"，支撑无法生长到热床上。建议关闭该选项。"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"检测到悬空部分未加支撑。\n"
+"模型\"%1%\"有 %2% 处悬空区域未能生成支撑。可尝试调整支撑参数或模型朝向。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Manage"
+msgstr "管理"
+
+# Mixed filament management (PRD 2.0).
+msgid "Manage Mixed Filaments"
+msgstr "混色耗材管理"
+
+# Mixed filament management (PRD 2.0).
+msgid "Saved Mixed Filaments"
+msgstr "已创建混色"
+
+# Mixed filament management.
+msgctxt "MixedFilaments"
+msgid "Remove all"
+msgstr "全部移除"
+
+# Mixed filament management.
+msgid "Mark all saved mixed filaments for removal. Changes are applied when you click Confirm."
+msgstr "标记所有已保存的混色耗材以供移除。点击“确认”后应用更改。"
+
+# Mixed filament management (PRD 2.0).
+msgid "No mixed filaments"
+msgstr "暂无混色耗材"
+
+# Mixed filament management (PRD 2.0).
+msgid "Current physical filaments"
+msgstr "当前主耗材"
+
+# Mixed filament management (PRD 2.0).
+msgid "Click to mark for removal."
+msgstr "单击标记移除，确认后生效。"
+
+# Mixed filament management (PRD 2.0).
+msgid "The current physical filament types are incompatible. Use the same or compatible types to generate recommendations."
+msgstr "当前主耗材类型不兼容，无法生成混色推荐，请更换为相同或兼容类型的耗材。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Some filament types are incompatible. Combinations that cannot be mixed have been excluded."
+msgstr "部分耗材类型不兼容，已排除不可混色组合。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Select all recommendations"
+msgstr "全选推荐混色"
+
+# Mixed filament management (PRD 2.0).
+msgid "Two-color Mixing"
+msgstr "两颜色混合"
+
+# Mixed filament management (PRD 2.0).
+msgid "Three-color Mixing"
+msgstr "三颜色混合"
+
+# Mixed filament management (PRD 2.0).
+msgid "Registered. Remove from Saved Mixed Filaments."
+msgstr "已登记。如需移除，请在“已创建混色”区域操作。"
+
+# Mixed filament management (PRD 2.0).
+msgid "No mixing recommendations"
+msgstr "暂无混色推荐"
+
+# Mixed filament management (PRD 2.0).
+#, c-format
+msgid "The limit is %u mixed filaments. Deselect some recommendations before confirming."
+msgstr "超过%u 个混色耗材的上限，请取消选择部分混色卡后再确认。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Registration failed. Please try again."
+msgstr "登记失败，请重试。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Please configure at least two filaments first."
+msgstr "请先配置至少两种耗材。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Too many physical filaments. Reduce the list to 16 or fewer to use this feature."
+msgstr "主耗材列表数量过多，请将主耗材减少至16个及以下再使用该功能。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Mixed filament loading failed. Please try again."
+msgstr "混色加载失败，请重试。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Browse mixed colors made from the current filaments and choose combinations to add."
+msgstr "自动展示当前耗材色卡的混色素材库，便捷挑选适配的混色组合。"
+
+# Mixed filament management (PRD 2.0).
+#, c-format
+msgid "Mixed filament limit reached (%u recipes). Excess mixed colors will be removed."
+msgstr "达到混色耗材数量上限（%u 个配方）。超出的混色将被移除。"
+
+
+#: src/libslic3r/PrintConfig.cpp:2159
+msgid "Transmission distance"
+msgstr "透射距离"
+
+#: src/libslic3r/PrintConfig.cpp:2160
+msgid "Measured optical transmission distance for color calibration, in millimeters. Use 0 when unknown."
+msgstr "用于颜色校准的实测光学透射距离，单位为毫米。未知时填 0。"
+
+#: src/libslic3r/PrintConfig.cpp:2168
+msgid "FullSpectrum material ID"
+msgstr "FullSpectrum 材料 ID"
+
+#: src/libslic3r/PrintConfig.cpp:2169
+msgid "Stable material identifier from the FullSpectrum calibration database. Leave empty for uncalibrated filaments; color-only matching is used as a limited legacy fallback."
+msgstr "FullSpectrum 校准数据库中的固定材料标识。未经校准的耗材请留空。为兼容旧项目，部分情况下会仅按颜色匹配。"
+
+#: src/libslic3r/PrintConfig.cpp:3670
+msgid "Surface paint only"
+msgstr "仅表面涂色"
+
+#: src/libslic3r/PrintConfig.cpp:3671
+msgid "Restricts color-painted regions to the object's wall shell instead of filling the painted area through solid infill."
+msgstr "将涂色区域限制在模型的壁壳内，避免颜色贯穿内部实心填充。"
+
+#: src/libslic3r/PrintConfig.cpp:3678
+msgid "Extra perimeters in painted zones"
+msgstr "涂色区域额外墙数"
+
+#: src/libslic3r/PrintConfig.cpp:3679
+msgid "Adds this many perimeter walls to color-painted regions, on top of the object's normal perimeter count. The rest of the object keeps its normal perimeter count."
+msgstr "在模型原有墙数的基础上，为涂色区域增加指定圈数的墙。其他区域保持原有墙数。"
+
+#: src/libslic3r/PrintConfig.cpp:4601
+msgid "Subdivide all mix layers"
+msgstr "细分所有混色层"
+
+#: src/libslic3r/PrintConfig.cpp:4603
+msgid "Gradients automatically subdivide their mixed layers. Enable this override to also subdivide non-gradient mixed filaments.\n\nSubdivision blends colors by varying layer heights instead of using a fixed ratio of equal-height layers. This only affects blended color zones; non-blended areas keep their nominal layer height and cadence when possible.\n\nThe minimum sublayer height limits the achievable ratio. For example, at 0.20 mm cycle height with a 0.06 mm minimum, a requested 75/25 blend uses 0.14 mm and 0.06 mm passes."
+msgstr "渐变会自动细分混色层。启用此选项后，非渐变混色耗材也会细分。\n\n细分通过改变各子层的厚度来混色。仅混色区域受影响，其他区域会尽可能保持原有层高和打印顺序。\n\n可实现的混色比例受最小子层高度限制。例如，周期高度为 0.20 毫米、最小子层高度为 0.06 毫米时，75/25 的混色比例将使用 0.14 和 0.06 毫米的子层。"
+
+#: src/libslic3r/PrintConfig.cpp:4613
+msgid "Full domain for all mixes"
+msgstr "所有混色使用完整区域"
+
+#: src/libslic3r/PrintConfig.cpp:4615
+msgid "A mixed filament assigned to an entire object or volume automatically uses the full domain when it uses layer subdivision. Enable this override to extend full-domain subdivision to all eligible mixed wall regions.\n\nThis also lets subdivision continue through default mixed walls around painted areas instead of limiting the effect strictly to painted masks."
+msgstr "为整个对象或部件指定混色耗材后，细分会自动覆盖其完整区域。启用此选项可将完整区域细分扩展到所有符合条件的混色墙体。\n\n细分还会延伸到涂色区域周围使用默认混色耗材的墙体。"
+
+#: src/libslic3r/PrintConfig.cpp:4625
+msgid "Experimental. When Subdivide Mix Layer is enabled, also apply the same subdivision to infill inside mixed-color areas.\n\nThis is enabled automatically with Subdivide Mix Layer. Turn it off to keep infill on the normal layer height.\n\nIt can improve internal color mixing, but may add toolchanges and affect infill behavior."
+msgstr "实验功能。启用混色层细分时，也对混色区域内的填充使用相同的细分方式。\n\n启用混色层细分时会自动开启此选项。关闭后，填充将使用正常层高。\n\n此功能可改善内部混色效果，但可能增加换料次数并影响填充路径。"
+
+#: src/libslic3r/PrintConfig.cpp:4632
+msgid "Use direct multicolor Local-Z solver"
+msgstr "使用 Local-Z 直接多色计算"
+
+#: src/libslic3r/PrintConfig.cpp:4634
+msgid "For non-gradient mixed rows with 3 or more physical filaments, allocate Local-Z sublayers directly across all active components instead of collapsing them into pair cadence.\n\nMulti-stop gradients use Local-Z pair cadence.\n\nThis can reduce visible banding in multicolor Local-Z blends at the cost of more toolchanges. It is ignored when explicit Local-Z A/B heights are set."
+msgstr "对于使用三种或更多实际耗材的非渐变配方，直接将 Local-Z 子层分配给所有参与混色的耗材。\n\n多色标渐变仍按两种耗材交替打印。\n\n此方式可减少多色混合中可见的色带，但会增加换料次数。手动指定 Local-Z 的 A/B 层高时，此设置无效。"
+
+#: src/libslic3r/PrintConfig.cpp:4643
+msgid "Keep first layer unsplit"
+msgstr "保留完整首层"
+
+#: src/libslic3r/PrintConfig.cpp:4645
+msgid "Keep the first object layer at its initial layer height when gradients or SML subdivide mixed layers.\n\nThis prevents the first layer from being divided into very thin sublayers that may not adhere reliably."
+msgstr "渐变或混色层细分启用时，保持对象首层的设定高度。\n\n这样可避免首层子层过薄而导致附着不牢。"
+
+#: src/libslic3r/PrintConfig.cpp:4651
+msgid "Use independent Local-Z layer heights"
+msgstr "使用独立的 Local-Z 层高"
+
+#: src/libslic3r/PrintConfig.cpp:4653
+msgid "Experimental. Decouple direct multicolor Local-Z pass heights from the nominal layer height. The smallest active component uses the Local-Z minimum sublayer height and the other component heights are scaled to preserve the exact blend ratio. The resulting cadence may span multiple nominal layers.\n\nFor example, a 1/1/3 blend with a 0.04 mm Local-Z minimum uses a repeating 0.04/0.04/0.12 mm cadence even when the normal layer height is 0.08 mm.\n\nEvery pass is capped to the printer profile's maximum layer height. If a component's ratio requires more thickness, it is divided into multiple equal passes while preserving the total ratio."
+msgstr "实验功能。直接多色混合时，Local-Z 子层可独立于正常层高。占比最小的耗材使用最小子层高度，其他耗材按比例增加厚度，整个周期可跨越多个正常层。\n\n例如，比例为 1/1/3、最小子层高度为 0.04 毫米时，即使正常层高为 0.08 毫米，仍按 0.04/0.04/0.12 毫米循环打印。\n\n每个子层都受打印机预设的最大层高限制。某种耗材需要更大厚度时，会分成多个等厚子层以维持总比例。"
+
+#: src/libslic3r/PrintConfig.cpp:4664
+msgid "Gradient mix subdivision layer height"
+msgstr "渐变混色细分层高"
+
+#: src/libslic3r/PrintConfig.cpp:4666
+msgid "Independent nominal height used to build gradient Local-Z A/B cycles. This does not change the object's normal slicing layer height. Gradient passes may span multiple normal layers, so gradients continue to work even when the normal layer height is too small to contain two Local-Z passes.\n\nThe effective value is automatically raised when necessary so two active components can each satisfy the Local-Z minimum sublayer height."
+msgstr "用于生成渐变 Local-Z A/B 周期的独立标称层高。对象的正常切片层高保持不变。渐变周期可跨越多个正常层，因此即使正常层高放不下两个 Local-Z 子层，仍可打印渐变。\n\n必要时会自动增大该值，使两种耗材的子层都达到 Local-Z 最小高度。"
+
+#: src/libslic3r/PrintConfig.cpp:4677
+msgid "Middle filament window"
+msgstr "中间耗材纯色区宽度"
+
+#: src/libslic3r/PrintConfig.cpp:4679
+msgid "Sets the portion of a multi-filament Local-Z gradient occupied only by each internal filament. The window is centered on that filament's gradient stop, with the adjacent two-filament transitions ending and starting at the window edges. The requested width is capped at the neighboring transition stops so transition regions never overlap.\n\nFor example, 22% gives the middle filament a centered window covering 22% of the gradient whenever the surrounding stops leave enough room."
+msgstr "设置多耗材 Local-Z 渐变中，每种中间耗材单独打印的区间占比。纯色区以该耗材的色标为中心，两侧的双色过渡在纯色区边缘结束或开始。宽度受相邻过渡色标限制，以免过渡区重叠。\n\n例如，设为 22% 时，只要相邻色标间距足够，中间纯色区就会占整个渐变的 22%。"
+
+#: src/libslic3r/PrintObjectSlice.cpp:885
+msgid "Local-Z could not fit the nozzle layer height limits into part of a mixed region, so that part is printed without its full color ratio. Check the nozzle minimum and maximum layer heights in the printer settings."
+msgstr "部分混色区域无法满足喷嘴的层高限制，因此该处无法按设定的比例混色。请检查打印机设置中的喷嘴最小和最大层高。"
+
+#: src/libslic3r/GCode.cpp:3475
+msgid "Some filament changes could not be matched to the prime tower plan and were made without purging on the tower. Check the print for color contamination."
+msgstr "部分换料未能匹配擦料塔计划，换料时未在塔上清洗喷嘴。请检查打印件是否串色。"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:888
+msgid "Paint precision"
+msgstr "涂色精度"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:897
+msgid "Subdivides the mesh more finely at painted boundaries. Higher values use more CPU and memory."
+msgstr "在涂色边界处更精细地细分网格。数值越大，占用的处理器和内存资源越多。"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:899
+msgid "Rectangle mask"
+msgstr "矩形选区"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:909
+msgid "Drag a screen-space rectangle to paint front-facing facets inside it. Shift-drag erases; right-click cancels."
+msgstr "在屏幕上拖出矩形，为其中朝向屏幕的面涂色。按住 Shift 拖动可擦除，右键取消。"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:911
+msgid "Polygon mask"
+msgstr "多边形选区"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:921
+msgid "Click to place vertices, drag an existing vertex to edit it, then click the first vertex to paint. Right-click cancels."
+msgstr "单击放置顶点，拖动已有顶点可调整形状。单击第一个顶点完成涂色，右键取消。"
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:168
+msgid "Choose a filament for the selected color stop. Selecting a filament already in use swaps the two stops."
+msgstr "为选中的色标选择耗材。如果选择已在使用的耗材，两个色标将交换耗材。"
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:379
+msgid "Position:"
+msgstr "位置："
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:194
+msgid "Solid width:"
+msgstr "纯色宽度："
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:200
+msgid "Width of this solid color as a percentage of the complete gradient. Drag the square handles below the bar to adjust it."
+msgstr "此纯色区的宽度占整个渐变的百分比。拖动色带下方的方形手柄可调整宽度。"
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:207
+msgid "Min Stop Gap:"
+msgstr "最小色标间距："
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:237
+msgid "Drag circles to move colors, white ticks to adjust transitions, and the square handles below each interior color to adjust its solid-color width."
+msgstr "拖动圆点移动色标，拖动白色刻线调整过渡，拖动中间色标下方的方形手柄调整纯色区宽度。"
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:368
+msgid "Switch"
+msgstr "交换"
+
+#: src/slic3r/GUI/MixedGradientStops.hpp:379
+msgid "Position (relative):"
+msgstr "相对位置："
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:1139
+msgid "Select Gradient"
+msgstr "选择渐变"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:1175
+msgid "Layered"
+msgstr "分层效果"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:1175
+msgid "Blended"
+msgstr "混色效果"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:2411
+msgid "Gradient Recommendations"
+msgstr "推荐渐变"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:3111
+msgid "2-Material Gradients"
+msgstr "双材料渐变"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:3111
+msgid "3-Material Gradients"
+msgstr "三材料渐变"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:3112
+msgid "2-Material Mixes"
+msgstr "双材料混色"
+
+#: src/slic3r/GUI/MixedFilamentDialog.cpp:3112
+msgid "3-Material Mixes"
+msgstr "三材料混色"
+
+#: src/slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.cpp:670
+msgid "Selected filament"
+msgstr "已选耗材"
+
+#: src/slic3r/GUI/MixedFilamentBatchDialog.cpp:1326
+msgid "Remove filament"
+msgstr "移除耗材"
+
+#: src/slic3r/GUI/MixedFilamentBatchDialog.cpp:1342
+msgid "Add filament"
+msgstr "添加耗材"
+
+#: src/slic3r/GUI/MixedFilamentBatchDialog.cpp:1158
+msgid "Filament color limit reached (%d colors). Colors over the limit have been removed."
+msgstr "已达到耗材颜色上限（%d 种）。超出上限的颜色已移除。"
+
+msgid "Changes apply to the selected objects (%d total).\n"
+msgstr "更改应用于选中的对象（共 %d 个）。\n"
+
+msgid " (%d of %d objects change)"
+msgstr "（%d / %d 个对象会更改）"

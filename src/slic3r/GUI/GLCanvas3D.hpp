@@ -1331,6 +1331,8 @@ public:
 
     bool can_sequential_clearance_show_in_gizmo();
     void update_sequential_clearance();
+    // By-layer counterpart of update_sequential_clearance(), for the no-sparse-layers prime tower
+    void update_no_sparse_layers_clearance();
 
     const Print* fff_print() const;
     const SLAPrint* sla_print() const;

@@ -30,18 +30,9 @@ bool mac_dark_mode()
 
 }
 
-double mac_max_scaling_factor()
-{
-    double scaling = 1.;
-    if ([NSScreen screens] == nil) {
-        scaling = [[NSScreen mainScreen] backingScaleFactor];
-    } else {
-	    for (int i = 0; i < [[NSScreen screens] count]; ++ i)
-	    	scaling = std::max<double>(scaling, [[[NSScreen screens] objectAtIndex:0] backingScaleFactor]);
-	}
-    return scaling;
-}
-    
+// mac_max_scaling_factor() moved to widgets/MacUtils.mm - the widgets
+// library needs it and must not depend on this GUI-side translation unit.
+
 void set_miniaturizable(void * window)
 {
     CGFloat rFloat = 34/255.0;
@@ -81,6 +72,16 @@ void set_title_colour_after_set_title(void * window)
   if (mainframe_text_field) {
     [(NSTextField*)mainframe_text_field setTextColor : NSColor.whiteColor];
   }
+}
+
+void set_dialog_dark_appearance(void * window)
+{
+  if (window == nil)
+    return;
+  NSWindow *nsWindow = [(NSView*)window window];
+  if (nsWindow == nil)
+    return;
+  [nsWindow setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
 }
 
 void WKWebView_evaluateJavaScript(void * web, wxString const & script, void (*callback)(wxString const &))

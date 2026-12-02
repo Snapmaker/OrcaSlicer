@@ -253,10 +253,14 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
     });
 
     combobox->Bind(wxEVT_COMBOBOX, [this, param, vlist, combobox](wxCommandEvent &e) {
-        if (combobox->GetSelection() == m_current_language_selected)
+        const int selected_language_index = combobox->GetSelection();
+        if (selected_language_index < 0 || selected_language_index >= static_cast<int>(vlist.size()))
+            return;
+        if (selected_language_index == m_current_language_selected)
             return;
 
-        if (e.GetString().mb_str() != app_config->get(param)) {
+        const std::string selected_language = vlist[selected_language_index]->CanonicalName.ToUTF8().data();
+        if (selected_language != app_config->get(param)) {
             {
                 //check if the project has changed
                 if (wxGetApp().plater()->is_project_dirty()) {
@@ -290,13 +294,16 @@ wxBoxSizer *PreferencesDialog::create_item_language_combobox(
 
             m_current_language_selected = combobox->GetSelection();
             if (m_current_language_selected >= 0 && m_current_language_selected < vlist.size()) {
-                app_config->set(param, vlist[m_current_language_selected]->CanonicalName.ToUTF8().data());
+                m_pending_language = vlist[m_current_language_selected]->CanonicalName.ToUTF8().data();
+                m_recreate_GUI = true;
 
-                wxGetApp().load_language(vlist[m_current_language_selected]->CanonicalName, false);
-                Close();
-                // Reparent(nullptr);
-                GetParent()->RemoveChild(this);
-                wxGetApp().recreate_GUI(_L("Changing application language"));
+                // The custom dropdown is still unwinding its selection event when this
+                // handler runs. Ending the modal dialog now can destroy the dialog and
+                // dropdown before their event handlers finish. GUI_App::open_preferences()
+                // applies the language change after this stack dialog is destroyed.
+                CallAfter([this]() {
+                    EndModal(wxID_OK);
+                });
             }
         }
 
@@ -356,6 +363,7 @@ wxBoxSizer *PreferencesDialog::create_item_region_combobox(wxString title, wxWin
             return;
         }
         config->set("region", region.ToStdString());
+        wxGetApp().reconfigure_snaplog_site();
         Close();
         GetParent()->RemoveChild(this);
         wxGetApp().recreate_GUI(_L("Change Region"));
@@ -805,7 +813,7 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxWindow *pa
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " sync_user_preset: " << (sync ? "true" : "false");
         }
 
-        #ifdef __WXMSW__
+#ifdef __WXMSW__
         if (param == "associate_3mf") {
              bool pbool = app_config->get("associate_3mf") == "true" ? true : false;
              if (pbool) {
@@ -1427,6 +1435,7 @@ wxWindow* PreferencesDialog::create_general_page()
     auto title_develop_mode = create_item_title(_L("Develop mode"), page, _L("Develop mode"));
     auto item_develop_mode  = create_item_checkbox(_L("Develop mode"), page, _L("Develop mode"), 50, "developer_mode");
     auto item_skip_ams_blacklist_check  = create_item_checkbox(_L("Skip AMS blacklist check"), page, _L("Skip AMS blacklist check"), 50, "skip_ams_blacklist_check");
+    auto item_keep_painting  = create_item_checkbox(_L("(Experimental) Keep painted feature after mesh change"), page, _L("Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifact."), 50, "keep_painting");
 
     sizer_page->Add(title_general_settings, 0, wxEXPAND, 0);
     sizer_page->Add(item_language, 0, wxTOP, FromDIP(3));
@@ -1514,6 +1523,7 @@ wxWindow* PreferencesDialog::create_general_page()
     sizer_page->Add(title_develop_mode, 0, wxTOP | wxEXPAND, FromDIP(20));
     sizer_page->Add(item_develop_mode, 0, wxTOP, FromDIP(3));
     sizer_page->Add(item_skip_ams_blacklist_check, 0, wxTOP, FromDIP(3));
+    sizer_page->Add(item_keep_painting, 0, wxTOP, FromDIP(3));
 
 
     sizer_page->Add(title_user_experience, 0, wxTOP, FromDIP(20));

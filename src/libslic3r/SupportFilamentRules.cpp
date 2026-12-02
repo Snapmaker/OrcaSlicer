@@ -1,6 +1,6 @@
 #include "SupportFilamentRules.hpp"
 
-#include "libslic3r/AllowlistManager.hpp"
+#include "libslic3r/FilamentRulesManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -237,8 +237,8 @@ SupportFilamentRules SupportFilamentRules::from_lists(const std::vector<std::str
 const SupportFilamentRules& SupportFilamentRules::instance()
 {
     static const SupportFilamentRules rules = [] {
-        AllowlistManager& manager = AllowlistManager::instance();
-        const auto         to_vector = [](const AllowlistManager::StringList& list) {
+        FilamentRulesManager& manager = FilamentRulesManager::instance();
+        const auto            to_vector = [](const FilamentRulesManager::StringList& list) {
             return std::vector<std::string>(list.begin(), list.end());
         };
 

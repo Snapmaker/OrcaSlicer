@@ -1053,6 +1053,16 @@ int CLI::run(int argc, char **argv)
     // instruct the window manager to fall back to X server mode.
     ::setenv("GDK_BACKEND", "x11", /* replace */ true);
 
+    const char *x_display = ::getenv("DISPLAY");
+    if (x_display == nullptr || *x_display == '\0') {
+        if (::getenv("WAYLAND_DISPLAY") != nullptr)
+            fprintf(stderr, "Error: no X11 display found. Please install Xwayland.\n");
+        else
+            fprintf(stderr, "Error: no X11 display found (DISPLAY is not set). "
+                            "Snapmaker Orca requires an X11 (Xorg) or Wayland+Xwayland session.\n");
+        return -1;
+    }
+
     // Also on Linux, we need to tell Xlib that we will be using threads,
     // lest we crash when we fire up GStreamer.
     XInitThreads();

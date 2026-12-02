@@ -48,6 +48,7 @@ Visit our GitHub Releases page for the latest stable version of Snapmaker Slicer
 **Linux (Ubuntu)**:
  1. If you run into trouble executing it, try this command in the terminal:  
     `chmod +x /path_to_appimage/Snapmaker_Orca_Linux.AppImage`
+ 2. Snapmaker Orca runs as an X11 application. On a Wayland session, install Xwayland.
     
 # How to compile
 - Windows 64-bit  

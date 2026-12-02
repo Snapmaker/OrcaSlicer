@@ -597,6 +597,100 @@ stage_snapmaker_control() {
     echo -e "${GREEN}Staged resources/${cli}${NC}"
 }
 
+# gitlab_vendor.ref is key=value. No file, or an empty commitid,
+# uses the tip of vendor main. branch=main with a commitid checks
+# out that commit on main. Unknown keys are ignored.
+load_gitlab_vendor_pin() {
+    local root="$1"
+    local ref_file="${root}/gitlab_vendor.ref"
+    local line key value commit_len
+    VENDOR_PIN_BRANCH="main"
+    VENDOR_PIN_COMMIT=""
+    if [ ! -f "${ref_file}" ]; then
+        return 0
+    fi
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%%#*}"
+        line="$(printf '%s' "${line}" | tr -d '[:space:]')"
+        [ -z "${line}" ] && continue
+        case "${line}" in
+            *=*) ;;
+            *)
+                echo "Invalid gitlab_vendor.ref line '${line}'. Expected key=value." >&2
+                exit 1
+                ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "${key}" in
+            branch) VENDOR_PIN_BRANCH="${value}" ;;
+            commitid) VENDOR_PIN_COMMIT="${value}" ;;
+        esac
+    done < "${ref_file}"
+    case "${VENDOR_PIN_BRANCH}" in
+        ""|-*|.*|*..*|/*|*/|*//*|*[!A-Za-z0-9._/-]*)
+            echo "Invalid vendor branch '${VENDOR_PIN_BRANCH}' in gitlab_vendor.ref." >&2
+            exit 1
+            ;;
+    esac
+    if [ -n "${VENDOR_PIN_COMMIT}" ]; then
+        case "${VENDOR_PIN_COMMIT}" in
+            *[!0-9a-fA-F]*)
+                echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+                exit 1
+                ;;
+        esac
+        commit_len="$(printf '%s' "${VENDOR_PIN_COMMIT}" | wc -c | tr -d '[:space:]')"
+        if [ "${commit_len}" -lt 7 ] || [ "${commit_len}" -gt 40 ]; then
+            echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+            exit 1
+        fi
+    fi
+}
+
+pin_gitlab_vendor_checkout() {
+    local dir="$1"
+    local branch="$2"
+    local commit="$3"
+    local branch_tip
+
+    pushd "${dir}" > /dev/null
+
+    # A plain fetch never changes an existing clone's depth.
+    git fetch origin "${branch}"
+    branch_tip="$(git rev-parse FETCH_HEAD)"
+
+    if [ -z "${commit}" ]; then
+        git checkout -f --detach "${branch_tip}"
+        echo -e "${GREEN}vendor: ${branch} @ ${branch_tip}${NC}"
+        popd > /dev/null
+        return 0
+    fi
+
+    # A shallow clone can only verify ancestry inside its fetched window.
+    if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+       ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+        if [ ! -f .git/shallow ]; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+        echo -e "${YELLOW}vendor: deepening the shallow clone to verify ${commit}${NC}"
+        git fetch --unshallow origin "${branch}"
+        branch_tip="$(git rev-parse FETCH_HEAD)"
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+           ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+    fi
+
+    commit="$(git rev-parse "${commit}^{commit}")"
+    # Detach instead of reset: a pinned build must not move a local branch ref.
+    git checkout -f --detach "${commit}"
+    echo -e "${GREEN}vendor commitid on ${branch}: ${commit}${NC}"
+    popd > /dev/null
+}
+
 pack_flatpak() {
     echo -e "${BLUE}===== Flatpak =====${NC}"
     init_snapmaker_profiles
@@ -617,22 +711,34 @@ pack_flatpak() {
         exit 1
     fi
 
-    # Clone gitlab vendor for DL_CACHE deps (used by gitlab manifest).
-    # --flatpak-force-clean only removed the flatpak build/cache dirs, so an
-    # existing gitlab_vendor was reused and never picked up new deps (e.g. GMP).
+    # Clone gitlab vendor. The GitLab manifest builds gitlab_vendor/gitlab_deps
+    # and copies gitlab_deps_src from this checkout. DL_CACHE archives are the
+    # flatpak file sources. --flatpak-force-clean only removed the flatpak
+    # build/cache dirs, so an existing gitlab_vendor was reused and never
+    # picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
+        local vendor_url
+        load_gitlab_vendor_pin "$REPO_DIR"
+        vendor_url="http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git"
+        echo -e "${YELLOW}gitlab vendor branch: ${VENDOR_PIN_BRANCH}${NC}"
+        echo -e "${YELLOW}gitlab vendor commitid: ${VENDOR_PIN_COMMIT:-main tip}${NC}"
         if [[ "$FLATPAK_FORCE_CLEAN" == true && -d "$REPO_DIR/gitlab_vendor" ]]; then
             echo -e "${YELLOW}Removing gitlab_vendor (--flatpak-force-clean)...${NC}"
             rm -rf "$REPO_DIR/gitlab_vendor"
         fi
-        if [[ ! -d "$REPO_DIR/gitlab_vendor" ]]; then
-            echo -e "${YELLOW}Cloning gitlab vendor for Flatpak deps...${NC}"
-            git clone --depth 1 "http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git" "$REPO_DIR/gitlab_vendor" || {
+        if [[ ! -d "$REPO_DIR/gitlab_vendor/.git" ]]; then
+            rm -rf "$REPO_DIR/gitlab_vendor"
+            echo -e "${YELLOW}Cloning gitlab vendor (${VENDOR_PIN_BRANCH}) for Flatpak deps...${NC}"
+            git clone --depth 1 -b "${VENDOR_PIN_BRANCH}" "${vendor_url}" "$REPO_DIR/gitlab_vendor" || {
                 echo -e "${RED}Failed to clone gitlab vendor${NC}"
                 exit 1
             }
-        else
-            echo -e "${GREEN}gitlab vendor already exists${NC}"
+        fi
+        if [[ ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/CMakeLists.txt" \
+            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps_src" \
+            || ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz" ]]; then
+            echo -e "${RED}gitlab_vendor is missing gitlab_deps, gitlab_deps_src, or the Assimp archive${NC}"
+            exit 1
         fi
     fi
 
@@ -704,6 +810,7 @@ pack_flatpak() {
         rm -f "${FLATPAK_LOCAL_MANIFEST}"
         rm -rf "${FLATPAK_LOCAL_STUBS_DIR}"
     }
+    trap cleanup_flatpak_artifacts EXIT
 
     local MANIFEST_TO_USE="$MANIFEST_REL"
 
@@ -830,6 +937,10 @@ EOF
     [[ "$FLATPAK_ENABLE_CCACHE" == true ]] && BUILDER_ARGS+=(--ccache)
 
     echo -e "${BLUE}Running flatpak-builder (sandbox compile; often 30+ minutes)...${NC}"
+    # The manifest forwards this host variable through build-options.secret-env.
+    if [[ -z "${SNAP_LOG_PUBLIC_HMAC_SECRET:-}" ]]; then
+        echo -e "${YELLOW}SNAP_LOG_PUBLIC_HMAC_SECRET is empty; SnapLog upload will be disabled${NC}"
+    fi
     flatpak-builder "${BUILDER_ARGS[@]}" "$FLATPAK_BUILD_DIR/build-dir" "$MANIFEST_TO_USE"
 
     if [[ ! -d "$FLATPAK_BUILD_DIR/repo" ]]; then

@@ -54,6 +54,7 @@ namespace pt = boost::property_tree;
 #include "U1EntryConversion.hpp"
 #include "u1c/error.hpp"
 #include "nlohmann/json.hpp"
+#include "libslic3r/MixedFilament/Serialization.hpp"
 
 #include "TextConfiguration.hpp"
 #include "EmbossShape.hpp"
@@ -1152,6 +1153,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         //BBS: add plate data related logic
         // add backup & restore logic
+        void _extract_mixed_filaments_from_archive(mz_zip_archive& archive, DynamicPrintConfig& config);
         bool _load_model_from_file(std::string filename, Model& model, PlateDataPtrs& plate_data_list, std::vector<Preset*>& project_presets, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Import3mfProgressFn proFn = nullptr,
             BBLProject* project = nullptr, int plate_id = 0);
         bool _is_svg_shape_file(const std::string &filename) const;
@@ -1411,6 +1413,24 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             result = false;
         }
         is_bbl_3mf = m_is_bbl_3mf;
+
+        if (result && (!m_bambuslicer_generator_version || *m_bambuslicer_generator_version < Semver(2, 5, 0))) {
+            // Legacy feature-filament migration: map the legacy default "1" to "0" ("Default")
+            // across the project settings, the embedded preset copies and every object/part/
+            // layer-range config of the imported model. Explicit values > 1 are preserved.
+            migrate_legacy_feature_filament_default(config);
+            for (Preset* preset : project_presets) {
+                if (preset != nullptr)
+                    migrate_legacy_feature_filament_default(preset->config);
+            }
+            for (ModelObject* model_object : model.objects) {
+                migrate_legacy_feature_filament_default(model_object->config);
+                for (ModelVolume* model_volume : model_object->volumes)
+                    migrate_legacy_feature_filament_default(model_volume->config);
+                for (auto& range : model_object->layer_config_ranges)
+                    migrate_legacy_feature_filament_default(range.second);
+            }
+        }
         if (m_bambuslicer_generator_version)
             file_version = *m_bambuslicer_generator_version;
         // save for restore
@@ -1567,6 +1587,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
         }
+
+        _extract_mixed_filaments_from_archive(archive, config);
 
         //BBS: load the plate info into plate_data_list
         std::map<int, PlateData*>::iterator it = m_plater_data.begin();
@@ -1966,12 +1988,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 else if (!dont_load_config && boost::algorithm::istarts_with(name, METADATA_DIR) && boost::algorithm::iends_with(name, THUMBNAIL_EXTENSION)) {
                     //BBS parsing pattern thumbnail and plate thumbnails
                     _extract_file_from_archive(archive, stat);
-                }
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, METADATA_DIR) && boost::algorithm::iends_with(name, CALIBRATION_INFO_EXTENSION)) {
+                } else if (boost::algorithm::iequals(name, MIXED_FILAMENTS_3MF_PATH)) {
+                    // Read after project settings, regardless of ZIP entry order.
+                } else if (!dont_load_config && boost::algorithm::istarts_with(name, METADATA_DIR) &&
+                           boost::algorithm::iends_with(name, CALIBRATION_INFO_EXTENSION)) {
                     //BBS parsing pattern config files
                     _extract_file_from_archive(archive, stat);
-                }
-                else {
+                } else {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", %1% skipped, already parsed or a directory or not supported\n")%name;
                 }
                 if (U1EntryConversion::instance().failed()) {
@@ -1979,6 +2002,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
         }
+
+        if (!dont_load_config)
+            _extract_mixed_filaments_from_archive(archive, config);
 
         lock.close();
         // Release the conversion plan and preset tables after all ZIP reads finish.
@@ -2627,6 +2653,62 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return;
             }
             ConfigBase::load_from_gcode_string_legacy(config, buffer.data(), config_substitutions);
+        }
+    }
+
+    void _BBS_3MF_Importer::_extract_mixed_filaments_from_archive(mz_zip_archive& archive, DynamicPrintConfig& config)
+    {
+        try {
+            std::optional<mz_uint> entry;
+            for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&archive); ++i) {
+                mz_zip_archive_file_stat stat;
+                if (!mz_zip_reader_file_stat(&archive, i, &stat))
+                    throw std::runtime_error("Cannot read archive directory");
+                std::string name(stat.m_filename);
+                std::replace(name.begin(), name.end(), '\\', '/');
+                if (!boost::algorithm::iequals(name, MIXED_FILAMENTS_3MF_PATH))
+                    continue;
+                if (entry)
+                    throw std::runtime_error("Duplicate mixed-filament JSON entries");
+                entry = i;
+            }
+            if (!entry)
+                return; // Old project: keep its legacy recipes unchanged.
+
+            mz_zip_archive_file_stat stat;
+            if (!mz_zip_reader_file_stat(&archive, *entry, &stat))
+                throw std::runtime_error("Cannot read mixed-filament JSON entry");
+            std::string json(static_cast<size_t>(stat.m_uncomp_size), '\0');
+            if (!mz_zip_reader_extract_to_mem(&archive, *entry, json.data(), json.size(), 0))
+                throw std::runtime_error("Cannot extract mixed-filament JSON");
+            auto definitions = deserialize_mixed_filaments_json(json, physical_filament_count_from_project_config(config));
+            // The existing GUI/config pipeline consumes compact rows. Replace
+            // that transport value only after the authoritative JSON validates.
+            for (auto& definition : definitions) {
+                auto& recipe = definition.recipe;
+                if (!recipe.manual_pattern)
+                    continue;
+                // Older projects can use physical slots 1/2 outside A/B after a slot deletion.
+                // Compact rows reserve these tokens for A/B, so retain the saved blend in that case.
+                const auto pair                 = recipe.blend.primary_pair_or();
+                const auto unrepresentable_slot = [&](const MixedFilamentPhysicalRef& ref) {
+                    return ref.id <= 2 && ref.id != pair.component_a.id && ref.id != pair.component_b.id;
+                };
+                const auto& groups = recipe.manual_pattern->groups;
+                if (std::any_of(groups.begin(), groups.end(),
+                                [&](const auto& group) { return std::any_of(group.begin(), group.end(), unrepresentable_slot); })) {
+                    BOOST_LOG_TRIVIAL(warning) << "Mixed filament recipe " << definition.identity.stable_id
+                                               << " refers to physical slot 1 or 2 outside its primary pair (" << pair.component_a.id
+                                               << ", " << pair.component_b.id
+                                               << "). Dropping its manual pattern and using its saved blend percentages.";
+                    recipe.manual_pattern.reset();
+                    recipe.kind = MixedFilamentRecipeKind::WeightedBlend;
+                }
+            }
+            config.set_key_value("mixed_filament_definitions", new ConfigOptionString(mixed_filaments_to_legacy(definitions)));
+        } catch (const std::exception& e) {
+            // Preserve the reason through Model::read_from_archive to the GUI.
+            throw Slic3r::RuntimeError(std::string("Unable to load ") + MIXED_FILAMENTS_3MF_PATH + ": " + e.what());
         }
     }
 
@@ -6491,6 +6573,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         stream << " <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n";
         stream << " <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n";
         stream << " <Default Extension=\"png\" ContentType=\"image/png\"/>\n";
+        stream << " <Default Extension=\"json\" ContentType=\"application/json\"/>\n";
         stream << " <Default Extension=\"gcode\" ContentType=\"text/x.gcode\"/>\n";
         stream << "</Types>";
 
@@ -7702,10 +7785,38 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     //BBS: add project config file logic for new json format
     bool _BBS_3MF_Exporter::_add_project_config_file_to_archive(mz_zip_archive& archive, const DynamicPrintConfig &config, Model& model)
     {
-        const std::string& temp_path = model.get_backup_path();
-        std::string temp_file = temp_path + std::string("/") + "_temp_1.config";
-        config.save_to_json(temp_file, std::string("project_settings"), std::string("project"), std::string(Snapmaker_VERSION));
-        return _add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, temp_file);
+        // A recipe that cannot be written as JSON must not block saving the project.
+        // The legacy rows are then saved untouched and the JSON is omitted, which loads
+        // like a project from before the JSON existed. Every recipe keeps its position,
+        // so mixed filament IDs and the paint that refers to them do not move.
+        DynamicPrintConfig compatible_config(config);
+        std::string        json;
+        try {
+            const size_t physical_count  = physical_filament_count_from_project_config(config);
+            size_t       unreadable_rows = 0;
+            const auto   definitions     = mixed_filaments_from_project_config(config, physical_count, &unreadable_rows);
+            std::string  text            = serialize_mixed_filaments_json(definitions, physical_count);
+            std::string  legacy_rows     = mixed_filaments_to_legacy(definitions);
+            if (unreadable_rows > 0)
+                // The application ignores these rows already. Dropping them keeps one from
+                // coming back, and shifting later IDs, if its filament is added again.
+                BOOST_LOG_TRIVIAL(warning) << "Saving mixed filaments: dropped " << unreadable_rows << " unreadable legacy recipe row(s)";
+            compatible_config.set_key_value("mixed_filament_definitions", new ConfigOptionString(std::move(legacy_rows)));
+            json = std::move(text);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << "Mixed filament recipes cannot be written as " << MIXED_FILAMENTS_3MF_PATH << " (" << e.what()
+                                       << "); saving the legacy recipe rows only";
+        }
+
+        const std::string temp_file = model.get_backup_path() + "/_temp_1.config";
+        compatible_config.save_to_json(temp_file, "project_settings", "project", Snapmaker_VERSION);
+        if (!_add_file_to_archive(archive, BBS_PROJECT_CONFIG_FILE, temp_file))
+            return false;
+        if (!json.empty() && !mz_zip_writer_add_mem(&archive, MIXED_FILAMENTS_3MF_PATH, json.data(), json.size(), MZ_DEFAULT_COMPRESSION)) {
+            add_error(std::string("Unable to write ") + MIXED_FILAMENTS_3MF_PATH);
+            return false;
+        }
+        return true;
     }
 
     //BBS: add project embedded preset files

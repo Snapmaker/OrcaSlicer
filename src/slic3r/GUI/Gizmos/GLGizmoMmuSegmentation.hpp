@@ -127,6 +127,9 @@ protected:
     // Minimal context for gradient rendering; only physical_colors is used
     MixedFilamentDisplayContext       m_mixed_display_context;
 
+    bool m_rectangle_mask_active = false;
+    bool m_polygon_mask_active   = false;
+
     static const constexpr float      CursorRadiusMin = 0.1f; // cannot be zero
 
 private:
@@ -136,6 +139,8 @@ private:
     void update_model_object() override;
     //BBS: add logic to distinguish the first_time_update and later_update
     void update_from_model_object(bool first_update = false) override;
+    void select_paint_tool(wchar_t tool);
+    void cancel_mask_gesture();
     void tool_changed(wchar_t old_tool, wchar_t new_tool);
 
     void on_opening() override;

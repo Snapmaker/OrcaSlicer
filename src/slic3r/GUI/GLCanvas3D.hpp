@@ -2,13 +2,18 @@
 #define slic3r_GLCanvas3D_hpp_
 
 #include <stddef.h>
+#include <array>
 #include <memory>
 #include <chrono>
 #include <cstdint>
+#include <array>
+#include <optional>
 
 #include "GLToolbar.hpp"
+#include "GLPickingBuffer.hpp"
 #include "Event.hpp"
 #include "Selection.hpp"
+#include "ThumbnailView.hpp"     // ThumbnailView enum (kept lightweight, separate from this header)
 #include "Gizmos/GLGizmosManager.hpp"
 #include "GUI_ObjectLayers.hpp"
 #include "GLSelectionRectangle.hpp"
@@ -29,6 +34,7 @@ class wxSizeEvent;
 class wxIdleEvent;
 class wxKeyEvent;
 class wxMouseEvent;
+class wxMouseCaptureLostEvent;
 class wxTimerEvent;
 class wxPaintEvent;
 class wxGLCanvas;
@@ -55,7 +61,10 @@ namespace CustomGCode { struct Item; }
 namespace GUI {
 
 class Bed3D;
+class GLSubTextureBindRenderer;
+class GLToolbarBackgroundTextureCache;
 class PartPlateList;
+class SoftShadowRenderer;
 
 #if ENABLE_RETINA_GL
 class RetinaHelper;
@@ -339,6 +348,10 @@ class GLCanvas3D
         bool dragging;
         Vec2d position;
         Vec3d scene_position;
+        // Actual Volume surface hit used to validate drag initiation.
+        Vec3d volumeHitPosition;
+        // Volume index associated with volumeHitPosition, or -1 when unavailable.
+        int volumeHitIndex;
         Drag drag;
         bool ignore_left_up;
         bool ignore_right_up;
@@ -382,7 +395,8 @@ class GLCanvas3D
         ObjectClashed,
         GCodeConflict,
         ToolHeightOutside,
-        SpiralLiftNearBoundary  // Snapmaker: 螺旋抬升靠近边界警告
+        SpiralLiftNearBoundary,
+        MixUsePLAAndPETG
     };
 
     class RenderStats
@@ -508,10 +522,97 @@ public:
     int GetHoverId();
 
 private:
+    enum class EPickingQueryStatus : uint8_t
+    {
+        Hit,
+        NoHit,
+        Unavailable
+    };
+
+    struct VolumePickResult
+    {
+        EPickingQueryStatus status{EPickingQueryStatus::Unavailable};
+        SceneRaycaster::HitResult hit;
+        // Center coordinate of the selected framebuffer pixel in top-left screen space.
+        Vec2d samplePosition{Vec2d::Zero()};
+        // Squared framebuffer-pixel distance from the mouse center.
+        int screenDistanceSquared{0};
+        float depth{1.0f};
+    };
+
+    struct PickingPassResult
+    {
+        SceneRaycaster::HitResult hit;
+        // Mouse-ray position used as the drag interaction anchor.
+        Vec3d interactionPosition{Vec3d(DBL_MAX, DBL_MAX, DBL_MAX)};
+    };
+
+    /** @brief Rendering paths available for the selected-object highlight. */
+    enum class ESelectionHighlightMode : unsigned char
+    {
+        Disabled,
+        UnifiedFramebuffer,
+        StencilFallback
+    };
+
+    /** @brief GPU resources shared by the selection Mask, Edge, Glow and Composite passes. */
+    struct SelectionHighlightResources
+    {
+        unsigned int fullResolutionMaskFramebuffer{ 0 };
+        unsigned int fullResolutionMaskTexture{ 0 };
+        unsigned int maskFramebuffer{ 0 };
+        unsigned int maskTexture{ 0 };
+        unsigned int edgeBlurPingPongFramebuffer{ 0 };
+        unsigned int edgeBlurPingPongTexture{ 0 };
+        unsigned int edgeFramebuffer{ 0 };
+        unsigned int edgeTexture{ 0 };
+        unsigned int glowBlurPingPongFramebuffer{ 0 };
+        unsigned int glowBlurPingPongTexture{ 0 };
+        unsigned int glowFramebuffer{ 0 };
+        unsigned int glowTexture{ 0 };
+        unsigned int fullResolutionWidth{ 0 };
+        unsigned int fullResolutionHeight{ 0 };
+        unsigned int width{ 0 };
+        unsigned int height{ 0 };
+    };
+
+    /** @brief Persistent framebuffer resources containing the static View3D scene color and depth. */
+    struct SceneCacheResources
+    {
+        unsigned int framebuffer{ 0 };
+        unsigned int colorRenderbuffer{ 0 };
+        unsigned int depthStencilRenderbuffer{ 0 };
+        unsigned int width{ 0 };
+        unsigned int height{ 0 };
+        int samples{ 0 };
+    };
+
+    /** @brief Parameters shared by cached and legacy View3D main-scene rendering. */
+    struct MainSceneRenderParams
+    {
+        bool onlyCurrent{ false };
+        bool onlyBody{ false };
+        bool showAxes{ true };
+        bool noPartplate{ false };
+        bool showGrid{ true };
+        int hoverPlateId{ -1 };
+        bool softShadowsVisible{ false };
+    };
+
+    /** @brief Data-driven symmetric samples for one Gaussian blur pass. */
+    struct GaussianSampleKernel
+    {
+        float centerWeight{ 1.0f };
+        std::array<float, 4> sampleOffsets{};
+        std::array<float, 4> sampleWeights{};
+        int symmetricSampleCount{ 0 };
+    };
+
     bool m_is_dark = false;
     wxGLCanvas* m_canvas;
     wxGLContext* m_context;
     SceneRaycaster m_scene_raycaster;
+    GLPickingBuffer m_pickingBuffer;
     Bed3D &m_bed;
     std::map<std::string, wxString> m_assembly_view_desc;
 #if ENABLE_RETINA_GL
@@ -530,6 +631,8 @@ private:
     mutable IMToolbar m_sel_plate_toolbar;
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
+    std::unique_ptr<GLToolbarBackgroundTextureCache> m_toolbarBackgroundTextureCache;
+    std::unique_ptr<GLSubTextureBindRenderer> m_subTextureBindRenderer;
     mutable float m_paint_toolbar_width;
 
     //BBS: add canvas type for assemble view usage
@@ -561,15 +664,21 @@ private:
 
     // Screen is only refreshed from the OnIdle handler if it is dirty.
     bool m_dirty;
+    // Requests a frame that may reuse the cached main scene.
+    bool m_overlayDirty{ false };
     bool m_initialized;
     //BBS: add flag to controll rendering
     bool m_render_preview{ true };
     bool m_enable_render { true };
     bool m_apply_zoom_to_volumes_filter;
     bool m_picking_enabled;
+    // Invalidated by viewport, camera, pickable Volume, clipping, or active LOD changes.
+    bool m_pickingBufferDirty;
     bool m_moving_enabled;
     bool m_dynamic_background_enabled;
     bool m_multisample_allowed;
+    bool m_selectionFramebufferAvailable{ false };
+    bool m_stencilFallbackAvailable{ false };
     bool m_moving;
     bool m_tab_down;
     bool m_camera_movement;
@@ -605,6 +714,26 @@ private:
     Tooltip m_tooltip;
     bool m_tooltip_enabled{ true };
     Slope m_slope;
+
+    SelectionHighlightResources m_selectionHighlightResources;
+    // Created lazily on the first frame that shows soft shadows
+    std::unique_ptr<SoftShadowRenderer> _softShadowRenderer;
+    SceneCacheResources m_sceneCacheResources;
+    // Identifies the selection membership represented by the cached highlight textures.
+    Selection::IndicesList m_selectionHighlightVolumeIndices;
+    bool m_sceneCacheValid{ false };
+    // Avoids glGetError on the hot path after each Scene Cache copy direction has been validated.
+    bool m_sceneCacheCaptureValidated{ false };
+    bool m_sceneCachePresentValidated{ false };
+    // Defers cache capture while short-lived camera input is producing consecutive FullScene frames.
+    bool m_sceneCacheCaptureDeferred{ false };
+    bool m_selectionHighlightValid{ false };
+    // Suppresses repeated resource allocation attempts for a framebuffer specification that already failed.
+    unsigned int m_sceneCacheFailedWidth{ 0 };
+    unsigned int m_sceneCacheFailedHeight{ 0 };
+    int m_sceneCacheFailedSamples{ -1 };
+    unsigned int m_selectionHighlightFailedWidth{ 0 };
+    unsigned int m_selectionHighlightFailedHeight{ 0 };
 
     OrientSettings m_orient_settings_fff, m_orient_settings_sla;
 
@@ -717,7 +846,7 @@ public:
     bool is_initialized() const { return m_initialized; }
 
     void set_context(wxGLContext* context) { m_context = context; }
-    void set_type(ECanvasType type) { m_canvas_type = type; }
+    void set_type(ECanvasType type) { if (m_canvas_type != type) InvalidateSceneAndPickingCaches(); m_canvas_type = type; }
     ECanvasType get_canvas_type() { return m_canvas_type; }
 
     wxGLCanvas* get_wxglcanvas() { return m_canvas; }
@@ -746,7 +875,13 @@ public:
     }
 
     float get_explosion_ratio() { return m_explosion_ratio; }
-    void reset_explosion_ratio() { m_explosion_ratio = 1.0; }
+    void reset_explosion_ratio() {
+        if (m_explosion_ratio != 1.0f) {
+            InvalidateSceneAndPickingCaches();
+            m_dirty = true;
+        }
+        m_explosion_ratio = 1.0f;
+    }
     void on_change_color_mode(bool is_dark, bool reinit = true);
     const bool get_dark_mode_status() { return m_is_dark; }
     void set_as_dirty();
@@ -801,17 +936,32 @@ public:
         {
             m_clipping_planes[id] = plane;
             m_sla_caps[id].reset();
+            InvalidatePickingBuffer();
+            InvalidateSceneCache();
+            m_dirty = true;
         }
     }
     void reset_clipping_planes_cache() { m_sla_caps[0].triangles.clear(); m_sla_caps[1].triangles.clear(); }
-    void set_use_clipping_planes(bool use) { m_use_clipping_planes = use; }
+    void set_use_clipping_planes(bool use) {
+        InvalidateSceneAndPickingCaches();
+        m_dirty = true;
+        m_use_clipping_planes = use;
+    }
 
     bool                                get_use_clipping_planes() const { return m_use_clipping_planes; }
     const std::array<ClippingPlane, 2> &get_clipping_planes() const { return m_clipping_planes; };
 
-    void set_use_color_clip_plane(bool use) { m_volumes.set_use_color_clip_plane(use); }
-    void set_color_clip_plane(const Vec3d& cp_normal, double offset) { m_volumes.set_color_clip_plane(cp_normal, offset); }
-    void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) { m_volumes.set_color_clip_plane_colors(colors); }
+    void set_use_color_clip_plane(bool use) { m_volumes.set_use_color_clip_plane(use); InvalidateSceneCache(); m_dirty = true; }
+    void set_color_clip_plane(const Vec3d& cp_normal, double offset) {
+        m_volumes.set_color_clip_plane(cp_normal, offset);
+        InvalidateSceneCache();
+        m_dirty = true;
+    }
+    void set_color_clip_plane_colors(const std::array<ColorRGBA, 2>& colors) {
+        m_volumes.set_color_clip_plane_colors(colors);
+        InvalidateSceneCache();
+        m_dirty = true;
+    }
 
     void set_show_world_axes(bool flag) { m_show_world_axes = flag; }
     void refresh_camera_scene_box();
@@ -841,6 +991,7 @@ public:
     void _update_select_plate_toolbar_stats_item(bool force_selected = false);
     void reset_select_plate_toolbar_selection();
     void enable_select_plate_toolbar(bool enable);
+    void invalidate_select_plate_toolbar();
     void enable_assemble_view_toolbar(bool enable);
     void enable_return_toolbar(bool enable);
     void enable_separator_toolbar(bool enable);
@@ -855,6 +1006,7 @@ public:
     void zoom_to_gcode();
     //BBS -1 for current plate
     void zoom_to_plate(int plate_idx = -1);
+    void ZoomToFit();
     void select_view(const std::string& direction);
     //BBS: add part plate related logic
     void select_plate();
@@ -875,7 +1027,7 @@ public:
 
     bool is_dragging() const { return m_gizmos.is_dragging() || m_moving; }
 
-    void render(bool only_init = false);
+    void render(bool only_init = false, bool overlayOnly = false);
     bool is_rendering_enabled()
     {
         return m_enable_render;
@@ -898,17 +1050,38 @@ public:
                                  bool                      use_top_view = false,
                                  bool                      for_picking  = false,
                                  bool                      ban_light    = false);
+    void render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
+                                 const GLVolumeCollection &volumes,
+                                 std::vector<ColorRGBA>&   extruder_colors,
+                                 Camera::EType             camera_type,
+                                 bool                      use_top_view = false,
+                                 bool                      for_picking  = false,
+                                 bool                      ban_light    = false);
+    // New named-viewpoint overload (pure addition; existing overloads above are unchanged).
+    // The 8th param is ThumbnailView (scoped enum) vs the bool use_top_view of the overloads
+    // above — overload resolution picks this one only when a ThumbnailView is passed, so the
+    // ~21 existing call sites that pass bool/omit are unaffected.
+    // Note: this overload forces use_top_view=false internally, so ThumbnailView::Top routes
+    // through the named-view algorithm in render_thumbnail_internal, NOT the legacy
+    // use_top_view=true branch. See ThumbnailView.hpp for the framing implications.
+    void render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
+                                 const GLVolumeCollection &volumes,
+                                 std::vector<ColorRGBA>&   extruder_colors,
+                                 Camera::EType             camera_type,
+                                 ThumbnailView             view,
+                                 bool                      for_picking  = false,
+                                 bool                      ban_light    = false);
     static void render_thumbnail_internal(ThumbnailData& thumbnail_data, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, ModelObjectPtrs& model_objects,
         const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
-        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false);
+        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false, ThumbnailView view = ThumbnailView::Iso);
     // render thumbnail using an off-screen framebuffer
     static void render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
         PartPlateList& partplate_list, ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
-        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false);
+        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false, ThumbnailView view = ThumbnailView::Iso);
     // render thumbnail using an off-screen framebuffer when GLEW_EXT_framebuffer_object is supported
     static void render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params,
         PartPlateList& partplate_list, ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors,
-        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false);
+        GLShaderProgram* shader, Camera::EType camera_type, bool use_top_view = false, bool for_picking = false, bool ban_light = false, ThumbnailView view = ThumbnailView::Iso);
 
     //BBS use gcoder viewer render calibration thumbnails
     void render_calibration_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params);
@@ -937,8 +1110,8 @@ public:
     std::vector<CustomGCode::Item>& get_custom_gcode_per_print_z() { return m_gcode_viewer.get_custom_gcode_per_print_z(); }
     size_t get_gcode_extruders_count() { return m_gcode_viewer.get_extruders_count(); }
 
-    std::vector<int> load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs);
-    std::vector<int> load_object(const Model& model, int obj_idx);
+    std::vector<int> load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs, bool lodEnabled = true);
+    std::vector<int> load_object(const Model& model, int obj_idx, bool lodEnabled = true);
 
     void mirror_selection(Axis axis);
 
@@ -950,7 +1123,7 @@ public:
     void set_shells_on_previewing(bool is_preview) { m_gcode_viewer.set_shells_on_preview(is_preview); }
 
     //BBS: add only gcode mode
-    void load_gcode_preview(const GCodeProcessorResult& gcode_result, const std::vector<std::string>& str_tool_colors, bool only_gcode);
+    void load_gcode_preview(const GCodeProcessorResult& gcode_result, const std::vector<std::string>& str_tool_colors, bool only_gcode, bool skip_toolpaths = false);
     void refresh_gcode_preview_render_paths();
     void set_gcode_view_preview_type(GCodeViewer::EViewType type) { return m_gcode_viewer.set_view_type(type); }
     GCodeViewer::EViewType get_gcode_view_preview_type() const { return m_gcode_viewer.get_view_type(); }
@@ -968,6 +1141,7 @@ public:
     void on_render_timer(wxTimerEvent& evt);
     void on_set_color_timer(wxTimerEvent& evt);
     void on_mouse(wxMouseEvent& evt);
+    void OnMouseCaptureLost(wxMouseCaptureLostEvent& event);
     void on_gesture(wxGestureEvent& evt);
     void on_paint(wxPaintEvent& evt);
     void on_set_focus(wxFocusEvent& evt);
@@ -997,6 +1171,8 @@ public:
     void do_mirror(const std::string& snapshot_type);
 
     void update_gizmos_on_off_state();
+    /** @brief Refreshes gizmo state after a pure selection change without invalidating the main scene. */
+    void UpdateGizmosForSelectionChange();
     void reset_all_gizmos() { m_gizmos.reset_all_states(); }
 
     void handle_sidebar_focus_event(const std::string& opt_key, bool focus_on);
@@ -1137,9 +1313,75 @@ public:
     Vec3d _mouse_to_3d(const Point& mouse_pos, float* z = nullptr);
 
     bool make_current_for_postinit();
+    /** Releases painter-owned GL resources while this canvas and the shared context are valid. */
+    bool ReleasePainterGlResources();
 
 private:
     bool _is_shown_on_screen() const;
+
+    const GLTexture* _get_shared_toolbar_background_texture();
+    bool _init_toolbar_background(GLToolbar& toolbar, const BackgroundTexture::Metadata& background_data);
+
+    /** @brief Selects the selection highlight path for the current frame without rendering it. */
+    ESelectionHighlightMode ResolveSelectionHighlightMode();
+
+    /**
+     * @brief Creates or resizes the selection highlight framebuffer resources.
+     * @param canvasSize Physical framebuffer dimensions in pixels.
+     * @return true when the Mask, Edge and Glow framebuffers are ready.
+     */
+    bool EnsureSelectionHighlightResources(const Size& canvasSize);
+
+    /** @brief Renders selected volumes at full resolution and downscales the selection Mask. */
+    bool RenderSelectionHighlightMask();
+
+    /**
+     * @brief Builds a normalized Gaussian kernel expressed in source-texture texels.
+     * @param blurRadius Blur radius in target-framebuffer pixels.
+     * @param sourceExtent Source texture width or height along the blur direction.
+     * @param targetExtent Target framebuffer width or height along the blur direction.
+     * @param outputKernel Generated kernel used by RenderSelectionGaussianPass().
+     * @return true when a valid normalized kernel was generated.
+     */
+    static bool BuildGaussianSampleKernel(float blurRadius, unsigned int sourceExtent,
+                                          unsigned int targetExtent, GaussianSampleKernel& outputKernel);
+
+    /**
+     * @brief Renders one alpha-channel Gaussian blur pass using the currently bound Gaussian shader.
+     * @param targetFramebuffer Framebuffer that receives the blurred texture.
+     * @param sourceTexture Texture whose alpha channel is blurred.
+     * @param renderSize Physical dimensions of the target framebuffer.
+     * @param sampleStepUv Normalized UV distance of one source-texture texel along the blur direction.
+     * @param kernel Normalized symmetric Gaussian samples generated for this pass.
+     * @return true when the pass was rendered successfully.
+     */
+    bool RenderSelectionGaussianPass(unsigned int targetFramebuffer, unsigned int sourceTexture,
+                                     const Size& renderSize, const Vec2f& sampleStepUv,
+                                     const GaussianSampleKernel& kernel);
+
+    /** @brief Generates the main selection edge and its outer Glow from the selection Mask. */
+    bool RenderSelectionOutlineTextures();
+
+    /** @brief Rebuilds all cached textures used by the unified selection highlight. */
+    bool UpdateSelectionHighlightCache();
+
+    /** @brief Composites the linearly upsampled selection Fill and Outline over the main scene. */
+    bool CompositeSelectionHighlight();
+
+    /** @brief Renders an occlusion-independent selection Outline through the default framebuffer stencil. */
+    void RenderSelectionStencilFallback();
+
+    /** @brief Releases all selection highlight framebuffer resources. */
+    void ReleaseSelectionHighlightResources();
+
+    /**
+     * @brief Returns true when soft shadows should be drawn in the current frame.
+     * @param noPartplate True when plates are hidden by the current gizmo.
+     */
+    bool IsSoftShadowVisible(bool noPartplate) const;
+
+    /** @brief Updates the soft shadow cache, or releases it when soft shadows are turned off. */
+    void UpdateSoftShadows(bool shadowsVisible);
 
     void _switch_toolbars_icon_filename();
     bool _init_toolbars();
@@ -1162,10 +1404,57 @@ private:
     void _zoom_to_box(const BoundingBoxf3& box, double margin_factor = DefaultCameraZoomToBoxMarginFactor);
     void _update_camera_zoom(double zoom);
 
-    void _refresh_if_shown_on_screen();
+    void _refresh_if_shown_on_screen(bool overlayOnly = false);
 
-    void _picking_pass();
-    void _rectangular_selection_picking_pass();
+    bool UpdateVolumeClippingState();
+    /** @brief Invalidates only GPU picking content. */
+    void InvalidatePickingBuffer();
+    /** @brief Invalidates only the cached View3D main scene. */
+    void InvalidateSceneCache();
+    /** @brief Invalidates scene and picking caches when both depend on the same mutation. */
+    void InvalidateSceneAndPickingCaches();
+    /** @brief Schedules a frame that may reuse the cached main scene. */
+    void SetOverlayAsDirty();
+    /** @brief Invalidates cached selection highlight data and schedules an overlay frame. */
+    void SetSelectionAsDirty();
+    /** @brief Checks whether the current target and framebuffer format support Scene Cache V1. */
+    bool CanUseSceneCache(const Size& canvasSize, int targetDrawFramebuffer, int& samples) const;
+    /** @brief Creates or reuses Scene Cache framebuffer resources for the requested specification. */
+    bool EnsureSceneCacheResources(const Size& canvasSize, int samples);
+    /** @brief Releases all Scene Cache OpenGL resources. */
+    void ReleaseSceneCacheResources();
+    /** @brief Copies the directly rendered View3D main scene from the window framebuffer into Scene Cache. */
+    bool CaptureSceneCache();
+    /** @brief Copies cached color and depth into the window framebuffer. */
+    bool PresentSceneCache();
+    /** @brief Draws the cacheable View3D scene content directly into the current window framebuffer. */
+    void RenderMainSceneContent(const Camera& camera, const MainSceneRenderParams& params);
+    /**
+     * @brief Shows the hovered plate icon tooltip outside of the cached scene.
+     * @param params Scene params of the current frame.
+     * @param oldPlateHoverId Plate hover id of the previous frame.
+     */
+    void RenderPlateIconTooltip(const MainSceneRenderParams& params, int oldPlateHoverId);
+    /** @brief Draws the selection box after scene presentation with explicit depth and blend state. */
+    void RenderSelectionBoxWithExplicitState();
+    bool RenderPickingBuffer(const Camera& camera);
+    VolumePickResult QueryVolumeFromPickingBuffer(const Vec2d& screenPosition, const Camera& camera, int toleranceRadiusPx);
+    PickingPassResult QueryHybridPickingHit(const Vec2d& screenPosition, const Camera& camera, const ClippingPlane& clippingPlane,
+                                            int volumeToleranceRadiusPx);
+
+    /**
+     * @brief Projects a Volume surface hit onto the original mouse ray using the active drag-plane semantics.
+     */
+    Vec3d ComputeVolumeDragAnchor(const Vec2d& screenPosition, const Vec3d& surfacePosition, const Camera& camera);
+    bool RaycastVolume(int volumeIndex, const Vec2d& screenPosition, const Camera& camera,
+                       const ClippingPlane* clippingPlane, SceneRaycaster::HitResult& hit) const;
+    void ResolveSelectedVolumeOverlap(const Vec2d& screenPosition, const Camera& camera,
+                                      const ClippingPlane& clippingPlane, SceneRaycaster::HitResult& volumeHit) const;
+    void ApplyPickingHit(const SceneRaycaster::HitResult& hit);
+    bool ShouldRenderVolumeForPicking(const GLVolume& volume) const;
+
+    std::optional<PickingPassResult> _picking_pass(bool& sinkingContourSceneChanged);
+    bool _rectangular_selection_picking_pass();
     void _render_background();
     void _render_bed(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool show_axes);
     //BBS: add part plate related logic
@@ -1184,9 +1473,10 @@ private:
     void _check_and_update_toolbar_icon_scale();
     void _render_overlays();
     void _render_style_editor();
-    void _render_volumes_for_picking(const Camera& camera) const;
+    bool _render_volumes_for_picking(const Camera& camera) const;
     void _render_current_gizmo() const;
     void _render_gizmos_overlay();
+    void _render_prepare_top_toolbars();
     void _render_main_toolbar();
     void _render_imgui_select_plate_toolbar();
     void _render_assemble_view_toolbar() const;
@@ -1209,10 +1499,17 @@ private:
     bool _render_orient_menu(float left, float right, float bottom, float top);
     bool _render_arrange_menu(float left, float right, float bottom, float top);
     void _render_3d_navigator();
+    /**
+     * @brief Renders the fit-camera button next to the 3D navigator.
+     * @param left Left position in ImGui screen coordinates.
+     * @param top Top position in ImGui screen coordinates.
+     * @param buttonSize Width and height of the square button.
+     */
+    void RenderFitCameraButton(float left, float top, float buttonSize);
     // render thumbnail using the default framebuffer
     void render_thumbnail_legacy(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, ModelObjectPtrs& model_objects, const GLVolumeCollection& volumes, std::vector<ColorRGBA>& extruder_colors, GLShaderProgram* shader, Camera::EType camera_type);
 
-    void _update_volumes_hover_state();
+    bool _update_volumes_hover_state();
 
     // Convert the screen space coordinate to world coordinate on the bed.
     Vec3d _mouse_to_bed_3d(const Point& mouse_pos);
@@ -1241,6 +1538,9 @@ private:
 
     // generates a warning notification containing the given message
     void _set_warning_notification(EWarning warning, bool state);
+
+    // per-frame PLA/PETG mix check without the full_config() merge (see render())
+    void _update_pla_petg_mix_warning();
 
     bool _is_any_volume_outside() const;
     // Snapmaker: 检查是否有任何 volume 靠近边界（螺旋抬升风险）

@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <system_error>
 #include <regex>
+#include <vector>
 
 #include <boost/system/error_code.hpp>
 #include <boost/algorithm/string.hpp>
@@ -15,7 +16,7 @@
 #include <boost/date_time.hpp>
 #include "boost/date_time/posix_time/ptime.hpp"
 
-#include <openssl/md5.h>
+#include <openssl/evp.h>
 
 #include "libslic3r.h"
 
@@ -89,6 +90,13 @@ extern void disable_multi_threading();
 // Returns the size of physical memory (RAM) in bytes.
 extern size_t total_physical_memory();
 
+// Returns the minimum of (a) available physical RAM and (b) available system
+// commit, whichever is more constraining.  Physical RAM exhaustion triggers
+// page-fault thrashing (unresponsive hang); commit exhaustion triggers OOM
+// crash (malloc returns null).  Taking the min catches both failure modes.
+// Used by the runtime memory guard in PrintBase.hpp.
+extern size_t get_available_physical_memory();
+
 // Set a path with GUI resource files.
 void set_var_dir(const std::string &path);
 // Return a full path to the GUI resource files.
@@ -146,6 +154,15 @@ std::string custom_shapes_dir();
 void set_custom_gcodes_dir(const std::string &path);
 // Return a full path to the system shapes gallery directory.
 const std::string& custom_gcodes_dir();
+
+struct LogExportFile
+{
+    boost::filesystem::path source_path;
+    std::string             archive_name;
+};
+
+// Collect regular log files from the application log directory and the Snapmaker Control log directory.
+std::vector<LogExportFile> collect_log_export_files(const boost::filesystem::path& data_directory);
 
 // Set a path with preset files.
 void set_data_dir(const std::string &path);
@@ -667,7 +684,7 @@ inline std::string get_bbl_remain_time_dhms(float time_in_secs)
     return buffer;
 }
 
-bool bbl_calc_md5(std::string &filename, std::string &md5_out);
+bool bbl_calc_md5(const std::string &filename, std::string &md5_out);
 
 inline std::string filter_characters(const std::string& str, const std::string& filterChars)
 {

@@ -2,7 +2,7 @@ name: Build all
 
 on:
   schedule:
-    - cron: '0 18 * * *' # everyday 2:00(beijing time UTC+8)
+    - cron: '17 20 * * *' # everyday 4:17 (Beijing time, UTC+8)
 
   workflow_dispatch:
     inputs:
@@ -31,7 +31,8 @@ jobs:
           # - os: ubuntu-20.04
           - os: ubuntu-24.04
           - os: windows-2022
-          - os: macos-14
+          # macOS 15 Sequoia (Darwin 24.x). Do not use macos-latest; pin the image.
+          - os: macos-15
             arch: arm64
     uses: ./.github/workflows/build_check_cache.yml
     with:
@@ -41,6 +42,7 @@ jobs:
     secrets: inherit
   flatpak:
     name: "Flatpak"
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.build-deps-only }}
     concurrency:
       group: flatpak-${{ matrix.variant.arch }}-${{ github.ref }}
       cancel-in-progress: false
@@ -53,14 +55,19 @@ jobs:
         - /opt/ghc:/opt/ghc1
         - /usr/local/share/boost:/usr/local/share/boost1
     strategy:
+      fail-fast: false
       matrix:
         variant:
           - arch: x86_64
             runner: ubuntu-24.04
+            jobs: 4
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            jobs: 2
     runs-on: ${{ matrix.variant.runner }}
     env:
+      # Passed into orca_deps / Snapmaker_Orca flatpak modules (see deps/CMakeLists.txt FLATPAK NPROC cap).
+      FLATPAK_BUILDER_N_JOBS: ${{ matrix.variant.jobs }}
       date:
       ver:
       ver_pure:
@@ -69,6 +76,20 @@ jobs:
       run:
         rm -rf /usr/local/lib/android/* /usr/share/dotnet/* /opt/ghc1/* "/usr/local/share/boost1/*"
     - uses: actions/checkout@v5
+      with:
+        submodules: recursive
+    - name: "Stage connect bundle"
+      shell: bash
+      run: |
+        case "${{ matrix.variant.arch }}" in
+          x86_64) platform="linux-x64" ;;
+          aarch64) platform="linux-arm64" ;;
+          *) echo "Unsupported Flatpak architecture: ${{ matrix.variant.arch }}" >&2; exit 1 ;;
+        esac
+        python3 scripts/packaging/stage_connect_bundle.py \
+          --lock .github/connect-bundle.lock.json \
+          --platform "$platform" \
+          --resources-dir resources
     - name: Get the version and date
       run: |
         ver_pure=$(grep 'set(Snapmaker_VERSION' version.inc | cut -d '"' -f2)
@@ -85,6 +106,10 @@ jobs:
       with:
         bundle: Snapmaker_Orca-Linux-flatpak_${{ env.ver }}_${{ matrix.variant.arch }}.flatpak
         manifest-path: scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.yml
+        # App-only bundle (~140MB). Runtime org.gnome.Platform//49 is pulled from Flathub at install time.
+        repository-url: https://flathub.org/repo/flathub.flatpakrepo
+        repository-name: flathub
+        # GNOME 49 upgrade: disable cache until green, then re-enable cache: true
         cache: true
         arch: ${{ matrix.variant.arch }}
         upload-artifact: false

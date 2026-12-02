@@ -1,6 +1,7 @@
 #include "GUI_App.hpp"
 #include "InstanceCheck.hpp"
 #include "Plater.hpp"
+#include "common_func/common_func.hpp"
 #include <boost/regex.hpp>
 
 #ifdef _WIN32
@@ -16,7 +17,8 @@
 #include <iostream>
 #include <unordered_map>
 #include <fcntl.h>
-#include <errno.h>
+#include <cerrno>
+#include <cstring>
 #include <optional>
 #include <cstdint>
 
@@ -105,7 +107,8 @@ namespace instance_check_internal
 			return true;
 		std::wstring classNameString(className);
 		std::wstring wndTextString(wndText);
-		if (wndTextString.find(L"Snapmaker_Orca") != std::wstring::npos && classNameString == L"wxWindowNR") {
+		static const std::wstring app_name = boost::nowide::widen(SLIC3R_APP_NAME);
+		if (wndTextString.find(app_name) != std::wstring::npos && classNameString == L"wxWindowNR") {
 			//check if other instances has same instance hash
 			//if not it is not same version(binary) as this version 
 			HANDLE   handle = GetProp(hwnd, L"Instance_Hash_Minor");
@@ -120,7 +123,10 @@ namespace instance_check_internal
 			{
 				BOOST_LOG_TRIVIAL(debug) << "win enum - found correct instance";
 				l_bambu_studio_hwnd = hwnd;
-				ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+				// Do not alter the window state when opening a file in the existing instance.
+				// A minimized window still needs restoring before it can receive focus.
+				if (IsIconic(hwnd))
+					ShowWindow(hwnd, SW_RESTORE);
 				SetForegroundWindow(hwnd);
 				return false;
 			}
@@ -171,13 +177,21 @@ namespace instance_check_internal
         }
 
 		if ((fdlock = open(dest_dir.c_str(), O_WRONLY | O_CREAT, 0666)) == -1) {
-			BOOST_LOG_TRIVIAL(debug) << "Not creating lockfile.";
-			return true;
+			// Do not treat open failure as "another instance" (would exit with -1 from GUI_Init).
+			BOOST_LOG_TRIVIAL(warning) << "get_lock(): cannot open lock file " << dest_dir << ": " << std::strerror(errno);
+			return false;
 		}
 
 		if (fcntl(fdlock, F_SETLK, &fl) == -1) {
-			BOOST_LOG_TRIVIAL(debug) << "Not creating lockfile.";
-			return true;
+			const int err = errno;
+			::close(fdlock);
+			// Only EAGAIN / EACCES indicate an existing holder; other errors should not abort startup.
+			if (err == EAGAIN || err == EWOULDBLOCK || err == EACCES) {
+				BOOST_LOG_TRIVIAL(debug) << "get_lock(): lock already held (errno=" << err << ").";
+				return true;
+			}
+			BOOST_LOG_TRIVIAL(warning) << "get_lock(): unexpected fcntl failure on " << dest_dir << ": " << std::strerror(err);
+			return false;
 		}
 
 		BOOST_LOG_TRIVIAL(debug) << "Creating lockfile.";

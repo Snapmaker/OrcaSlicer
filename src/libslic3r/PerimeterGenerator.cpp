@@ -566,20 +566,19 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     coord_t ext_perimeter_width = this->ext_perimeter_flow.scaled_width();
     coord_t ext_perimeter_spacing = this->ext_perimeter_flow.scaled_spacing();
 
-    bool has_gap_fill = this->config->gap_infill_speed.value > 0;
+    bool has_gap_fill = this->config->gap_infill_speed.values.front() > 0;
 
     // split the polygons with top/not_top
     // get the offset from solid surface anchor
-    coord_t offset_top_surface =
-        scale_(0.9 * (config->wall_loops.value == 0
-                          ? 0.
-                          : unscaled(double(ext_perimeter_width +
-                                            perimeter_spacing * int(int(config->wall_loops.value) - int(1))))));
+    const int peri_count = config->wall_loops.value;
+    const double max_perimeters_width = unscaled(double(ext_perimeter_width + perimeter_spacing * int(peri_count - 1)));
+    coord_t offset_top_surface = scale_(config->external_infill_margin.get_abs_value(peri_count == 0 ? 0. : max_perimeters_width));
+    if (offset_top_surface < SCALED_EPSILON) {
+        offset_top_surface = scale_(1.5 * max_perimeters_width);
+    }
     // if possible, try to not push the extra perimeters inside the sparse infill
-    if (offset_top_surface >
-        0.9 * (config->wall_loops.value <= 1 ? 0. : (perimeter_spacing * (config->wall_loops.value - 1))))
-        offset_top_surface -=
-            coord_t(0.9 * (config->wall_loops.value <= 1 ? 0. : (perimeter_spacing * (config->wall_loops.value - 1))));
+    if (offset_top_surface > 0.9 * (peri_count <= 1 ? 0. : (perimeter_spacing * (peri_count - 1))))
+        offset_top_surface -= coord_t(0.9 * (peri_count <= 1 ? 0. : (perimeter_spacing * (peri_count - 1))));
     else
         offset_top_surface = 0;
     // don't takes into account too thin areas
@@ -589,7 +588,6 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
 
     // skip if the exposed area is smaller than "min_width_top_surface"
     double min_width_top_surface = std::max(double(ext_perimeter_spacing / 2. + 10), scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width))));
-
     // get the Polygons upper the polygon this layer
     Polygons upper_polygons_series_clipped;
     if (object_config->interface_shells) {
@@ -867,9 +865,10 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
                                                                                            const Flow              &overhang_flow,
                                                                                            double                   scaled_resolution,
                                                                                            const PrintObjectConfig &object_config,
-                                                                                           const PrintConfig       &print_config)
+                                                                                           const PrintConfig       &print_config,
+                                                                                           float external_infill_margin)
 {
-    coord_t anchors_size = std::min(coord_t(scale_(EXTERNAL_INFILL_MARGIN)), overhang_flow.scaled_spacing() * (perimeter_count + 1));
+    coord_t anchors_size = std::min(coord_t(scale_(external_infill_margin)), overhang_flow.scaled_spacing() * (perimeter_count + 1));
 
     BoundingBox infill_area_bb = get_extents(infill_area).inflated(SCALED_EPSILON);
     Polygons optimized_lower_slices = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices_polygons, infill_area_bb);
@@ -1068,10 +1067,17 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)
     if (!m_spiral_vase && this->lower_slices != nullptr && this->config->detect_overhang_wall && this->config->extra_perimeters_on_overhangs &&
         this->config->wall_loops > 0 && this->layer_id > this->object_config->raft_layers) {
         // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
+        coord_t perimeter_spacing = this->perimeter_flow.scaled_spacing();
+        coord_t ext_perimeter_width = this->ext_perimeter_flow.scaled_width();
         auto [extra_perimeters, filled_area] = generate_extra_perimeters_over_overhangs(infill_area, this->lower_slices_polygons(),
                                                                                         this->config->wall_loops, this->overhang_flow,
                                                                                         this->m_scaled_resolution, *this->object_config,
-                                                                                        *this->print_config);
+                                                                                        *this->print_config,
+                                                                                        this->config->external_infill_margin.get_abs_value(
+                                                                                            config->wall_loops.value == 0 ?
+                                                                                                0. :
+                                                                                                unscaled(double(ext_perimeter_width +
+                                                                                                    perimeter_spacing * int(config->wall_loops.value - 1)))));
         if (!extra_perimeters.empty()) {
             ExtrusionEntityCollection *this_islands_perimeters = static_cast<ExtrusionEntityCollection *>(this->loops->entities.back());
             ExtrusionEntityCollection  new_perimeters{};
@@ -1168,7 +1174,7 @@ void PerimeterGenerator::process_classic()
     // internal flow which is unrelated.
     coord_t min_spacing         = coord_t(perimeter_spacing      * (1 - INSET_OVERLAP_TOLERANCE));
     coord_t ext_min_spacing     = coord_t(ext_perimeter_spacing  * (1 - INSET_OVERLAP_TOLERANCE));
-    bool    has_gap_fill 		= this->config->gap_infill_speed.value > 0;
+    bool    has_gap_fill 		= this->config->gap_infill_speed.values.front() > 0;
 
     // BBS: this flow is for smaller external perimeter for small area
     coord_t ext_min_spacing_smaller = coord_t(ext_perimeter_spacing * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
@@ -1445,8 +1451,8 @@ void PerimeterGenerator::process_classic()
                     this->object_config->brim_type == BrimType::btOuterOnly &&
                     this->object_config->brim_width.value > 0))
                 entities.reverse();
-            // Orca: sandwich mode. Apply after 1st layer.
-            else if ((this->config->wall_sequence == WallSequence::InnerOuterInner) && layer_id > 0){
+            // Orca: sandwich mode. Apply on all layers incl.
+            else if (this->config->wall_sequence == WallSequence::InnerOuterInner){
                 entities.reverse(); // reverse all entities - order them from external to internal
                 if(entities.entities.size()>2){ // 3 walls minimum needed to do inner outer inner ordering
                     int position = 0; // index to run the re-ordering for multiple external perimeters in a single island.
@@ -1840,7 +1846,10 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
                                     ExPolygons bridges_temp = offset2_ex(intersection_ex(last, diff_ex(unsupported_filtered, unbridgeable), ApplySafetyOffset::Yes), -ext_perimeter_width / 4, ext_perimeter_width / 4);
                                     //remove the overhangs section from the surface polygons
                                     ExPolygons reference = last;
-                                    last = diff_ex(last, unsupported_filtered);
+                                    // When support is enabled, do not remove the bridge area from the model surface,
+                                    // so that perimeters and overhang walls can still be generated for the supported overhang.
+                                    if (!this->object_config->enable_support.value)
+                                        last = diff_ex(last, unsupported_filtered);
                                     //ExPolygons no_bridge = diff_ex(offset_ex(unbridgeable, ext_perimeter_width * 3 / 2), last);
                                     //bridges_temp = diff_ex(bridges_temp, no_bridge);
                                     coordf_t offset_to_do = bridged_infill_margin;
@@ -1881,22 +1890,36 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
 
                     if (!unsupported_filtered.empty()) {
 
-                        //add this directly to the infill list.
-                        // this will avoid to throw wrong offsets into a good polygons
-                        this->fill_surfaces->append(
-                            unsupported_filtered,
-                            stInternal);
-
-                        // store the results
-                        last = diff_ex(last, unsupported_filtered, ApplySafetyOffset::Yes);
-                        //remove "thin air" polygons (note: it assumes that all polygons below will be extruded)
-                        for (int i = 0; i < last.size(); i++) {
-                            if (intersection_ex(support, ExPolygons() = { last[i] }).empty()) {
-                                this->fill_surfaces->append(
-                                    ExPolygons() = { last[i] },
-                                    stInternal);
-                                last.erase(last.begin() + i);
-                                i--;
+                        if (!this->object_config->enable_support.value) {
+                            // Support is disabled: remove the bridge area from the model surface
+                            // to prevent unsupported perimeters, and add the full area to fill_surfaces
+                            // to ensure the gap is still filled.
+                            this->fill_surfaces->append(
+                                unsupported_filtered,
+                                stInternal);
+                            last = diff_ex(last, unsupported_filtered, ApplySafetyOffset::Yes);
+                            //remove "thin air" polygons (note: it assumes that all polygons below will be extruded)
+                            for (int i = 0; i < last.size(); i++) {
+                                if (intersection_ex(support, ExPolygons() = { last[i] }).empty()) {
+                                    this->fill_surfaces->append(
+                                        ExPolygons() = { last[i] },
+                                        stInternal);
+                                    last.erase(last.begin() + i);
+                                    i--;
+                                }
+                            }
+                        } else {
+                            // Support is enabled: keep the model surface intact so that perimeters
+                            // and overhang walls are generated normally. Shrink the bridge fill area
+                            // inward by the perimeter zone width before appending, to avoid overlap
+                            // with the perimeter walls.
+                            int wall_loops = std::max(1, this->config->wall_loops.value);
+                            coord_t perimeter_zone = ext_perimeter_width / 2
+                                + perimeter_spacing * (wall_loops - 1)
+                                + perimeter_spacing / 2;
+                            ExPolygons fill_safe = offset_ex(unsupported_filtered, -perimeter_zone);
+                            if (!fill_safe.empty()) {
+                                this->fill_surfaces->append(fill_safe, stInternal);
                             }
                         }
                     }
@@ -2096,6 +2119,10 @@ void PerimeterGenerator::process_arachne()
     // solid infill
     coord_t solid_infill_spacing = this->solid_infill_flow.scaled_spacing();
 
+    // external infill margin
+    const double max_perimeters_width = unscaled(double(ext_perimeter_width + perimeter_spacing * int(config->wall_loops.value - 1)));
+    coord_t offset_top_surface = scale_(config->external_infill_margin.get_abs_value(config->wall_loops.value == 0 ? 0. : max_perimeters_width));
+
     // prepare grown lower layer slices for overhang detection
     if (this->lower_slices != nullptr && this->config->detect_overhang_wall) {
         // We consider overhang any part where the entire nozzle diameter is not supported by the
@@ -2199,7 +2226,7 @@ void PerimeterGenerator::process_arachne()
                 // ORCA: Expand the polygon with half the perimeter width in addition to the contracted amount,
                 // not the full perimeter width as PS does, to enable thin lettering to print on the top surface without nozzle collisions
                 // due to thin lines being generated
-                top_expolygons = offset2_ex(top_expolygons, -top_surface_min_width, top_surface_min_width + float(perimeter_width * 0.85));
+                top_expolygons = offset2_ex(top_expolygons, -top_surface_min_width, offset_top_surface + top_surface_min_width + float(perimeter_width * 0.85));
 
                 // Get the not-top ExPolygons (including bridges) from current slices and expanded real top ExPolygons (without bridges).
                 const ExPolygons not_top_expolygons = diff_ex(infill_contour, top_expolygons);
@@ -2351,7 +2378,7 @@ void PerimeterGenerator::process_arachne()
         }
 
        // printf("New Layer: Layer ID %d\n",layer_id); //debug - new layer
-        if (this->config->wall_sequence == WallSequence::InnerOuterInner && layer_id > 0) { // only enable inner outer inner algorithm after first layer
+        if (this->config->wall_sequence == WallSequence::InnerOuterInner) {
             if (ordered_extrusions.size() > 2) { // 3 walls minimum needed to do inner outer inner ordering
                 int position = 0; // index to run the re-ordering for multiple external perimeters in a single island.
                 int arr_i, arr_j = 0;    // indexes to run through the walls in the for loops

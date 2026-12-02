@@ -15,6 +15,7 @@ class TriangleMesh;
 class Polygon;
 using Polygons = std::vector<Polygon, PointsAllocator<Polygon>>;
 class BuildVolume;
+class GLShaderProgram;
 
 namespace GUI {
 
@@ -133,11 +134,18 @@ namespace GUI {
             Geometry geometry;
             unsigned int vbo_id{ 0 };
             unsigned int ibo_id{ 0 };
+            unsigned int vao_id{ 0 };
             size_t vertices_count{ 0 };
             size_t indices_count{ 0 };
+            bool texCoordBoundsValid{ false };
+            Vec2f texCoordMin{ 0.0f, 0.0f };
+            Vec2f texCoordMax{ 0.0f, 0.0f };
         };
     private:
         RenderData m_render_data;
+
+        /** Clears CPU-side geometry and detached GPU bookkeeping without calling OpenGL. */
+        void ClearRenderData();
 
         // By default the vertex and index buffers data are sent to gpu at the first call to render() method.
         // If you need to initialize a model from outside the main thread, so that a call to render() may happen
@@ -165,6 +173,7 @@ namespace GUI {
         size_t indices_size_bytes() const { return indices_count() * Geometry::index_stride_bytes(m_render_data.geometry); }
 
         const Geometry& get_geometry() const { return m_render_data.geometry; }
+        bool GetTexCoordBounds(Vec2f& minCoord, Vec2f& maxCoord) const;
 
         void init_from(Geometry&& data);
         void init_from(const TriangleMesh& mesh);
@@ -176,6 +185,10 @@ namespace GUI {
         const ColorRGBA& get_color() const { return m_render_data.geometry.color; }
 
         void reset();
+        /** Transfers owned GPU buffer IDs to the caller without issuing OpenGL calls. */
+        void DetachGpuBuffers(std::vector<unsigned int>& bufferIds);
+        /** Returns whether this model currently owns any GPU buffer IDs. */
+        bool HasGpuBuffers() const { return m_render_data.vbo_id != 0 || m_render_data.ibo_id != 0; }
         void render();
         void render(const std::pair<size_t, size_t>& range);
         void render_instanced(unsigned int instances_vbo, unsigned int instances_count);
@@ -209,6 +222,11 @@ namespace GUI {
 
     private:
         bool send_to_gpu();
+        void UpdateTexCoordBounds();
+        bool InitVao();
+        void DeleteVao();
+        void RenderLegacy(const std::pair<size_t, size_t>& range, GLShaderProgram* shader);
+        void RenderVao(const std::pair<size_t, size_t>& range, GLShaderProgram* shader);
     };
     bool contains(const BuildVolume& volume, const GLModel& model, bool ignore_bottom = true);
 

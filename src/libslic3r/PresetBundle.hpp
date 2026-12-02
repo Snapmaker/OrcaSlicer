@@ -35,6 +35,7 @@ struct ConnectMachineInfo
     std::string filament_info {""};
     std::string filament_type {""};
     std::string nozzle_info {""};
+    std::string nozzle_volume_type {""};
     std::string color_info{""};
     std::vector<std::string> multiColors;
     Slic3r::FilamentColorMode colorMode { Slic3r::FilamentColorMode::Segment };
@@ -135,6 +136,9 @@ public:
     //BBS: check whether this is the only edited filament
     bool is_the_only_edited_filament(unsigned int filament_index);
 
+    std::vector<FilamentVolumeType> get_filament_volume_types() const;
+    void                            set_filament_volume_types(const std::vector<FilamentVolumeType> &types);
+
     // Orca: update selected filament and print
     void           update_selections(AppConfig &config);
     void set_calibrate_printer(std::string name);
@@ -172,7 +176,6 @@ public:
     MixedFilamentManager        mixed_filaments;
 
     // Snapmaker
-    std::map<int, std::pair<std::string, std::string>> machine_filaments;
     std::vector<ConnectMachineInfo>                    m_connect_machine_info_list;
 
     // Calibrate
@@ -274,7 +277,8 @@ public:
     void                        update_mixed_filament_id_remap(const std::vector<MixedFilament> &old_mixed,
                                                                size_t old_num_filaments,
                                                                size_t new_num_filaments,
-                                                               size_t deleted_mixed_idx = size_t(-1));
+                                                               size_t deleted_mixed_idx = size_t(-1),
+                                                               const std::vector<unsigned int> &kept_physical_ids = {});
     // Mapping generated during the latest filament count change.
     // Index is old 1-based filament ID, value is new 1-based filament ID (0 = removed).
     const std::vector<unsigned int>& last_filament_id_remap() const { return m_last_filament_id_remap; }
@@ -397,7 +401,6 @@ public:
 
     const std::string&          get_preset_name_by_alias(const Preset::Type& preset_type, const std::string& alias) const;
 
-    const int                   get_required_hrc_by_filament_type(const std::string& filament_type) const;
     // Save current preset of a provided type under a new name. If the name is different from the old one,
     // Unselected option would be reverted to the beginning values
     //BBS: add project embedded preset logic
@@ -435,7 +438,8 @@ private:
                                                         size_t new_num_filaments,
                                                         bool deleting_filament,
                                                         unsigned int deleted_1based,
-                                                        size_t deleted_mixed_idx = size_t(-1));
+                                                        size_t deleted_mixed_idx = size_t(-1),
+                                                        const std::vector<unsigned int> &kept_physical_ids = {});
     // Update renamed_from and alias maps of system profiles.
     void 						update_system_maps();
 

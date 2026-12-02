@@ -1,0 +1,11 @@
+{
+  "releaseTag": "v1.10.5",
+  "sha256": {
+    "windows-x64": "b00409ecf77c569639f68c3156d3006007fd41c6b1aec0ec2e44cb3272bf317c",
+    "windows-arm64": "43ff5c33e17cbe1ffe16bb4c32d85b0cce008d4976f67e393056b1e69035f6bd",
+    "macos-x64": "97da8284d19a025dfa154052152698ab3e1a5016c84c5c4f212b46d276e3e34d",
+    "macos-arm64": "aaf644f03592070adc716ab49dbfeb459a6414d99b162fc8b88386e32e8e7417",
+    "linux-x64": "1e2c4c3edd38eb9afa295b0fded0550e1cb9880378a844a5f4e1a6e744504777",
+    "linux-arm64": "0ebfbb9b299a7ee7e3883fafa523f59813700bcbb2ac11fddbe5412828a1a46f"
+  }
+}

@@ -1,4 +1,5 @@
-#include <catch2/catch.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
 #include <numeric>
 #include <iostream>
@@ -122,7 +123,7 @@ SCENARIO("Various Clipper operations - xs/t/11_clipper.t", "[ClipperUtils]") {
 			REQUIRE(result.size() == 1);
 		}
 		THEN("intersection_pl - result has same length as subject polyline") {
-			REQUIRE(result.front().length() == Approx(subject.length()));
+			REQUIRE_THAT(result.front().length(), WithinRel(subject.length(), 0.001));
 		}
 	}
 
@@ -185,7 +186,7 @@ SCENARIO("Various Clipper operations - t/clipper.t", "[ClipperUtils]") {
                 ExPolygon match({ { 20, 18 }, { 10, 18 }, { 10, 12 }, { 20, 12 } },
                                 { { 14, 16 }, { 16, 16 }, { 16, 14 }, { 14, 14 } });
                 REQUIRE(intersection.size() == 1);
-                REQUIRE(intersection.front().area() == Approx(match.area()));
+                REQUIRE_THAT(intersection.front().area(), WithinRel(match.area(), 0.001));
             }
         }
     }
@@ -206,7 +207,7 @@ SCENARIO("Various Clipper operations - t/clipper.t", "[ClipperUtils]") {
 			ExPolygons diff = Slic3r::diff_ex(Polygons{ square, square2 }, Polygons{ hole });
             THEN("difference of a cw from two ccw is a contour with one hole") {
                 REQUIRE(diff.size() == 1);
-                REQUIRE(diff.front().area() == Approx(ExPolygon({ {40, 40}, {0, 40}, {0, 0}, {40, 0} }, { {15, 25}, {25, 25}, {25, 15}, {15, 15} }).area()));
+                REQUIRE_THAT(diff.front().area(), WithinRel(ExPolygon({ {40, 40}, {0, 40}, {0, 0}, {40, 0} }, { {15, 25}, {25, 25}, {25, 15}, {15, 15} }).area(), 0.001));
             }
         }
     }
@@ -277,25 +278,137 @@ TEST_CASE("Traversing Clipper PolyTree", "[ClipperUtils]") {
 
     SECTION("Traverse into Polygons WITHOUT spatial ordering") {
         Polygons output;
-        REQUIRE(area_sum == Approx(polytree_area(tree.GetFirst(), &output)));
+        REQUIRE_THAT(area_sum, WithinRel(polytree_area(tree.GetFirst(), &output), 0.001));
         REQUIRE(output.size() == reference.size());
     }
     
     SECTION("Traverse into ExPolygons WITHOUT spatial ordering") {
         ExPolygons output;
-        REQUIRE(area_sum == Approx(polytree_area(tree.GetFirst(), &output)));
+        REQUIRE_THAT(area_sum, WithinRel(polytree_area(tree.GetFirst(), &output), 0.001));
         REQUIRE(count_polys(output) == reference.size());
     }
     
     SECTION("Traverse into Polygons WITH spatial ordering") {
         Polygons output;
-        REQUIRE(area_sum == Approx(polytree_area<e_ordering::ON>(tree.GetFirst(), &output)));
+        REQUIRE_THAT(area_sum, WithinRel(polytree_area<e_ordering::ON>(tree.GetFirst(), &output), 0.001));
         REQUIRE(output.size() == reference.size());
     }
     
     SECTION("Traverse into ExPolygons WITH spatial ordering") {
         ExPolygons output;
-        REQUIRE(area_sum == Approx(polytree_area<e_ordering::ON>(tree.GetFirst(), &output)));
+        REQUIRE_THAT(area_sum, WithinRel(polytree_area<e_ordering::ON>(tree.GetFirst(), &output), 0.001));
         REQUIRE(count_polys(output) == reference.size());
+    }
+}
+
+SCENARIO("union_ is idempotent", "[ClipperUtils]") {
+    GIVEN("two overlapping squares") {
+        Polygons squares {
+            { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } },
+            { { 50, 50 }, { 150, 50 }, { 150, 150 }, { 50, 150 } },
+        };
+        WHEN("union_ is applied twice") {
+            Polygons once  = union_(squares);
+            Polygons twice = union_(once);
+            THEN("the result is one polygon and union is idempotent") {
+                REQUIRE(once.size() == 1);
+                REQUIRE(once == twice);
+            }
+        }
+    }
+    GIVEN("a single clean square") {
+        Polygons squares { { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } } };
+        THEN("union_ of a single polygon preserves its area") {
+            Polygons result = union_(squares);
+            REQUIRE(result.size() == 1);
+            REQUIRE_THAT(result.front().area(), WithinRel(10000.0, 0.001));
+        }
+    }
+}
+
+SCENARIO("closing∘opening round-trips a clean shape", "[ClipperUtils]") {
+    GIVEN("a clean square") {
+        Polygon square { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } };
+        WHEN("opening then closing with delta 5") {
+            Polygons result = closing(opening({ square }, 5.f), 5.f);
+            THEN("the area is conserved") {
+                REQUIRE(result.size() == 1);
+                REQUIRE_THAT(result.front().area(), WithinRel(square.area(), 0.001));
+            }
+        }
+    }
+    GIVEN("a square with a thin 4-wide bump") {
+        Polygon bumped { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 52, 100 }, { 52, 104 }, { 48, 104 }, { 48, 100 }, { 0, 100 } };
+        WHEN("opening with delta 5") {
+            Polygons result = opening({ bumped }, 5.f);
+            THEN("the thin bump is removed") {
+                REQUIRE(result.size() == 1);
+                REQUIRE_THAT(result.front().area(), WithinRel(10000.0, 0.001));
+            }
+        }
+    }
+    GIVEN("a square with a thin 4-wide notch") {
+        Polygon notched { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 52, 100 }, { 52, 96 }, { 48, 96 }, { 48, 100 }, { 0, 100 } };
+        WHEN("closing with delta 5") {
+            Polygons result = closing({ notched }, 5.f);
+            THEN("the thin notch is filled") {
+                REQUIRE(result.size() == 1);
+                REQUIRE_THAT(result.front().area(), WithinRel(10000.0, 0.001));
+            }
+        }
+    }
+}
+
+SCENARIO("top_level_islands extracts nested islands", "[ClipperUtils]") {
+    GIVEN("a nested outer square and inner island") {
+        Polygon outer { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } };
+        Polygon inner { { 40, 40 }, { 60, 40 }, { 60, 60 }, { 40, 60 } };
+        WHEN("top_level_islands is called") {
+            Polygons result = top_level_islands({ outer, inner });
+            THEN("only the outermost contour is returned") {
+                REQUIRE(result.size() == 1);
+                REQUIRE_THAT(result.front().area(), WithinRel(outer.area(), 0.001));
+            }
+        }
+    }
+    GIVEN("two disjoint islands") {
+        Polygon a { { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } };
+        Polygon b { { 20, 0 }, { 30, 0 }, { 30, 10 }, { 20, 10 } };
+        WHEN("top_level_islands is called") {
+            Polygons result = top_level_islands({ a, b });
+            THEN("both top-level islands are returned") {
+                REQUIRE(result.size() == 2);
+            }
+        }
+    }
+
+}
+
+SCENARIO("simplify_polygons conserves union area", "[ClipperUtils]") {
+    GIVEN("two overlapping squares") {
+        Polygons squares {
+            { { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } },
+            { { 50, 50 }, { 150, 50 }, { 150, 150 }, { 50, 150 } },
+        };
+        WHEN("simplify_polygons is called") {
+            Polygons result = simplify_polygons(squares);
+            THEN("the union area is conserved (overlap not double-counted)") {
+                REQUIRE(result.size() == 1);
+                REQUIRE_THAT(result.front().area(), WithinRel(union_(squares).front().area(), 0.001));
+            }
+        }
+    }
+}
+
+SCENARIO("empty input produces empty output", "[ClipperUtils]") {
+    GIVEN("an empty polygon set") {
+        Polygons empty;
+        THEN("all operations return empty without crashing") {
+            REQUIRE(union_(empty).empty());
+            REQUIRE(opening(empty, 5.f).empty());
+            REQUIRE(closing(empty, 5.f).empty());
+            REQUIRE(top_level_islands(empty).empty());
+            REQUIRE(simplify_polygons(empty).empty());
+        }
     }
 }

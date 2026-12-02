@@ -2,8 +2,10 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
 
+#include <algorithm>
 #include <boost/log/trivial.hpp>
 
+#include <wx/weakref.h>
 #include <wx/webviewarchivehandler.h>
 #include <wx/webviewfshandler.h>
 #if wxUSE_WEBVIEW_EDGE
@@ -16,15 +18,17 @@
 #include "wx/private/jsscriptwrapper.h"
 #endif
 
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
 
 #if defined(__linux__)
 #include <mutex>
 #endif
 
 #ifdef __WIN32__
+#include <objbase.h>
 #include <WebView2.h>
 #include <Shellapi.h>
+#include <wrl/event.h>
 #include <slic3r/Utils/Http.hpp>
 #elif defined __linux__
 #include <gtk/gtk.h>
@@ -104,10 +108,55 @@ DWORD DownloadAndInstallWV2RT() {
   return returnCode;
 }
 
+static wxString PreserveWebViewEngineUserAgent(const wxString &requestedUserAgent, const wxString &currentUserAgent)
+{
+  const int requestedMarker = requestedUserAgent.Find(" Mozilla/5.0");
+  if (!requestedUserAgent.StartsWith("SM-Slicer/") || requestedMarker == wxNOT_FOUND)
+    return requestedUserAgent;
+
+  const int        currentMarker    = currentUserAgent.Find(" Mozilla/5.0");
+  const wxString   engineUserAgent  = currentMarker == wxNOT_FOUND ? currentUserAgent : currentUserAgent.Mid(currentMarker + 1);
+  return requestedUserAgent.Left(requestedMarker) + " " + engineUserAgent;
+}
+
 class WebViewEdge : public wxWebViewEdge
 {
 public:
-    bool SetUserAgent(const wxString &userAgent)
+    bool AddScriptMessageHandler(const wxString& name) override
+    {
+        if (m_bridgeScriptState != BridgeScriptState::Idle) {
+            return name == m_scriptMessageHandlerName && m_bridgeScriptState != BridgeScriptState::Failed;
+        }
+
+        m_scriptMessageHandlerName = name;
+        m_bridgeScriptState        = BridgeScriptState::Waiting;
+
+        if (!wxWebViewEdge::AddScriptMessageHandler(name)) {
+            // Keep navigation fail-open if wxWidgets cannot register its native
+            // message handler. Otherwise LoadURL() below would strand the page.
+            MarkBridgeScriptReady(false);
+            return false;
+        }
+
+        ScheduleBridgeScriptInstallation();
+        return true;
+    }
+
+    void LoadURL(const wxString& url) override
+    {
+        // wxWidgets registers its Edge bridge with an async document-created
+        // script. Keep the first real navigation pending until registration has
+        // completed, so page scripts cannot run before window.wx is installed.
+        if ((m_bridgeScriptState == BridgeScriptState::Idle || m_bridgeScriptState == BridgeScriptState::Waiting) &&
+            url != wxString("about:blank")) {
+            m_pendingURL = url;
+            return;
+        }
+
+        wxWebViewEdge::LoadURL(url);
+    }
+
+    bool SetUserAgent(const wxString& userAgent)
     {
         bool dark = userAgent.Contains("dark");
         SetColorScheme(dark ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
@@ -120,10 +169,17 @@ public:
                 ICoreWebView2Settings2 *settings2;
                 hr = settings->QueryInterface(&settings2);
                 if (hr == S_OK) {
-                    settings2->put_UserAgent(userAgent.wc_str());
+                    wchar_t *currentUserAgent = nullptr;
+                    wxString userAgentToSet   = userAgent;
+                    if (settings2->get_UserAgent(&currentUserAgent) == S_OK && currentUserAgent) {
+                        userAgentToSet = PreserveWebViewEngineUserAgent(userAgent, currentUserAgent);
+                        CoTaskMemFree(currentUserAgent);
+                    }
+                    hr = settings2->put_UserAgent(userAgentToSet.wc_str());
                     settings2->Release();
-                    return true;
                 }
+                settings->Release();
+                return hr == S_OK;
             }
             settings->Release();
             return false;
@@ -171,6 +227,112 @@ public:
         wxWebViewEdge::DoGetClientSize(x, y);
     };
 private:
+    enum class BridgeScriptState
+    {
+        Idle,
+        Waiting,
+        Ready,
+        Failed,
+    };
+
+    static constexpr int MAX_BRIDGE_SCRIPT_INSTALL_ATTEMPTS = 500;
+
+    void ScheduleBridgeScriptInstallation()
+    {
+        if (m_bridgeScriptState != BridgeScriptState::Waiting)
+            return;
+
+        if (!m_bridgeScriptTimerBound) {
+            m_bridgeScriptTimer.Bind(wxEVT_TIMER, &WebViewEdge::OnBridgeScriptTimer, this);
+            m_bridgeScriptTimerBound = true;
+        }
+
+        if (++m_bridgeScriptInstallAttempts > MAX_BRIDGE_SCRIPT_INSTALL_ATTEMPTS) {
+            wxLogWarning("Timed out waiting for the WebView2 backend after %d attempts", MAX_BRIDGE_SCRIPT_INSTALL_ATTEMPTS);
+            MarkBridgeScriptReady(false);
+            return;
+        }
+
+        if (!m_bridgeScriptTimer.Start(20, wxTIMER_ONE_SHOT)) {
+            wxLogError("Could not start the WebView2 script-message bridge timer");
+            MarkBridgeScriptReady(false);
+        }
+    }
+
+    void OnBridgeScriptTimer(wxTimerEvent &event)
+    {
+        (void) event;
+        InstallBridgeScript();
+    }
+
+    void InstallBridgeScript()
+    {
+        if (m_bridgeScriptState != BridgeScriptState::Waiting)
+            return;
+
+        ICoreWebView2 *webView2 = static_cast<ICoreWebView2 *>(GetNativeBackend());
+        if (webView2 == nullptr) {
+            ScheduleBridgeScriptInstallation();
+            return;
+        }
+
+        const wxString script = wxString::Format("if (window.chrome && window.chrome.webview) window.%s = window.chrome.webview;",
+                                                 m_scriptMessageHandlerName);
+        wxWeakRef<WebViewEdge> weak_self(this);
+        const HRESULT hr = webView2->AddScriptToExecuteOnDocumentCreated(script.wc_str(),
+            Microsoft::WRL::Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+                [weak_self](HRESULT errorCode, LPCWSTR scriptId) -> HRESULT {
+                    (void) scriptId;
+                    if (WebViewEdge *self = weak_self.get())
+                        self->MarkBridgeScriptReady(SUCCEEDED(errorCode));
+                    return S_OK;
+                }).Get());
+        if (FAILED(hr)) {
+            wxLogError("Could not register the WebView2 script-message bridge (0x%08lx)", hr);
+            MarkBridgeScriptReady(false);
+        }
+    }
+
+    void MarkBridgeScriptReady(bool registered)
+    {
+        if (m_bridgeScriptState != BridgeScriptState::Waiting)
+            return;
+
+        if (!registered)
+            m_bridgeScriptState = BridgeScriptState::Failed;
+        else
+            m_bridgeScriptState = BridgeScriptState::Ready;
+
+        if (!registered) {
+            m_bridgeScriptTimer.Stop();
+            ReportBridgeScriptFailure();
+        }
+
+        if (!m_pendingURL.empty()) {
+            const wxString url = std::move(m_pendingURL);
+            m_pendingURL.clear();
+            wxWebViewEdge::LoadURL(url);
+        }
+    }
+
+    void ReportBridgeScriptFailure()
+    {
+        const wxString message = "WebView2 script-message bridge registration failed; opening the page without native messaging";
+        BOOST_LOG_TRIVIAL(error) << message.ToUTF8().data();
+
+        wxWebViewEvent event(wxEVT_WEBVIEW_ERROR, GetId(), m_pendingURL, message,
+                             wxWEBVIEW_NAV_ACTION_NONE, m_scriptMessageHandlerName);
+        event.SetEventObject(this);
+        event.SetInt(wxWEBVIEW_NAV_ERR_OTHER);
+        wxQueueEvent(GetEventHandler(), event.Clone());
+    }
+
+    wxString m_scriptMessageHandlerName;
+    wxString m_pendingURL;
+    wxTimer m_bridgeScriptTimer;
+    BridgeScriptState m_bridgeScriptState{BridgeScriptState::Idle};
+    bool m_bridgeScriptTimerBound{false};
+    int m_bridgeScriptInstallAttempts{0};
     wxString pendingUserAgent;
     COREWEBVIEW2_PREFERRED_COLOR_SCHEME pendingColorScheme = COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO;
 };
@@ -179,10 +341,153 @@ private:
 
 class WebViewWebKit : public wxWebViewWebKit
 {
+public:
+    explicit WebViewWebKit(const wxString &initialUrl) : m_pendingUrl(initialUrl) {}
+
+    // wxWebViewWebKit::AddScriptMessageHandler() registers a native handler and a user script,
+    // then evaluates the bridge script in the current document through synchronous RunScript().
+    // Keep only that internal evaluation asynchronous: its synchronous event-loop pump can process
+    // quit during startup and destroy this view while the handler installation is still active.
+    // All other RunScript() calls retain the wxWidgets behavior.
+    bool RunScript(const wxString &javascript, wxString *output = nullptr) const override
+    {
+        if (output || !m_installingScriptMessageHandler)
+            return wxWebViewWebKit::RunScript(javascript, output);
+
+        WKWebView *wkWebView = static_cast<WKWebView *>(GetNativeBackend());
+        if (!wkWebView)
+            return false;
+
+        Slic3r::GUI::WKWebView_evaluateJavaScript(wkWebView, javascript, nullptr);
+        return true;
+    }
+
+    bool InstallScriptMessageHandler()
+    {
+        m_installingScriptMessageHandler = true;
+        const bool added = AddScriptMessageHandler("wx");
+        m_installingScriptMessageHandler = false;
+
+        // AddScriptMessageHandler() has already registered the native handler and WKUserScript.
+        // The initial document is about:blank, so flushing the pending URL does not depend on
+        // completion of the asynchronous current-document bridge evaluation.
+        SetScriptMessageHandlerInstalled();
+        return added;
+    }
+
     ~WebViewWebKit() override
     {
         RemoveScriptMessageHandler("wx");
     }
+
+    void LoadURL(const wxString &url) override
+    {
+        if (!m_scriptMessageHandlerInstalled) {
+            // wxWebViewWebKit::Create() calls LoadURL() with an empty URL while
+            // creating the view. Ignore it so it cannot overwrite the pending URL
+            // or create a blank back/forward entry.
+            if (IsBlankUrl(url))
+                return;
+            m_pendingUrl = url;
+            return;
+        }
+        RequestLoad(url);
+    }
+
+    void SetScriptMessageHandlerInstalled()
+    {
+        m_scriptMessageHandlerInstalled = true;
+        auto url = std::move(m_pendingUrl);
+        m_pendingUrl.clear();
+        if (!url.empty() && url != wxString("about:blank"))
+            RequestLoad(url);
+    }
+
+    void AttachNavigationGate()
+    {
+        Bind(wxEVT_WEBVIEW_LOADED, &WebViewWebKit::OnNavigationSettled, this);
+        Bind(wxEVT_WEBVIEW_ERROR, &WebViewWebKit::OnNavigationSettled, this);
+    }
+
+private:
+    mutable bool m_installingScriptMessageHandler = false;
+
+    static bool IsBlankUrl(const wxString &url)
+    {
+        return url.empty() || url == wxString("about:blank");
+    }
+
+    static wxString CanonicalUrl(const wxString &url)
+    {
+        if (IsBlankUrl(url))
+            return url;
+        return wxURI(url).BuildURI();
+    }
+
+    static bool IsFlutterUrl(const wxString &url)
+    {
+        return url.find("flutter_web") != std::string::npos;
+    }
+
+    static wxString UrlPath(const wxString &url)
+    {
+        if (IsBlankUrl(url))
+            return url;
+        return wxURI(url).GetPath();
+    }
+
+    void RequestLoad(const wxString &url)
+    {
+        if (IsBlankUrl(url)) {
+            wxWebViewWebKit::LoadURL(url);
+            return;
+        }
+
+        const wxString target = CanonicalUrl(url);
+        if (!m_inFlightUrl.empty()) {
+            if (UrlPath(target) == UrlPath(m_inFlightUrl))
+                return;
+            // Flutter interrupted by another Flutter → -999 white screen. Queue that case only.
+            // missing_connection.gif sitting in-flight while the view is hidden never settles,
+            // so queuing path=2 behind it leaves Device on the GIF forever.
+            if (IsFlutterUrl(m_inFlightUrl) && IsFlutterUrl(target)) {
+                m_queuedUrl = target;
+                return;
+            }
+        }
+
+        m_queuedUrl.clear();
+        m_inFlightUrl = target;
+        wxWebViewWebKit::LoadURL(target);
+    }
+
+    void FlushQueued()
+    {
+        if (m_queuedUrl.empty())
+            return;
+        auto url = std::move(m_queuedUrl);
+        m_queuedUrl.clear();
+        m_inFlightUrl = url;
+        wxWebViewWebKit::LoadURL(url);
+    }
+
+    void OnNavigationSettled(wxWebViewEvent &evt)
+    {
+        evt.Skip();
+        const wxString eventUrl = CanonicalUrl(evt.GetURL());
+        if (IsBlankUrl(eventUrl))
+            return;
+        // Ignore the document we just replaced (GIF -999 after jumping to path=2).
+        if (!m_inFlightUrl.empty() && UrlPath(eventUrl) != UrlPath(m_inFlightUrl))
+            return;
+        m_inFlightUrl.clear();
+        FlushQueued();
+    }
+
+    bool     m_scriptMessageHandlerInstalled = false;
+    wxString m_pendingUrl;
+    wxString m_inFlightUrl;
+    wxString m_queuedUrl;
 };
 
 #endif
@@ -237,6 +542,12 @@ public:
         assert(iter != g_webviews.end());
         if (iter != g_webviews.end())
             g_webviews.erase(iter);
+        // Drop pending handler installs so a later g_delay_webviews flush never
+        // calls AddScriptMessageHandler() on a destroyed view.
+        // See bambulab/BambuStudio #11004 and #10968.
+        auto diter = std::find(g_delay_webviews.begin(), g_delay_webviews.end(), m_webView);
+        if (diter != g_delay_webviews.end())
+            g_delay_webviews.erase(diter);
     }
     wxWebView *m_webView;
 };
@@ -259,12 +570,13 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
     url2.Replace("\\", "/");
 #endif
     if (!url2.empty()) { url2 = wxURI(url2).BuildURI(); }
-    BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << ": " << url2.ToUTF8();
+    if (!url2.empty())
+        BOOST_LOG_TRIVIAL(info) << "webview create url=" << url2.ToUTF8().data();
 
 #ifdef __WIN32__
     wxWebView* webView = new WebViewEdge;
 #elif defined(__WXOSX__)
-    wxWebView *webView = new WebViewWebKit;
+    wxWebView *webView = new WebViewWebKit(url2);
 #else
     auto webView = wxWebView::New();
 #endif
@@ -272,8 +584,8 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
         webView->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
 #ifdef __WIN32__
         webView->SetUserAgent(wxString::Format("SM-Slicer/v%s (%s) Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Safari/537.36 Edg/107.0.1418.52", SLIC3R_VERSION, 
-            Slic3r::GUI::wxGetApp().dark_mode() ? "dark" : "light"));
+                                               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/107.0.0.0 Safari/537.36 Edg/107.0.1418.52",
+                                               SLIC3R_VERSION, Slic3r::GUI::wxGetApp().dark_mode() ? "dark" : "light"));
         webView->Create(parent, wxID_ANY, url2, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         // We register the wxfs:// protocol for testing purposes
         webView->RegisterHandler(wxSharedPtr<wxWebViewHandler>(new wxWebViewArchiveHandler("bbl")));
@@ -292,7 +604,15 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
         webView->RegisterHandler(wxSharedPtr<wxWebViewHandler>(new wxWebViewArchiveHandler("wxfs")));
         webView->RegisterHandler(wxSharedPtr<wxWebViewHandler>(new wxWebViewFSHandler("memory")));
 #endif
+#ifdef __WXMAC__
+        // WKWebView starts loading during Create(), before the delayed handler callback runs.
+        // Create without a navigation so about:blank does not enter the back/forward
+        // list; the pending URL is flushed after the script handler is installed.
+        webView->Create(parent, wxID_ANY, wxString(), wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
+        static_cast<WebViewWebKit *>(webView)->AttachNavigationGate();
+#else
         webView->Create(parent, wxID_ANY, url2, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
+#endif
         webView->SetUserAgent(wxString::Format("SM-Slicer/v%s (%s) Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", SLIC3R_VERSION,
                                                Slic3r::GUI::wxGetApp().dark_mode() ? "dark" : "light"));
 #endif
@@ -303,13 +623,23 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
         auto addScriptMessageHandler = [] (wxWebView *webView) {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": begin to add script message handler for wx.";
             Slic3r::GUI::wxGetApp().set_adding_script_handler(true);
-            if (!webView->AddScriptMessageHandler("wx"))
+#ifdef __WXMAC__
+            const bool added = static_cast<WebViewWebKit *>(webView)->InstallScriptMessageHandler();
+#else
+            const bool added = webView->AddScriptMessageHandler("wx");
+#endif
+            if (!added)
                 wxLogError("Could not add script message handler");
             Slic3r::GUI::wxGetApp().set_adding_script_handler(false);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": finished add script message handler for wx.";
         };
 #ifndef __WIN32__
         webView->CallAfter([webView, addScriptMessageHandler] {
+            // CallAfter can run after this webView has been destroyed (macOS 26.5+).
+            // g_webviews holds only live views; skip dangling pointers.
+            // See bambulab/BambuStudio #11004 and #10968.
+            if (std::find(g_webviews.begin(), g_webviews.end(), webView) == g_webviews.end())
+                return;
 #endif
             if (Slic3r::GUI::wxGetApp().is_adding_script_handler()) {
                 g_delay_webviews.push_back(webView);
@@ -317,8 +647,11 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
                 addScriptMessageHandler(webView);
                 while (!g_delay_webviews.empty()) {
                     auto views = std::move(g_delay_webviews);
-                    for (auto wv : views)
+                    for (auto wv : views) {
+                        if (std::find(g_webviews.begin(), g_webviews.end(), wv) == g_webviews.end())
+                            continue;
                         addScriptMessageHandler(wv);
+                    }
                 }
             }
 #ifndef __WIN32__
@@ -355,7 +688,8 @@ void WebView::LoadUrl(wxWebView * webView, wxString const &url)
     url2.Replace("\\", "/");
 #endif
     if (!url2.empty()) { url2 = wxURI(url2).BuildURI(); }
-    BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << url2.ToUTF8();
+    if (!url2.empty())
+        BOOST_LOG_TRIVIAL(info) << "webview load url=" << url2.ToUTF8().data();
     webView->LoadURL(url2);
 }
 

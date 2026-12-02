@@ -4496,6 +4496,12 @@ msgstr "Opcje rozmieszczania"
 msgid "Spacing"
 msgstr "Rozstaw"
 
+msgid "Count"
+msgstr "Liczba"
+
+msgid "Gap"
+msgstr "Odstęp"
+
 msgid "0 means auto spacing."
 msgstr "Wartość 0 oznacza automatyczny odstęp."
 
@@ -6239,10 +6245,7 @@ msgstr ""
 "się zatkać podczas drukowania tym filamentu w zamkniętej obudowie. Proszę "
 "otworzyć drzwi przednie i/lub zdjąć górny panel."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Twardość dyszy wymagana przez filament jest wyższa niż domyślna twardość "
 "dyszy drukarki. Proszę wymienić dyszę na hartowaną lub zmienić filament, w "
@@ -6705,14 +6708,6 @@ msgstr ""
 
 msgid "Upload and Print"
 msgstr "Prześlij i drukuj"
-
-msgid ""
-"Print By Object: \n"
-"Suggest to use auto-arrange to avoid collisions when printing."
-msgstr ""
-"Drukowanie według obiektu: \n"
-"Zalecamy użycie automatycznego rozmieszczenia, aby uniknąć kolizji podczas "
-"drukowania."
 
 msgid "Send G-code"
 msgstr "Wyślij G-code"

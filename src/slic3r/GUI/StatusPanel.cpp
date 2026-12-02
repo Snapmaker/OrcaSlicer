@@ -1022,7 +1022,7 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
         const std::string js_request_pip = R"(
             document.querySelector('video').requestPictureInPicture();
         )";
-        m_custom_camera_view->RunScript(js_request_pip);
+        WebView::RunScript(m_custom_camera_view, js_request_pip);
     });
     m_camera_switch_button->Hide();
 
@@ -1086,7 +1086,19 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
 }
 
 void StatusBasePanel::on_webview_navigating(wxWebViewEvent& evt) {
-    wxGetApp().CallAfter([this] {
+    // Queue on this panel, not the app: wx drops pending calls when their
+    // handler is destroyed, so a queued call cannot run on a dead panel
+    // during shutdown.
+    CallAfter([this] {
+        // remove_controls() runs a synchronous webview script; on the Edge
+        // backend that pumps the event loop (wxYield). If the MainFrame is
+        // already shutting down, the nested idle pass deletes the pending
+        // frame right here — with its children (this webview included, still
+        // on the call stack) being freed underneath us. The script only
+        // tidies the live camera page, so skip it once closing started.
+        MainFrame *frame = wxGetApp().mainframe;
+        if (frame == nullptr || frame->is_shutting_down())
+            return;
         remove_controls();
     });
 }
@@ -4235,18 +4247,20 @@ void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
 void StatusBasePanel::remove_controls()
 {
     const std::string js_cleanup_video_element = R"(
-        document.body.style.overflow='hidden';
-        const video = document.querySelector('video');
-        video.setAttribute('style', 'width: 100% !important;');
-        video.removeAttribute('controls');
-        video.addEventListener('leavepictureinpicture', () => {
-            window.wx.postMessage('leavepictureinpicture');
-        });
-        video.addEventListener('enterpictureinpicture', () => {
-            window.wx.postMessage('enterpictureinpicture');
-        });
+        (() => {
+            document.body.style.overflow='hidden';
+            const video = document.querySelector('video');
+            video.setAttribute('style', 'width: 100% !important;');
+            video.removeAttribute('controls');
+            video.addEventListener('leavepictureinpicture', () => {
+                window.wx.postMessage('leavepictureinpicture');
+            });
+            video.addEventListener('enterpictureinpicture', () => {
+                window.wx.postMessage('enterpictureinpicture');
+            });
+        })();
     )";
-    m_custom_camera_view->RunScript(js_cleanup_video_element);
+    WebView::RunScript(m_custom_camera_view, js_cleanup_video_element);
 }
 
 void StatusPanel::on_camera_leave(wxMouseEvent& event)

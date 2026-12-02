@@ -132,6 +132,8 @@ set(lisbslic3r_sources
     Feature/Interlocking/VoxelUtils.cpp
     Feature/Interlocking/VoxelUtils.hpp
     FileParserError.hpp
+    AllowlistManager.cpp
+    AllowlistManager.hpp
     FilamentColorLibrary.cpp
     FilamentColorLibrary.hpp
     FilamentHotBedNozzleRules.cpp
@@ -210,6 +212,7 @@ set(lisbslic3r_sources
     GCode/CoolingBuffer.cpp
     GCode/CoolingBuffer.hpp
     GCode.cpp
+    GCode/ExtrusionProcessor.cpp
     GCode/ExtrusionProcessor.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
@@ -246,6 +249,8 @@ set(lisbslic3r_sources
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp
     GCode/WipeTower.hpp
+    GCode/WipeTowerHelper.cpp
+    GCode/WipeTowerHelper.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp
     Geometry/Bicubic.hpp
@@ -342,6 +347,8 @@ set(lisbslic3r_sources
     PresetBundle.hpp
     Preset.cpp
     Preset.hpp
+    PresetFlowVariant.cpp
+    PresetFlowVariant.hpp
     PrincipalComponents2D.cpp
     PrincipalComponents2D.hpp
     PrintApply.cpp
@@ -354,6 +361,8 @@ set(lisbslic3r_sources
     PrintObject.cpp
     PrintObjectSlice.cpp
     PrintRegion.cpp
+    ProjectSchemaVersion.cpp
+    ProjectSchemaVersion.hpp
     ProjectTask.cpp
     ProjectTask.hpp
     QuadricEdgeCollapse.cpp
@@ -431,6 +440,8 @@ set(lisbslic3r_sources
     Surface.hpp
     SurfaceMesh.hpp
     SVG.cpp
+    SSWCPProtocol.cpp
+    SSWCPProtocol.hpp
     SVG.hpp
     Technologies.hpp
     Tesselate.cpp
@@ -444,6 +455,8 @@ set(lisbslic3r_sources
     Timer.hpp
     TriangleMesh.cpp
     TriangleMesh.hpp
+    TriangleMeshDeal.hpp
+    TriangleMeshDeal.cpp
     TriangleMeshSlicer.cpp
     TriangleMeshSlicer.hpp
     TriangleSelector.cpp
@@ -517,46 +530,44 @@ endif ()
 encoding_check(libslic3r)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
-# Make source directory PUBLIC so other modules (like libslic3r_gui) can include headers like SentryWrapper.hpp
+# Make source directory PUBLIC so other modules (like libslic3r_gui) can include libslic3r headers directly
 target_include_directories(libslic3r PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS})
 
 # Find the OCCT and related libraries
-set(OpenCASCADE_DIR "${CMAKE_PREFIX_PATH}/lib/cmake/occt")
-find_package(OpenCASCADE REQUIRED)
 target_include_directories(libslic3r SYSTEM PUBLIC ${OpenCASCADE_INCLUDE_DIR})
+target_link_libraries(libslic3r PUBLIC nlohmann_json)
 
 find_package(JPEG REQUIRED)
 
-set(OCCT_LIBS
-    TKXDESTEP
-    TKSTEP
-    TKSTEP209
-    TKSTEPAttr
-    TKSTEPBase
-    TKXCAF
-    TKXSBase
-    TKVCAF
-    TKCAF
-    TKLCAF
-    TKCDF
-    TKV3d
-    TKService
-    TKMesh
-    TKBO
-    TKPrim
-    TKHLR
-    TKShHealing
-    TKTopAlgo
-    TKGeomAlgo
-    TKBRep
-    TKGeomBase
-    TKG3d
-    TKG2d
-    TKMath
-    TKernel
-)
+# Vendored jpeg/png/zlib headers must win over toolchain includes contributed by
+# system packages (e.g. Strawberry Perl's classic libjpeg lacks the turbo
+# extensions JCS_EXT_RGBA that GCode/Thumbnails.cpp requires). Scope the BEFORE
+# ordering to exactly these deps so every other header keeps its find_package
+# resolution order.
+foreach(_dep_inc_dir ${JPEG_INCLUDE_DIR} ${PNG_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS})
+    if (WIN32 AND _dep_inc_dir AND EXISTS "${_dep_inc_dir}")
+        target_include_directories(libslic3r SYSTEM BEFORE PUBLIC "${_dep_inc_dir}")
+    endif()
+endforeach()
 
+
+
+# OCCT is built as a set of static archives with mutual dependencies, and
+# TKService depends on freetype. Static archives are scanned in a single pass.
+# Clang sanitizer builds may need OCCT and freetype wrapped in a linker group
+# so symbols resolve regardless of archive order. Keep this opt-in because the
+# default production link line must remain unchanged on every platform.
+if (ORCA_USE_OCCT_LINK_GROUP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(OCCT_LINK_LIBRARIES
+        "-Wl,--start-group"
+        ${OCCT_LIBS}
+        ${FREETYPE_LIBRARIES}
+        "-Wl,--end-group"
+    )
+else()
+    set(OCCT_LINK_LIBRARIES ${OCCT_LIBS})
+endif()
 find_package(libnoise REQUIRED)
 target_link_libraries(libslic3r
     PUBLIC
@@ -564,11 +575,12 @@ target_link_libraries(libslic3r
         libigl
         libnest2d
         miniz
+        nanosvg
         opencv_world
     PRIVATE
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
-        ${OCCT_LIBS}
+        ${OCCT_LINK_LIBRARIES}
         boost_libs
         cereal::cereal
         clipper
@@ -587,9 +599,12 @@ target_link_libraries(libslic3r
         ZLIB::ZLIB
     )
 
-if(NOT WIN32)
-    # Link freetype for OCCT dependency (CAD operations need font rendering)
-    target_link_libraries(libslic3r PRIVATE ${FREETYPE_LIBRARIES})
+if (WIN32)
+    target_link_libraries(libslic3r PRIVATE OpenSSL::Crypto crypt32 ws2_32)
+else()
+    if (NOT ORCA_USE_OCCT_LINK_GROUP OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(libslic3r PRIVATE ${FREETYPE_LIBRARIES})
+    endif()
     target_link_libraries(libslic3r PRIVATE OpenSSL::Crypto)
     if (NOT APPLE)
         target_link_libraries(libslic3r PRIVATE fontconfig)

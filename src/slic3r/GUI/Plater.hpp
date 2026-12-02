@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <boost/filesystem/path.hpp>
 
@@ -74,6 +75,7 @@ class ObjectSettings;
 class ObjectLayers;
 class ObjectList;
 class GLCanvas3D;
+class GLTexture;
 class Mouse3DController;
 class NotificationManager;
 class DailyTipsWindow;
@@ -154,9 +156,19 @@ public:
     // BBS. Add on_filaments_change() method.
     void on_filaments_change(size_t num_filaments);
     void change_filament(size_t from_id, size_t to_id);
-    void merge_mixed_filament(size_t from_id, size_t to_id);
+    void merge_mixed_filament(size_t from_id, size_t to_id,
+                              bool skip_update = false, bool skip_serialize = false);
     void add_filament();
-    void delete_filament(size_t filament_id  = size_t(-1), int replace_filament_id = -1); // 0 base, -1 means default
+    void delete_filament(size_t filament_id  = size_t(-1), int replace_filament_id = -1,
+                         bool skip_dependency_check = false,
+                         bool skip_update = false); // 0 base, -1 means default
+    // on_progress (optional) is invoked once per physical-filament deletion inside the
+    // batch loop, passing (current, total) where total = redundant physical count.
+    // Callers that show a progress dialog map (current/total) to a percentage and
+    // call progress.Update so the bar reflects real progress during the (potentially
+    // many-second) deletion loop. Default-empty: existing callers see no change.
+    void cleanup_unused_filaments_after_batch_match(const BatchMatchResult& match_result,
+                                                    std::function<void(int /*current*/, int /*total*/)> on_progress = nullptr);
     void add_custom_filament(wxColour new_col);
     void edit_filament();
 
@@ -218,6 +230,14 @@ public:
     const std::vector<std::string>& get_bed_type_combo_enum_values() const { return m_bed_type_combo_enum_values; }
 
 private:
+    void continue_sync_filament_dialog(bool got_machine_info, const std::string& machine_type);
+
+    // Applies a nozzle sync query result on the UI thread (async sync-button path).
+    void apply_nozzle_sync_result(bool got_machine_info, std::string machine_type,
+                                  std::vector<std::string> nozzle_diameters,
+                                  std::vector<std::string> nozzle_volume_types,
+                                  std::string device_name);
+
     struct priv;
     std::unique_ptr<priv> p;
 
@@ -238,6 +258,50 @@ public:
         Compatible,
         AllowedWarning,
         BlockedError
+    };
+
+    // Per-plate breakdown of used filaments that participate in a high/low
+    // temperature mixing conflict. Slot numbers are 1-based to match what the
+    // user sees in the UI. Vectors are sorted ascending and de-duplicated.
+    struct FilamentTempMixingDetail {
+        std::vector<int> high_temp_slots_1based;
+        std::vector<int> low_temp_slots_1based;
+    };
+
+    // One plate's mixing detail, paired with its 1-based plate number.
+    // Used to build the Slice All notification body.
+    struct PlateMixingInfo {
+        int                     plate_index_1based;
+        FilamentTempMixingDetail detail;
+    };
+
+    // Per-plate breakdown of filaments whose flow ratio is 0 and would produce
+    // zero extrusion. Slot numbers are 1-based to match the UI display.
+    struct FlowRatioZeroDetail {
+        std::vector<int> offender_slots_1based;
+    };
+
+    /// \brief Cold plate (CSP) per-plate compatibility state.
+    enum class ColdPlateCompatState
+    {
+        /// \brief All used filaments compatible and no TPU in use.
+        Compatible,
+        /// \brief All used filaments compatible but TPU in use; non-blocking warning.
+        SeriousWarning,
+        /// \brief At least one used filament has zero cold-plate bed temperature; blocks slicing.
+        BlockedError
+    };
+
+    /// \brief Aggregate per-plate cold-plate compatibility result, computed in one pass.
+    /// \details Combines state with the data that produced it (unsupported filament slots,
+    ///          TPU slots) so callers can render notifications without re-querying.
+    ///          Slot lists are 1-based to match filament_display_label / FlowRatioZeroDetail.
+    struct ColdPlateCompatResult
+    {
+        ColdPlateCompatState   state = ColdPlateCompatState::Compatible;
+        std::vector<int>       unsupported_slots_1_based{};
+        std::vector<int>       tpu_slots_1_based{};
+        bool                   uses_tpu = false;
     };
 
     Plater(wxWindow *parent, MainFrame *main_frame);
@@ -290,6 +354,8 @@ public:
     void load_gcode();
     void load_gcode(const wxString& filename);
     void reload_gcode_from_disk();
+    // rebuild the gcode preview with the current pipeline preference
+    void reload_gcode_preview();
     void refresh_print();
 
     void update_nozzle_settings();
@@ -456,7 +522,7 @@ public:
     void reload_all_from_disk();
     bool has_toolpaths_to_export() const;
     void export_toolpaths_to_obj() const;
-    void reslice();
+    bool reslice();
     void record_slice_preset(std::string action);
     void reslice_SLA_supports(const ModelObject &object, bool postpone_error_messages = false);
     void reslice_SLA_hollowing(const ModelObject &object, bool postpone_error_messages = false);
@@ -513,7 +579,6 @@ public:
     // BBS
     void on_bed_type_change(BedType bed_type);
     bool update_filament_colors_in_full_config();
-    void config_change_notification(const DynamicPrintConfig &config, const std::string& key);
     void on_config_change(const DynamicPrintConfig &config);
     /// @brief Check whether high-temperature and low-temperature filaments are mixed on the current plate.
     /// @return True if compatible; false if high/low temperature materials are mixed.
@@ -522,6 +587,10 @@ public:
     /// @param plate_index Plate index to check.
     /// @return True if compatible or plate index is invalid; false if high/low temperature materials are mixed.
     bool check_filament_temp_mixing(int plate_index);
+    /// @brief Same as above, plus fills `detail` with the 1-based used slots on the plate grouped by
+    ///        high/low temperature. `detail` is only meaningful when this overload returns false
+    ///        (i.e. a mixing conflict exists). On compatible / invalid plates, `detail` is cleared.
+    bool check_filament_temp_mixing(int plate_index, FilamentTempMixingDetail& detail);
     /// @brief Get high/low temperature material mixing state for the current plate.
     /// @return Current plate material mixing state.
     FilamentTempMixingState get_filament_temp_mixing_state();
@@ -533,9 +602,28 @@ public:
     /// @param plate_index Plate index to check.
     /// @return True if slicing this plate is blocked; otherwise false.
     bool is_plate_blocked_by_filament_temp_mixing(int plate_index);
+    /// @brief Cached variant for hot paths (per-frame plate-thumbnail rendering).
+    ///        Refreshed once per sync_filament_temp_mixing_notification() call (which already
+    ///        runs at every state-changing event), so reads are O(1). Returns false for any
+    ///        index not yet populated by a sync (safe default — same as "not blocked").
+    /// @param plate_index Plate index to check.
+    /// @return True if the cached state for this plate is BlockedError; otherwise false.
+    bool is_plate_blocked_by_filament_temp_mixing_cached(int plate_index) const;
     /// @brief Check whether slice-all has at least one plate that can be sliced.
     /// @return True if any plate can be sliced and is not blocked by material mixing.
     bool has_sliceable_plate_for_slice_all();
+    /// @brief Unified per-plate sliceability predicate.
+    /// @details Combines PartPlate::can_slice() with the GUI-layer blockers
+    ///          (filament temp mixing, cold-plate incompatibility, and future
+    ///          flow_ratio_zero) so plate-toolbar rendering, slice-all iteration,
+    ///          and MainFrame button gating cannot drift. Add new blockers as
+    ///          early-returns inside this function; do not branch on them at
+    ///          individual call sites. Mirrors has_sliceable_plate_for_slice_all's
+    ///          non-const contract (relies on is_plate_blocked_by_filament_temp_mixing,
+    ///          which is historical non-const).
+    /// @param[in] plate_index 0-based plate index.
+    /// @return true iff the plate exists, can_slice(), and is not blocked by any GUI-layer blocker.
+    bool is_plate_sliceable(int plate_index);
     /// @brief Find the next plate that can be sliced by slice-all.
     /// @param start_plate_index First plate index to check.
     /// @return Plate index if found; otherwise -1.
@@ -543,8 +631,35 @@ public:
     /// Sync notification state with current filament temp mixing status.
     /// Returns true if slicing is allowed, false if high/low temperature mixing blocks slicing.
     bool sync_filament_temp_mixing_notification();
+    /// @brief Same as above, plus fills `detail` with the 1-based slots of offending filaments.
+    ///        `detail` is only meaningful when this overload returns false. On valid plates, `detail` is cleared.
+    bool check_flow_ratio_zero(int plate_index, FlowRatioZeroDetail& detail);
+    /// @brief Check whether a specific plate is blocked because one of its used filaments has flow ratio == 0.
+    /// @param plate_index Plate index to check.
+    /// @return True if slicing this plate is blocked; otherwise false.
+    bool is_plate_blocked_by_flow_ratio_zero(int plate_index);
+    /// Sync notification state with current flow-ratio-zero status.
+    /// Returns true if slicing is allowed, false if any used filament has flow ratio == 0.
+    bool sync_flow_ratio_zero_notification();
+    /// @brief Compute the per-plate cold-plate compatibility state in a single pass.
+    /// @details Collects used filament slots once and walks them once, producing
+    ///          {state, unsupported filaments, TPU flag} in one traversal.
+    /// @param[in] plate_index 0-based plate index.
+    /// @return Result struct; state is Compatible when curr_bed_type != btCSP or plate is empty.
+    ColdPlateCompatResult get_cold_plate_compat_state(int plate_index) const;
+    /// @brief Returns true if the plate is blocked from slicing by cold-plate incompatibility.
+    /// @param[in] plate_index 0-based plate index.
+    bool is_plate_blocked_by_cold_plate(int plate_index) const;
+    /// @brief Sync (close + re-push) cold-plate notifications for the current plate.
+    /// @return True if slicing is allowed on current plate after sync.
+    bool sync_cold_plate_notification();
     /// Check and guard filament temp mixing before slicing current plate.
     bool guard_before_slice_plate();
+    /// Live (non-slice) warning: yellow notification when the CURRENT plate's
+    /// effective print sequence is by-object. Re-evaluated on global/per-plate
+    /// print-sequence edits, on plate switch, and on page switch (prepare
+    /// and preview both render it).
+    void sync_print_seq_warning_notification();
     /// Check and guard filament temp mixing before slicing all plates.
     bool guard_before_slice_all();
     /// @brief Show confirmation dialog for allowed high/low temperature mixing before slice.
@@ -625,7 +740,7 @@ public:
     void split_volume();
     void optimize_rotation();
     // find all empty cells on the plate and won't overlap with exclusion areas
-    static std::vector<Vec2f> get_empty_cells(const Vec2f step);
+    static std::vector<Vec2f> get_empty_cells(const Vec2f step, const BoundingBoxf& safe_area_2d = BoundingBoxf());
 
     //BBS:
     void fill_color(int extruder_id);
@@ -640,6 +755,7 @@ public:
     bool can_set_instance_to_object() const;
     bool can_fix_through_netfabb() const;
     bool can_simplify() const;
+    bool can_smooth_mesh() const;
     bool can_split_to_objects() const;
     bool can_split_to_volumes() const;
     bool can_arrange() const;
@@ -671,7 +787,7 @@ public:
     void enable_view_toolbar(bool enable);
 #endif
 
-    bool init_collapse_toolbar();
+    bool init_collapse_toolbar(const GLTexture* shared_background_texture = nullptr);
 
     const Camera& get_camera() const;
     Camera& get_camera();
@@ -748,7 +864,27 @@ public:
 
     bool need_update() const;
     void set_need_update(bool need_update);
+    // >0 while cleanup_unused_filaments_after_batch_match is looping physical
+    // deletions: suppresses per-deletion panel rebuild + painting remap (both
+    // run once after the loop). Single source of truth — Sidebar queries this
+    // instead of keeping its own flag.
+    int  batch_physical_deletion() const;
+    void inc_batch_physical_deletion();
+    void dec_batch_physical_deletion();
     void update_title_dirty_status();
+
+    // RAII guard for batch physical deletion: bumps batch_physical_deletion()
+    // on construction, decrements on destruction. Used by the batch-match
+    // cleanup loop to skip per-deletion rebuilds/remaps; exception-safe.
+    class BatchPhysicalDeletionGuard
+    {
+        Plater &m_plater;
+    public:
+        explicit BatchPhysicalDeletionGuard(Plater &p) : m_plater(p) { m_plater.inc_batch_physical_deletion(); }
+        ~BatchPhysicalDeletionGuard() { m_plater.dec_batch_physical_deletion(); }
+        BatchPhysicalDeletionGuard(const BatchPhysicalDeletionGuard &) = delete;
+        BatchPhysicalDeletionGuard &operator=(const BatchPhysicalDeletionGuard &) = delete;
+    };
 
     // ROII wrapper for suppressing the Undo / Redo snapshot to be taken.
 	class SuppressSnapshots

@@ -9,5 +9,5 @@
 #           branch=main with a commitid checks out that commit on main.
 # Add later pins as new key=value lines. Unknown keys are ignored.
 
-branch=feature_deps_opensource_optimization
+branch=main
 commitid=

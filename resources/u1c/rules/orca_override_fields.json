@@ -1154,7 +1154,7 @@
  },
  "solid_infill_filament": {
   "type": "coInt",
-  "min": 1,
+  "min": 0,
   "max": 2147483647
  },
  "solid_infill_rotate_template": {
@@ -1175,7 +1175,7 @@
  },
  "sparse_infill_filament": {
   "type": "coInt",
-  "min": 1,
+  "min": 0,
   "max": 2147483647
  },
  "sparse_infill_line_width": {
@@ -1648,7 +1648,7 @@
  },
  "wall_filament": {
   "type": "coInt",
-  "min": 1,
+  "min": 0,
   "max": 2147483647
  },
  "wall_generator": {

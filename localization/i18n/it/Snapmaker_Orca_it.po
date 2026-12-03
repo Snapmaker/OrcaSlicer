@@ -21021,6 +21021,9 @@ msgstr ""
 "Sono state rilevate sporgenze non supportate.\n"
 "Il modello \"%1%\" ha %2% regioni di sporgenza che non hanno ricevuto supporto. Prova a regolare le impostazioni di supporto o a riorientare l'oggetto."
 
+msgid "Print Preprocessing"
+msgstr "Pre-elaborazione della stampa"
+
 msgid "Upload Preprocessing"
 msgstr "Pre-elaborazione del caricamento"
 

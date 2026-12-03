@@ -198,12 +198,12 @@ TEST_CASE("Support materials with different filament types are incompatible", "[
 TEST_CASE("Support filament guide URLs follow the active language", "[Config][SupportFilament]")
 {
     CHECK(support_filament_guide_url(SupportFilamentKind::SupportPla, "zh_CN")
-          == "https://wiki.snapmaker.com/en/FAQ/Modules_Accessories_Materials/Support_For_PLA_Filament");
+          == "https://wiki.snapmaker.com/zh/snapmaker_u1/printing_guides/Support_for_PLA");
+    CHECK(support_filament_guide_url(SupportFilamentKind::SupportPla, "zh_TW")
+          == "https://wiki.snapmaker.com/zh/snapmaker_u1/printing_guides/Support_for_PLA");
     CHECK(support_filament_guide_url(SupportFilamentKind::SupportPla, "en_US")
-          == "https://wiki.snapmaker.com/en/FAQ/Modules_Accessories_Materials/Support_For_PLA_Filament");
-    CHECK(support_filament_guide_url(SupportFilamentKind::Pva, "zh_TW")
-          == "https://wiki.snapmaker.com/zh/general/manual/dissolving_PVA");
-    CHECK(support_filament_guide_url(SupportFilamentKind::Pva, "en_US")
-          == "https://wiki.snapmaker.com/en/snapmaker_artisan/troubleshooting/pva_tpu_breakaway_support");
+          == "https://wiki.snapmaker.com/en/snapmaker_u1/printing_guides/Support_for_PLA");
+    CHECK(support_filament_guide_url(SupportFilamentKind::Pva, "zh_TW").empty());
+    CHECK(support_filament_guide_url(SupportFilamentKind::Pva, "en_US").empty());
     CHECK(support_filament_guide_url(SupportFilamentKind::OtherSupport, "en_US").empty());
 }

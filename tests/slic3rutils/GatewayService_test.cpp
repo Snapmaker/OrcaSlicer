@@ -6,11 +6,13 @@
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/websocket.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -513,6 +515,49 @@ TEST_CASE("GatewayService force-kills the stale CLI process when a reconnect att
     REQUIRE(manager->takeover_port.load() == 8888);
     REQUIRE(manager->takeover_calls.load() >= 1);
     service.stop();
+}
+
+namespace {
+std::shared_ptr<RecordingProcessManager> make_recording_manager(const boost::filesystem::path& lock_file)
+{
+    ConnectionProcessManager::Config config{boost::filesystem::path{"snapmaker_connection.exe"}};
+    config.lock_file = lock_file;
+    return std::make_shared<RecordingProcessManager>(config, [](const std::vector<std::string>&) {
+        ConnectionProcessManager::ProcessRunResult result;
+        result.stdout_data = "PORT:8888\r\n\r\n";
+        return result;
+    });
+}
+
+int terminate_calls_after_stop(const std::shared_ptr<RecordingProcessManager>& manager)
+{
+    GatewayService::Dependencies dependencies;
+    dependencies.process_manager = manager;
+    dependencies.http            = std::make_shared<FakeHttp>();
+    dependencies.websocket       = std::make_shared<FakeWebSocket>();
+    GatewayService service(GatewayService::Config{}, std::move(dependencies));
+    REQUIRE(service.start("en-US"));
+    REQUIRE(wait_for_state(service, ConnectionState::Connected));
+    const int before = manager->terminate_calls.load();
+    service.stop();
+    return manager->terminate_calls.load() - before;
+}
+} // namespace
+
+TEST_CASE("GatewayService stops its private per-window CLI and removes its lock", "[gateway][service]")
+{
+    const boost::filesystem::path lock = boost::filesystem::temp_directory_path() /
+                                         boost::filesystem::unique_path("snapmaker_control.%%%%%%.lock");
+    { std::ofstream(lock.string()) << R"({"pid":1,"port":8888,"mode":"orca","state":"serving"})"; }
+    REQUIRE(boost::filesystem::exists(lock));
+
+    REQUIRE(terminate_calls_after_stop(make_recording_manager(lock)) == 1);
+    REQUIRE_FALSE(boost::filesystem::exists(lock));
+}
+
+TEST_CASE("GatewayService leaves the shared CLI running when it stops", "[gateway][service]")
+{
+    REQUIRE(terminate_calls_after_stop(make_recording_manager({})) == 0);
 }
 
 TEST_CASE("GatewayService clears cached endpoints after websocket disconnect", "[gateway][service]")

@@ -8,3 +8,6 @@
 #           Use 7 to 40 hexadecimal characters.
 #           branch=main with a commitid checks out that commit on main.
 # Add later pins as new key=value lines. Unknown keys are ignored.
+
+branch=main
+commitid=

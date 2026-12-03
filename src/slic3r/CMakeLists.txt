@@ -749,62 +749,78 @@ endif()
 
 # Apple Release keeps -g for dSYM/Sentry. One STATIC libslic3r_gui.a then trips
 # Xcode libtool ArchiveWriter's 4GB memberOffset limit on Intel/universal
-# x86_64. CMake OBJECT still emits Libtool .a under the Xcode generator, so
-# split the largest TUs into a second STATIC archive instead.
-set(SLIC3R_GUI_EXTRA_SOURCES
-    GUI/Plater.cpp
-    GUI/Plater.hpp
-    GUI/GLCanvas3D.cpp
-    GUI/GLCanvas3D.hpp
-    GUI/Tab.cpp
-    GUI/Tab.hpp
-    GUI/TextureImportDialog.cpp
-    GUI/TextureImportDialog.hpp
-)
-list(REMOVE_ITEM SLIC3R_GUI_SOURCES ${SLIC3R_GUI_EXTRA_SOURCES})
-
-add_library(libslic3r_gui_extra STATIC ${SLIC3R_GUI_EXTRA_SOURCES})
+# x86_64. Split only on APPLE: Plater/GLCanvas/Tab call back into the rest of
+# the GUI, so a second archive on Linux/GNU ld fails with undefined refs
+# (static libs are not rescanned). Win/Linux keep a single STATIC archive.
+set(SLIC3R_GUI_HAS_EXTRA FALSE)
+if(APPLE)
+    set(SLIC3R_GUI_EXTRA_SOURCES
+        GUI/Plater.cpp
+        GUI/Plater.hpp
+        GUI/GLCanvas3D.cpp
+        GUI/GLCanvas3D.hpp
+        GUI/Tab.cpp
+        GUI/Tab.hpp
+        GUI/TextureImportDialog.cpp
+        GUI/TextureImportDialog.hpp
+    )
+    list(REMOVE_ITEM SLIC3R_GUI_SOURCES ${SLIC3R_GUI_EXTRA_SOURCES})
+    add_library(libslic3r_gui_extra STATIC ${SLIC3R_GUI_EXTRA_SOURCES})
+    set(SLIC3R_GUI_HAS_EXTRA TRUE)
+endif()
 add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
 if(WIN32 AND SLIC3R_WIDGET_INSPECTOR)
     target_compile_definitions(libslic3r_gui PRIVATE ORCA_WIDGET_INSPECTOR)
-    target_compile_definitions(libslic3r_gui_extra PRIVATE ORCA_WIDGET_INSPECTOR)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        target_compile_definitions(libslic3r_gui_extra PRIVATE ORCA_WIDGET_INSPECTOR)
+    endif()
 endif()
 if(ORCA_ENABLE_RENDER_DIAGNOSTICS)
     target_compile_definitions(libslic3r_gui PUBLIC ORCA_RENDER_DIAGNOSTICS=1)
-    target_compile_definitions(libslic3r_gui_extra PUBLIC ORCA_RENDER_DIAGNOSTICS=1)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        target_compile_definitions(libslic3r_gui_extra PUBLIC ORCA_RENDER_DIAGNOSTICS=1)
+    endif()
 else()
     target_compile_definitions(libslic3r_gui PUBLIC ORCA_RENDER_DIAGNOSTICS=0)
-    target_compile_definitions(libslic3r_gui_extra PUBLIC ORCA_RENDER_DIAGNOSTICS=0)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        target_compile_definitions(libslic3r_gui_extra PUBLIC ORCA_RENDER_DIAGNOSTICS=0)
+    endif()
 endif()
 
 snapmaker_orca_apply_snaplog_definitions(libslic3r_gui)
-snapmaker_orca_apply_snaplog_definitions(libslic3r_gui_extra)
 target_include_directories(libslic3r_gui PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_include_directories(libslic3r_gui_extra PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(libslic3r_gui paho-mqttpp3-static)
-
 target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
-target_include_directories(libslic3r_gui_extra PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
-
 target_include_directories(libslic3r_gui PRIVATE ${PAHO_MQTT_C_PATH}/src)
-target_include_directories(libslic3r_gui_extra PRIVATE ${PAHO_MQTT_C_PATH}/src)
+if(SLIC3R_GUI_HAS_EXTRA)
+    snapmaker_orca_apply_snaplog_definitions(libslic3r_gui_extra)
+    target_include_directories(libslic3r_gui_extra PRIVATE Utils ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    target_include_directories(libslic3r_gui_extra PRIVATE ${PAHO_MQTT_CPP_PATH}/include)
+    target_include_directories(libslic3r_gui_extra PRIVATE ${PAHO_MQTT_C_PATH}/src)
+endif()
 
 if (WIN32)
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
-    target_include_directories(libslic3r_gui_extra SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
     target_link_libraries(libslic3r_gui Advapi32)
 endif()
 
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES} ${SLIC3R_GUI_EXTRA_SOURCES})
-
+if(SLIC3R_GUI_HAS_EXTRA)
+    source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES} ${SLIC3R_GUI_EXTRA_SOURCES})
+    encoding_check(libslic3r_gui_extra)
+else()
+    source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SLIC3R_GUI_SOURCES})
+endif()
 encoding_check(libslic3r_gui)
-encoding_check(libslic3r_gui_extra)
 
 find_package(libnoise REQUIRED)
-# libslic3r_gui_extra needs the same usage requirements to compile the split TUs;
-# link it first so the main archive pulls those objects without one giant .a.
-target_link_libraries(libslic3r_gui_extra libslic3r cereal::cereal imgui imguizmo minilzo GLEW::GLEW OpenGL::GL hidapi ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise nanosvg)
-target_link_libraries(libslic3r_gui libslic3r_gui_extra libslic3r cereal::cereal imgui imguizmo minilzo GLEW::GLEW OpenGL::GL hidapi ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise nanosvg)
+if(SLIC3R_GUI_HAS_EXTRA)
+    # Compile-time usage requirements for the split TUs; final Apple link can
+    # still resolve gui<->extra cycles that GNU ld rejects.
+    target_link_libraries(libslic3r_gui_extra libslic3r cereal::cereal imgui imguizmo minilzo GLEW::GLEW OpenGL::GL hidapi ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise nanosvg)
+    target_link_libraries(libslic3r_gui libslic3r_gui_extra libslic3r cereal::cereal imgui imguizmo minilzo GLEW::GLEW OpenGL::GL hidapi ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise nanosvg)
+else()
+    target_link_libraries(libslic3r_gui libslic3r cereal::cereal imgui imguizmo minilzo GLEW::GLEW OpenGL::GL hidapi ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto noise::noise nanosvg)
+endif()
 
 # Root fix for the L3 layer: app-layer symbols referenced by the GUI library
 # (sentryReportLog / common::get_flutter_version / common::get_profile_version /
@@ -819,8 +835,10 @@ target_link_libraries(libslic3r_gui libslic3r_gui_extra libslic3r cereal::cereal
 # Win32 system libs) propagate through this link statement to this target's
 # own compilation and to downstream consumers, satisfying resolution of the
 # "app_common/..." headers.
-target_link_libraries(libslic3r_gui_extra app_common)
-target_link_libraries(libslic3r_gui_extra libslic3r_widgets)
+if(SLIC3R_GUI_HAS_EXTRA)
+    target_link_libraries(libslic3r_gui_extra app_common)
+    target_link_libraries(libslic3r_gui_extra libslic3r_widgets)
+endif()
 target_link_libraries(libslic3r_gui app_common)
 target_link_libraries(libslic3r_gui libslic3r_widgets)
 
@@ -847,7 +865,9 @@ if (SLIC3R_STATIC)
     # FIXME: This was previously exported by wx-config but the wxWidgets
     # cmake build forgets this and the build fails in debug mode (or on raspberry release)
     target_compile_definitions(libslic3r_gui PUBLIC -DwxDEBUG_LEVEL=0)
-    target_compile_definitions(libslic3r_gui_extra PUBLIC -DwxDEBUG_LEVEL=0)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        target_compile_definitions(libslic3r_gui_extra PUBLIC -DwxDEBUG_LEVEL=0)
+    endif()
     target_compile_definitions(libslic3r_widgets PUBLIC -DwxDEBUG_LEVEL=0)
 endif()
 
@@ -857,12 +877,13 @@ endif()
 
 if (SLIC3R_STATIC AND NOT SLIC3R_STATIC_EXCLUDE_CURL AND UNIX AND NOT APPLE)
     target_compile_definitions(libslic3r_gui PRIVATE OPENSSL_CERT_OVERRIDE)
-    target_compile_definitions(libslic3r_gui_extra PRIVATE OPENSSL_CERT_OVERRIDE)
 endif ()
 
 if (SLIC3R_PCH AND NOT SLIC3R_SYNTAXONLY)
     add_precompiled_header(libslic3r_gui pchheader.hpp FORCEINCLUDE)
-    add_precompiled_header(libslic3r_gui_extra pchheader.hpp FORCEINCLUDE)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        add_precompiled_header(libslic3r_gui_extra pchheader.hpp FORCEINCLUDE)
+    endif()
 endif ()
 
 # We need to implement some hacks for wxWidgets and touch the underlying GTK
@@ -879,31 +900,30 @@ if (UNIX AND NOT APPLE)
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(webkit2gtk REQUIRED webkit2gtk-4.1)
         target_link_libraries (libslic3r_gui ${X11_LIBRARIES} ${webkit2gtk_LIBRARIES})
-        target_link_libraries (libslic3r_gui_extra ${X11_LIBRARIES} ${webkit2gtk_LIBRARIES})
     endif()
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS} ${LIBSECRET_INCLUDE_DIRS})
-    target_include_directories(libslic3r_gui_extra SYSTEM PRIVATE ${GTK${SLIC3R_GTK}_INCLUDE_DIRS} ${LIBSECRET_INCLUDE_DIRS})
     target_link_libraries(libslic3r_gui ${GTK${SLIC3R_GTK}_LIBRARIES} fontconfig ${LIBSECRET_LIBRARIES})
-    target_link_libraries(libslic3r_gui_extra ${GTK${SLIC3R_GTK}_LIBRARIES} fontconfig ${LIBSECRET_LIBRARIES})
 
 
     # We add GStreamer for bambu:/// support.
     pkg_check_modules(GSTREAMER REQUIRED gstreamer-1.0)
     pkg_check_modules(GST_BASE REQUIRED gstreamer-base-1.0)
     target_link_libraries(libslic3r_gui ${GSTREAMER_LIBRARIES} ${GST_BASE_LIBRARIES})
-    target_link_libraries(libslic3r_gui_extra ${GSTREAMER_LIBRARIES} ${GST_BASE_LIBRARIES})
     target_include_directories(libslic3r_gui SYSTEM PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_BASE_INCLUDE_DIRS})
-    target_include_directories(libslic3r_gui_extra SYSTEM PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_BASE_INCLUDE_DIRS})
 endif ()
 
 # Add a definition so that we can tell we are compiling slic3r.
 target_compile_definitions(libslic3r_gui PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
-target_compile_definitions(libslic3r_gui_extra PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+if(SLIC3R_GUI_HAS_EXTRA)
+    target_compile_definitions(libslic3r_gui_extra PRIVATE SLIC3R_CURRENTLY_COMPILING_GUI_MODULE)
+endif()
 
 # Sentry crash reporting integration
 if (SLIC3R_SENTRY)
     target_compile_definitions(libslic3r_gui PUBLIC SLIC3R_SENTRY)
-    target_compile_definitions(libslic3r_gui_extra PUBLIC SLIC3R_SENTRY)
     target_link_libraries(libslic3r_gui sentry::sentry)
-    target_link_libraries(libslic3r_gui_extra sentry::sentry)
+    if(SLIC3R_GUI_HAS_EXTRA)
+        target_compile_definitions(libslic3r_gui_extra PUBLIC SLIC3R_SENTRY)
+        target_link_libraries(libslic3r_gui_extra sentry::sentry)
+    endif()
 endif()

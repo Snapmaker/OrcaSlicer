@@ -34,7 +34,7 @@ TEST_CASE("Split carries the mmu painting over to the split parts", "[SplitPaint
     volume->mmu_segmentation_facets.set_triangle_from_string(1, "2");
     volume->mmu_segmentation_facets.set_triangle_from_string(13, "3");
 
-    const size_t parts = volume->split(16);
+    const size_t parts = volume->split(16, true);
     REQUIRE(parts == 2);
     REQUIRE(model.objects[0]->volumes.size() == 2);
 
@@ -63,7 +63,7 @@ TEST_CASE("Split without painting keeps the previous behavior", "[SplitPainting]
     Model model;
     ModelVolume *volume = make_two_patch_volume(model);
 
-    const size_t parts = volume->split(16);
+    const size_t parts = volume->split(16, true);
     REQUIRE(parts == 2);
 
     for (const ModelVolume *part : model.objects[0]->volumes) {
@@ -80,7 +80,7 @@ TEST_CASE("Split to objects carries the mmu painting", "[SplitPainting]")
     volume->mmu_segmentation_facets.set_triangle_from_string(13, "3");
 
     ModelObjectPtrs new_objects;
-    model.objects[0]->split(&new_objects);
+    model.objects[0]->split(&new_objects, true);
     REQUIRE(new_objects.size() == 2);
 
     ModelVolume *part1 = new_objects[0]->volumes[0];

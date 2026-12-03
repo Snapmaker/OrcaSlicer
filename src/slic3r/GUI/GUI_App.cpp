@@ -5831,8 +5831,12 @@ bool GUI_App::start_gateway_service(bool restart)
         Gateway::GatewayService::Dependencies dependencies;
         const boost::filesystem::path connection_cli_path =
             boost::filesystem::path{Slic3r::resources_dir()} / Gateway::ConnectionProcessManager::cli_executable_name();
-        dependencies.process_manager =
-            std::make_shared<Gateway::ConnectionProcessManager>(Gateway::ConnectionProcessManager::Config{connection_cli_path});
+        Gateway::ConnectionProcessManager::Config process_config{connection_cli_path};
+        // Opt-in: one Snapmaker Control per window, so each window keeps its own current printer.
+        if (app_config->get_bool("gateway_cli_per_window"))
+            process_config.lock_file = boost::filesystem::path{Slic3r::data_dir()} / "snapmaker_control" / "data" /
+                                       ("snapmaker_control." + std::to_string(get_current_pid()) + ".lock");
+        dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
         dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();
         dependencies.websocket = std::make_shared<Gateway::GatewayWebSocketTransport>();
         dependencies.dispatcher = [this](std::function<void()> task) {

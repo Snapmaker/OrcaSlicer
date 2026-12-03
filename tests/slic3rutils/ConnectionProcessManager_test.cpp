@@ -16,6 +16,26 @@ TEST_CASE("ConnectionProcessManager builds the Orca launch arguments", "[gateway
     REQUIRE(arguments == std::vector<std::string>{"--locale=zh-CN", "--orca"});
 }
 
+TEST_CASE("ConnectionProcessManager passes a per-window lock file to its own CLI", "[gateway][process]")
+{
+    ConnectionProcessManager::Config config;
+    config.executable = boost::filesystem::path{"snapmaker_connection.exe"};
+    config.lock_file  = boost::filesystem::path{"snapmaker_control.4242.lock"};
+
+    std::vector<std::string> seen_arguments;
+    ConnectionProcessManager manager(config, [&](const std::vector<std::string>& arguments) {
+        seen_arguments = arguments;
+        ConnectionProcessManager::ProcessRunResult result;
+        result.stdout_data = "PORT:30997\r\n\r\n";
+        return result;
+    });
+
+    const auto result = manager.discover_port("en-US");
+    REQUIRE(result.error == ProcessDiscoveryError::None);
+    REQUIRE(result.port == 30997);
+    REQUIRE(seen_arguments == std::vector<std::string>{"--locale=en-US", "--orca", "--lock-file=snapmaker_control.4242.lock"});
+}
+
 TEST_CASE("ConnectionProcessManager selects the platform-specific CLI executable", "[gateway][process]")
 {
 #if defined(_WIN32)

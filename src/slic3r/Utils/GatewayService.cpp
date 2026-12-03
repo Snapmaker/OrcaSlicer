@@ -10,6 +10,7 @@
 #include <boost/asio/steady_timer.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/websocket.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
@@ -511,6 +512,14 @@ void GatewayService::stop()
         dependencies_.websocket->close();
     if (worker_.joinable())
         worker_.join();
+    // A private (per-window) CLI belongs to this service only: stop it with the service, or every
+    // closed window would leave a detached CLI and a per-PID lock behind. The shared CLI keeps its
+    // lifetime. Prints already running on the printer do not depend on the local CLI.
+    if (dependencies_.process_manager && !dependencies_.process_manager->config().lock_file.empty()) {
+        dependencies_.process_manager->terminate();
+        boost::system::error_code remove_error;
+        boost::filesystem::remove(dependencies_.process_manager->config().lock_file, remove_error);
+    }
     fail_pending({GatewayErrorCode::Cancelled, "GatewayService was stopped"});
     dispatch_state(ConnectionState::Disconnected, {GatewayErrorCode::Cancelled, "GatewayService was stopped"});
 }

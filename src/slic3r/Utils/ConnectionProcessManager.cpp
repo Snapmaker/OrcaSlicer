@@ -421,7 +421,7 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
     if (port == 0 || config_.executable.empty())
         return PortOwnerTakeoverResult::NotTakenOver;
 
-    const std::optional<std::uint64_t> pid = owner_pid_from_lock(shared_cli_lock_path(), port);
+    const std::optional<std::uint64_t> pid = owner_pid_from_lock(config_.lock_file.empty() ? shared_cli_lock_path() : config_.lock_file, port);
     if (!pid.has_value()) {
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner lock does not identify port " << port;
         return PortOwnerTakeoverResult::NotTakenOver;
@@ -442,7 +442,13 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
 #endif
 }
 
-std::vector<std::string> ConnectionProcessManager::build_arguments(const std::string& locale) { return {"--locale=" + locale, "--orca"}; }
+std::vector<std::string> ConnectionProcessManager::build_arguments(const std::string& locale, const boost::filesystem::path& lock_file)
+{
+    std::vector<std::string> arguments{"--locale=" + locale, "--orca"};
+    if (!lock_file.empty())
+        arguments.push_back("--lock-file=" + lock_file.string());
+    return arguments;
+}
 
 std::string_view ConnectionProcessManager::cli_executable_name()
 {
@@ -511,7 +517,7 @@ ProcessDiscoveryError ConnectionProcessManager::parse_port_frame(const std::stri
 ConnectionProcessManager::DiscoveryResult ConnectionProcessManager::discover_port(const std::string& locale)
 {
     DiscoveryResult result;
-    result.arguments = build_arguments(locale);
+    result.arguments = build_arguments(locale, config_.lock_file);
 
     if (config_.executable.empty()) {
         result.error   = ProcessDiscoveryError::InvalidExecutable;

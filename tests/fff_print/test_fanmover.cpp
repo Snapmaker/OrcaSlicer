@@ -5,12 +5,18 @@
 
 using namespace Slic3r;
 
+// Convert explicitly at the test boundary; production passes keep chunk ownership.
+static std::string process_gcode(FanMover& processor, std::string_view text, bool flush)
+{
+    return processor.process_gcode(GCodeString(text), flush).to_string();
+}
+
 // FanMover is a stateful stream filter: lines are accumulated in a time buffer of
 // nb_seconds_delay seconds before being emitted, so the mover must be flushed at the end.
 static std::string run(FanMover &mover, const std::string &gcode)
 {
-    std::string out = mover.process_gcode(gcode, false);
-    out += mover.process_gcode("", true);
+    std::string out = process_gcode(mover, gcode, false);
+    out += process_gcode(mover, "", true);
     return out;
 }
 
@@ -238,10 +244,10 @@ SCENARIO("unflushed tail stays in the buffer until an explicit flush", "[FanMove
         "M107\n";
 
     // Process without flush: the lines stay buffered (nothing emitted).
-    std::string out = mover.process_gcode(gcode, /*flush=*/false);
+    std::string out = process_gcode(mover, gcode, /*flush=*/false);
     REQUIRE(out.empty());
 
     // Explicit flush: the buffered tail is emitted in order.
-    std::string flushed = mover.process_gcode("", /*flush=*/true);
+    std::string flushed = process_gcode(mover, "", /*flush=*/true);
     REQUIRE(flushed == gcode);
 }

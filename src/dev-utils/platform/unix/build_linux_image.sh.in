@@ -171,6 +171,14 @@ echo -n "[9/9] Generating Linux app..."
     fi
     cp -fl "${ORIGINAL_BINARY_LOCATION}" "$BIN_DIR/@SLIC3R_APP_CMD@"
 
+    # Runtime-loaded libraries are not discovered from the executable's dependencies.
+    U1C_LIBRARY="$(dirname "${ORIGINAL_BINARY_LOCATION}")/lib3mf_engine.so"
+    if [ ! -f "$U1C_LIBRARY" ]; then
+        echo "Error: missing U1C conversion library: $U1C_LIBRARY" >&2
+        exit 1
+    fi
+    cp -fL "$U1C_LIBRARY" "$BIN_DIR/lib3mf_engine.so"
+
     if [ "$BUNDLE_DESKTOP_STACK" = "1" ]; then
         GSTREAMER_PLUGIN_SOURCE_DIR="$(find_pkg_config_dir pluginsdir gstreamer-1.0 || true)"
         if [ -z "$GSTREAMER_PLUGIN_SOURCE_DIR" ]; then

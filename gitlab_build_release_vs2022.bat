@@ -588,6 +588,7 @@ exit /b !PIN_ERR!
 popd
 echo   [ERROR] Vendor commitid !VENDOR_COMMIT! is not on branch !VENDOR_REF!
 exit /b 1
+
 :set_clean_from_value
 if /I "%~1"=="1" set "DO_CLEAN=1"
 if /I "%~1"=="true" set "DO_CLEAN=1"

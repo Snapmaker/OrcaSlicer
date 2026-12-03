@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
     slicing/test_painted_projection.cpp
 	test_custom_gcode.cpp
 	test_gcode_layer_count.cpp
+	test_gcode_string.cpp
 	test_elephant_foot_compensation.cpp
 	test_extrusion_entity.cpp
 	test_overlap_carving.cpp
@@ -31,8 +32,10 @@ add_executable(${_TEST_NAME}_tests
 	test_triangle_selector.cpp
 	test_local_z_order_optimizer.cpp
     test_local_z_plan.cpp
+	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp
 	test_mutable_polygon.cpp
@@ -81,6 +84,9 @@ if(UNIX AND NOT APPLE)
     target_link_options(${_TEST_NAME}_tests PRIVATE "-Wl,--no-as-needed")
 endif()
 target_link_libraries(${_TEST_NAME}_tests PRIVATE ${TEST_LINK_LIBS})
+if (SLIC3R_GUI)
+    target_include_directories(${_TEST_NAME}_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/projectcore/3mf_engine/include")
+endif()
 if (WIN32)
     target_link_libraries(${_TEST_NAME}_tests PRIVATE bcrypt.lib crypt32.lib)
 endif()

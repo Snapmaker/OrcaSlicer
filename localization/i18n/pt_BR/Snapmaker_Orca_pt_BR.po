@@ -8851,12 +8851,13 @@ msgstr ""
 "Nota: a cor foi selecionada, você pode escolher OK \n"
 "para continuar ou ajustá-la manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Aviso: A contagem de extrusoras \n"
-"novas e atuais excede 16."
+"novas e atuais excede %u."
 
 msgid "Ramming customization"
 msgstr "Customização de moldeamento"
@@ -19845,4 +19846,13 @@ msgid ""
 msgstr ""
 "Foram detectadas saliências sem suporte.\n"
 "O modelo “%1%” possui %2% região(ões) de saliência que não puderam receber suporte. Tente ajustar as configurações de suporte ou reorientar o objeto."
+
+msgid "Print Preprocessing"
+msgstr "Pré-processamento de impressão"
+
+msgid "Upload Preprocessing"
+msgstr "Pré-processamento do envio"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "O nome do arquivo não pode conter os seguintes caracteres: # * ; \\ / : \" < > |"
 

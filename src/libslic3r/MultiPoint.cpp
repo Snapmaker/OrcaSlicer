@@ -1,5 +1,7 @@
 #include "MultiPoint.hpp"
 #include "BoundingBox.hpp"
+#include "Polyline.hpp"
+#include <typeinfo>
 
 namespace Slic3r {
 
@@ -47,11 +49,19 @@ void MultiPoint::rotate(double angle, const Point &center)
 
 double MultiPoint::length() const
 {
-    const Lines& lines = this->lines();
-    double len = 0;
-    for (auto it = lines.cbegin(); it != lines.cend(); ++it) {
-        len += it->length();
+    // Only this exact dynamic type has Polyline::lines()'s consecutive,
+    // open-edge sequence. Polygon and any custom lines() override retain
+    // their original virtual dispatch, closing edges and ordering below.
+    if (typeid(*this) == typeid(Polyline)) {
+        double len = 0;
+        for (size_t i = 1; i < this->points.size(); ++i)
+            len += Line(this->points[i - 1], this->points[i]).length();
+        return len;
     }
+    const Lines& lines = this->lines();
+    double       len   = 0;
+    for (auto it = lines.cbegin(); it != lines.cend(); ++it)
+        len += it->length();
     return len;
 }
 

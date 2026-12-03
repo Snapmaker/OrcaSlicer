@@ -1,6 +1,6 @@
 #include "SupportFilamentRules.hpp"
 
-#include "libslic3r/AllowlistManager.hpp"
+#include "libslic3r/FilamentRulesManager.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -151,10 +151,8 @@ std::string support_filament_guide_url(SupportFilamentKind kind, const std::stri
     const bool chinese = language_code.rfind("zh", 0) == 0;
     switch (kind) {
     case SupportFilamentKind::SupportPla:
-        return "https://wiki.snapmaker.com/en/FAQ/Modules_Accessories_Materials/Support_For_PLA_Filament";
-    case SupportFilamentKind::Pva:
-        return chinese ? "https://wiki.snapmaker.com/zh/general/manual/dissolving_PVA" :
-                         "https://wiki.snapmaker.com/en/snapmaker_artisan/troubleshooting/pva_tpu_breakaway_support";
+        return chinese ? "https://wiki.snapmaker.com/zh/snapmaker_u1/printing_guides/Support_for_PLA" :
+                         "https://wiki.snapmaker.com/en/snapmaker_u1/printing_guides/Support_for_PLA";
     default:
         return {};
     }
@@ -237,8 +235,8 @@ SupportFilamentRules SupportFilamentRules::from_lists(const std::vector<std::str
 const SupportFilamentRules& SupportFilamentRules::instance()
 {
     static const SupportFilamentRules rules = [] {
-        AllowlistManager& manager = AllowlistManager::instance();
-        const auto         to_vector = [](const AllowlistManager::StringList& list) {
+        FilamentRulesManager& manager = FilamentRulesManager::instance();
+        const auto            to_vector = [](const FilamentRulesManager::StringList& list) {
             return std::vector<std::string>(list.begin(), list.end());
         };
 

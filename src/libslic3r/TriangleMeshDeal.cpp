@@ -413,10 +413,10 @@ indexed_triangle_set TriangleMeshDeal::smooth_triangle_mesh_local_its(const inde
     s_final_downgraded.clear();
 
     // Only the selected faces take part in the subdivision; the patch BOUNDARY,
-    // however, is detected against the full mesh (see the neighborhood pass below):
-    // a paired edge that still has outside faces, or a vertex referenced by
-    // unselected faces, is degraded to boundary treatment so the untouched geometry
-    // keeps its exact coordinates.
+    // however, is detected against the full mesh (see the neighborhood pass below).
+    // A selected edge that still has outside faces is a non-manifold edge of the
+    // full mesh and refuses the whole selection; a vertex referenced by unselected
+    // faces is pinned so the untouched geometry keeps its exact coordinates.
     std::vector<char> is_selected(origin.indices.size(), 0);
     for (uint32_t facet : facet_indices)
         if (facet < origin.indices.size())
@@ -460,25 +460,24 @@ indexed_triangle_set TriangleMeshDeal::smooth_triangle_mesh_local_its(const inde
         }
     }
 
-    // Reject edges shared by more than two selected faces: such an edge cannot be
-    // paired and would corrupt the boundary stitching below. Boundary edges (a
-    // single selected face) are fine.
-    {
-        std::map<std::pair<int, int>, int> edge_face_count;
-        for (const auto& face : selected_faces) {
-            const int v[3] = {face(0), face(1), face(2)};
-            for (int j = 0; j < 3; ++j) {
-                const int a = std::min(v[j], v[(j + 1) % 3]);
-                const int b = std::max(v[j], v[(j + 1) % 3]);
-                if (++edge_face_count[{a, b}] > 2)
-                {
-                    ok = false;
-                    if (failure != nullptr)
-                        *failure = SubdivisionFailure::NonManifold;
-                    if (region_face_count != nullptr)
-                        *region_face_count = 0;
-                    return indexed_triangle_set();
-                }
+    // Count the selected faces per edge. An edge shared by more than two selected
+    // faces cannot be paired and would corrupt the boundary stitching below:
+    // reject it here. Boundary edges (a single selected face) are fine. The counts
+    // are kept and reused below to test the FULL-mesh incidence (selected + outside
+    // faces) once the neighborhood pass is done.
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> selected_edge_count;
+    for (const auto& face : selected_faces) {
+        const uint32_t v[3] = {uint32_t(face(0)), uint32_t(face(1)), uint32_t(face(2))};
+        for (int j = 0; j < 3; ++j) {
+            const uint32_t a = std::min(v[j], v[(j + 1) % 3]);
+            const uint32_t b = std::max(v[j], v[(j + 1) % 3]);
+            if (++selected_edge_count[{a, b}] > 2) {
+                ok = false;
+                if (failure != nullptr)
+                    *failure = SubdivisionFailure::NonManifold;
+                if (region_face_count != nullptr)
+                    *region_face_count = 0;
+                return indexed_triangle_set();
             }
         }
     }
@@ -492,7 +491,7 @@ indexed_triangle_set TriangleMeshDeal::smooth_triangle_mesh_local_its(const inde
     // vertices. Building the full-mesh adjacency would cost O(F_total) map
     // insertions, so instead record the selection's edges and scan the UNSELECTED
     // faces once: a selected edge hit by an outside face (total incident faces > 2)
-    // is non-manifold and is degraded to a patch boundary below.
+    // is non-manifold in the full mesh and refuses the selection below.
 
     // Selected edge key -> number of incident faces OUTSIDE the selection; edges
     // that no unselected face touches are absent or zero.
@@ -527,22 +526,26 @@ indexed_triangle_set TriangleMeshDeal::smooth_triangle_mesh_local_its(const inde
         }
     }
 
-    // A paired edge with outside incident faces (non-manifold input, e.g. a flap on
-    // a tetrahedron edge) would be replaced by a Loop point off the original edge
-    // line, tearing the flap. Clear the pairing on both sides (each slot is checked
-    // against the same key set): the boundary rules then keep the endpoints fixed
-    // and the shared edge unsplit.
-    for (size_t face = 0; face < selected_faces.size(); ++face) {
-        const stl_triangle_vertex_indices& tri = selected_faces[face];
-        for (int j = 0; j < 3; ++j) {
-            if (selected_ff_index[face][j] < 0)
-                continue;
-            const uint32_t a = uint32_t(tri[j]);
-            const uint32_t b = uint32_t(tri[(j + 1) % 3]);
-            const auto key = a < b ? std::make_pair(a, b) : std::make_pair(b, a);
-            const auto it  = selected_edge_outside_hits.find(key);
-            if (it != selected_edge_outside_hits.end() && it->second > 0)
-                selected_ff_index[face][j] = -1;
+    // A selected edge with more than two incident faces in the FULL mesh is a
+    // non-manifold edge of the input (e.g. two selected faces of a junction edge
+    // plus a third face outside the selection, or a single selected face whose
+    // edge still has two outside faces). Pairing it for Loop subdivision would
+    // replace the shared edge by a Loop point off the original edge line, tearing
+    // the outside face(s), and silently degrading it to a patch boundary would
+    // re-route the subdivision without telling the user. Refuse the whole
+    // selection instead: the caller reports the non-manifold error. Manifold
+    // patch boundaries (one selected + one outside face = two total, or a single
+    // selected face alone) still subdivide normally.
+    for (const auto& [key, sel_count] : selected_edge_count) {
+        const auto     hit_it        = selected_edge_outside_hits.find(key);
+        const uint32_t outside_count = hit_it != selected_edge_outside_hits.end() ? hit_it->second : 0;
+        if (sel_count + outside_count > 2) {
+            ok = false;
+            if (failure != nullptr)
+                *failure = SubdivisionFailure::NonManifold;
+            if (region_face_count != nullptr)
+                *region_face_count = 0;
+            return indexed_triangle_set();
         }
     }
 

@@ -623,10 +623,8 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
 
 wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon_width, int icon_height)
 {
-    // Smallest font scale the badge label is allowed to shrink to. Numeric filament numbers
-    // ("10".."45") land around 0.85 and are rendered at that size; anything that would need to
-    // go below this stays at the full size and is clipped as before, rather than becoming
-    // unreadable (e.g. a call site that passes a tray name instead of a number).
+    // Smallest font scale the badge label may shrink to. Numeric numbers ("10".."45") land around
+    // 0.85; anything below stays full size and clipped (e.g. a tray name), not unreadable.
     static const double kMinLabelShrinkRatio = 0.6;
 
     static Slic3r::GUI::BitmapCache bmp_cache;
@@ -668,13 +666,10 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
             dc.SetPen(*wxGREY_PEN);
             dc.DrawRectangle(0, 0, icon_width, icon_height);
         }
-        // Fit the label inside the badge. The badge has a fixed DIP size while the label grows
-        // with the filament count ("1" .. "45"): a two digit label used to be drawn centred and
-        // clipped on both sides, which showed up as a truncated "2<garbage>" from filament 21 on.
-        //
-        // The font is sized once from the widest label the badge must hold - measured from both
-        // "00" and the label being drawn, so that "1" and "45" share one font size while a wider
-        // label (three digits) still shrinks to fit instead of being clipped.
+        // Fit the label inside the fixed-DIP badge. A two digit label used to be centred and
+        // clipped on both sides ("2<garbage>" from filament 21 on). Size the font once from the
+        // widest label ("00" and the drawn one), so "1" and "45" share one size and three digits
+        // still shrink to fit.
         const int max_label_width = std::max(icon_width - 2, 1);
         wxFont    label_font      = dc.GetFont();
         const double base_size    = label_font.GetFractionalPointSize();
@@ -683,10 +678,8 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
             const int label_width     = dc.GetTextExtent(wxString(label)).x;
             const int widest_width    = std::max(two_digit_width, label_width);
             if (widest_width > max_label_width) {
-                // Only shrink while the result stays readable. Numeric filament numbers need a
-                // few percent, while a call site passing a tray name (PresetComboBoxes) would be
-                // squeezed far below legibility - those keep the previous behaviour (full size,
-                // possibly clipped) instead of turning into unreadable specks.
+                // Shrink only while readable: numbers need a few percent, a tray name
+                // (PresetComboBoxes) would be squeezed below legibility, so it keeps full size.
                 const double ratio = double(max_label_width) / double(widest_width);
                 if (ratio >= kMinLabelShrinkRatio) {
                     label_font.SetFractionalPointSize(std::max(base_size * ratio, 1.0));

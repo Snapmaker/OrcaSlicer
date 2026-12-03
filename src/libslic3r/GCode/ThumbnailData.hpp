@@ -38,6 +38,8 @@ struct ThumbnailsParams
 	bool 			show_bed;
 	bool 			transparent_background;
     int             plate_id;
+    // Thumbnail embedded in the G-code, shown by the printer over its own (often dark) screen.
+    bool            gcode_thumbnail{false};
 };
 
 typedef std::function<ThumbnailsList(const ThumbnailsParams&)> ThumbnailsGeneratorCallback;

@@ -36,7 +36,11 @@
 extern std::vector<Slic3r::ColorRGBA> get_extruders_colors();
 extern float                          FullyTransparentMaterialThreshold;
 extern float                          FullTransparentModdifiedToFixAlpha;
+extern float                          FULL_BLACK_THRESHOLD;
 extern Slic3r::ColorRGBA              adjust_color_for_rendering(const Slic3r::ColorRGBA &colors);
+extern Slic3r::ColorRGBA              adjust_color_for_rendering(const Slic3r::ColorRGBA &colors, float black_floor);
+// Floor for near-black parts in the G-code thumbnail. 0.4 * 255 = 102 exactly, so no rounding drift.
+extern const float                    GCODE_THUMBNAIL_BLACK_FLOOR;
 
 
 namespace Slic3r {
@@ -359,7 +363,8 @@ public:
     virtual void        render();
 
     //BBS: add simple render function for thumbnail
-    void simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light =false);
+    void simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light =false,
+                       float black_floor = FULL_BLACK_THRESHOLD);
 
     /**
      * @brief Renders the painted segment models with the picking color of this volume.

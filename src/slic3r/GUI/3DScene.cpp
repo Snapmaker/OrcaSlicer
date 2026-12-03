@@ -95,14 +95,21 @@ float FullTransparentModdifiedToFixAlpha = 0.3f;
 // which breaks the `SelectMachineDialog::record_edge_pixels_data()` function!
 float FULL_BLACK_THRESHOLD = 0.2f;
 
-Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA& colors)
+const float GCODE_THUMBNAIL_BLACK_FLOOR = 0.4f;
+
+Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA& colors, float black_floor)
 {
     if (colors.a() < FullyTransparentMaterialThreshold) { // completely transparent
         return {1, 1, 1, FullTransparentModdifiedToFixAlpha};
-    } else if (colors.r() < FULL_BLACK_THRESHOLD && colors.g() < FULL_BLACK_THRESHOLD && colors.b() < FULL_BLACK_THRESHOLD) { // black
-        return {FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, colors.a()};
+    } else if (colors.r() < black_floor && colors.g() < black_floor && colors.b() < black_floor) { // black
+        return {black_floor, black_floor, black_floor, colors.a()};
     } else
         return colors;
+}
+
+Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA& colors)
+{
+    return adjust_color_for_rendering(colors, FULL_BLACK_THRESHOLD);
 }
 
 namespace Slic3r {
@@ -661,7 +668,8 @@ void GLVolume::render()
 void GLVolume::simple_render(GLShaderProgram*        shader,
                              ModelObjectPtrs&        model_objects,
                              std::vector<ColorRGBA>& extruder_colors,
-                             bool                    ban_light)
+                             bool                    ban_light,
+                             float                   black_floor)
 {
     if (this->is_left_handed())
         glFrontFace(GL_CW);
@@ -716,7 +724,7 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                     if (extruder_id <= 0)
                         extruder_id = 1;
                     // to make black not too hard too see
-                    ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[extruder_id - 1]);
+                    ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[extruder_id - 1], black_floor);
                     if (ban_light) {
                         new_color[3] = (255 - (extruder_id - 1)) / 255.0f;
                     }
@@ -725,7 +733,7 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                 } else {
                     if (idx <= extruder_colors.size()) {
                         // to make black not too hard too see
-                        ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[idx - 1]);
+                        ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[idx - 1], black_floor);
                         if (ban_light) {
                             new_color[3] = (255 - (idx - 1)) / 255.0f;
                         }
@@ -733,7 +741,7 @@ void GLVolume::simple_render(GLShaderProgram*        shader,
                         // shader->set_uniform("uniform_color", new_color);
                     } else {
                         // to make black not too hard too see
-                        ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[0]);
+                        ColorRGBA new_color = adjust_color_for_rendering(extruder_colors[0], black_floor);
                         if (ban_light) {
                             new_color[3] = (255 - 0) / 255.0f;
                         }

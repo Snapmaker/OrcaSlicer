@@ -2371,8 +2371,11 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
                 COPY_FACETS(seam_facets);
                 COPY_FACETS(mmu_segmentation_facets);
                 COPY_FACETS(fuzzy_skin_facets);
-            } else if (saved_painting) {
-                // Geometry changed, attempt to remap them to the new mesh
+            } else if (saved_painting && ship.empty()) {
+                // Geometry changed without a face mapping: attempt to remap the
+                // painting to the new mesh. When the mesh was merely split, the ship
+                // map below restores the annotations exactly, so the lossy geometric
+                // remap must not take precedence over it.
                 new_vol->restore_painting(saved_painting);
             }
             else if (! ship.empty()) {
@@ -3196,7 +3199,12 @@ size_t ModelVolume::split(unsigned int max_extruders, bool remap_paint)
         this->object->volumes[ivolume]->config.set("extruder", this->extruder_id());
         //this->object->volumes[ivolume]->config.set("extruder", auto_extruder_id(max_extruders, extruder_counter));
         this->object->volumes[ivolume]->m_is_splittable = 0;
-        this->object->volumes[ivolume]->restore_painting(saved_painting);
+        // A split keeps the mesh topology mapping (ships), so the facet annotations
+        // were already carried over exactly by restore_facets() above. Keep that
+        // result: the plain restore_painting() would reset the annotations first and
+        // then only re-add what the geometric remap finds, which drops whole-face
+        // painting that has no subdivided leaves. The remap may still add to it.
+        this->object->volumes[ivolume]->restore_painting(saved_painting, true);
 
         ++ idx;
     }

@@ -35,6 +35,7 @@ add_executable(${_TEST_NAME}_tests
     test_optimizers.cpp
     test_png_io.cpp
 	test_sswcp_protocol.cpp
+	test_filament_preset_match.cpp
     test_indexed_triangle_set.cpp
 	TestMD5.cpp
 	test_flush_vol_calc.cpp

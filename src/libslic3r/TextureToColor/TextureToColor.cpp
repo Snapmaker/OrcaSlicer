@@ -198,8 +198,8 @@ static bool ensure_all_cluster_centers_used(const std::vector<RGB>& source_face_
 
 // Bilinear interpolation texture sampling; sub-pixel precision avoids nearest-neighbor aliasing
 static RGB get_pixel_color(float u, float v, const cv::Mat& texture) {
-    u = u - std::floor(u);
-    v = v - std::floor(v);
+    u = wrap_uv_edge(u);
+    v = wrap_uv_edge(v);
 
     // glTF UV convention: (0,0) = top-left, v increases downward
     float fx = u * (texture.cols - 1);
@@ -229,7 +229,10 @@ static RGB get_pixel_color(float u, float v, const cv::Mat& texture) {
     for (int i = 0; i < 3; ++i) {
         float top = c00[i] * (1.0f - wx) + c10[i] * wx;
         float bot = c01[i] * (1.0f - wx) + c11[i] * wx;
-        color[i] = static_cast<std::size_t>(std::clamp(top * (1.0f - wy) + bot * wy, 0.0f, 255.0f));
+        // Round, not truncate: bilinear weights over a flat region can land an
+        // ulp below the integer, and truncation would then turn one true colour
+        // into c / c-1 variants and inflate the distinct sample count.
+        color[i] = static_cast<std::size_t>(std::lround(std::clamp(top * (1.0f - wy) + bot * wy, 0.0f, 255.0f)));
     }
     return color;
 }
@@ -268,8 +271,12 @@ static RGB sample_face_color(const std::array<Vec2f, 3>& uvs, const cv::Mat& tex
         g += w * c[1];
         b += w * c[2];
     }
-    return RGB{static_cast<std::size_t>(std::clamp(r, 0.0f, 255.0f)), static_cast<std::size_t>(std::clamp(g, 0.0f, 255.0f)),
-               static_cast<std::size_t>(std::clamp(b, 0.0f, 255.0f))};
+    // Round, not truncate: summing identical colours under float weights can
+    // land an ulp below the integer; truncation would darken every solid
+    // texture by one unit and split one true colour into c / c-1 variants.
+    return RGB{static_cast<std::size_t>(std::lround(std::clamp(r, 0.0f, 255.0f))),
+               static_cast<std::size_t>(std::lround(std::clamp(g, 0.0f, 255.0f))),
+               static_cast<std::size_t>(std::lround(std::clamp(b, 0.0f, 255.0f)))};
 }
 
 // Use array<Vec2f,3> instead of vector<Vec2f> for UV storage to avoid per-face heap allocations at million-face scale

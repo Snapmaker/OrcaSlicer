@@ -64,6 +64,7 @@ add_executable(${_TEST_NAME}_tests
 	test_line_split.cpp
 	test_svg.cpp
 	test_split_painting.cpp
+    test_assimp_texture_import.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

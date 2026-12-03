@@ -1,5 +1,6 @@
 #include "wxExtensions.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <cmath>
 
@@ -680,7 +681,7 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
             if (widest_width > max_label_width) {
                 // Shrink only while readable: numbers need a few percent, a tray name
                 // (PresetComboBoxes) would be squeezed below legibility, so it keeps full size.
-                const double ratio = double(max_label_width) / double(widest_width);
+                const double ratio = static_cast<double>(max_label_width) / static_cast<double>(widest_width);
                 if (ratio >= kMinLabelShrinkRatio) {
                     label_font.SetFractionalPointSize(std::max(base_size * ratio, 1.0));
                     dc.SetFont(label_font);

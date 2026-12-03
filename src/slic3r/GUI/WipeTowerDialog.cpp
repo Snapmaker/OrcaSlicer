@@ -292,8 +292,9 @@ namespace {
 /// \brief Work area (task bar excluded) of the display the given dialog is on.
 ///
 /// The dialog itself is the reference, so one dragged to a secondary display is measured on
-/// that display; the parent and then the main frame are the fallbacks for the constructor call
-/// (no native handle yet). Empty rectangle when unresolvable (headless). GUI thread only.
+/// that display. The caller must centre it on the parent first: the native handle already
+/// exists, so otherwise wxDisplay resolves to the dialog's default position. Parent and then
+/// the main frame are the fallbacks. Empty when unresolvable (headless). GUI thread only.
 wxRect dialog_work_area(const wxWindow* dlg)
 {
     const wxWindow* candidates[] = {
@@ -446,6 +447,10 @@ WipingDialog::WipingDialog(wxWindow* parent, const std::vector<float>& matrix, c
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
     main_sizer->Add(dlg_btns, 0, wxEXPAND);
     SetSizer(main_sizer);
+    // Centre on the parent first: the native handle already exists, so wxDisplay(this) resolves
+    // to the dialog's default position (primary display). Centring moves it to the parent's
+    // display before the fit measures the work area.
+    this->CenterOnParent();
     fit_wiping_dialog_to_display(this, viewport, m_panel_wiping);
     this->CenterOnParent();
 

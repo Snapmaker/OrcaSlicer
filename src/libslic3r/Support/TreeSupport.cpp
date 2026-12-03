@@ -2621,9 +2621,8 @@ void TreeSupport::draw_circles()
                     if (print->canceled())
                         break;
 
-                    // Pre-pass decided this node must not print
-                    // (disc fully clipped, or nothing prints beneath it).
-                    if (!p_node->drawn)
+                    // Require a continuous printable route to the plate in build-plate-only mode.
+                    if (config.support_on_build_plate_only.value && !p_node->drawn)
                         continue;
 
                     const SupportNode& node = *p_node;

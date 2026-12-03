@@ -21129,6 +21129,9 @@ msgstr ""
 "Desteksiz çıkıntılar tespit edildi.\n"
 "\"%1%\" modelinde destek oluşturulamayan %2% çıkıntı bölgesi var. Destek ayarlarını değiştirmeyi veya nesnenin yönünü değiştirmeyi dene."
 
+msgid "Print Preprocessing"
+msgstr "Yazdırma Ön İşleme"
+
 msgid "Upload Preprocessing"
 msgstr "Yükleme Ön İşleme"
 

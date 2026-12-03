@@ -289,6 +289,15 @@ static bool build_multi_texture_atlas(
         out_atlas.row(mat_solid_y[kv.first] + 1).setTo(bgr);
     }
 
+    // get_pixel_color() samples the atlas with fx = u_atlas * (atlas_w - 1) and
+    // fy = v_atlas * (atlas_h - 1). The remap below must use the same (dim - 1)
+    // convention: mapping by the full atlas extents puts a sub-texture's v = 0..1
+    // range at rows y_off*(atlas_h-1)/atlas_h .. (y_off+th)*(atlas_h-1)/atlas_h
+    // instead of y_off .. y_off+th-1, so bilinear taps at a band edge spill into
+    // the neighbouring sub-texture and turn a solid colour's boundary faces into
+    // blends of two materials.
+    const float inv_w = 1.0f / static_cast<float>(std::max(1, atlas_w - 1));
+    const float inv_h = 1.0f / static_cast<float>(std::max(1, atlas_h - 1));
     out_uv_coords.resize(nf);
     for (size_t fi = 0; fi < nf; ++fi) {
         const int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
@@ -338,14 +347,16 @@ static bool build_multi_texture_atlas(
                 // colour across the full width, so bilinear sampling stays on
                 // the colour no matter where the quadrature points land.
                 const float u_atlas = 0.5f;
-                const float v_atlas = (y_off + 1.0f) / static_cast<float>(atlas_h);
+                const float v_atlas = (y_off + 1.0f) * inv_h;
                 out_uv_coords[fi][vi] = Vec2f(u_atlas, v_atlas);
             } else {
                 // Wrap to [0,1) on both axes (OBJ tile UVs may step outside
-                // the unit square), then scale by the sub-texture extents so
-                // samples land inside its actual region. Without scaling u,
-                // any sub-texture narrower than atlas_w would have all its
-                // faces sampled from the right-side zero-padding.
+                // the unit square), then map into the sub-texture's own texel
+                // rows/columns with the same (dim - 1) convention get_pixel_color()
+                // uses. Without scaling u, any sub-texture narrower than atlas_w
+                // would have all its faces sampled from the right-side
+                // zero-padding; scaling by the full extent instead of (tw - 1)
+                // lets the edge rows blend with the adjacent sub-texture.
                 //
                 // Only UVs past the far edge are wrapped. A corner exactly at
                 // 1.0 must stay at 1.0: the face covers up to the texture
@@ -353,8 +364,8 @@ static bool build_multi_texture_atlas(
                 // (and every subdivided child) onto texel (0,0).
                 if (u > 1.0f) u -= std::floor(u);
                 if (v > 1.0f) v -= std::floor(v);
-                const float u_atlas = (x_off + u * tw) / static_cast<float>(atlas_w);
-                const float v_atlas = (y_off + v * th) / static_cast<float>(atlas_h);
+                const float u_atlas = (x_off + u * static_cast<float>(tw - 1)) * inv_w;
+                const float v_atlas = (y_off + v * static_cast<float>(th - 1)) * inv_h;
                 out_uv_coords[fi][vi] = Vec2f(u_atlas, v_atlas);
             }
         }
@@ -781,8 +792,8 @@ static std::array<std::size_t,3> sample_face_from_uvs(
     float cu = (uv0[0] + uv1[0] + uv2[0]) / 3.f;
     float cv_val = (uv0[1] + uv1[1] + uv2[1]) / 3.f;
 
-    cu = cu - std::floor(cu);
-    cv_val = cv_val - std::floor(cv_val);
+    cu = tex2color::wrap_uv_edge(cu);
+    cv_val = tex2color::wrap_uv_edge(cv_val);
 
     float fx = cu * (tex.cols - 1);
     float fy = cv_val * (tex.rows - 1);
@@ -810,7 +821,10 @@ static std::array<std::size_t,3> sample_face_from_uvs(
     for (int i = 0; i < 3; ++i) {
         float top = c00[i] * (1.f - wx) + c10[i] * wx;
         float bot = c01[i] * (1.f - wx) + c11[i] * wx;
-        color[i] = static_cast<std::size_t>(std::clamp(top * (1.f - wy) + bot * wy, 0.f, 255.f));
+        // Round, not truncate: a flat region sampled through bilinear weights
+        // can land an ulp below the integer, and truncation would then split a
+        // single true colour into c / c-1 variants.
+        color[i] = static_cast<std::size_t>(std::lround(std::clamp(top * (1.f - wy) + bot * wy, 0.f, 255.f)));
     }
     return color;
 }

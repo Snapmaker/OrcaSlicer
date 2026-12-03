@@ -562,6 +562,12 @@ private:
     bool                               m_initial_computation_failed = false;
     bool                               m_initial_tooltips_set = false;
     bool                               m_current_computation_auto_color = false;
+    // Snapshot of the repair decision this computation was started with. The
+    // Original pane only previews the repaired mesh when the user explicitly
+    // chose "Repair and import"; an internal repair forced for halfedge
+    // compatibility must not hide the original texture.
+    Slic3r::TexturePaintingSettings::MeshRepairDecision m_current_computation_repair_decision =
+        Slic3r::TexturePaintingSettings::MeshRepairDecision::ImportWithoutRepair;
     Slic3r::TexturePaintingSettings::MeshRepairDecision m_mesh_repair_decision =
         Slic3r::TexturePaintingSettings::MeshRepairDecision::Ask;
 

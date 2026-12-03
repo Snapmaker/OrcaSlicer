@@ -4968,6 +4968,7 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
     m_cancel_flag = false;
     m_current_computation_initial = initial;
     m_current_computation_auto_color = auto_color;
+    m_current_computation_repair_decision = m_mesh_repair_decision;
     if (initial) {
         m_initial_computation_pending = true;
         m_initial_computation_cancelled = false;
@@ -5133,16 +5134,24 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
         std::lock_guard<std::mutex> lock(m_result_mutex);
         m_painted = std::move(m_pending_result);
         // The "before simplification" count is the number of distinct unclustered
-        // per-face samples from this computation; when the repair stage rebuilt
-        // the mesh, it is counted on the repaired state so it matches the preview.
-        if (m_pending_mesh_repaired && !m_pending_repaired_face_colors.empty())
+        // per-face samples from this computation; when the user explicitly asked
+        // for a repair and the mesh was rebuilt, it is counted on the repaired
+        // state so it matches the repaired preview.
+        //
+        // The Original pane only switches to the repaired preview when the user
+        // explicitly chose "Repair and import" and the repair succeeded. A repair
+        // forced internally for halfedge compatibility (ImportWithoutRepair) must
+        // not replace the original texture: the pane stays the true input model
+        // and only the result pane uses the repaired geometry.
+        const bool repaired_preview =
+            m_pending_mesh_repaired &&
+            m_current_computation_repair_decision ==
+                Slic3r::TexturePaintingSettings::MeshRepairDecision::RepairAndImport;
+        if (repaired_preview && !m_pending_repaired_face_colors.empty())
             m_original_color_count = unique_face_color_count(m_pending_repaired_face_colors);
         else if (!m_pending_sampled_face_colors.empty())
             m_original_color_count = unique_face_color_count(m_pending_sampled_face_colors);
-        // When the repair stage rebuilt the mesh, preview the repaired mesh with
-        // its resampled colors in the Original pane; the raw texture render is
-        // indexed by the original faces and no longer matches.
-        if (m_pending_mesh_repaired && !m_pending_repaired_vertices.empty()) {
+        if (repaired_preview && !m_pending_repaired_vertices.empty()) {
             m_preview_canvas->set_mesh_data(m_pending_repaired_vertices, m_pending_repaired_indices);
             m_preview_canvas->set_original_face_colors(m_pending_repaired_face_colors);
             m_preview_canvas->set_texture_render_data({}, {}, {}, {}, {});

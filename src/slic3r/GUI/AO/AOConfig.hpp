@@ -27,7 +27,7 @@ struct AOSettings
 
 bool is_software_renderer(const std::string& renderer);
 
-// Resolves a stored AppConfig string ("off"/"auto"/"low"/"medium"/"high") to a quality level.
+// Resolves a stored AppConfig string to a quality level. Legacy "auto" resolves to Medium.
 // Software rasterizers always disable AO regardless of the stored value.
 AOSettings::Quality resolve_quality(const std::string& value, const std::string& renderer);
 // Parses a strength override; invalid or trailing input keeps the fixed product default.

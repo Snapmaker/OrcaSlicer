@@ -1255,13 +1255,13 @@ wxWindow* PreferencesDialog::create_general_page()
     std::vector<wxString> CameraNavStyle = {_L("Default"), _L("Touchpad")};
     auto item_camera_navigation_style = create_item_combobox(_L("Camera style"), page, _L("Select camera navigation style.\nDefault: LMB+move for rotation, RMB/MMB+move for panning.\nTouchpad: Alt+move for rotation, Shift+move for panning."), "camera_navigation_style", CameraNavStyle);
 
-    const std::vector<std::string> ao_values = {"off", "auto", "low", "medium", "high"};
+    const std::vector<std::string> ao_values = {"off", "low", "medium", "high"};
     auto ao_it = std::find(ao_values.begin(), ao_values.end(), app_config->get("render_ao_quality"));
     const auto                     ao_item   = create_item_combobox_base(
         _L("Ambient occlusion"), page,
-        _L("Adds contact shading in the Prepare and Assemble views. Auto uses Medium quality. Strength is fixed at 50%. "
-                                                       "Clipping and specialized editing modes use the original rendering."),
-        "render_ao_quality", {_L("Off"), _L("Auto"), _L("Low"), _L("Medium"), _L("High")},
+        _L("Adds contact shading in the Prepare and Assemble views. Strength is fixed at 50%. "
+           "Clipping and specialized editing modes use the original rendering."),
+        "render_ao_quality", {_L("Off"), _L("Low"), _L("Medium"), _L("High")},
         ao_it == ao_values.end() ? 0 : static_cast<unsigned int>(ao_it - ao_values.begin()));
     auto* ao_sizer = std::get<0>(ao_item);
     auto* ao_combo = std::get<1>(ao_item);

@@ -198,8 +198,9 @@ void AppConfig::set_defaults()
     if (get("use_free_camera").empty())
         set_bool("use_free_camera", false);
 
-    if (get("render_ao_quality").empty())
-        set("render_ao_quality", "auto");
+    const std::string ao_quality = get("render_ao_quality");
+    if (ao_quality.empty() || ao_quality == "auto")
+        set("render_ao_quality", "medium");
     if (get("camera_navigation_style").empty())
         set("camera_navigation_style", "0");
 

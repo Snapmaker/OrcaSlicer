@@ -747,7 +747,15 @@ endif()
 # look-and-feel state to the widgets through Widgets/UiAppearance.hpp
 # instead. The standalone widget lab links this target.
 
-add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
+# Apple Release keeps -g for dSYM/Sentry. The resulting libslic3r_gui .o set is
+# large enough that Xcode libtool can hit ArchiveWriter's 4GB memberOffset
+# limit while packing a single STATIC .a (seen on Intel / universal x86_64).
+# OBJECT skips that archive step; Win/Linux keep STATIC (no such libtool cap).
+if(APPLE)
+    add_library(libslic3r_gui OBJECT ${SLIC3R_GUI_SOURCES})
+else()
+    add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
+endif()
 if(WIN32 AND SLIC3R_WIDGET_INSPECTOR)
     target_compile_definitions(libslic3r_gui PRIVATE ORCA_WIDGET_INSPECTOR)
 endif()

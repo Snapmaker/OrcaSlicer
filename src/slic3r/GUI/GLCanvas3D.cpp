@@ -7740,7 +7740,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
+            // Middle/Small LOD meshes take render_color, not model color: give them the same floor, then restore.
+            const ColorRGBA saved_render_color = vol->render_color;
+            if (black_floor == GCODE_THUMBNAIL_BLACK_FLOOR)
+                vol->render_color = new_color;
             vol->simple_render(shader,  model_objects, extruder_colors, ban_light, black_floor);
+            vol->render_color = saved_render_color;
             vol->is_active = is_active;
         }
         shader->stop_using();

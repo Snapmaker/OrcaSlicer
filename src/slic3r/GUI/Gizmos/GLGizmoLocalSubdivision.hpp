@@ -133,10 +133,10 @@ private:
     // selection.
     bool volume_is_paint_target(const ModelVolume* mv) const override;
     // Failure notification text matching the recorded per-preview reasons: the
-    // specific cause when all failed previews share one, the combined wording when
-    // they mix. apply selects the "Subdivision failed" family, otherwise the
-    // "stopped at level" family.
-    wxString    subdivision_failure_text(int lowest_achieved, bool apply, int* reason_key_out = nullptr) const;
+    // specific cause when all failed previews share one (shared by the preview and
+    // apply paths), the combined wording when they mix (apply explains the region
+    // could not be subdivided, the preview names the causes).
+    wxString    subdivision_failure_text(bool apply, int* reason_key_out = nullptr) const;
 
     wchar_t m_current_tool = 0;
     bool m_detect_geometry_edge = true;

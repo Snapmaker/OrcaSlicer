@@ -9,8 +9,11 @@ namespace Slic3r {
 class TriangleMeshDeal
 {
 public:
-    // Why a local subdivision level failed (valid when ok == false): an edge of
-    // the selection is shared by more than two selected faces (NonManifold).
+    // Why a local subdivision level failed (valid when ok == false). NonManifold
+    // means the selection touches a non-manifold edge of the FULL mesh: either an
+    // edge shared by more than two selected faces, or a selected edge whose total
+    // incident face count (selected + outside faces) exceeds two — e.g. two of the
+    // three faces of a junction edge selected, with the third left unselected.
     // DegenerateGeometry is NOT a rejection: the two-strike policy ships the
     // initial Loop result, and the GUI records this reason when the shipped
     // children turned out fully degenerate (the next level's grow then finds

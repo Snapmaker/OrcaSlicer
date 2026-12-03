@@ -700,7 +700,7 @@ void GLGizmoLocalSubdivision::update_preview()
         lowest_achieved = std::min(lowest_achieved, int(p.meshes.size()) - 1);
     if (m_subdiv_level > 0 && ! m_previews.empty() && lowest_achieved < m_subdiv_level) {
         int reason_key = 0;
-        const wxString text = subdivision_failure_text(lowest_achieved, false, &reason_key);
+        const wxString text = subdivision_failure_text(false, &reason_key);
         // Re-notify when the level pair OR the aggregated cause changed: the pair
         // alone misses a newly appearing cause at the same levels (e.g. painting
         // in a degenerate volume while another already fails), and the pair
@@ -927,7 +927,7 @@ bool GLGizmoLocalSubdivision::is_selected_volume(const ModelVolume* mv) const
     return false;
 }
 
-wxString GLGizmoLocalSubdivision::subdivision_failure_text(int lowest_achieved, bool apply, int* reason_key_out) const
+wxString GLGizmoLocalSubdivision::subdivision_failure_text(bool apply, int* reason_key_out) const
 {
     bool any_non_manifold = false, any_degenerate = false;
     // Only previews that are actually below the CURRENT requested level
@@ -949,24 +949,13 @@ wxString GLGizmoLocalSubdivision::subdivision_failure_text(int lowest_achieved, 
 
     // Name the specific cause when all failed previews share one; mixed causes get
     // the combined wording.
-    if (apply) {
-        if (any_degenerate && ! any_non_manifold)
-            return wxString::Format(_L("Subdivision failed: the selected region contains degenerate geometry (reached level %d of %d). No changes were applied."),
-                                    lowest_achieved, m_subdiv_level);
-        if (any_non_manifold && ! any_degenerate)
-            return wxString::Format(_L("Subdivision failed: the selected region contains non-manifold edges (reached level %d of %d). No changes were applied."),
-                                    lowest_achieved, m_subdiv_level);
-        return wxString::Format(_L("Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry; reached level %d of %d). No changes were applied."),
-                                lowest_achieved, m_subdiv_level);
-    }
     if (any_degenerate && ! any_non_manifold)
-        return wxString::Format(_L("Local subdivision stopped at level %d of %d: the selected region contains degenerate geometry."),
-                                lowest_achieved, m_subdiv_level);
+        return _L("Subdivision failed: the selected region contains degenerate geometry.");
     if (any_non_manifold && ! any_degenerate)
-        return wxString::Format(_L("Local subdivision stopped at level %d of %d: the selected region contains non-manifold edges."),
-                                lowest_achieved, m_subdiv_level);
-    return wxString::Format(_L("Local subdivision stopped at level %d of %d: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."),
-                            lowest_achieved, m_subdiv_level);
+        return _L("Subdivision failed: the selected region contains non-manifold edges.");
+    if (apply)
+        return _L("Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry).");
+    return _L("Subdivision failed: the selected region contains non-manifold edges or degenerate geometry.");
 }
 
 void GLGizmoLocalSubdivision::apply_subdivision()
@@ -1034,7 +1023,7 @@ void GLGizmoLocalSubdivision::apply_subdivision()
             wxGetApp().plater()->get_notification_manager()->push_notification(
                 NotificationManager::NotificationLevel::WarningNotificationLevel, 10,
                 // into_u8 (explicit UTF-8), NOT ToStdString(): see the preview-path note.
-                into_u8(subdivision_failure_text(lowest_achieved, true)));
+                into_u8(subdivision_failure_text(true)));
         return;
     }
 

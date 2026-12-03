@@ -183,5 +183,8 @@ TEST_CASE("Mixed per-triangle p1 falls back to pindex on import", "[3mf]") {
         const ConfigOption* opt = obj->config.get().option("extruder");
         extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
     }
-    CHECK(extruder_by_name["p1 first"] == extruder_by_name["p1 last"]);
+    // Both objects use pindex 2 (blue), the only color referenced after the fallback, so both get filament 1.
+    // Checking the value, not just equality, also fails when neither object gets an extruder (both 0).
+    CHECK(extruder_by_name["p1 first"] == 1);
+    CHECK(extruder_by_name["p1 last"] == 1);
 }

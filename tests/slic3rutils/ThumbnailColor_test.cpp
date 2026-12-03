@@ -41,7 +41,7 @@ TEST_CASE("Only the G-code export asks for the G-code thumbnail", "[Thumbnails]"
         seen.push_back(p);
         return ThumbnailsList{};
     };
-    const GCodeThumbnailDefinitionsList list{{GCodeThumbnailsFormat::PNG, Vec2d(300, 300)},
+    const GCodeThumbnails::GCodeThumbnailDefinitionsList list{{GCodeThumbnailsFormat::PNG, Vec2d(300, 300)},
                                              {GCodeThumbnailsFormat::PNG, Vec2d(96, 96)}};
     GCodeThumbnails::export_thumbnails_to_file(cb, 2, list, [](const char *) {}, [] {});
 

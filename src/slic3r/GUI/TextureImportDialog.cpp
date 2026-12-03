@@ -92,10 +92,6 @@ static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_BASIC_TYPE = "PLA Basic";
 static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_SHORT_TYPE = "PLA";
 static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_NAME       = "Bambu PLA Basic";
 
-// "What is CMYW mixing?" opens this page in the default browser. Placeholder
-// until the official wiki page is published — swap the URL here only.
-static constexpr const char* CMYW_WIKI_URL = "https://github.com/SoftFever/OrcaSlicer/wiki";
-
 static bool is_dark() { return Slic3r::GUI::wxGetApp().dark_mode(); }
 
 static wxColour texture_import_gray9000()
@@ -789,10 +785,8 @@ public:
         add_label->SetCursor(wxCursor(add_enabled ? wxCURSOR_HAND : wxCURSOR_ARROW));
         if (!add_enabled)
             add_label->SetToolTip(wxString::Format(
-                _L_PLURAL("The project supports up to %d filament. Extra filaments will be discarded.",
-                          "The project supports up to %d filaments. Extra filaments will be discarded.",
-                          (int)MAXIMUM_EXTRUDER_NUMBER),
-                (int)MAXIMUM_EXTRUDER_NUMBER));
+                _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+                static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
         add_label->Bind(wxEVT_PAINT, [add_enabled, btn_bg_on, btn_bg_off, btn_fg_on, btn_fg_off](wxPaintEvent& e) {
             auto* p = static_cast<wxPanel*>(e.GetEventObject());
             wxAutoBufferedPaintDC dc(p);
@@ -4606,19 +4600,6 @@ void TextureImportDialog::build_mapping_panel(wxWindow* parent, wxSizer* sizer)
 
         header_sizer->AddStretchSpacer();
 
-        auto* wiki_link = new wxStaticText(m_mapping_panel, wxID_ANY, _L("What is CMYW mixing?"));
-        {
-            wxFont lf = wiki_link->GetFont();
-            lf.SetPointSize(texture_font_pt(9)); // 12px at default MSW DPI
-            wiki_link->SetFont(lf);
-        }
-        wiki_link->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#00A48E")));
-        wiki_link->SetCursor(wxCursor(wxCURSOR_HAND));
-        wiki_link->Bind(wxEVT_LEFT_DOWN, [](wxMouseEvent&) {
-            wxLaunchDefaultBrowser(CMYW_WIKI_URL);
-        });
-        header_sizer->Add(wiki_link, 0, wxALIGN_CENTER_VERTICAL);
-
         // Figma: the header row (28px content) carries 16px vertical padding
         // and a further 12px gap to the list card.
         panel_sizer->AddSpacer(FromDIP(20));
@@ -4698,10 +4679,8 @@ void TextureImportDialog::build_bottom_buttons(wxSizer* sizer)
 
     m_drop_warning_label = new wxStaticText(bar, wxID_ANY,
         wxString::Format(
-            _L_PLURAL("The project supports up to %d filament. Extra filaments will be discarded.",
-                      "The project supports up to %d filaments. Extra filaments will be discarded.",
-                      (int)max_filament_count()),
-            (int)max_filament_count()));
+            _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+            static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
     m_drop_warning_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#FF6F00")));
     m_drop_warning_label->SetFont(texture_import_section_title_font(bar));
     m_drop_warning_label->Hide();
@@ -5435,10 +5414,24 @@ bool TextureImportDialog::can_add_virtual_filament() const
 }
 
 /// A pending mixed recipe needs room in the mixed quota (256) and the
-/// project total - mirrors the mixed manager's registered-count limit.
+/// project total. The quota mirrors the confirm side exactly: the manager
+/// counts every not-deleted recipe (this fork lists only enabled rows in
+/// the dialog, so a project with disabled recipes would fill the quota
+/// invisibly), plus the dialog's pending NewMixed entries. Counting only
+/// the visible enabled rows let the preview accept a recipe the
+/// confirm-time creation refused, so the preview no longer matched the
+/// imported result (2026-12 review).
 bool TextureImportDialog::can_add_virtual_mixed_filament() const
 {
-    return m_filament_entries.size() - physical_filament_entry_count() < MAXIMUM_MIXED_FILAMENT_NUMBER &&
+    size_t pending_mixed = 0;
+    for (const auto& entry : m_filament_entries)
+        if (entry.kind == TextureFilamentKind::NewMixed)
+            ++pending_mixed;
+    size_t registered = 0;
+    PresetBundle* pb = wxGetApp().preset_bundle;
+    if (pb != nullptr)
+        registered = pb->mixed_filaments.registered_count();
+    return registered + pending_mixed < MAXIMUM_MIXED_FILAMENT_NUMBER &&
            m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
 }
 

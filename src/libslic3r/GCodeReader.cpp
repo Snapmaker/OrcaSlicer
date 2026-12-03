@@ -37,14 +37,14 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
     {
         PROFILE_BLOCK(command_and_args);
         // Skip the whitespaces.
-        command.first = skip_whitespaces(c);
+        command.first = skip_whitespaces(c, end);
         // Skip the command.
-        c = command.second = skip_word(command.first);
+        c = command.second = skip_word(command.first, end);
         // Up to the end of line or comment.
-		while (! is_end_of_gcode_line(*c)) {
+		while (c != end && ! is_end_of_gcode_line(*c)) {
             // Skip whitespaces.
-            c = skip_whitespaces(c);
-			if (is_end_of_gcode_line(*c))
+            c = skip_whitespaces(c, end);
+			if (c == end || is_end_of_gcode_line(*c))
 				break;
             // Check the name of the axis.
             Axis axis = NUM_AXES_WITH_UNKNOWN;
@@ -68,7 +68,7 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
                 // Try to parse the numeric value.
                 double v;
                 auto [pend, ec] = fast_float::from_chars(++ c, end, v);
-                if (pend != c && is_end_of_word(*pend)) {
+                if (pend != c && (pend == end || is_end_of_word(*pend))) {
                     // The axis value has been parsed correctly.
                     if (axis != UNKNOWN_AXIS)
 	                    gline.m_axis[int(axis)] = float(v);
@@ -76,10 +76,10 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
                     c = pend;
                 } else
                     // Skip the rest of the word.
-                    c = skip_word(c);
+                    c = skip_word(c, end);
             } else
                 // Skip the rest of the word.
-                c = skip_word(c);
+                c = skip_word(c, end);
         }
     }
     
@@ -87,7 +87,7 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
         m_position[E] = 0;
 
     // Skip the rest of the line.
-    for (; ! is_end_of_line(*c); ++ c);
+    for (; c != end && ! is_end_of_line(*c); ++ c);
 
     // Copy the raw string including the comment, without the trailing newlines.
     if (c > ptr) {
@@ -96,9 +96,9 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
     }
 
     // Skip the trailing newlines.
-	if (*c == '\r')
+	if (c != end && *c == '\r')
 		++ c;
-	if (*c == '\n')
+	if (c != end && *c == '\n')
 		++ c;
 
     if (m_verbose)
@@ -110,7 +110,7 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
 void GCodeReader::update_coordinates(GCodeLine &gline, std::pair<const char*, const char*> &command)
 {
     PROFILE_FUNC();
-    if (*command.first == 'G') {
+    if (command.first != command.second && *command.first == 'G') {
         int cmd_len = int(command.second - command.first);
         if (cmd_len == 3 && command.first[1] == '9') {
             if (command.first[2] == '0') {

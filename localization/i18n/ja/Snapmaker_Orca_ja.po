@@ -8283,9 +8283,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -17746,4 +17747,10 @@ msgid ""
 msgstr ""
 "サポートされていないオーバーハングが検出されました。\n"
 "モデル「%1%」にサポートを生成できないオーバーハング領域が %2% か所あります。サポート設定を調整するか、オブジェクトの配置方向を変更してみてください。"
+
+msgid "Upload Preprocessing"
+msgstr "アップロードの前処理"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "ファイル名には次の文字を含めることはできません：# * ; \\ / : \" < > |"
 

@@ -2036,7 +2036,7 @@ msgstr ""
 msgid "Print Preprocessing"
 msgstr ""
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr ""
 
 msgid "Wait for the temperature when changing tools"
@@ -8162,9 +8162,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -16280,7 +16281,7 @@ msgstr ""
 msgid "Point and point assembly"
 msgstr ""
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
 msgstr ""
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"

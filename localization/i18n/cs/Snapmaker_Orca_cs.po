@@ -8590,9 +8590,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"

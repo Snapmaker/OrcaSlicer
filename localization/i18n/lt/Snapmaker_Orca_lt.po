@@ -8789,12 +8789,13 @@ msgstr ""
 "Pastaba: spalva buvo pasirinkta, galite pasirinkti Gerai \n"
 "tęsti arba ją koreguoti rankiniu būdu."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Dėmesio: Naujai pridėtų ir \n"
-"esamų ekstruderių skaičius viršija 16."
+"esamų ekstruderių skaičius viršija %u."
 
 msgid "Ramming customization"
 msgstr "Spasdinimo galvutės stūmimo pritaikymas"

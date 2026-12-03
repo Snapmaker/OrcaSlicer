@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/libslic3r.h"
 
@@ -35,7 +36,9 @@ struct MixedFilamentRecommendation
 class MixedFilamentRecommendations
 {
 public:
-    static constexpr size_t MAX_PHYSICAL_FILAMENTS = MAXIMUM_PHYSICAL_FILAMENT_NUMBER;
+    // Manage stays below the project limit: every compatible pair and triple becomes a swatch,
+    // 2,600 recommendations at 16 physical filaments and about 172,700 at 64.
+    static constexpr size_t MAX_PHYSICAL_FILAMENTS = 16;
 
     MixedFilamentRecommendations(const MixedFilamentDisplayContext&          context,
                                  const std::vector<std::string>&             material_types,

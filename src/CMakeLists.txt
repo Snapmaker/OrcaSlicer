@@ -70,6 +70,10 @@ if(UNIX AND NOT APPLE)
     unset(_u1c_install_library_dir)
 endif()
 
+if (SLIC3R_BUILD_PERF_TEST)
+    add_subdirectory(slicer_perf_test)
+endif ()
+
 if (SLIC3R_GUI)
     # imgui, imguizmo, and hidapi are now included from deps_src
 

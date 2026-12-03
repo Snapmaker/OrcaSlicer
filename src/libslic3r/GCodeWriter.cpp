@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <cstring>
+#include <locale>
+#include <ostream>
+#include <streambuf>
 #include <GCode/GCodeProcessor.hpp>
 
 #ifdef __APPLE__
@@ -14,6 +18,63 @@
 
 namespace Slic3r {
 
+// The classic locale keeps the legacy ostream defaultfloat/precision rules.
+// Keep bytes private until the command is complete; unexpected growth spills
+// to owning storage instead of truncating or changing writer cache order.
+namespace {
+class VelocityStreambuf final : public std::streambuf
+{
+    char        local[256];
+    std::string spill;
+    void        save_prefix()
+    {
+        spill.append(pbase(), size_t(pptr() - pbase()));
+        setp(local, local + sizeof(local));
+    }
+
+protected:
+    int_type overflow(int_type ch) override
+    {
+        save_prefix();
+        if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+            *pptr() = traits_type::to_char_type(ch);
+            pbump(1);
+        }
+        return traits_type::not_eof(ch);
+    }
+    std::streamsize xsputn(const char* text, std::streamsize count) override
+    {
+        const auto original = count;
+        while (count > 0) {
+            if (pptr() == epptr())
+                save_prefix();
+            const size_t take = std::min(size_t(count), size_t(epptr() - pptr()));
+            std::memcpy(pptr(), text, take);
+            pbump(int(take));
+            text += take;
+            count -= std::streamsize(take);
+        }
+        return original;
+    }
+
+public:
+    VelocityStreambuf() { setp(local, local + sizeof(local)); }
+    std::string_view finish()
+    {
+        if (spill.empty())
+            return {pbase(), size_t(pptr() - pbase())};
+        save_prefix();
+        return spill;
+    }
+};
+struct VelocityOStream
+{
+    VelocityStreambuf buffer;
+    std::ostream      stream;
+    VelocityOStream() : stream(&buffer) { stream.imbue(std::locale::classic()); }
+    void append_to(GCodeString& out) { out.append(buffer.finish()); }
+};
+} // namespace
 bool GCodeWriter::full_gcode_comment = true;
 
 bool GCodeWriter::supports_separate_travel_acceleration(GCodeFlavor flavor)
@@ -321,6 +382,70 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
 
 }
 
+// The string-returning overload intentionally remains the independent legacy
+// implementation and the fallback for arbitrary locale facets.
+void GCodeWriter::set_accel_and_jerk(GCodeString& out, unsigned int acceleration, double jerk)
+{
+    // Only Klipper supports setting acceleration and jerk at the same time. Throw an error if we try to do this on other flavours.
+    if (FLAVOR_IS_NOT(gcfKlipper))
+        throw std::runtime_error("set_accel_and_jerk() is only supported by Klipper");
+
+    // Clamp the acceleration to the allowed maximum.
+    if (m_max_acceleration > 0 && acceleration > m_max_acceleration)
+        acceleration = m_max_acceleration;
+
+    // Pure duplicate clamp computation only for the early no-op decision.
+    // The emitted path retains the original clamp/state-write ordering below.
+    double effective_jerk = jerk;
+    if (m_max_jerk_x > 0 && effective_jerk > m_max_jerk_x)
+        effective_jerk = m_max_jerk_x;
+    if (m_max_jerk_y > 0 && effective_jerk > m_max_jerk_y)
+        effective_jerk = m_max_jerk_y;
+    if ((acceleration == 0 || acceleration == m_last_acceleration) && !(effective_jerk > 0.01 && !is_approx(effective_jerk, m_last_jerk)))
+        return;
+
+    // Nonclassic facets may legally query/seek their ostringstream. Keep
+    // that concrete stream behavior, not merely num_put text insertion.
+    if (std::locale() != std::locale::classic()) {
+        out.append(this->set_accel_and_jerk(acceleration, jerk));
+        return;
+    }
+    bool            is_empty = true;
+    VelocityOStream formatted;
+    std::ostream&   gcode = formatted.stream;
+    gcode << "SET_VELOCITY_LIMIT";
+    if (acceleration != 0 && acceleration != m_last_acceleration) {
+        gcode << " ACCEL=" << acceleration;
+        unsigned int filament_id = m_extruder != nullptr ? m_extruder->id() : 0;
+        if (get_value_at(this->config, this->config.accel_to_decel_enable, ConfigFlowDomain::Process, filament_id)) {
+            gcode << " ACCEL_TO_DECEL="
+                  << acceleration * get_value_at(this->config, this->config.accel_to_decel_factor, ConfigFlowDomain::Process, filament_id) /
+                         100;
+        }
+        m_last_acceleration = acceleration;
+        is_empty            = false;
+    }
+    // Clamp the jerk to the allowed maximum.
+    if (m_max_jerk_x > 0 && jerk > m_max_jerk_x)
+        jerk = m_max_jerk_x;
+    if (m_max_jerk_y > 0 && jerk > m_max_jerk_y)
+        jerk = m_max_jerk_y;
+
+    if (jerk > 0.01 && !is_approx(jerk, m_last_jerk)) {
+        gcode << " SQUARE_CORNER_VELOCITY=" << jerk;
+        m_last_jerk = jerk;
+        is_empty    = false;
+    }
+
+    if (is_empty)
+        return;
+
+    if (GCodeWriter::full_gcode_comment)
+        gcode << " ; adjust VELOCITY_LIMIT(accel/jerk)";
+    gcode << "\n";
+
+    formatted.append_to(out);
+}
 std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     std::ostringstream gcode;
     if (FLAVOR_IS(gcfMarlinFirmware) && junction_deviation > 0 && m_max_junction_deviation > 0) {
@@ -482,16 +607,28 @@ std::string GCodeWriter::toolchange(unsigned int extruder_id)
 
 std::string GCodeWriter::set_speed(double F, const std::string &comment, const std::string &cooling_marker)
 {
+    std::string out;
+    this->set_speed_impl(out, F, comment, cooling_marker);
+    return out;
+}
+
+void GCodeWriter::set_speed(GCodeString& out, double F, std::string_view comment, std::string_view cooling_marker)
+{
+    this->set_speed_impl(out, F, comment, cooling_marker);
+}
+
+template<class Output> void GCodeWriter::set_speed_impl(Output& out, double F, std::string_view comment, std::string_view cooling_marker)
+{
     assert(F > 0.);
     assert(F < 100000.);
-    
+
     m_current_speed = F;
     GCodeG1Formatter w;
     w.emit_f(F);
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
     w.emit_string(cooling_marker);
-    return w.string();
+    w.append_to(out);
 }
 
 double GCodeWriter::active_travel_speed(bool first_layer_aware) const
@@ -515,21 +652,36 @@ double GCodeWriter::z_travel_speed() const
     return m_max_speed_z > 0. ? std::min(speed, m_max_speed_z) : speed;
 }
 
-double GCodeWriter::xyz_travel_speed(const Vec3d &from, const Vec3d &to, double speed) const
+double GCodeWriter::xyz_travel_speed(const Vec3d& from, const Vec3d& to, double speed) const
 {
+    if (!(m_max_speed_z > 0.) || from.z() == to.z())
+        return speed;
+
     Vec3d delta;
     for (int axis = 0; axis < 3; ++axis)
         delta(axis) = GCodeFormatter::quantize_xyzf(to(axis)) - GCodeFormatter::quantize_xyzf(from(axis));
-    if (m_max_speed_z > 0. && delta.z() != 0.) {
+    if (delta.z() != 0.) {
         const double max_speed = m_max_speed_z * delta.norm() / std::abs(delta.z());
         // Round the feedrate down so formatting cannot raise the Z component above the limit.
         const double feedrate_scale = 60. * GCodeFormatter::pow_10[GCodeFormatter::XYZF_EXPORT_DIGITS];
-        speed = std::min(speed, std::floor(max_speed * feedrate_scale) / feedrate_scale);
+        speed                       = std::min(speed, std::floor(max_speed * feedrate_scale) / feedrate_scale);
     }
     return speed;
 }
 
 std::string GCodeWriter::travel_to_xy(const Vec2d &point, const std::string &comment)
+{
+    std::string out;
+    this->travel_to_xy_impl(out, point, comment);
+    return out;
+}
+
+void GCodeWriter::travel_to_xy(GCodeString& out, const Vec2d& point, std::string_view comment)
+{
+    this->travel_to_xy_impl(out, point, comment);
+}
+
+template<class Output> void GCodeWriter::travel_to_xy_impl(Output& out, const Vec2d& point, std::string_view comment)
 {
     m_pos(0) = point(0);
     m_pos(1) = point(1);
@@ -544,10 +696,22 @@ std::string GCodeWriter::travel_to_xy(const Vec2d &point, const std::string &com
     w.emit_f(speed * 60.0);
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return w.string();
+    w.append_to(out);
 }
 
 std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &comment, bool force_z)
+{
+    std::string out;
+    this->travel_to_xyz_impl(out, point, comment, force_z);
+    return out;
+}
+
+void GCodeWriter::travel_to_xyz(GCodeString& out, const Vec3d& point, std::string_view comment, bool force_z)
+{
+    this->travel_to_xyz_impl(out, point, comment, force_z);
+}
+
+template<class Output> void GCodeWriter::travel_to_xyz_impl(Output& out, const Vec3d& point, std::string_view comment, bool force_z)
 {
     /*  If target Z is lower than current Z but higher than nominal Z we
         don't perform the Z move but we only move in the XY plane and
@@ -572,8 +736,9 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         }
         m_to_lift = 0.;
 
-        std::string slop_move;
-        //BBS: minus plate offset
+        // The slope lift move is emitted first, followed by the XY(Z) move, exactly in
+        // the order the former slop_move + xy_z_move concatenation produced.
+        // BBS: minus plate offset
         Vec3d source = { m_pos(0) - m_x_offset, m_pos(1) - m_y_offset, m_pos(2) };
         Vec3d target = { dest_point(0) - m_x_offset, dest_point(1) - m_y_offset, dest_point(2) };
         Vec3d delta = target - source;
@@ -587,7 +752,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 double radius = delta(2) / (2 * PI * atan(this->extruder()->travel_slope()));
                 Vec2d ij_offset = radius * delta_no_z.normalized();
                 ij_offset = { -ij_offset(1), ij_offset(0) };
-                slop_move = this->_spiral_travel_to_z(target(2), ij_offset, "spiral lift Z");
+                this->_spiral_travel_to_z_impl(out, target(2), ij_offset, "spiral lift Z");
                 source(2) = target(2);
             }
             //BBS: LazyLift
@@ -604,34 +769,33 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 w0.emit_f(this->xyz_travel_speed(source, slope_top_point, travel_speed) * 60.0);
                 //BBS
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
-                slop_move = w0.string();
+                w0.append_to(out);
                 source = slope_top_point;
-            }
-            else if (m_to_lift_type == LiftType::NormalLift) {
-                slop_move = _travel_to_z(target.z(), "normal lift Z");
+            } else if (m_to_lift_type == LiftType::NormalLift) {
+                this->_travel_to_z_impl(out, target.z(), "normal lift Z");
                 source(2) = target(2);
             }
         }
 
-        std::string xy_z_move;
         {
             GCodeG1Formatter w0;
             if (this->is_current_position_clear()) {
                 w0.emit_xyz(target);
                 w0.emit_f(this->xyz_travel_speed(source, target, travel_speed) * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
-                xy_z_move = w0.string();
+                w0.append_to(out);
             }
             else {
                 w0.emit_xy(Vec2d(target.x(), target.y()));
                 w0.emit_f(travel_speed * 60.0);
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
-                xy_z_move = w0.string() + _travel_to_z(target.z(), comment);
+                w0.append_to(out);
+                this->_travel_to_z_impl(out, target.z(), comment);
             }
         }
         m_pos = dest_point;
         this->set_current_position_clear(true);
-        return slop_move + xy_z_move;
+        return;
     }
     else if (!force_z && !this->will_move_z(point(2))) {
         double nominal_z = m_pos(2) - m_lifted;
@@ -642,7 +806,8 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             m_lifted = 0.;
         //BBS
         this->set_current_position_clear(true);
-        return this->travel_to_xy(to_2d(point));
+        this->travel_to_xy_impl(out, to_2d(point), {});
+        return;
     }
     else {
         /*  In all the other cases, we perform an actual XYZ move and cancel
@@ -652,15 +817,15 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     
     //BBS: take plate offset into consider
     Vec3d point_on_plate = { dest_point(0) - m_x_offset, dest_point(1) - m_y_offset, dest_point(2) };
-    std::string out_string;
-    GCodeG1Formatter w;
     if (!this->is_current_position_clear())
     {
+        GCodeG1Formatter w;
         //force to move xy first then z after filament change
         w.emit_xy(Vec2d(point_on_plate.x(), point_on_plate.y()));
         w.emit_f(this->active_travel_speed() * 60.0);
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-        out_string = w.string() + _travel_to_z(point_on_plate.z(), comment);
+        w.append_to(out);
+        this->_travel_to_z_impl(out, point_on_plate.z(), comment);
     } else {
         GCodeG1Formatter w;
         w.emit_xyz(point_on_plate);
@@ -668,15 +833,26 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         const double speed = only_z ? this->z_travel_speed() : this->active_travel_speed();
         w.emit_f(this->xyz_travel_speed(source, point_on_plate, speed) * 60.0);
         w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-        out_string = w.string();
+        w.append_to(out);
     }
 
     m_pos = dest_point;
     this->set_current_position_clear(true);
-    return out_string;
 }
 
 std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool force)
+{
+    std::string out;
+    this->travel_to_z_impl(out, z, comment, force);
+    return out;
+}
+
+void GCodeWriter::travel_to_z(GCodeString& out, double z, std::string_view comment, bool force)
+{
+    this->travel_to_z_impl(out, z, comment, force);
+}
+
+template<class Output> void GCodeWriter::travel_to_z_impl(Output& out, double z, std::string_view comment, bool force)
 {
     /*  If target Z is lower than current Z but higher than nominal Z
         we don't perform the move but we only adjust the nominal Z by
@@ -686,16 +862,25 @@ std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool 
         m_lifted -= (z - nominal_z);
         if (std::abs(m_lifted) < EPSILON)
             m_lifted = 0.;
-        return "";
+        return;
     }
     
     /*  In all the other cases, we perform an actual Z move and cancel
         the lift. */
     m_lifted = 0;
-    return this->_travel_to_z(z, comment);
+    this->_travel_to_z_impl(out, z, comment);
 }
 
 std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
+{
+    std::string out;
+    this->_travel_to_z_impl(out, z, comment);
+    return out;
+}
+
+void GCodeWriter::_travel_to_z(GCodeString& out, double z, std::string_view comment) { this->_travel_to_z_impl(out, z, comment); }
+
+template<class Output> void GCodeWriter::_travel_to_z_impl(Output& out, double z, std::string_view comment)
 {
     m_pos(2) = z;
 
@@ -704,21 +889,33 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
     w.emit_f(this->z_travel_speed() * 60.0);
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return w.string();
+    w.append_to(out);
 }
 
 std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, const std::string &comment)
 {
+    std::string out;
+    this->_spiral_travel_to_z_impl(out, z, ij_offset, comment);
+    return out;
+}
+
+void GCodeWriter::_spiral_travel_to_z(GCodeString& out, double z, const Vec2d& ij_offset, std::string_view comment)
+{
+    this->_spiral_travel_to_z_impl(out, z, ij_offset, comment);
+}
+
+template<class Output> void GCodeWriter::_spiral_travel_to_z_impl(Output& out, double z, const Vec2d& ij_offset, std::string_view comment)
+{
     m_pos(2) = z;
 
-    std::string output = "G17\n";
+    out += "G17\n";
     GCodeG2G3Formatter w(true);
     w.emit_z(z);
     w.emit_ij(ij_offset);
     w.emit_string(" P1 ");
     w.emit_f(this->z_travel_speed() * 60.0);
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return output + w.string();
+    w.append_to(out);
 }
 
 bool GCodeWriter::will_move_z(double z) const
@@ -740,6 +937,19 @@ bool GCodeWriter::will_move_z(double z) const
 
 std::string GCodeWriter::extrude_to_xy(const Vec2d &point, double dE, const std::string &comment, bool force_no_extrusion)
 {
+    std::string out;
+    this->extrude_to_xy_impl(out, point, dE, comment, force_no_extrusion);
+    return out;
+}
+
+void GCodeWriter::extrude_to_xy(GCodeString& out, const Vec2d& point, double dE, std::string_view comment, bool force_no_extrusion)
+{
+    this->extrude_to_xy_impl(out, point, dE, comment, force_no_extrusion);
+}
+
+template<class Output>
+void GCodeWriter::extrude_to_xy_impl(Output& out, const Vec2d& point, double dE, std::string_view comment, bool force_no_extrusion)
+{
     m_pos(0) = point(0);
     m_pos(1) = point(1);
     if(std::abs(dE) <= std::numeric_limits<double>::epsilon())
@@ -757,13 +967,38 @@ std::string GCodeWriter::extrude_to_xy(const Vec2d &point, double dE, const std:
         w.emit_e(m_extruder->E());
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return w.string();
+    w.append_to(out);
 }
 
 //BBS: generate G2 or G3 extrude which moves by arc
 //point is end point which means X and Y axis
 //center_offset is I and J axis
 std::string GCodeWriter::extrude_arc_to_xy(const Vec2d& point, const Vec2d& center_offset, double dE, const bool is_ccw, const std::string& comment, bool force_no_extrusion)
+{
+    std::string out;
+    this->extrude_arc_to_xy_impl(out, point, center_offset, dE, is_ccw, comment, force_no_extrusion);
+    return out;
+}
+
+void GCodeWriter::extrude_arc_to_xy(GCodeString&     out,
+                                    const Vec2d&     point,
+                                    const Vec2d&     center_offset,
+                                    double           dE,
+                                    const bool       is_ccw,
+                                    std::string_view comment,
+                                    bool             force_no_extrusion)
+{
+    this->extrude_arc_to_xy_impl(out, point, center_offset, dE, is_ccw, comment, force_no_extrusion);
+}
+
+template<class Output>
+void GCodeWriter::extrude_arc_to_xy_impl(Output&          out,
+                                         const Vec2d&     point,
+                                         const Vec2d&     center_offset,
+                                         double           dE,
+                                         const bool       is_ccw,
+                                         std::string_view comment,
+                                         bool             force_no_extrusion)
 {
     m_pos(0) = point(0);
     m_pos(1) = point(1);
@@ -779,10 +1014,23 @@ std::string GCodeWriter::extrude_arc_to_xy(const Vec2d& point, const Vec2d& cent
         w.emit_e(m_extruder->E());
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return w.string();
+    w.append_to(out);
 }
 
 std::string GCodeWriter::extrude_to_xyz(const Vec3d &point, double dE, const std::string &comment, bool force_no_extrusion)
+{
+    std::string out;
+    this->extrude_to_xyz_impl(out, point, dE, comment, force_no_extrusion);
+    return out;
+}
+
+void GCodeWriter::extrude_to_xyz(GCodeString& out, const Vec3d& point, double dE, std::string_view comment, bool force_no_extrusion)
+{
+    this->extrude_to_xyz_impl(out, point, dE, comment, force_no_extrusion);
+}
+
+template<class Output>
+void GCodeWriter::extrude_to_xyz_impl(Output& out, const Vec3d& point, double dE, std::string_view comment, bool force_no_extrusion)
 {
     m_pos = point;
     m_lifted = 0;
@@ -798,7 +1046,7 @@ std::string GCodeWriter::extrude_to_xyz(const Vec3d &point, double dE, const std
         w.emit_e(m_extruder->E());
     //BBS
     w.emit_comment(GCodeWriter::full_gcode_comment, comment);
-    return w.string();
+    w.append_to(out);
 }
 
 std::string GCodeWriter::retract(bool before_wipe, double retract_length)
@@ -891,7 +1139,7 @@ std::string GCodeWriter::lift(LiftType lift_type, bool spiral_vase)
         double above = this->config.retract_lift_above.get_at(m_extruder->id());
         double below = this->config.retract_lift_below.get_at(m_extruder->id());
         if (m_pos(2) >= above && (below == 0 || m_pos(2) <= below))
-            target_lift = this->config.z_hop.get_at(m_extruder->id());
+            target_lift = get_value_at(this->config, this->config.z_hop, ConfigFlowDomain::Filament, m_extruder->id());
     }
     // BBS
     if (m_lifted == 0 && m_to_lift == 0 && target_lift > 0) {
@@ -1006,6 +1254,33 @@ void GCodeWriter::add_object_end_labels(std::string& gcode)
 }
 
 void GCodeWriter::add_object_change_labels(std::string& gcode)
+{
+    add_object_end_labels(gcode);
+    add_object_start_labels(gcode);
+}
+
+void GCodeWriter::add_object_start_labels(GCodeString& gcode)
+{
+    if (!m_gcode_label_objects_start.empty()) {
+        gcode += m_gcode_label_objects_start;
+        m_gcode_label_objects_start = "";
+    }
+}
+
+void GCodeWriter::add_object_end_labels(GCodeString& gcode)
+{
+    if (!m_gcode_label_objects_end.empty()) {
+        gcode += m_gcode_label_objects_end;
+        m_gcode_label_objects_end = "";
+
+        // Orca: reset E so that e value remain correct after skipping the object
+        // ref to: https://github.com/SoftFever/OrcaSlicer/pull/205/commits/7f1fe0bd544077626080aa1a9a0576aa735da1a4#r1083470162
+        if (!this->config.use_relative_e_distances)
+            gcode += reset_e(true);
+    }
+}
+
+void GCodeWriter::add_object_change_labels(GCodeString& gcode)
 {
     add_object_end_labels(gcode);
     add_object_start_labels(gcode);

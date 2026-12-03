@@ -55,6 +55,10 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#8F8F8F", "#8A8A95"}, // rgb(143, 143, 143) Label text (Hex:, Preview, percentages)
     {"#EBEBEB", "#45454B"}, // rgb(235, 235, 235)  Slider track background
     {"#FDE8E8", "#4D2020"}, // rgb(253, 232, 232)  Error banner background
+    {"#FFE2E2", "#542B2B"}, // rgb(255, 226, 226)  Manage dialog: remove-all pill background
+    {"#FFD6D6", "#613434"}, // rgb(255, 214, 214)  Manage dialog: remove-all pill on hover
+    {"#FF383C", "#FF6B6B"}, // rgb(255, 56, 60)    Manage dialog: remove-all text red
+    {"#DCDCDC", "#4A4A52"}, // rgb(220, 220, 220)  Manage dialog: cancel-removal pill on hover
     {"#D32F2F", "#EF5350"}, // rgb(211, 47, 47)    Error text
     {"#FFF3EB", "#452A1A"}, // rgb(255, 243, 235)  Warning banner background
     {"#FF842D", "#FF9F43"}, // rgb(255, 132, 45)   Warning text
@@ -67,6 +71,20 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#019687", "#00675B"}, // rgb(1, 150, 135)    Confirm button bg (near #009688)
     {"#26A69A", "#00675B"}, // rgb(38, 166, 154)   Default target/match color
     {"#FEFEFE", "#FEFEFE"}, // rgb(254, 254, 254)   Near-white text (segment btn selected, confirm btn)
+    // TextureImportDialog dark mode (2026-11). Dark values deliberately differ
+    // by one step from look-alike entries above so revert()'s reverse map
+    // stays unambiguous (see the #939393 note).
+    {"#18181B", "#E4E4E8"}, // rgb(24, 24, 27)     Primary text (Figma zinc-900)
+    {"#71717A", "#8A8A96"}, // rgb(113, 113, 122)  Muted text / section headers / hex labels
+    {"#949494", "#A1A1AB"}, // rgb(148, 148, 148)  Chip chevron strokes / disabled fg
+    {"#9A9A9A", "#818184"}, // rgb(154, 154, 154)  Add-filament pill disabled text
+    {"#DEDEE0", "#4A4A53"}, // rgb(222, 222, 224)  Mapping chip / dialog borders
+    {"#E1E1E1", "#45454C"}, // rgb(225, 225, 225)  Teal toggle hover/pressed track
+    {"#F3F3F3", "#36363E"}, // rgb(243, 243, 243)  Step pill / inactive fills
+    {"#BEE1DB", "#223C3D"}, // rgb(190, 225, 219)  Popup row hover fill
+    {"#7B8282", "#8A8A97"}, // rgb(123, 130, 130)  Popup check glyph
+    {"#FFF4E8", "#452A1B"}, // rgb(255, 244, 232)  Orange hint band background
+    {"#FF8400", "#FF9F44"}, // rgb(255, 132, 0)    Mix-ratio warning text / icon
 };
 
 std::tuple<double, double, double> StateColor::GetLAB(const wxColour& color) {

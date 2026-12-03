@@ -386,7 +386,7 @@ public:
      *
      * Used by the picking pass so painted volumes never upload the unpainted full mesh.
      */
-    void RenderMmuSegmentsForPicking();
+    void RenderMmuSegmentsForPicking(GLShaderProgram* shader);
 
     // LOD mesh simplification (async, uses quadric edge collapse)
     bool SimplifyMesh(const TriangleMesh& mesh, std::shared_ptr<GUI::GLModel> model, std::shared_ptr<std::atomic<bool>> readyFlag, LODLevel lod) const;
@@ -542,6 +542,10 @@ public:
                 std::function<bool(const GLVolume &)> filter_func   = std::function<bool(const GLVolume &)>(),
                 bool                                  partly_inside_enable =true
           ) const;
+
+    // Used after AO; the surface pass suppresses the inlined sinking contours.
+    void render_sinking_contours(ERenderType type, const GUI::Camera& camera,
+        std::function<bool(const GLVolume&)> filter_func) const;
 
     // Clear the geometry. Volumes are unregistered from the LOD sharing map
     // (release_volume) before being deleted.

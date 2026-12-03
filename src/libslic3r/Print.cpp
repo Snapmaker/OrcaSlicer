@@ -2536,20 +2536,6 @@ void  PrintObject::copy_layers_from_shared_object()
     }
 }
 
-void  PrintObject::copy_layers_overhang_from_shared_object()
-{
-    if (m_shared_object) {
-        for (size_t index = 0; index <  m_layers.size() && index <  m_shared_object->m_layers.size(); index++)
-        {
-            Layer* layer_src = m_layers[index];
-            layer_src->loverhangs = m_shared_object->m_layers[index]->loverhangs;
-            layer_src->loverhangs_bbox = m_shared_object->m_layers[index]->loverhangs_bbox;
-        }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": this=%1%, copied layer overhang from object %2%")%this%m_shared_object;
-    }
-}
-
-
 // BBS
 BoundingBox PrintObject::get_first_layer_bbox(float& a, float& layer_height, std::string& name)
 {
@@ -2812,7 +2798,6 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     {
         if (need_slicing_objects.count(obj) == 0) {
             obj->copy_layers_from_shared_object();
-            obj->copy_layers_overhang_from_shared_object();
         }
     }
 
@@ -3048,9 +3033,13 @@ void Print::_make_skirt()
 
         object_convex_hulls.insert({ object, Slic3r::Geometry::convex_hull(object_points) });
 
-        // Repeat points for each object copy.
+        // Repeat the object convex hull points for each object copy.
+        // The convex hull of the union of all copies equals the convex hull of the
+        // union of their per-object convex hulls, so appending only the (much fewer)
+        // hull points instead of all contour points leaves the total hull unchanged.
+        const Polygon &object_hull = object_convex_hulls[object];
         for (const PrintInstance &instance : object->instances()) {
-            Points copy_points = object_points;
+            Points copy_points = object_hull.points;
             for (Point &pt : copy_points)
                 pt += instance.shift;
             append(points, copy_points);

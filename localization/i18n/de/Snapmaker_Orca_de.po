@@ -21725,6 +21725,9 @@ msgstr ""
 "Nicht unterstützte Überhänge erkannt.\n"
 "Modell „%1%“ weist %2% Überhangbereich(e) auf, die nicht gestützt werden konnten. Versuchen Sie, die Einstellungen für Stützstrukturen anzupassen oder das Objekt neu auszurichten."
 
+msgid "Print Preprocessing"
+msgstr "Druckvorbereitung"
+
 msgid "Upload Preprocessing"
 msgstr "Upload-Vorbereitung"
 

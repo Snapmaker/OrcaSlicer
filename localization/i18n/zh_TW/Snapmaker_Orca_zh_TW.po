@@ -18733,6 +18733,9 @@ msgstr ""
 "偵測到未受支撐的懸空結構。\n"
 "模型「%1%」有 %2% 個無法獲得支撐的懸空區域。嘗試調整支撐設定或重新擺放物件。"
 
+msgid "Print Preprocessing"
+msgstr "列印前置處理"
+
 msgid "Upload Preprocessing"
 msgstr "上傳前置處理"
 

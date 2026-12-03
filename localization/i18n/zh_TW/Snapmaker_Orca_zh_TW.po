@@ -8376,10 +8376,11 @@ msgstr ""
 "注意：顏色已選擇，您可以點擊確定繼續，\n"
 "或者手動進行調整。"
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
-msgstr "警告：新增的擠出機量與目前擠出機總數超過 16。"
+"current extruders exceeds %u."
+msgstr "警告：新增的擠出機量與目前擠出機總數超過 %u。"
 
 msgid "Ramming customization"
 msgstr "自訂尖端成型"
@@ -18731,4 +18732,10 @@ msgid ""
 msgstr ""
 "偵測到未受支撐的懸空結構。\n"
 "模型「%1%」有 %2% 個無法獲得支撐的懸空區域。嘗試調整支撐設定或重新擺放物件。"
+
+msgid "Upload Preprocessing"
+msgstr "上傳前置處理"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "檔案名稱不得包含以下字元：# * ; \\ / : \" < > |"
 

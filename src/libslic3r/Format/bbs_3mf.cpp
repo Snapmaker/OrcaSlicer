@@ -15,7 +15,11 @@
 
 #include "bbs_3mf.hpp"
 
+#include <algorithm>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <iomanip>
 
@@ -47,6 +51,8 @@ namespace pt = boost::property_tree;
 #include <expat.h>
 #include <Eigen/Dense>
 #include "miniz_extension.hpp"
+#include "U1EntryConversion.hpp"
+#include "u1c/error.hpp"
 #include "nlohmann/json.hpp"
 #include "libslic3r/MixedFilament/Serialization.hpp"
 
@@ -908,7 +914,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             std::string object_path;
             std::string zip_path;
             _BBS_3MF_Importer *top_importer{nullptr};
-            XML_Parser object_xml_parser;
+            XML_Parser           object_xml_parser = nullptr;
             bool obj_parse_error { false };
             std::string obj_parse_error_message;
 
@@ -920,7 +926,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             std::map<int, std::string> object_group_id_to_color;
             bool is_bbl_3mf { false };
 
-            ObjectImporter(_BBS_3MF_Importer *importer, std::string file_path, std::string obj_path)
+            ObjectImporter(_BBS_3MF_Importer* importer, std::string file_path, std::string obj_path)
             {
                 top_importer = importer;
                 object_path = obj_path;
@@ -930,6 +936,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             ~ObjectImporter()
             {
                 _destroy_object_xml_parser();
+                delete current_object;
             }
 
             void _destroy_object_xml_parser()
@@ -970,6 +977,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     top_importer->add_error("Unable to open the zipfile "+ zip_path);
                     return false;
                 }
+                const std::unique_ptr<mz_zip_archive, decltype(&close_zip_reader)> archive_guard(&archive, close_zip_reader);
 
                 if (!top_importer->_extract_from_archive(archive, object_path, [this] (mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
                     return _extract_object_from_archive(archive, stat);
@@ -977,11 +985,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     std::string error_msg = std::string("Archive does not contain a valid model for ") + object_path;
                     top_importer->add_error(error_msg);
 
-                    close_zip_reader(&archive);
                     return false;
                 }
-
-                close_zip_reader(&archive);
 
                 if (obj_parse_error) {
                     //already add_error inside
@@ -1082,6 +1087,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         IdToModelObjectMap m_objects;
         //IdToAliasesMap m_objects_aliases;
         InstancesList m_instances;
+        std::vector<U1InstanceBounds> m_u1_instance_bounds;
         //IdToGeometryMap m_geometries;
         //IdToGeometryMap m_orig_geometries; // backup & restore
         CurrentConfig m_curr_config;
@@ -1106,12 +1112,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string m_thumbnail_middle;
         std::string m_thumbnail_small;
         std::vector<std::string> m_sub_model_paths;
-        std::vector<ObjectImporter*> m_object_importers;
 
         std::map<int, ModelVolume*> m_shared_meshes;
 
         //BBS: plater related structures
         bool m_is_bbl_3mf { false };
+        bool            m_u1_conversion_active = false;
         bool m_parsing_slice_info { false };
         PlateDataMaps m_plater_data;
         PlateData* m_curr_plater;
@@ -1166,7 +1172,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         void _extract_print_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& subs_context, const std::string& archive_filename);
         //BBS: add project config file logic
-        void _extract_project_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& subs_context, Model& model);
+        bool _extract_project_config_from_archive(mz_zip_archive&                 archive,
+                                                  const mz_zip_archive_file_stat& stat,
+                                                  DynamicPrintConfig&             config,
+                                                  ConfigSubstitutionContext&      subs_context,
+                                                  Model&                          model);
         //BBS: extract project embedded presets
         void _extract_project_embedded_presets_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, std::vector<Preset*>&project_presets, Model& model, Preset::Type type, bool use_json = true);
 
@@ -1348,6 +1358,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
         m_load_config = strategy & LoadStrategy::LoadConfig;
+        auto& conversion = U1EntryConversion::instance();
+        if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
+            conversion.begin_import(filename);
+        } else {
+            conversion.reset();
+        }
+        ScopeGuard reader_guard([&] { conversion.release_reader(filename); });
         m_model = &model;
         m_unit_factor = 1.0f;
         m_curr_object = nullptr;
@@ -1389,7 +1406,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         else {
             m_backup_path = model.get_backup_path();
         }
-        bool result = _load_model_from_file(filename, model, plate_data_list, project_presets, config, config_substitutions, proFn, project, plate_id);
+        bool result = _load_model_from_file(filename, model, plate_data_list, project_presets, config, config_substitutions, proFn, project,
+                                            plate_id);
+        if (auto error = conversion.error()) {
+            add_error("source=" + filename + "\n" + error->diagnostic());
+            result = false;
+        }
         is_bbl_3mf = m_is_bbl_3mf;
 
         if (result && (!m_bambuslicer_generator_version || *m_bambuslicer_generator_version < Semver(2, 5, 0))) {
@@ -1657,6 +1679,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         BBLProject *project,
         int plate_id)
     {
+        m_u1_conversion_active = false;
+        m_u1_instance_bounds.clear();
         bool cb_cancel = false;
         //BBS progress point
         // prepare restore
@@ -1717,6 +1741,20 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         if (m_start_part_path.empty())
             return false;
+        // Prepare once for a full project open, before any model parser requests entry bytes.
+        if (m_load_model && m_load_config && !m_load_restore && plate_id == 0) {
+            auto& conversion = U1EntryConversion::instance();
+            if (!conversion.prepare_reader(archive, m_start_part_path, filename)) {
+                return false;
+            }
+            m_u1_conversion_active = conversion.active();
+            if (m_u1_conversion_active) {
+                const auto application          = conversion.application();
+                m_is_bbl_3mf                    = true;
+                m_bambuslicer_generator_version = Semver::parse(
+                    application.substr(boost::starts_with(application, "BambuStudio-") ? 12 : 15));
+            }
+        }
         // BBS: load sub models (Production Extension)
         std::string sub_rels = m_start_part_path;
         sub_rels.insert(boost::find_last(sub_rels, "/").end() - sub_rels.begin(), "_rels/");
@@ -1743,7 +1781,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     ++index;
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", read %1%th sub model file %2%\n")%index %path;
                 m_sub_model_path = path;
-                if (!_extract_from_archive(archive, path, [this] (mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
+                if (!_extract_from_archive(archive, path, [this](mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
                     return _extract_model_from_archive(archive, stat);
                 }, m_load_restore)) {
                     add_error("Archive does not contain a valid model");
@@ -1752,26 +1790,24 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 m_sub_model_path.clear();
             }
 #else
-            for (auto path : m_sub_model_paths) {
-                ObjectImporter *object_importer = new ObjectImporter(this, filename, path);
-                m_object_importers.push_back(object_importer);
+            std::vector<std::unique_ptr<ObjectImporter>> object_importers;
+            object_importers.reserve(m_sub_model_paths.size());
+            for (const auto& path : m_sub_model_paths) {
+                object_importers.push_back(std::make_unique<ObjectImporter>(this, filename, path));
             }
 
             bool object_load_result = true;
             boost::mutex mutex;
-            tbb::parallel_for(
-                tbb::blocked_range<size_t>(0, m_object_importers.size()),
-                [this, &mutex, &object_load_result](const tbb::blocked_range<size_t>& importer_range) {
-                    CNumericLocalesSetter locales_setter;
-                    for (size_t object_index = importer_range.begin(); object_index < importer_range.end(); ++ object_index) {
-                        bool result = m_object_importers[object_index]->extract_object_model();
-                        {
-                            boost::unique_lock l(mutex);
-                            object_load_result &= result;
-                        }
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, object_importers.size()), [&](const tbb::blocked_range<size_t>& importer_range) {
+                CNumericLocalesSetter locales_setter;
+                for (size_t object_index = importer_range.begin(); object_index < importer_range.end(); ++object_index) {
+                    bool result = object_importers[object_index]->extract_object_model();
+                    {
+                        boost::unique_lock l(mutex);
+                        object_load_result &= result;
                     }
                 }
-            );
+            });
 
             if (!object_load_result) {
                 BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":" << __LINE__ << boost::format(", loading sub-objects error\n");
@@ -1779,15 +1815,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
             //merge these objects into one
-            for (auto obj_importer : m_object_importers) {
+            for (const auto& obj_importer : object_importers) {
                 for (const IdToCurrentObjectMap::value_type&  obj : obj_importer->object_list)
                     m_current_objects.insert({ std::move(obj.first), std::move(obj.second)});
                 for (auto group_color : obj_importer->object_group_id_to_color)
                     m_group_id_to_color.insert(std::move(group_color));
-
-                delete obj_importer;
             }
-            m_object_importers.clear();
 #endif
             // BBS: load root model
             if (proFn) {
@@ -1798,8 +1831,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
 
         //extract model files
-        if (!_extract_from_archive(archive, m_start_part_path, [this] (mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
-                    return _extract_model_from_archive(archive, stat);
+        if (!_extract_from_archive(archive, m_start_part_path, [this](mz_zip_archive& archive, const mz_zip_archive_file_stat& stat) {
+                return _extract_model_from_archive(archive, stat);
             })) {
             add_error("Archive does not contain a valid model");
             return false;
@@ -1832,6 +1865,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         // Orca: skip version check
         bool dont_load_config = !m_load_config;
+        // The source presets and sliced artifacts describe the original project settings.
+        const bool load_source_presets_and_slices = !dont_load_config && !m_u1_conversion_active;
+        bool project_config_loaded = false;
         // if (m_bambuslicer_generator_version) {
         //     Semver app_version = *(Semver::parse(Snapmaker_VERSION));
         //     Semver file_version = *m_bambuslicer_generator_version;
@@ -1893,26 +1929,29 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 //} else
                 if (boost::algorithm::iequals(name, BBS_PROJECT_CONFIG_FILE)) {
                     // extract slic3r print config file
-                    _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
+                    project_config_loaded = _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
+                    if (m_u1_conversion_active && !project_config_loaded) {
+                        return false;
+                    }
                 }
                 else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
                     _extract_cut_information_from_archive(archive, stat, config_substitutions);
                 }
                 //BBS: project embedded presets
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_PRINT_PRESETS_FILE)) {
+                else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_PRINT_PRESETS_FILE)) {
                     // extract slic3r layer config ranges file
                     _extract_project_embedded_presets_from_archive(archive, stat, project_presets, model, Preset::TYPE_PRINT, false);
                 }
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_SLICE_PRESETS_FILE)) {
+                else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_SLICE_PRESETS_FILE)) {
                     // extract slic3r layer config ranges file
                     _extract_project_embedded_presets_from_archive(archive, stat, project_presets, model, Preset::TYPE_PRINT);
                 }
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_FILAMENT_PRESETS_FILE)) {
+                else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_FILAMENT_PRESETS_FILE)) {
                     // extract slic3r layer config ranges file
                     _extract_project_embedded_presets_from_archive(archive, stat, project_presets, model, Preset::TYPE_FILAMENT);
                 }
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_PRINTER_PRESETS_FILE)) {
+                else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, PROJECT_EMBEDDED_PRINTER_PRESETS_FILE)) {
                     // extract slic3r layer config ranges file
                     _extract_project_embedded_presets_from_archive(archive, stat, project_presets, model, Preset::TYPE_PRINTER);
                 }
@@ -1930,7 +1969,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 else if (_is_svg_shape_file(name)) {
                     _extract_embossed_svg_shape_file(name, archive, stat);
                 }
-                else if (!dont_load_config && boost::algorithm::iequals(name, SLICE_INFO_CONFIG_FILE)) {
+                else if (load_source_presets_and_slices && boost::algorithm::iequals(name, SLICE_INFO_CONFIG_FILE)) {
                     m_parsing_slice_info = true;
                     //extract slice info from archive
                     _extract_xml_from_archive(archive, stat, _handle_start_config_xml_element, _handle_end_config_xml_element);
@@ -1941,7 +1980,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     if (m_load_aux && !m_load_restore)
                         _extract_auxiliary_file_from_archive(archive, stat, model);
                 }
-                else if (!dont_load_config && boost::algorithm::istarts_with(name, METADATA_DIR) && boost::algorithm::iends_with(name, GCODE_EXTENSION)) {
+                else if (load_source_presets_and_slices && boost::algorithm::istarts_with(name, METADATA_DIR) &&
+                         boost::algorithm::iends_with(name, GCODE_EXTENSION)) {
                     //load gcode files
                     _extract_file_from_archive(archive, stat);
                 }
@@ -1957,6 +1997,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 } else {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", %1% skipped, already parsed or a directory or not supported\n")%name;
                 }
+                if (U1EntryConversion::instance().failed()) {
+                    return false;
+                }
             }
         }
 
@@ -1964,6 +2007,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             _extract_mixed_filaments_from_archive(archive, config);
 
         lock.close();
+        // Release the conversion plan and preset tables after all ZIP reads finish.
+        U1EntryConversion::instance().release_reader(filename);
 
         if (!m_is_bbl_3mf) {
             // if the 3mf was not produced by Snapmaker_Orca and there is more than one instance,
@@ -2339,6 +2384,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 return false;
         }
 
+        // Publish conversion only after the importer accepts the converted project settings.
+        if (m_u1_conversion_active && project_config_loaded) {
+            if (!U1EntryConversion::instance().finish_import(*m_model)) {
+                return false;
+            }
+            U1EntryConversion::instance().mark_project_converted(filename);
+        }
         return true;
     }
 
@@ -2400,7 +2452,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         }
         catch (const std::exception& e)
         {
-            // ensure the zip archive is closed and rethrow the exception
             add_error(e.what());
             return false;
         }
@@ -2414,9 +2465,18 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         });
     }
 
-    bool _BBS_3MF_Importer::_extract_xml_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, XML_StartElementHandler start_handler, XML_EndElementHandler end_handler)
+    bool _BBS_3MF_Importer::_extract_xml_from_archive(mz_zip_archive&                 archive,
+                                                      const mz_zip_archive_file_stat& stat,
+                                                      XML_StartElementHandler         start_handler,
+                                                      XML_EndElementHandler           end_handler)
     {
-        if (stat.m_uncomp_size == 0) {
+        auto entry = m_u1_conversion_active ? U1EntryConversion::instance().read_entry(archive, stat) : U1EntryRead{};
+        if (entry.failed) {
+            return false;
+        }
+        const auto&     entry_bytes = entry.bytes;
+        const mz_uint64 size        = entry_bytes ? entry_bytes->size() : stat.m_uncomp_size;
+        if (size == 0 || size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) {
             add_error("Found invalid size");
             return false;
         }
@@ -2433,19 +2493,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         XML_SetElementHandler(m_xml_parser, start_handler, end_handler);
         XML_SetCharacterDataHandler(m_xml_parser, _BBS_3MF_Importer::_handle_xml_characters);
 
-        void* parser_buffer = XML_GetBuffer(m_xml_parser, (int)stat.m_uncomp_size);
-        if (parser_buffer == nullptr) {
-            add_error("Unable to create buffer");
-            return false;
+        XML_Status parse_result;
+        if (entry_bytes) {
+            parse_result = XML_Parse(m_xml_parser, entry_bytes->data(), static_cast<int>(size), 1);
+        } else {
+            void* parser_buffer = XML_GetBuffer(m_xml_parser, static_cast<int>(size));
+            if (parser_buffer == nullptr) {
+                add_error("Unable to create buffer");
+                return false;
+            }
+            if (!mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, parser_buffer, static_cast<size_t>(size), 0)) {
+                add_error("Error while reading config data to buffer");
+                return false;
+            }
+            parse_result = XML_ParseBuffer(m_xml_parser, static_cast<int>(size), 1);
         }
 
-        mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, parser_buffer, (size_t)stat.m_uncomp_size, 0);
-        if (res == 0) {
-            add_error("Error while reading config data to buffer");
-            return false;
-        }
-
-        if (!XML_ParseBuffer(m_xml_parser, (int)stat.m_uncomp_size, 1)) {
+        if (parse_result == XML_STATUS_ERROR) {
             char error_buf[1024];
             ::snprintf(error_buf, 1024, "Error (%s) while parsing xml file at line %d", XML_ErrorString(XML_GetErrorCode(m_xml_parser)), (int)XML_GetCurrentLineNumber(m_xml_parser));
             add_error(error_buf);
@@ -2649,28 +2713,50 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     }
 
     //BBS: extract project config from json files
-    void _BBS_3MF_Importer::_extract_project_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Model& model)
+    bool _BBS_3MF_Importer::_extract_project_config_from_archive(mz_zip_archive&                 archive,
+                                                                 const mz_zip_archive_file_stat& stat,
+                                                                 DynamicPrintConfig&             config,
+                                                                 ConfigSubstitutionContext&      config_substitutions,
+                                                                 Model&                          model)
     {
-        if (stat.m_uncomp_size > 0) {
+        auto entry = m_u1_conversion_active ? U1EntryConversion::instance().read_entry(archive, stat) : U1EntryRead{};
+        if (entry.failed) {
+            return false;
+        }
+        const auto&                        entry_bytes = entry.bytes;
+        std::map<std::string, std::string> key_values;
+        std::string                        reason;
+        int                                ret;
+        if (entry_bytes) {
+            std::istringstream input(*entry_bytes);
+            ret = config.load_from_json(input, stat.m_filename, config_substitutions, true, key_values, reason);
+        } else {
+            if (stat.m_uncomp_size == 0) {
+                return false;
+            }
             const std::string& temp_path = model.get_backup_path();
-
-            std::string dest_file = temp_path + std::string("/") + "_temp_3.config";;
-            std::string dest_zip_file = encode_path(dest_file.c_str());
-            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
+            const std::string  dest_file     = temp_path + "/_temp_3.config";
+            const std::string  dest_zip_file = encode_path(dest_file.c_str());
+            const mz_bool      res           = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_file % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract project config file to file");
-                return;
+                return false;
             }
-            std::map<std::string, std::string> key_values;
-            std::string reason;
-            int ret = config.load_from_json(dest_file, config_substitutions, true, key_values, reason);
-            if (ret) {
-                add_error("Error load config from json:"+reason);
-                return;
-            }
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") %dest_file;
+            ret = config.load_from_json(dest_file, config_substitutions, true, key_values, reason);
         }
+
+        if (ret) {
+            add_error("Error load config from json:" + reason);
+            if (m_u1_conversion_active) {
+                U1EntryConversion::instance().record_error(
+                    U1EntryConversionError("Could not load converted 3MF entry " + std::string(stat.m_filename) + ": " + reason,
+                                           u1c::ErrorCode::InvariantViolation));
+            }
+            return false;
+        }
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", load project config file successfully from %1%\n") % stat.m_filename;
+        return true;
     }
 
     //BBS: extract project embedded presets
@@ -2902,7 +2988,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
         }
     }
-    
+
     void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions)
     {
         if (stat.m_uncomp_size > 0) {
@@ -3514,6 +3600,22 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 m_model->objects.front()->name = m_name;
         }
 
+        if (m_u1_conversion_active) {
+            std::vector<std::array<double, 2>> offsets;
+            if (!U1EntryConversion::instance().finish_geometry(m_u1_instance_bounds, offsets)) {
+                return false;
+            }
+            if (offsets.size() != m_instances.size()) {
+                add_error("U1 placement does not match imported instances");
+                return false;
+            }
+            for (size_t i = 0; i < offsets.size(); ++i) {
+                m_instances[i].transform.translation().x() += offsets[i][0];
+                m_instances[i].transform.translation().y() += offsets[i][1];
+            }
+            m_u1_instance_bounds.clear();
+        }
+
         // applies instances' matrices
         for (Instance& instance : m_instances) {
             if (instance.instance != nullptr && instance.instance->get_object() != nullptr)
@@ -3868,7 +3970,53 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         Transform3d transform = bbs_get_transform_from_3mf_specs_string(bbs_get_attribute_value_string(attributes, num_attributes, TRANSFORM_ATTR));
         int printable = bbs_get_attribute_value_bool(attributes, num_attributes, PRINTABLE_ATTR);
 
-        return !m_load_model || _create_object_instance(path, object_id, transform, printable, 1);
+        if (!m_load_model) {
+            return true;
+        }
+        if (!_create_object_instance(path, object_id, transform, printable, 1)) {
+            return false;
+        }
+        if (m_u1_conversion_active) {
+            U1InstanceBounds                                             summary{std::to_string(object_id), std::nullopt};
+            std::set<Id>                                                 visiting;
+            std::function<bool(const Id&, const Transform3d&, unsigned)> accumulate;
+            accumulate = [&](const Id& id, const Transform3d& world, unsigned depth) {
+                if (depth > 64 || !visiting.insert(id).second) {
+                    add_error("Cyclic or excessively nested model components");
+                    return false;
+                }
+                const auto found = m_current_objects.find(id);
+                if (found == m_current_objects.end()) {
+                    add_error("Missing component while calculating model bounds");
+                    return false;
+                }
+                for (const auto& vertex : found->second.geometry.vertices) {
+                    const Vec3d point = world * vertex.cast<double>();
+                    if (!summary.bounds) {
+                        summary.bounds = std::array<double, 5>{point.x(), point.y(), point.x(), point.y(), point.z()};
+                    } else {
+                        auto& bounds = *summary.bounds;
+                        bounds[0]    = std::min(bounds[0], point.x());
+                        bounds[1]    = std::min(bounds[1], point.y());
+                        bounds[2]    = std::max(bounds[2], point.x());
+                        bounds[3]    = std::max(bounds[3], point.y());
+                        bounds[4]    = std::max(bounds[4], point.z());
+                    }
+                }
+                for (const auto& component : found->second.components) {
+                    if (!accumulate(component.object_id, world * component.transform, depth + 1)) {
+                        return false;
+                    }
+                }
+                visiting.erase(id);
+                return true;
+            };
+            if (!accumulate(Id{path, object_id}, transform, 0)) {
+                return false;
+            }
+            m_u1_instance_bounds.push_back(std::move(summary));
+        }
+        return true;
     }
 
     bool _BBS_3MF_Importer::_handle_end_item()
@@ -3907,6 +4055,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 throw version_error(msg);
             }*/
         } else if (m_curr_metadata_name == BBL_APPLICATION_TAG) {
+            if (m_u1_conversion_active) {
+                m_curr_characters = U1EntryConversion::instance().application();
+            }
             // Generator application of the 3MF.
             // SLIC3R_APP_KEY - Snapmaker_VERSION
             if (boost::starts_with(m_curr_characters, "BambuStudio-")) {
@@ -4381,7 +4532,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
             else if (key == GCODE_FILE_ATTR)
             {
-                m_curr_plater->gcode_file = value;
+                if (!m_u1_conversion_active) {
+                    m_curr_plater->gcode_file = value;
+                }
             }
             else if (key == THUMBNAIL_FILE_ATTR)
             {

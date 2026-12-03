@@ -4,6 +4,8 @@
 #include "../libslic3r.h"
 #include "../PrintConfig.hpp"
 
+#include "GCodeString.hpp"
+
 #include <queue>
 
 namespace Slic3r {
@@ -22,15 +24,16 @@ class PressureEqualizer
 public:
     PressureEqualizer() = delete;
     explicit PressureEqualizer(const Slic3r::GCodeConfig &config);
-    ~PressureEqualizer() = default;
+    ~PressureEqualizer();
+    PressureEqualizer(const PressureEqualizer&) = delete;
+    PressureEqualizer& operator=(const PressureEqualizer&) = delete;
 
     // Process a next batch of G-code lines.
     // The last LayerResult must be LayerResult::make_nop_layer_result() because it always returns GCode for the previous layer.
     // When process_layer is called for the first layer, then LayerResult::make_nop_layer_result() is returned.
     LayerResult process_layer(LayerResult &&input);
 private:
-
-    void process_layer(const std::string &gcode);
+    void process_layer(const GCodeString& gcode);
 
 #ifdef PRESSURE_EQUALIZER_STATISTIC
     struct Statistics
@@ -174,12 +177,16 @@ private:
 
         bool        extrude_set_speed_tag = false;
         bool        extrude_end_tag       = false;
+        float       original_distance     = 0.f;
     };
 
-    // Output buffer will only grow. It will not be reallocated over and over.
-    std::vector<char>               output_buffer;
-    size_t                          output_buffer_length;
-    size_t                          output_buffer_prev_length;
+    // Output buffer (chunked, append-only). rewind_to() implements the
+    // "delete the already emitted line" fallback of push_line_to_output().
+    // m_output_prev_length mirrors the old vector-based counter: start of the
+    // last non-empty text pushed to the output.
+    GCodeString m_output;
+    size_t      m_output_prev_length;
+    bool        m_output_prev_is_speed = false;
 
 #ifdef PRESSURE_EQUALIZER_DEBUG
     // For debugging purposes. Index of the G-code line processed.
@@ -194,8 +201,8 @@ private:
     // Then go forward and adjust the feedrate to decrease the slope of the extrusion rate changes.
     void adjust_volumetric_rate(size_t first_line_idx, size_t last_line_idx);
 
-    // Push the text to the end of the output_buffer.
-    inline void push_to_output(GCodeG1Formatter &formatter);
+    // Push the text to the end of the output buffer.
+    inline void push_to_output(GCodeG1Formatter& formatter, bool speed_only = false);
     inline void push_to_output(const std::string &text, bool add_eol);
     inline void push_to_output(const char *text, size_t len, bool add_eol = true);
     // Push a G-code line to the output.

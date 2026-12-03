@@ -8553,12 +8553,13 @@ msgstr ""
 "참고: 색상이 선택되었습니다. 확인을 누르시면\n"
 "계속하거나 수동으로 조정할수 있습니다."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "경고: 새로 추가된 개수와\n"
-"현재 압출기는 16개를 초과합니다."
+"현재 압출기는 %u개를 초과합니다."
 
 msgid "Ramming customization"
 msgstr "채워넣기 사용자 정의"
@@ -20162,4 +20163,10 @@ msgid ""
 msgstr ""
 "지원할 수 없는 오버행이 감지되었습니다.\n"
 "모델 \"%1%\"에 서포트를 생성할 수 없는 %2%개의 오버행 영역이 있습니다. 서포트 설정을 조정하거나 객체의 방향을 변경해 보세요."
+
+msgid "Upload Preprocessing"
+msgstr "업로드 전처리"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "파일 이름에는 다음 문자를 포함할 수 없습니다: # * ; \\ / : \" < > |"
 

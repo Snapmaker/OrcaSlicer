@@ -402,6 +402,12 @@ pack_appimage() {
     fi
     echo -e "Using binary: ${GREEN}${BIN_PATH}${NC}"
 
+    local u1c_library="${BIN_PATH%/*}/lib3mf_engine.so"
+    if [[ ! -f "$u1c_library" ]]; then
+        echo "Missing U1C conversion library: $u1c_library" >&2
+        return 1
+    fi
+
     local APPIMAGETOOL_CACHE="${HOST_BUILD_DIR}/appimagetool.AppImage"
     local APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
     local APPIMAGE_RUNTIME_CACHE="${HOST_BUILD_DIR}/appimage-runtime-${ARCH}"
@@ -442,6 +448,7 @@ pack_appimage() {
     echo -e "${YELLOW}Copying resources/ ...${NC}"
     cp -Rf resources "$PACKAGE_DIR/resources"
     cp -f "$BIN_PATH" "$PACKAGE_DIR/bin/${APP_CMD}"
+    cp -fL "$u1c_library" "$PACKAGE_DIR/bin/lib3mf_engine.so"
     chmod +x "$PACKAGE_DIR/bin/${APP_CMD}"
 
     cat > "$PACKAGE_DIR/${APP_CMD}" <<EOF
@@ -687,6 +694,9 @@ pin_gitlab_vendor_checkout() {
 pack_flatpak() {
     echo -e "${BLUE}===== Flatpak =====${NC}"
     init_snapmaker_profiles
+    # Populate the kernel checkout and Git objects before entering the offline build sandbox.
+    echo -e "${YELLOW}Preparing U1C kernel for Flatpak...${NC}"
+    cmake -P "$REPO_DIR/cmake/Sync3mfEngine.cmake" || return 1
     stage_snapmaker_control
 
     local MANIFEST_REL="scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.gitlab.yml"
@@ -701,11 +711,10 @@ pack_flatpak() {
         exit 1
     fi
 
-    # Clone gitlab vendor. The GitLab manifest builds gitlab_vendor/gitlab_deps
-    # and copies gitlab_deps_src from this checkout. DL_CACHE archives are the
-    # flatpak file sources. --flatpak-force-clean only removed the flatpak
-    # build/cache dirs, so an existing gitlab_vendor was reused and never
-    # picked up new deps (e.g. GMP).
+    # Clone gitlab vendor for DL_CACHE archives (used by gitlab manifest).
+    # Recipes and bundled sources come directly from main repo deps/ and deps_src/.
+    # --flatpak-force-clean only removed the flatpak build/cache dirs, so an
+    # existing gitlab_vendor was reused and never picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
         local vendor_url
         load_gitlab_vendor_pin "$REPO_DIR"
@@ -724,10 +733,12 @@ pack_flatpak() {
                 exit 1
             }
         fi
-        if [[ ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/CMakeLists.txt" \
-            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps_src" \
+        pin_gitlab_vendor_checkout "$REPO_DIR/gitlab_vendor" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}"
+        if [[ ! -f "$REPO_DIR/deps/CMakeLists.txt" \
+            || ! -f "$REPO_DIR/deps_src/CMakeLists.txt" \
+            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE" \
             || ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz" ]]; then
-            echo -e "${RED}gitlab_vendor is missing gitlab_deps, gitlab_deps_src, or the Assimp archive${NC}"
+            echo -e "${RED}Missing deps/, deps_src/, or gitlab_vendor/gitlab_deps/DL_CACHE (including Assimp archive)${NC}"
             exit 1
         fi
     fi

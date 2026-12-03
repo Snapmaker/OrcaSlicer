@@ -8862,12 +8862,13 @@ msgstr ""
 "Nota: il colore è stato selezionato, puoi scegliere OK \n"
 "per continuare o regolarlo manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Attenzione: il numero di estrusori nuovi \n"
-"e attuali supera 16."
+"e attuali supera %u."
 
 msgid "Ramming customization"
 msgstr "Personalizzazione modellazione del filamento"
@@ -21019,4 +21020,10 @@ msgid ""
 msgstr ""
 "Sono state rilevate sporgenze non supportate.\n"
 "Il modello \"%1%\" ha %2% regioni di sporgenza che non hanno ricevuto supporto. Prova a regolare le impostazioni di supporto o a riorientare l'oggetto."
+
+msgid "Upload Preprocessing"
+msgstr "Pre-elaborazione del caricamento"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Il nome del file non può contenere i seguenti caratteri: # * ; \\ / : \" < > |"
 

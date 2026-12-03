@@ -2106,7 +2106,7 @@ msgstr "当前需要重启以使预设生效"
 msgid "Print Preprocessing"
 msgstr "打印预处理"
 
-msgid "Pretreat the uploaded content"
+msgid "Upload Preprocessing"
 msgstr "上传预处理"
 
 msgid "Wait for the temperature when changing tools"
@@ -8082,12 +8082,13 @@ msgstr ""
 "注意：颜色已经选好了，您可以选中确认 \n"
 " 继续或手动修改它。"
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "警告：新增追加耗材丝数量 \n"
-" 和已有耗材丝数量超过了16."
+" 和已有耗材丝数量超过了%u."
 
 msgid "Ramming customization"
 msgstr "自定义尖端成型"
@@ -15405,8 +15406,8 @@ msgstr "面和面组装"
 msgid "Point and point assembly"
 msgstr "点和点组装"
 
-msgid "Please do not include the special characters #, *, ;, \\, /, :, \", <, >, or | in filenames."
-msgstr "在文件名中勿使用特殊字符#, *, ;, \\, /, :, \", <, >或|。"
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "文件名不得包含以下字符：# * ; \\ / : \" < > |"
 
 msgid "The filename '%s' contains special characters (#, *, ;, \\, /, :, \", <, >, or |) which may cause issues.Do you wish to continue?"
 msgstr "文件名'%s'包含特殊字符（# * ; \\ / : \" < > |）可能会导致问题。是否继续？"
@@ -15990,6 +15991,115 @@ msgstr "  • 接触面图案 → 交叠直线\n"
 msgid "  • Interface spacing: %.2f → 0 mm\n"
 msgstr "  • 接触面间距：%.2f → 0 mm\n"
 
+msgid "+ Add Material"
+msgstr "+ 添加材料"
+
+msgid "Applying texture colors..."
+msgstr "正在应用纹理颜色..."
+
+msgid "Auto-merge same filament"
+msgstr "自动合并相同耗材丝"
+
+msgid "Automatically determine the optimal color count only and recompute filament mapping"
+msgstr "仅自动确定最佳颜色数量，并重新计算耗材丝映射"
+
+msgid "Automatically merge identical filaments into existing filaments in the project"
+msgstr "自动将相同的耗材丝合并到项目中已有的耗材丝"
+
+msgid "Choose the one-click auto-mix mode for texture color import"
+msgstr "选择纹理颜色导入的一键自动混色模式"
+
+msgid "Color Count"
+msgstr "颜色数量"
+
+msgid "Computation failed. Please adjust parameters and retry."
+msgstr "计算失败。请调整参数后重试。"
+
+msgid "Convert texture to painting using the specified color count and smooth level"
+msgstr "使用指定的颜色数量和平滑等级将纹理转换为涂色"
+
+msgid "Filament Mapping"
+msgstr "耗材丝映射"
+
+msgid "Import Model"
+msgstr "导入模型"
+
+msgid "Import without repair"
+msgstr "不修复直接导入"
+
+msgid "Matching textures to filaments"
+msgstr "正在将纹理匹配到耗材丝"
+
+msgid "Mesh repair"
+msgstr "网格修复"
+
+msgid "Multi-Color"
+msgstr "多色"
+
+msgid "New Mixed Filaments"
+msgstr "新混合耗材丝"
+
+msgid "New Physical Filaments"
+msgstr "新物理耗材丝"
+
+msgid "Processed multi-color model"
+msgstr "处理后的多色模型"
+
+msgid "Project Mixed Filaments"
+msgstr "项目混合耗材丝"
+
+msgid "Project Physical Filaments"
+msgstr "项目物理耗材丝"
+
+msgid "Reminder: parameters changed, click Apply to take effect"
+msgstr "提醒：参数已更改，单击“应用”后生效"
+
+msgid "Repair and import"
+msgstr "修复并导入"
+
+msgid "Reset filament mapping to the state before one-click mixing"
+msgstr "将耗材丝映射重置为一键混色之前的状态"
+
+msgid "Skip Matching"
+msgstr "跳过匹配"
+
+msgid "Skip filament mapping and import as a single-color model"
+msgstr "跳过耗材丝映射，作为单色模型导入"
+
+msgid "Smooth Level"
+msgstr "平滑等级"
+
+msgid "The mesh has non-manifold geometry or open boundaries. You can import it as-is or repair it before importing."
+msgstr "网格存在非流形几何体或开放边界。您可以按原样导入，或在导入前进行修复。"
+
+#, c-format, boost-format
+msgid "The project supports up to %d filament. Extra filaments will be discarded."
+msgid_plural "The project supports up to %d filaments. Extra filaments will be discarded."
+msgstr[0] "项目最多支持 %d 卷耗材，多余的将被丢弃。"
+
+msgid "Texture Import Warning"
+msgstr "纹理导入警告"
+
+msgid "Texture colors applied."
+msgstr "纹理颜色已应用。"
+
+msgid "Texture import failed. The model appears to contain texture data, but the texture import process could not be completed. The model will be imported as geometry only."
+msgstr "纹理导入失败。模型似乎包含纹理数据，但纹理导入过程无法完成。模型将仅作为几何体导入。"
+
+msgid "Updating 3D view..."
+msgstr "正在更新 3D 视图..."
+
+msgid "Your input texture model"
+msgstr "您输入的纹理模型"
+
+msgid "Auto mix"
+msgstr "自动混色"
+
+msgid "Computing texture colors..."
+msgstr "正在计算纹理颜色..."
+
+msgid "Repairing mesh"
+msgstr "正在修复网格"
 msgid "Local Subdivision"
 msgstr "局部细分"
 
@@ -16112,6 +16222,26 @@ msgstr "参与冷却降速的悬垂阈值"
 msgid "Decide which overhang part join the cooling function to slow down the speed. Expressed as percentage which indicates how much width of the line is without support from the lower layer. 100% means forcing cooling for all outer wall no matter how much overhang degree."
 msgstr "决定哪部分悬垂结构参与冷却降速。以线宽无下层支撑的比例表示。100% 表示无论悬垂程度如何，所有外墙都强制参与冷却降速。"
 
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion"
+msgstr "环境光遮蔽"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion unavailable"
+msgstr "环境光遮蔽不可用"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion is unavailable with software rendering."
+msgstr "软件渲染不支持环境光遮蔽。"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Ambient occlusion requires OpenGL 3.1 or later."
+msgstr "环境光遮蔽需要 OpenGL 3.1 或更高版本。"
+
+#: src/slic3r/GUI/Preferences.cpp
+msgid "Adds contact shading in the Prepare and Assemble views. Auto uses Medium quality. Strength is fixed at 50%. Clipping and specialized editing modes use the original rendering."
+msgstr "在准备和装配视图中添加接触阴影。自动模式采用中等画质，强度固定为 50%。裁剪和特殊编辑模式保持原有渲染。"
+
 msgid "Split top interface speeds"
 msgstr "支撑顶部接触面速度细分"
 
@@ -16178,6 +16308,14 @@ msgstr "全部移除"
 # Mixed filament management.
 msgid "Mark all saved mixed filaments for removal. Changes are applied when you click Confirm."
 msgstr "标记所有已保存的混色耗材以供移除。点击“确认”后应用更改。"
+
+# Mixed filament management (PRD 2.0).
+msgid "Cancel removal"
+msgstr "取消移除"
+
+# Mixed filament management (PRD 2.0).
+msgid "Unmark all saved mixed filaments. Changes are applied when you click Confirm."
+msgstr "取消所有已保存混色耗材的移除标记。点击“确认”后应用更改。"
 
 # Mixed filament management (PRD 2.0).
 msgid "No mixed filaments"
@@ -16248,6 +16386,15 @@ msgstr "自动展示当前耗材色卡的混色素材库，便捷挑选适配的
 #, c-format
 msgid "Mixed filament limit reached (%u recipes). Excess mixed colors will be removed."
 msgstr "达到混色耗材数量上限（%u 个配方）。超出的混色将被移除。"
+
+msgid "Are you sure you want to terminate the entire import process?"
+msgstr "确定要终止整个导入流程吗？"
+
+msgid "This action will end the entire import process. Are you sure you want to continue?"
+msgstr "此操作将结束整个导入过程，确认继续吗？"
+
+msgid "Material type of the new filament"
+msgstr "新耗材的材料类型"
 
 
 #: src/libslic3r/PrintConfig.cpp:2159
@@ -16457,5 +16604,206 @@ msgstr "已达到耗材颜色上限（%d 种）。超出上限的颜色已移除
 msgid "Changes apply to the selected objects (%d total).\n"
 msgstr "更改应用于选中的对象（共 %d 个）。\n"
 
+
+msgid "The current nozzle diameter does not support CMYW auto mixing. Please change the nozzle diameter or disable auto mixing."
+msgstr "当前喷嘴直径不支持 CMYW 自动混色，请修改喷嘴直径或取消使用混色。"
+
+msgid "Simplified"
+msgstr "简化后"
+
+msgid "Color Simplification"
+msgstr "颜色简化"
+
+msgid "Tip: color count exceeds the original model color count"
+msgstr "提示：颜色数量超过了原模型颜色数量"
+
+msgid "Notice: Color count exceeds the original model color count (%d)."
+msgstr "提示：颜色数量超出原模型颜色数量（%d）"
+
+msgid "Notice: Color count out of range (1-%d)."
+msgstr "提示：颜色数量超出范围（1-%d）"
+
+msgid "Tip: parameters changed, click \"Apply\" on the right to take effect"
+msgstr "提示：参数已修改，单击右侧“应用”后生效"
+
+msgid "Direct Filament Mapping"
+msgstr "直接耗材映射"
+
+msgid "Previous Step"
+msgstr "上一步"
+
+msgid "Add Filament"
+msgstr "添加耗材"
+
+msgid "Select Filament"
+msgstr "选择耗材"
+
+msgid "CMYW Auto Mix"
+msgstr "CMYW 自动混色"
+
+msgid "Mixing is not supported for the 0.8 mm nozzle."
+msgstr "0.8 毫米喷嘴不支持混色。"
+
+msgid "Mixing is not supported for the 0.8 mm nozzle. Direct Filament Mapping will be used instead."
+msgstr "0.8 毫米喷嘴不支持混色，将改用直接耗材映射。"
+
+msgid "What is CMYW mixing?"
+msgstr "什么是 CMYW 混色？"
+
+msgid "Filament Matching"
+msgstr "耗材匹配"
+
+msgid "Reset filament mapping to the automatic match"
+msgstr "重置耗材丝映射为自动匹配结果"
+
+msgid "Filament Mapping & Mixing"
+msgstr "耗材映射与混色"
+
+msgid "Gap Area (%)"
+msgstr "间隙面积（%）"
+
+msgid "Before simplification: %d colors"
+msgstr "简化前：%d 颜色"
+
+msgid "After simplification: %d colors"
+msgstr "简化后：%d 颜色"
+
+msgid "Return to the color simplification step"
+msgstr "返回颜色简化步骤"
+
+msgid "Apply the current parameters and continue to filament mapping"
+msgstr "应用当前参数并继续到耗材映射"
+
+msgid "Original %d colors / Simplified %d colors"
+msgstr "原模型 %d 色 / 简化后 %d 色"
+
+msgid "Processing"
+msgstr "处理中"
+
+msgid "Notice: Gap area out of range (0.00-5.00%)."
+msgstr "提示：间隙面积超出范围（0.00-5.00%）"
+
+msgid "Notice: Smooth level out of range (0-10)."
+msgstr "提示：平滑等级超出范围（0-10）"
+
+msgid "Some mixed filaments could not be created (physical filament or mix quota reached). The affected rows keep their original mapping."
+msgstr "部分混色耗材创建失败（物理耗材数量或混色配额已达上限），受影响的行将保持原有映射。"
+
+msgid "Filament %d mix ratio is too low and may affect the mixing result."
+msgstr "耗材 %d 混色比例过低，可能会影响混色效果。"
+
+msgid "Filament %d mix ratio is too high and may affect the mixing result."
+msgstr "耗材 %d 混色比例过高，可能会影响混色效果。"
 msgid " (%d of %d objects change)"
 msgstr "（%d / %d 个对象会更改）"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
+
+#: src/slic3r/GUI/Plater.cpp
+#, boost-format
+msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
+msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "View conversion report"
+msgstr "查看转换报告"
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "U1 conversion report"
+msgstr "U1 转换报告"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Unable to display the conversion report."
+msgstr "无法显示转换报告。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Process preset"
+msgstr "工艺预设"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Migrated process settings: %s"
+msgstr "已迁移工艺参数：%s 项"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Filament mapping"
+msgstr "耗材映射"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+#, c-format
+msgid "Warnings (%d)"
+msgstr "警告（%d）"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file path is invalid."
+msgstr "源文件路径无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file was not found."
+msgstr "未找到源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file could not be read."
+msgstr "无法读取源文件。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is damaged or invalid."
+msgstr "3MF 文件已损坏或无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains duplicate entries."
+msgstr "3MF 文件包含重名条目。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file is missing required content."
+msgstr "3MF 文件缺少必需的内容。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains invalid model references."
+msgstr "3MF 文件包含无效的模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The 3MF file contains circular model references."
+msgstr "3MF 文件包含循环模型引用。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains invalid data."
+msgstr "源文件包含无效数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "This file format version is not supported."
+msgstr "暂不支持此文件格式版本。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The source file contains unsupported data or features."
+msgstr "源文件包含暂不支持的数据或功能。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid geometry."
+msgstr "模型包含无效几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model contains invalid position, rotation, or scale data."
+msgstr "模型的位置、旋转或缩放数据无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The file contains no valid model geometry."
+msgstr "文件中没有有效的模型几何数据。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model hierarchy is invalid."
+msgstr "模型层级结构无效。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The model nesting depth or instance count exceeds the supported limit."
+msgstr "模型嵌套层级或实例数量超出支持范围。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "The project filament configuration could not be recognized."
+msgstr "无法识别项目耗材配置。"
+
+#: src/libslic3r/Format/U1EntryConversion.cpp
+msgid "Internal error."
+msgstr "内部错误。"

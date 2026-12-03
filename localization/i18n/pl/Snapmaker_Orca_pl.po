@@ -8784,12 +8784,13 @@ msgstr ""
 "Uwaga: Kolor został wybrany. Możesz kliknąć OK \n"
 "aby kontynuować, lub dostosować go ręcznie."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Ostrzeżenie: Suma nowo dodanych i \n"
-"obecnych ekstruderów przekracza 16."
+"obecnych ekstruderów przekracza %u."
 
 msgid "Ramming customization"
 msgstr "Dostosowanie wyciskania"

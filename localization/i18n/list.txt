@@ -165,6 +165,7 @@ src/slic3r/GUI/NetworkTestDialog.cpp
 src/slic3r/GUI/CreatePresetsDialog.cpp
 src/slic3r/GUI/DailyTips.cpp
 src/slic3r/Utils/CalibUtils.cpp
+src/libslic3r/Format/U1EntryConversion.cpp
 src/slic3r/GUI/PhysicalPrinterDialog.cpp
 src/slic3r/Utils/AstroBox.cpp
 src/slic3r/Utils/Duet.cpp

@@ -831,6 +831,17 @@ ConfigSubstitutions ConfigBase::load_from_json(const std::string &file, ForwardC
 
 int ConfigBase::load_from_json(const std::string &file, ConfigSubstitutionContext& substitution_context, bool load_inherits_to_config, std::map<std::string, std::string>& key_values, std::string& reason)
 {
+    boost::nowide::ifstream input(file);
+    return load_from_json(input, file, substitution_context, load_inherits_to_config, key_values, reason);
+}
+
+int ConfigBase::load_from_json(std::istream&                       input,
+                               const std::string&                  file,
+                               ConfigSubstitutionContext&          substitution_context,
+                               bool                                load_inherits_to_config,
+                               std::map<std::string, std::string>& key_values,
+                               std::string&                        reason)
+{
     json j;
     std::list<std::string> different_settings_append;
     std::string new_support_style;
@@ -841,9 +852,7 @@ int ConfigBase::load_from_json(const std::string &file, ConfigSubstitutionContex
     CNumericLocalesSetter locales_setter;
 
     try {
-        boost::nowide::ifstream ifs(file);
-        ifs >> j;
-        ifs.close();
+        input >> j;
 
         const ConfigDef* config_def = this->def();
         if (config_def == nullptr) {

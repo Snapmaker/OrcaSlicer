@@ -7711,11 +7711,14 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
         shader->start_using();
         shader->set_uniform("emission_factor", 0.1f);
         shader->set_uniform("ban_light", ban_light);
+        // The printer shows the G-code thumbnail over its own dark screen, where the 0.2 floor is invisible.
+        // The no-light thumbnail used by record_edge_pixels_data() keeps FULL_BLACK_THRESHOLD.
+        const float black_floor = (thumbnail_params.gcode_thumbnail && !ban_light) ? GCODE_THUMBNAIL_BLACK_FLOOR : FULL_BLACK_THRESHOLD;
         for (GLVolume* vol : visible_volumes) {
             //BBS set render color for thumbnails
             curr_color = vol->color;
 
-            ColorRGBA new_color = adjust_color_for_rendering(curr_color);
+            ColorRGBA new_color = adjust_color_for_rendering(curr_color, black_floor);
             if (ban_light) {
                 new_color[3] =(255 - (vol->extruder_id -1))/255.0f;
             }
@@ -7737,7 +7740,12 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
-            vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            // Middle/Small LOD meshes take render_color, not model color: give them the same floor, then restore.
+            const ColorRGBA saved_render_color = vol->render_color;
+            if (black_floor == GCODE_THUMBNAIL_BLACK_FLOOR)
+                vol->render_color = new_color;
+            vol->simple_render(shader,  model_objects, extruder_colors, ban_light, black_floor);
+            vol->render_color = saved_render_color;
             vol->is_active = is_active;
         }
         shader->stop_using();

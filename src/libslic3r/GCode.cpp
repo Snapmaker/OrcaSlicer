@@ -1013,6 +1013,13 @@ GCodeString WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
         toolchange_gcode_str += gcodegen.set_extruder(new_extruder_id, tcr.print_z, false);
     }
 
+    if (!gcodegen.config().wipe_tower_wall_gap.value && !tcr.priming && needs_toolchange) {
+        Point target_obj = wipe_tower_point_to_object_point(
+            gcodegen, tool_change_start_pos + plate_origin_2d);
+        toolchange_gcode_str += gcodegen.writer().travel_to_xy(gcodegen.point_to_gcode(target_obj), "Travel to wipe tower");
+        gcodegen.set_last_pos(target_obj);
+    }
+
     // Return detour: route back from the safe position to the wipe tower, avoiding the tower body
     if (has_detour_bbox && needs_toolchange) {
         Point start_obj = gcodegen.last_pos();

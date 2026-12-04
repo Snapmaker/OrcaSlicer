@@ -500,15 +500,17 @@ static int triangle_p1(const char** attributes, unsigned int attributes_size, in
     return atoi(p1);
 }
 
-// paint_color of a whole, unsplit triangle in one filament (TriangleSelector serialization: 4, 8, 0C, 1C ...).
-// shortcut: filaments 1..17 only (one nibble after C); higher ones are left unpainted and print with the object's filament.
+// paint_color of a whole, unsplit triangle in one filament, as TriangleSelector::serialize() writes it with the
+// last nibble first: 4, 8, then C + (extruder - 3) in base-15 chunks where F means "another chunk follows"
+// (3 = 0C, 17 = EC, 18 = 0FC, 33 = 0FFC).
 static std::string whole_triangle_paint(int extruder)
 {
     static constexpr const char* hex = "0123456789ABCDEF";
     if (extruder == 1) return "4";
     if (extruder == 2) return "8";
-    if (extruder >= 3 && extruder <= 17) return std::string(1, hex[extruder - 3]) + "C";
-    return {};
+    if (extruder < 3 || extruder > int(Slic3r::EnforcerBlockerType::ExtruderMax)) return {};
+    const int n = extruder - 3;
+    return std::string(1, hex[n % 15]) + std::string(n / 15, 'F') + "C";
 }
 
 bool bbs_get_attribute_value_bool(const char** attributes, unsigned int attributes_size, const char* attribute_key)
@@ -3779,7 +3781,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 int         idx = p1 == nullptr ? -1 : pid == m_curr_object->pid ? atoi(p1) : -2;
                 m_curr_object->triangles_p1 = (m_curr_object->geometry.triangles.empty() || m_curr_object->triangles_p1 == idx) ? idx : -2;
             }
-            if (m_curr_object->pid >= 0)
+            if (m_curr_object->pid > 0) // 3MF resource ids start at 1; a missing pid reads as 0
                 m_curr_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, m_curr_object->pid));
             m_curr_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
@@ -5451,7 +5453,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 int         idx = p1 == nullptr ? -1 : pid == current_object->pid ? atoi(p1) : -2;
                 current_object->triangles_p1 = (current_object->geometry.triangles.empty() || current_object->triangles_p1 == idx) ? idx : -2;
             }
-            if (current_object->pid >= 0)
+            if (current_object->pid > 0) // 3MF resource ids start at 1; a missing pid reads as 0
                 current_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, current_object->pid));
             current_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),

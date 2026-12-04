@@ -32,7 +32,7 @@ public:
     using Arena       = GCodeArena;
     using ArenaHandle = std::shared_ptr<Arena>;
 
-    static constexpr size_t BLOCK_SIZE = Arena::PAGE_SIZE;
+    static constexpr size_t BLOCK_SIZE = Arena::ARENA_PAGE_SIZE;
 
     static ArenaHandle make_arena() { return std::make_shared<Arena>(); }
 

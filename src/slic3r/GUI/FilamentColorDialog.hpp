@@ -56,8 +56,14 @@ private:
     std::string _selectedSku;
     std::string _highlightSku;
     std::vector<std::pair<wxWindow*, std::string>> _swatchBySku;
-    std::vector<FilamentColorItem> _calibratedColors;
-    std::vector<std::pair<wxWindow*, std::string>> _calibratedSwatches;
+    // The filament's bundles, reduced to the colors this build has calibration data
+    // for. They are shown by bundle in place of the grid of official colors.
+    struct CalibratedBundle
+    {
+        wxString name;
+        std::vector<const FilamentColorItem*> colors;
+    };
+    std::vector<CalibratedBundle> _calibratedBundles;
     wxStaticBitmap* _previewBitmap { nullptr };
     wxStaticText* _nameLabel { nullptr };
     wxStaticText* _skuLabel { nullptr };

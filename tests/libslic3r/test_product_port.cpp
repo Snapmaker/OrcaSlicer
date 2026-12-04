@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/MixedFilament/GradientDomain.hpp"
 #include "libslic3r/GCode/ThumbnailMaterialId.hpp"
@@ -27,6 +28,7 @@
 
 using namespace Slic3r;
 using Catch::Approx;
+using Catch::Matchers::WithinAbs;
 
 TEST_CASE("Uncalibrated three-color recipe has the same automatic preview after refresh", "[ProductPort][Remediation]")
 {
@@ -410,18 +412,28 @@ TEST_CASE("Product color library identifies the shipping bundle and its TD value
     set_resources_dir(TEST_RESOURCES_DIR);
     auto& library = FilamentColorLibrary::Instance();
     library.Reload();
-    FilamentColorInfo bundle;
-    REQUIRE(library.FindFilamentById("14170311270", bundle));
+    FilamentColorInfo filament;
+    REQUIRE(library.FindFilamentById("14170311270", filament));
+    const auto sku_color = [&filament](const std::string& sku) {
+        return std::find_if(filament.colors.begin(), filament.colors.end(), [&sku](const auto& item) { return item.sku == sku; });
+    };
+    // The catalog owns the values; the project has to receive whatever it lists.
+    const auto cyan = sku_color("34267");
+    REQUIRE(cyan != filament.colors.end());
+    REQUIRE(cyan->tdValue > 0.);
+    REQUIRE_FALSE(cyan->fullSpectrumMaterialId.empty());
     PresetBundle presets;
     auto         preset = presets.filaments.default_preset().config;
-    presets.filaments.load_preset("", bundle.filamentName, preset, false);
+    presets.filaments.load_preset("", filament.filamentName, preset, false);
     presets.filament_presets = {"Previous material"};
     presets.update_multi_material_filament_presets();
-    presets.project_config.option<ConfigOptionStrings>("filament_colour")->values = {"#008BB3"};
-    presets.set_filament_preset(0, bundle.filamentName);
+    presets.project_config.option<ConfigOptionStrings>("filament_colour")->values = {cyan->colorData.PrimaryColor()};
+    presets.set_filament_preset(0, filament.filamentName);
     presets.update_multi_material_filament_presets();
-    CHECK(presets.project_config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front() == Approx(5.5));
-    CHECK(presets.project_config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == "snapmaker:34267");
+    CHECK_THAT(presets.project_config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front(),
+               WithinAbs(cyan->tdValue, 1e-9));
+    CHECK(presets.project_config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() ==
+          cyan->fullSpectrumMaterialId);
     auto& config                                                          = presets.project_config;
     config.option<ConfigOptionStrings>("filament_colour")->values.front() = "#E11234";
     presets.update_multi_material_filament_presets();
@@ -432,16 +444,131 @@ TEST_CASE("Product color library identifies the shipping bundle and its TD value
     presets.update_multi_material_filament_presets();
     CHECK(config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front() == Approx(7.25));
     CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == "custom:red");
-    for (const auto& [sku, td] :
-         std::vector<std::pair<std::string, double>>{{"34267", 5.5}, {"34268", 5.5}, {"34269", 9.5}, {"34265", 6.5}}) {
-        const auto found = std::find_if(bundle.colors.begin(), bundle.colors.end(), [&](const auto& item) { return item.sku == sku; });
-        REQUIRE(found != bundle.colors.end());
-        CHECK(found->tdValue == Approx(td));
-        CHECK(found->fullSpectrumMaterialId == "snapmaker:" + sku);
-        const std::string measured = sku == "34267" ? "#008BB3" : sku == "34268" ? "#AD4A76" : sku == "34269" ? "#EBBE00" : "#7B7F80";
-        CHECK(found->colorData.PrimaryColor() == measured);
-        CHECK_FALSE(found->legacyPrimaryColor.empty());
+    // Every color of the shipped filament names a record this build can predict with.
+    for (const std::string sku : {"34262", "34263", "34264", "34265", "34266", "34267", "34268", "34269"}) {
+        CAPTURE(sku);
+        const auto found = sku_color(sku);
+        REQUIRE(found != filament.colors.end());
+        CHECK(found->tdValue > 0.);
+        CHECK(full_spectrum_ks_profile_has_material(found->fullSpectrumMaterialId));
     }
+
+    // Every color is in one bundle, and a bundle is made of colors that were measured together.
+    std::set<std::string> bundle_skus;
+    for (const FilamentColorBundle& color_bundle : filament.bundles) {
+        REQUIRE(color_bundle.names.count("en") == 1);
+        CAPTURE(color_bundle.names.at("en"));
+        const auto measured_with = full_spectrum_ks_profile_material_group(sku_color(color_bundle.skus.front())->fullSpectrumMaterialId);
+        REQUIRE(measured_with);
+        for (const std::string& sku : color_bundle.skus) {
+            bundle_skus.insert(sku);
+            CHECK(full_spectrum_ks_profile_material_group(sku_color(sku)->fullSpectrumMaterialId) == measured_with);
+        }
+    }
+    CHECK(bundle_skus.size() == filament.colors.size());
+
+    // The filament holds two bundles with the same color names. Each swatch belongs to one
+    // SKU, or a project color could not tell the bundles apart, and the recommended
+    // defaults come from a single bundle.
+    std::set<std::string> swatches;
+    for (const auto& item : filament.colors)
+        swatches.insert(item.colorData.PrimaryColor());
+    CHECK(swatches.size() == filament.colors.size());
+    const auto palette  = BuildFullSpectrumPalette({filament});
+    const auto defaults = DefaultFullSpectrumSelections(palette, filament.filamentName);
+    REQUIRE(defaults.size() == 4);
+    const auto measured_together = full_spectrum_ks_profile_material_group(palette[size_t(defaults.front())].material_id);
+    REQUIRE(measured_together);
+    for (const int index : defaults) {
+        CAPTURE(palette[size_t(index)].hex);
+        CHECK(full_spectrum_ks_profile_material_group(palette[size_t(index)].material_id) == measured_together);
+    }
+}
+
+TEST_CASE("Product color library takes calibration identity, TD, swatches and bundles from the catalog", "[ProductPort][FullSpectrumKS]")
+{
+    struct TemporaryCatalog
+    {
+        std::string             resources = resources_dir();
+        boost::filesystem::path root      = boost::filesystem::temp_directory_path() /
+                                            boost::filesystem::unique_path("color-catalog-%%%%-%%%%");
+        ~TemporaryCatalog()
+        {
+            set_resources_dir(resources);
+            FilamentColorLibrary::Instance().Reload();
+            boost::system::error_code ec;
+            boost::filesystem::remove_all(root, ec);
+        }
+    } temporary;
+
+    const std::string record = "cymw_v3_20261021_lh0p2_sce_black__slot_4__td_9.3";
+    REQUIRE(full_spectrum_ks_profile_has_material(record));
+
+    // The first color reuses a filament id and SKU that the loader used to special-case.
+    const auto directory = temporary.root / "profiles" / "Snapmaker" / "filament";
+    boost::filesystem::create_directories(directory);
+    {
+        std::ofstream catalog((directory / "filaments_colours.json").string());
+        catalog << R"({"filaments": [{"filament_id": "14170311270", "filament_name": "Catalog Test @U1",)"
+                << R"( "bundles": [{"bundle_name": {"en": "First bundle", "zh_CN": "bundle one"}, "skus": ["newer", "missing", "34267"]},)"
+                << R"( {"bundle_name": {"en": "Second bundle"}, "skus": ["34267", "calibrated"]},)"
+                << R"( {"bundle_name": {"en": "Empty bundle"}, "skus": ["missing"]}],)"
+                << R"( "filament_color": [)"
+                << R"({"sku": "34267", "TD": 1.25, "filament_color": ["#123456"]},)"
+                << R"({"sku": "calibrated", "TD": 3.5, "filament_color": ["#abcdef"],)"
+                << R"( "legacy_filament_color": ["#fedcba", "not a color"], "full_spectrum_material_id": ")" << record << R"("},)"
+                << R"({"sku": "newer", "TD": 4.5, "filament_color": ["#0A0B0C"], "full_spectrum_material_id": "newer:record"})"
+                << "]}]}";
+    }
+    set_resources_dir(temporary.root.string());
+    auto& library = FilamentColorLibrary::Instance();
+    library.Reload();
+    FilamentColorInfo filament;
+    REQUIRE(library.FindFilamentById("14170311270", filament));
+    REQUIRE(filament.colors.size() == 3);
+
+    const auto& plain = filament.colors[0];
+    CHECK(plain.sku == "34267");
+    CHECK_THAT(plain.tdValue, WithinAbs(1.25, 1e-9));
+    CHECK(plain.colorData.PrimaryColor() == "#123456");
+    CHECK(plain.fullSpectrumMaterialId.empty());
+    CHECK(plain.legacyPrimaryColors.empty());
+
+    const auto& calibrated = filament.colors[1];
+    CHECK_THAT(calibrated.tdValue, WithinAbs(3.5, 1e-9));
+    CHECK(calibrated.colorData.PrimaryColor() == "#ABCDEF");
+    CHECK(calibrated.fullSpectrumMaterialId == record);
+    CHECK(calibrated.legacyPrimaryColors == std::vector<std::string>{"#FEDCBA"});
+
+    // A record this build lacks stays on the color, so it is not predicted from another record.
+    const auto& newer = filament.colors[2];
+    CHECK(newer.fullSpectrumMaterialId == "newer:record");
+    CHECK_FALSE(full_spectrum_ks_profile_has_material(newer.fullSpectrumMaterialId));
+    CHECK_FALSE(full_spectrum_ks_inputs_are_calibrated(
+        {{newer.colorData.PrimaryColor(), 50, newer.tdValue, newer.fullSpectrumMaterialId},
+         {calibrated.colorData.PrimaryColor(), 50, calibrated.tdValue, calibrated.fullSpectrumMaterialId}}));
+
+    // Bundles keep their order. A SKU that is no color of the filament, or is already in a bundle, is dropped.
+    REQUIRE(filament.bundles.size() == 2);
+    CHECK(filament.bundles[0].names.at("en") == "First bundle");
+    CHECK(filament.bundles[0].names.at("zh_CN") == "bundle one");
+    CHECK(filament.bundles[0].skus == std::vector<std::string>{"newer", "34267"});
+    CHECK(filament.bundles[1].names.at("en") == "Second bundle");
+    CHECK(filament.bundles[1].skus == std::vector<std::string>{"calibrated"});
+
+    // A project saved with an earlier swatch moves to the current one and gets the calibration.
+    PresetBundle presets;
+    auto         preset = presets.filaments.default_preset().config;
+    presets.filaments.load_preset("", filament.filamentName, preset, false);
+    presets.filament_presets = {"Previous material"};
+    presets.update_multi_material_filament_presets();
+    auto& config                                                  = presets.project_config;
+    config.option<ConfigOptionStrings>("filament_colour")->values = {"#FEDCBA"};
+    presets.set_filament_preset(0, filament.filamentName);
+    presets.update_multi_material_filament_presets();
+    CHECK(config.option<ConfigOptionStrings>("filament_colour")->values.front() == "#ABCDEF");
+    CHECK_THAT(config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front(), WithinAbs(3.5, 1e-9));
+    CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == record);
 }
 
 TEST_CASE("Product painting projection tools select only their screen regions", "[ProductPort][TriangleSelector]")

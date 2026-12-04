@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numeric>
 #include <optional>
 
 namespace Slic3r {
@@ -98,8 +99,9 @@ static std::optional<size_t> material_index_for_id(const std::optional<std::stri
     if (!material_id || material_id->empty())
         return std::nullopt;
 
-    // Shipping Full Spectrum CMYG SKUs use the measured CMYG reference with
-    // the bundle's own TD supplied separately. IDs follow materials, not slots.
+    // Aliases stored in projects saved before filaments_colours.json named the
+    // calibration record of each SKU. The catalog now carries MATERIAL_IDs;
+    // these only keep such projects readable.
     static constexpr std::array<const char *, 4> bundle_ids {{
         "snapmaker:34267", "snapmaker:34268", "snapmaker:34269", "snapmaker:34265"
     }};
@@ -528,6 +530,35 @@ bool full_spectrum_ks_inputs_are_calibrated(const std::vector<FullSpectrumKSPair
 bool full_spectrum_ks_profile_matches_color(const std::string &hex)
 {
     return material_index_for_color(hex).has_value();
+}
+
+bool full_spectrum_ks_profile_has_material(const std::string &material_id)
+{
+    return material_index_for_id(material_id).has_value();
+}
+
+std::optional<std::size_t> full_spectrum_ks_profile_material_group(const std::string &material_id)
+{
+    // Records joined by pair residuals form a group, named by its lowest index.
+    static const std::array<size_t, MaterialDatabaseData::MATERIAL_COUNT> groups = [] {
+        std::array<size_t, MaterialDatabaseData::MATERIAL_COUNT> group {};
+        std::iota(group.begin(), group.end(), size_t(0));
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (const auto &pair : MaterialDatabaseData::PAIR_RESIDUALS) {
+                size_t &group_a = group[pair.material_a];
+                size_t &group_b = group[pair.material_b];
+                if (group_a != group_b) {
+                    group_a = group_b = std::min(group_a, group_b);
+                    changed = true;
+                }
+            }
+        }
+        return group;
+    }();
+
+    const std::optional<size_t> material = material_index_for_id(material_id);
+    return material ? std::optional<size_t>(groups[*material]) : std::nullopt;
 }
 
 std::optional<double> full_spectrum_ks_profile_td_mm_for_color(const std::string &hex)

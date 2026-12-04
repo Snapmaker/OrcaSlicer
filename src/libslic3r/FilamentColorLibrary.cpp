@@ -1,4 +1,5 @@
 #include "FilamentColorLibrary.hpp"
+#include "FullSpectrumKSPairResidual.hpp"
 #include "Utils.hpp"
 
 #include <boost/filesystem.hpp>
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <sstream>
 #include <unordered_set>
 #include <utility>
@@ -365,6 +367,7 @@ std::vector<FullSpectrumPaletteEntry> BuildFullSpectrumPalette(const std::vector
             entry.family_name = info.filamentName;
             entry.color_names = item.colorNames;
             entry.td_value = item.tdValue;
+            entry.material_id = item.fullSpectrumMaterialId;
             auto englishIt = item.colorNames.find("en");
             if (englishIt != item.colorNames.end())
                 entry.en_name = englishIt->second;
@@ -408,26 +411,63 @@ std::vector<int> DefaultFullSpectrumSelections(const std::vector<FullSpectrumPal
         return GetFilamentMatchName(entry.family_name) == default_match;
     };
 
+    // The catalog can hold several bundles with the same color names: CMYW and CMYG each
+    // have a cyan, a magenta and a yellow. A bundle is one calibration group, the colors
+    // that were measured together, and the predictor has interaction data only inside
+    // a group. Prefer the default family's bundle that covers the most named slots, the
+    // first in palette order on a tie. Entries without a calibration record belong to
+    // no bundle, so a catalog without records behaves as it did before bundles existed.
+    std::vector<std::optional<size_t>> bundles(palette.size());
+    for (size_t i = 0; i < palette.size(); ++i)
+        if (is_default_family(palette[i]))
+            bundles[i] = full_spectrum_ks_profile_material_group(palette[i].material_id);
+
+    std::optional<size_t> preferred_bundle;
+    size_t preferred_bundle_slots = 0;
+    for (size_t i = 0; i < palette.size(); ++i)
+    {
+        if (!bundles[i])
+            continue;
+        size_t slots = 0;
+        for (const char* slot_name : slot_color_families)
+            for (size_t j = 0; j < palette.size(); ++j)
+                if (bundles[j] == bundles[i] && ContainsAsciiCaseInsensitive(palette[j].en_name, slot_name))
+                {
+                    ++slots;
+                    break;
+                }
+        if (slots > preferred_bundle_slots)
+        {
+            preferred_bundle = bundles[i];
+            preferred_bundle_slots = slots;
+        }
+    }
+
+    // 2: default family and preferred bundle, 1: default family, 0: any other entry.
+    const auto preference = [&](size_t i) {
+        if (!is_default_family(palette[i]))
+            return 0;
+        return preferred_bundle && bundles[i] == preferred_bundle ? 2 : 1;
+    };
+
     std::vector<int> selection(std::min<size_t>(static_cast<size_t>(kFullSpectrumSlotCount), palette.size()), -1);
     std::vector<bool> used(palette.size(), false);
 
-    // Pass 1: named slots (cyan / magenta / yellow / white). Scanning in palette
-    // (alphabetical) order: the first in-family hit wins immediately; an out-of-family
-    // hit is only remembered while scanning continues for an in-family one.
+    // Pass 1: named slots (cyan / magenta / yellow / white). The most preferred name
+    // match wins, the first in palette (alphabetical) order among equals.
     for (size_t slot = 0; slot < selection.size(); ++slot)
     {
         int candidate = -1;
+        int candidate_preference = -1;
         for (size_t i = 0; i < palette.size(); ++i)
         {
             if (used[i] || !ContainsAsciiCaseInsensitive(palette[i].en_name, slot_color_families[slot]))
                 continue;
-            if (is_default_family(palette[i]))
+            if (preference(i) > candidate_preference)
             {
                 candidate = static_cast<int>(i);
-                break;
+                candidate_preference = preference(i);
             }
-            if (candidate < 0)
-                candidate = static_cast<int>(i);
         }
         if (candidate >= 0)
         {
@@ -436,16 +476,14 @@ std::vector<int> DefaultFullSpectrumSelections(const std::vector<FullSpectrumPal
         }
     }
 
-    // Pass 2: fill the remaining slots with unused entries — default family first, then
-    // the rest, both in palette order.
+    // Pass 2: fill the remaining slots with unused entries — most preferred first,
+    // in palette order among equals.
     std::vector<size_t> fill_order;
     fill_order.reserve(palette.size());
-    for (size_t i = 0; i < palette.size(); ++i)
-        if (!used[i] && is_default_family(palette[i]))
-            fill_order.push_back(i);
-    for (size_t i = 0; i < palette.size(); ++i)
-        if (!used[i] && !is_default_family(palette[i]))
-            fill_order.push_back(i);
+    for (int wanted = 2; wanted >= 0; --wanted)
+        for (size_t i = 0; i < palette.size(); ++i)
+            if (!used[i] && preference(i) == wanted)
+                fill_order.push_back(i);
 
     size_t next = 0;
     for (size_t slot = 0; slot < selection.size() && next < fill_order.size(); ++slot)
@@ -603,15 +641,15 @@ bool FilamentColorLibrary::LoadIndex()
             nlohmann::json::const_iterator tdIt = colorJson.find("TD");
             if (tdIt != colorJson.end() && tdIt->is_number())
                 colorItem.tdValue = tdIt->get<double>();
-            if (filament.filamentId == "14170311270" &&
-                (colorItem.sku == "34265" || colorItem.sku == "34267" || colorItem.sku == "34268" || colorItem.sku == "34269")) {
-                colorItem.fullSpectrumMaterialId = "snapmaker:" + colorItem.sku;
-                colorItem.legacyPrimaryColor = colorItem.sku == "34267" ? "#00C3FF" :
-                                              colorItem.sku == "34268" ? "#F54399" :
-                                              colorItem.sku == "34269" ? "#FAE727" : "#9199A4";
-                // Bundle specification; also applies to older cached libraries.
-                colorItem.tdValue = colorItem.sku == "34265" ? 6.5 : colorItem.sku == "34269" ? 9.5 : 5.5;
-            }
+            // The catalog names the K/S calibration record of each SKU, so a profile
+            // update can assign or move one without a new build. An id this build does
+            // not know is kept as is: the predictor then treats the material as
+            // uncalibrated instead of guessing a record from its color.
+            colorItem.fullSpectrumMaterialId = TrimCopy(JsonString(colorJson, "full_spectrum_material_id"));
+            if (!colorItem.fullSpectrumMaterialId.empty() &&
+                !full_spectrum_ks_profile_has_material(colorItem.fullSpectrumMaterialId))
+                BOOST_LOG_TRIVIAL(warning) << "Official filament color " << colorItem.sku
+                                           << " names an unknown calibration record: " << colorItem.fullSpectrumMaterialId;
             const int modeValue = JsonMode(colorJson);
 
             bool hasInvalidColor = false;
@@ -628,13 +666,14 @@ bool FilamentColorLibrary::LoadIndex()
                 continue;
             }
 
-            // Use the measured profile's primary colors even when the picker
-            // loads an older downloaded catalog. Unrelated SKUs are unchanged.
-            if (!colorItem.fullSpectrumMaterialId.empty()) {
-                const char* primary = colorItem.sku == "34267" ? "#008BB3" :
-                                      colorItem.sku == "34268" ? "#AD4A76" :
-                                      colorItem.sku == "34269" ? "#EBBE00" : "#7B7F80";
-                colorItem.colorData.colors = {primary};
+            // Swatches this SKU had in earlier catalogs. A bad entry only loses that alias.
+            for (const std::string& rawColor : JsonStringArray(colorJson, "legacy_filament_color"))
+            {
+                const std::string normalizedColor = NormalizeFilamentHexColor(rawColor);
+                if (normalizedColor.empty())
+                    BOOST_LOG_TRIVIAL(warning) << "Ignore invalid legacy color of official filament color: " << colorItem.sku;
+                else
+                    colorItem.legacyPrimaryColors.emplace_back(normalizedColor);
             }
             colorItem.colorData.mode = FilamentColorModeFromConfig(modeValue);
 
@@ -668,6 +707,33 @@ bool FilamentColorLibrary::LoadIndex()
         {
             BOOST_LOG_TRIVIAL(warning) << "Skip official filament without valid colors: " << filament.filamentId;
             continue;
+        }
+
+        // Bundles name the colors that are sold together, in the order they are shown.
+        // A bundle keeps the SKUs that are colors of this filament and in no earlier bundle.
+        nlohmann::json::const_iterator bundlesIt = filamentJson.find("bundles");
+        if (bundlesIt != filamentJson.end() && bundlesIt->is_array())
+        {
+            std::unordered_set<std::string> bundleSkus;
+            for (const nlohmann::json& bundleJson : *bundlesIt)
+            {
+                if (!bundleJson.is_object())
+                    continue;
+
+                FilamentColorBundle bundle;
+                bundle.names = JsonStringMap(bundleJson, "bundle_name");
+                for (const std::string& sku : JsonStringArray(bundleJson, "skus"))
+                {
+                    const bool isColor = std::any_of(filament.colors.begin(), filament.colors.end(),
+                                                     [&sku](const FilamentColorItem& item) { return item.sku == sku; });
+                    if (isColor && bundleSkus.emplace(sku).second)
+                        bundle.skus.emplace_back(sku);
+                    else
+                        BOOST_LOG_TRIVIAL(warning) << "Ignore unknown or repeated color of official filament bundle: " << sku;
+                }
+                if (!bundle.skus.empty())
+                    filament.bundles.emplace_back(std::move(bundle));
+            }
         }
 
         const size_t filamentIndex = filaments.size();

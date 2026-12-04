@@ -43,6 +43,14 @@ std::optional<std::string> full_spectrum_ks_blend_color(const std::string       
 
 bool full_spectrum_ks_profile_matches_color(const std::string &hex);
 
+// True when the embedded database has a record for this material id.
+bool full_spectrum_ks_profile_has_material(const std::string &material_id);
+
+// Identifies the set of materials a record was measured and fitted with.
+// Interaction residuals exist only between records of the same group, so a mix
+// that stays inside one group is the best predicted. nullopt for an unknown id.
+std::optional<std::size_t> full_spectrum_ks_profile_material_group(const std::string &material_id);
+
 // Eligibility for automatic prediction; explicit KS APIs still support
 // estimated spectra for callers that deliberately request them.
 bool full_spectrum_ks_inputs_are_calibrated(const std::vector<FullSpectrumKSPairResidualColorInput>& inputs);

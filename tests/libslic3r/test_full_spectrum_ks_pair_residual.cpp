@@ -220,6 +220,31 @@ TEST_CASE("KM/K-S profile exposes the embedded five-profile database", "[MixedFi
     CHECK(std::string(full_spectrum_ks_profile_backing_condition()) == "black_backing");
 }
 
+TEST_CASE("KM/K-S profile groups the records that were measured together", "[MixedFilament][Color][FullSpectrumKS]")
+{
+    const auto cymw = full_spectrum_ks_profile_material_group(CYMW_V3_MATERIAL_IDS.front());
+    REQUIRE(cymw);
+    for (const char* material_id : CYMW_V3_MATERIAL_IDS) {
+        CAPTURE(material_id);
+        CHECK(full_spectrum_ks_profile_material_group(material_id) == cymw);
+    }
+
+    const auto panchroma = full_spectrum_ks_profile_material_group(CYAN_MATERIAL_ID);
+    REQUIRE(panchroma);
+    CHECK(full_spectrum_ks_profile_material_group(MAGENTA_MATERIAL_ID) == panchroma);
+    CHECK(panchroma != cymw);
+    // Another 0.08 mm profile with its own cyan and magenta is a separate group.
+    const auto snapseed = full_spectrum_ks_profile_material_group(WHITE_MATERIAL_ID);
+    REQUIRE(snapseed);
+    CHECK(snapseed != panchroma);
+    CHECK(snapseed != cymw);
+
+    // The alias of a project saved before the catalog named records.
+    CHECK(full_spectrum_ks_profile_material_group("snapmaker:34267") == panchroma);
+    CHECK_FALSE(full_spectrum_ks_profile_material_group("newer:record"));
+    CHECK_FALSE(full_spectrum_ks_profile_material_group(""));
+}
+
 TEST_CASE("CYMW V3 calibration retains all 35 validated mixture predictions", "[MixedFilament][Color][FullSpectrumKS][CYMW]")
 {
     // Pinned from the independently run progressive benchmark before promoting

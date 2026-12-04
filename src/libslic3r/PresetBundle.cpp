@@ -3947,7 +3947,8 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                         for (const auto& item : library_filament.colors) {
                             if (item.colorData.colors.size() == 1 &&
                                 (item.colorData.PrimaryColor() == selected_color ||
-                                 (!item.legacyPrimaryColor.empty() && item.legacyPrimaryColor == selected_color))) {
+                                 std::find(item.legacyPrimaryColors.begin(), item.legacyPrimaryColors.end(), selected_color) !=
+                                     item.legacyPrimaryColors.end())) {
                                 if (!item.fullSpectrumMaterialId.empty())
                                     color_opt->values[i] = item.colorData.PrimaryColor();
                                 source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);

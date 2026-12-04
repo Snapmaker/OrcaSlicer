@@ -42,14 +42,33 @@ The port does not add component bias, image mapping, perimeter modulation, the s
 | Interior solid-color width | 3% per color for new gradients; edited in the gradient selector |
 | Surface-only painting / extra painted walls | Off / 0 |
 
-| Bundle material | SKU | TD | Picker color |
-| --- | --- | --- | --- |
-| Cyan | 34267 | 5.5 mm | `#008BB3` |
-| Magenta | 34268 | 5.5 mm | `#AD4A76` |
-| Yellow | 34269 | 9.5 mm | `#EBBE00` |
-| Gray | 34265 | 6.5 mm | `#7B7F80` |
+| Bundle | Material | SKU | TD | Picker color | Calibration record |
+| --- | --- | --- | --- | --- | --- |
+| White (CMYW) | Cyan | 34267 | 7.1 mm | `#008FC0` | CYMW V3, slot 2 |
+| White (CMYW) | Magenta | 34268 | 7.8 mm | `#DA548F` | CYMW V3, slot 1 |
+| White (CMYW) | Yellow | 34269 | 13.3 mm | `#D9B500` | CYMW V3, slot 3 |
+| White (CMYW) | White | 34266 | 9.3 mm | `#E2E5E0` | CYMW V3, slot 4 |
+| Grey (CMYG) | Cyan | 34262 | 6.4 mm | `#008BB3` | Panchroma CMYG, slot 1 |
+| Grey (CMYG) | Magenta | 34263 | 5.0 mm | `#AD4A76` | Panchroma CMYG, slot 2 |
+| Grey (CMYG) | Yellow | 34264 | 9.7 mm | `#EBBE00` | Panchroma CMYG, slot 3 |
+| Grey (CMYG) | Gray | 34265 | 7.65 mm | `#7B7F80` | Panchroma CMYG, slot 4 |
 
-These stable SKU aliases select the corresponding measured FS cyan, magenta, yellow, and gray calibration records with the supplied TD values. The source calibration coefficients are retained; they have not been refitted from a new shipping-bundle measurement dataset. White and unsupported materials do not receive those aliases. Picker colors use `primary_colors` from the existing Panchroma CMYG measurement manifest in `D:/SwatchDatas`. Older downloaded catalogs receive the same correction; the previous swatches remain recognized when loading the matching Full Spectrum preset.
+Each bundle has its own cyan, magenta and yellow, under the same color names. A project slot is told apart by its swatch, so each swatch belongs to one SKU. The TDs are the measured values of the records, except gray, which is set to 7.65 mm against a measured 6.8 mm. The recommended color match starts from the bundle that has all four of cyan, magenta, yellow and white, so its defaults are the white bundle and never a mix of the two.
+
+This mapping is data in `filaments_colours.json`, not code. Each color of a filament can list:
+
+- `TD`: its transmission distance;
+- `filament_color`: the picker color;
+- `legacy_filament_color`: swatches it had in earlier catalogs, still recognized when a saved project uses one;
+- `full_spectrum_material_id`: the `MATERIAL_ID` of the record it uses in the embedded calibration database.
+
+The filament itself can list `bundles`, each with a `bundle_name` per language and its `skus` in display order. The color picker shows a bundle's calibrated colors in a row under the bundle's name, in place of the grid of official colors, and names a selected color with its bundle. The bundle names are English only for now, as they were in the picker.
+
+A profile update can change any of these without a new build. The spectra and residuals themselves remain compiled in, so a newly measured material still needs one. An id the build does not know leaves that color uncalibrated; it is not matched to another record by color.
+
+Earlier builds mapped SKUs 34267 to 34269 to the Panchroma CMYG records and showed the grey bundle's swatches for them. Those swatches now belong to 34262 to 34264, so a slot that holds one keeps its record and takes the TD listed for it. The `snapmaker:<SKU>` ids those builds wrote still resolve to the Panchroma CMYG records. A slot with a swatch from an older catalog moves with its SKU: `#00C3FF`, `#F54399` and `#FAE727` to the white bundle, `#08ABFB`, `#D93B90` and `#F9ED3D` to the grey bundle.
+
+The source calibration coefficients are retained; they have not been refitted from a new shipping-bundle measurement dataset. The grey bundle uses `primary_colors` from the existing Panchroma CMYG measurement manifest in `D:/SwatchDatas`. The white bundle uses the CYMW V3 records, the ones the texture import's CMYW mixing looks for. The two bundles share no interaction residuals, so a mix that crosses bundles, such as white with the grey bundle's cyan, is predicted from the measured spectra alone. An installed catalog that predates these fields leaves both bundles uncalibrated until the profiles are updated.
 
 ## Validation
 

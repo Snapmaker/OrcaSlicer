@@ -522,17 +522,41 @@ static wxString rgb_to_hex(const std::array<std::size_t, 3>& c)
 // guard in the dialog would block every reopen after the first dismiss.
 // Destroying from OnDismiss (deferred) keeps the guard meaningful — same
 // pattern as FilamentSelectPopup::schedule_destroy().
+// Dismiss() does not invoke OnDismiss() on every wx port: the GTK generic
+// implementation only hides and pops the handlers, so only the notify path
+// (outside click / focus loss) ever destroys the popup there. Every explicit
+// close must therefore go through close_popup(), which schedules the deferred
+// destroy itself — a bare Dismiss() would leave the popup alive with the
+// dialog's guard set and the dropdown permanently unopenable (Linux/GTK).
 class MixModePopup : public wxPopupTransientWindow
 {
 public:
     using wxPopupTransientWindow::wxPopupTransientWindow;
 
+    void close_popup()
+    {
+        if (m_destroy_scheduled)
+            return;
+        Dismiss();
+        schedule_destroy();
+    }
+
 private:
     void OnDismiss() override
     {
         wxPopupTransientWindow::OnDismiss();
+        schedule_destroy();
+    }
+
+    void schedule_destroy()
+    {
+        if (m_destroy_scheduled)
+            return;
+        m_destroy_scheduled = true;
         CallAfter([this]() { Destroy(); });
     }
+
+    bool m_destroy_scheduled = false;
 };
 
 static wxString filament_name_to_wx_string(const std::string& name)
@@ -2831,7 +2855,7 @@ private:
         });
         m_family_trigger->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
             if (m_family_popup) {
-                m_family_popup->Dismiss();
+                m_family_popup->close_popup();
                 return;
             }
             show_family_popup();
@@ -3100,7 +3124,7 @@ private:
                 }
             });
             row->Bind(wxEVT_LEFT_DOWN, [this, i, popup](wxMouseEvent&) {
-                popup->Dismiss();
+                popup->close_popup();
                 select_family(i);
             });
             list_sizer->Add(row, 0, wxEXPAND);
@@ -3244,7 +3268,7 @@ private:
     int m_content_margin = 0;
     int m_content_width = 0;
     wxPanel*             m_family_trigger = nullptr;
-    wxPopupTransientWindow* m_family_popup = nullptr;
+    MixModePopup*        m_family_popup = nullptr;
     // Hover row index for the open family dropdown; -1 = none.
     int m_family_hover_row = -1;
     wxPanel* m_preview_panel = nullptr;
@@ -4589,9 +4613,9 @@ void TextureImportDialog::build_mapping_panel(wxWindow* parent, wxSizer* sizer)
         });
         m_mix_mode_trigger->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
             if (m_mix_mode_popup) {
-                // Open already: dismiss (OnDismiss self-destroys and clears
-                // the guard via the wxEVT_DESTROY bind).
-                m_mix_mode_popup->Dismiss();
+                // Open already: close (self-destroys and clears the guard
+                // via the wxEVT_DESTROY bind).
+                m_mix_mode_popup->close_popup();
                 return;
             }
             show_mix_mode_popup();
@@ -5957,7 +5981,7 @@ void TextureImportDialog::show_mix_mode_popup()
         row->Bind(wxEVT_LEFT_DOWN, [this, i, popup, disabled](wxMouseEvent&) {
             if (disabled)
                 return;
-            popup->Dismiss();
+            popup->close_popup();
             select_mix_mode(i);
         });
         // Hover fill is computed from the mouse position at paint time, so

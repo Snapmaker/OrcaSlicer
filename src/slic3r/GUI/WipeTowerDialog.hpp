@@ -53,6 +53,14 @@ public:
     std::vector<float> read_matrix_values();
     std::vector<float> read_extruders_values();
     void toggle_advanced(bool user_action = false);
+    /// Re-measure this panel and resize/re-pin the dialog that hosts it (see
+    /// fit_wiping_dialog_to_display() in WipeTowerDialog.cpp).
+    ///
+    /// Called from WipingDialog::on_dpi_changed(): panel DIP sizes are frozen at construction,
+    /// the work area and DIP floors are not. No page-switch caller is needed - toggle_advanced()
+    /// runs once from the constructor without @c user_action. Does nothing when the expected
+    /// viewport -> dialog hierarchy is not found. GUI thread only.
+    void refit_in_dialog();
     void create_panels(wxWindow* parent, const int num);
     void calc_flushing_volumes();
     void msw_rescale();

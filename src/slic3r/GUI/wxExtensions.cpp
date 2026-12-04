@@ -1,5 +1,6 @@
 #include "wxExtensions.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <cmath>
 
@@ -623,6 +624,11 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
 
 wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon_width, int icon_height)
 {
+    // Smallest font scale the badge label may shrink to. Two-digit numbers only shrink when they
+    // do not fit (at low-DPI scaling they land around 0.8; at high DPI they fit natively and stay
+    // full size). Anything below this stays full size and clipped (e.g. a tray name), not unreadable.
+    static const double kMinLabelShrinkRatio = 0.6;
+
     static Slic3r::GUI::BitmapCache bmp_cache;
 
     std::string bitmap_key = color + "-h" + std::to_string(icon_height) + "-w" + std::to_string(icon_width) + "-i" + label;
@@ -662,9 +668,31 @@ wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon
             dc.SetPen(*wxGREY_PEN);
             dc.DrawRectangle(0, 0, icon_width, icon_height);
         }
-        auto size = dc.GetTextExtent(wxString(label));
+        // Fit the label inside the fixed-DIP badge. A two digit label used to be centred and
+        // clipped on both sides ("2<garbage>" from filament 21 on). Size the font once from the
+        // widest label ("00" and the drawn one), so "1" and "45" share one size and three digits
+        // still shrink to fit.
+        const int max_label_width = std::max(icon_width - 2, 1);
+        wxFont    label_font      = dc.GetFont();
+        const double base_size    = label_font.GetFractionalPointSize();
+        if (base_size > 0) {
+            const int two_digit_width = dc.GetTextExtent("00").x;
+            const int label_width     = dc.GetTextExtent(wxString(label)).x;
+            const int widest_width    = std::max(two_digit_width, label_width);
+            if (widest_width > max_label_width) {
+                // Shrink only while readable: numbers need a few percent, a tray name
+                // (PresetComboBoxes) would be squeezed below legibility, so it keeps full size.
+                const double ratio = static_cast<double>(max_label_width) / static_cast<double>(widest_width);
+                if (ratio >= kMinLabelShrinkRatio) {
+                    label_font.SetFractionalPointSize(std::max(base_size * ratio, 1.0));
+                    dc.SetFont(label_font);
+                }
+            }
+        }
+        const wxString label_text(label);
+        const wxSize   size = dc.GetTextExtent(label_text);
         dc.SetTextForeground(clr.GetLuminance() < 0.51 ? *wxWHITE : *wxBLACK);
-        dc.DrawText(label, (icon_width - size.x) / 2, (icon_height - size.y) / 2);
+        dc.DrawText(label_text, (icon_width - size.x) / 2, (icon_height - size.y) / 2);
         dc.SelectObject(wxNullBitmap);
     }
     return bitmap;

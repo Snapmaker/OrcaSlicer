@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -162,7 +164,7 @@ TEST_CASE("OpenSCAD colorgroup colors map to filaments on import", "[3mf]") {
 }
 
 // Triangles that mix p1 and no p1 must not depend on their order: both objects fall back to pindex (blue).
-TEST_CASE("Mixed per-triangle p1 falls back to pindex on import", "[3mf]") {
+TEST_CASE("Mixed per-triangle p1 paints the p1 triangles over the pindex color on import", "[3mf]") {
     Model                     model;
     DynamicPrintConfig        config;
     ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
@@ -178,13 +180,57 @@ TEST_CASE("Mixed per-triangle p1 falls back to pindex on import", "[3mf]") {
         delete preset;
 
     REQUIRE(model.objects.size() == 2);
-    std::map<std::string, int> extruder_by_name;
+    std::map<std::string, int>         extruder_by_name;
+    std::map<std::string, std::string> painted_by_name;
     for (const ModelObject* obj : model.objects) {
         const ConfigOption* opt = obj->config.get().option("extruder");
         extruder_by_name[obj->name] = opt ? opt->getInt() : 0;
+        REQUIRE(obj->volumes.size() == 1);
+        const ModelVolume* v = obj->volumes.front();
+        for (int i = 0; i < int(v->mesh().its.indices.size()); ++i)
+            if (std::string s = v->mmu_segmentation_facets.get_triangle_as_string(i); !s.empty())
+                painted_by_name[obj->name] += std::to_string(i) + ":" + s + " ";
     }
-    // Both objects use pindex 2 (blue), the only color referenced after the fallback, so both get filament 1.
+    // Each object is blue (pindex 2) with one red triangle (p1 1), in either triangle order. Red comes first in the
+    // colorgroup, so red is filament 1 and blue filament 2: the objects take 2 and the red triangle is painted 1 ("4").
     // Checking the value, not just equality, also fails when neither object gets an extruder (both 0).
-    CHECK(extruder_by_name["p1 first"] == 1);
-    CHECK(extruder_by_name["p1 last"] == 1);
+    CHECK(extruder_by_name["p1 first"] == 2);
+    CHECK(extruder_by_name["p1 last"] == 2);
+    CHECK(painted_by_name["p1 first"] == "0:4 ");
+    CHECK(painted_by_name["p1 last"].size() > 0);
+    CHECK(painted_by_name["p1 last"].find(":4 ") != std::string::npos);
+    CHECK(std::count(painted_by_name["p1 last"].begin(), painted_by_name["p1 last"].end(), ':') == 1);
+}
+
+// Filaments past 17 need TriangleSelector's continuation nibbles (18 = "0FC"); they used to be dropped silently.
+// openscad_p1_20_colors.3mf: one prism on color 0, side j (1..19) has its first triangle (index 2j) in color j.
+TEST_CASE("Per-triangle p1 past filament 17 paints with continuation nibbles on 3mf import", "[3mf]") {
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/test_3mf/openscad_p1_20_colors.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+
+    REQUIRE(model.objects.size() == 1);
+    const ModelObject* obj = model.objects.front();
+    const ConfigOption* opt = obj->config.get().option("extruder");
+    CHECK((opt ? opt->getInt() : 0) == 1);
+    REQUIRE(obj->volumes.size() == 1);
+    const FacetsAnnotation& paint = obj->volumes.front()->mmu_segmentation_facets;
+    const std::map<int, std::string> expected{{2, "8"},    {4, "0C"},   {6, "1C"},   {30, "DC"},  {32, "EC"},
+                                              {34, "0FC"}, {36, "1FC"}, {38, "2FC"}};
+    for (const auto& [idx, s] : expected)
+        CHECK(paint.get_triangle_as_string(idx) == s);
+    int painted = 0;
+    for (int i = 0; i < 80; ++i)
+        painted += !paint.get_triangle_as_string(i).empty();
+    CHECK(painted == 19);
 }

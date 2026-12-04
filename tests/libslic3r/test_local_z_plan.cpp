@@ -691,9 +691,11 @@ TEST_CASE("Transformed parts of a gradient share the sliced filament at the same
     print.apply(model, local_z_config(true));
     auto* printed = print.get_object(0);
     printed->slice();
-    const auto tall          = Point::new_scale(5., 5.) - printed->center_offset();
-    const auto short_part    = Point::new_scale(22., 2.) - printed->center_offset();
-    size_t     shared_passes = 0;
+    // Point, not auto: the difference of two points is an Eigen expression that refers to its operands, and the
+    // scaled point is a temporary.
+    const Point tall          = Point::new_scale(5., 5.) - printed->center_offset();
+    const Point short_part    = Point::new_scale(22., 2.) - printed->center_offset();
+    size_t      shared_passes = 0;
     for (const auto& pass : printed->local_z_sublayer_plan()) {
         if (!pass.split_interval || pass.z_lo < .8 || pass.z_hi > 1.4)
             continue;

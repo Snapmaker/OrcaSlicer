@@ -97,7 +97,7 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
     Slic3r::GUI::ui().dark_mode();
 
     // Try loading an SVG first, then PNG if SVG was not found:
-    wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? em_unit(win) * 0.1f : 0.f);
+    wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? (win ? em_unit(win) : wxWindowBase::FromDIP(10, nullptr)) * 0.1f : 0.f);
     if (bmp == nullptr) {
         bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? (win ? win->FromDIP(10) : wxWindowBase::FromDIP(10, nullptr)) * 0.1f : 0.f);
     }
@@ -109,7 +109,7 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
 // log the miss instead (never silent).
         register_missing_bitmap(bmp_name);
         unsigned pw =
-            width != 0 ? width : static_cast<unsigned>((win ? win->FromDIP(16) : 16) + 0.5f);
+            width != 0 ? width : static_cast<unsigned>(wxWindowBase::FromDIP(16, win) + 0.5f);
         unsigned ph = height != 0 ? height : pw;
         return *cache.insert(bmp_name + "-h" + std::to_string(ph) + "-placeholder",
             wxBitmap(missing_resource_placeholder(pw, ph)));
@@ -135,7 +135,7 @@ wxBitmap create_scaled_bitmap2(const std::string& bmp_name_in, Slic3r::GUI::Bitm
         // Controlled degradation (as above): placeholder + registry entry, no throw.
         register_missing_bitmap(bmp_name);
         unsigned ph =
-            static_cast<unsigned>((win ? win->FromDIP(px_cnt) : px_cnt) + 0.5f);
+            static_cast<unsigned>(wxWindowBase::FromDIP(px_cnt, win) + 0.5f);
         return *cache.insert(bmp_name + "-h" + std::to_string(ph) + "-placeholder",
             wxBitmap(missing_resource_placeholder(ph, ph)));
     }
@@ -161,7 +161,7 @@ ScalableBitmap::ScalableBitmap( wxWindow *parent,
         // parent may be null (e.g. pre-loading a bitmap before the owning
         // control exists): wx's static FromDIP overload falls back to the
         // screen DPI instead of dereferencing the null window.
-        unsigned int height = (unsigned int) (wxWindowBase::FromDIP(m_px_cnt, parent) + 0.5f);
+        unsigned int height = static_cast<unsigned int>(wxWindowBase::FromDIP(m_px_cnt, parent) + 0.5f);
         if (height != GetBmpHeight())
             msw_rescale();
     }

@@ -20,10 +20,10 @@
 
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/ModelFilamentRemap.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
-#include "libslic3r/TriangleSelector.hpp"
 
 #include <wx/filedlg.h>
 #include <wx/msgdlg.h>
@@ -34,7 +34,6 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <map>
 #include <memory>
@@ -51,12 +50,6 @@ constexpr size_t TARGET_FILAMENTS = SNAPMAKER_U1_MAX_FILAMENTS;
 
 // Preferred preset per type when several U1-compatible presets exist.
 constexpr const char* PREFERRED_PLA_PRESET = "Snapmaker PLA SnapSpeed @U1";
-
-// Filament-id options that can appear on objects, volumes and layer ranges.
-const std::array<const char*, 6> FILAMENT_ID_KEYS = {
-    "extruder", "wall_filament", "sparse_infill_filament",
-    "solid_infill_filament", "support_filament", "support_interface_filament"
-};
 
 std::vector<std::string> get_config_strings(const DynamicPrintConfig& cfg, const std::string& key)
 {
@@ -161,48 +154,6 @@ void remap_flush_matrix(DynamicPrintConfig& cfg, size_t src_count, const std::ve
             for (size_t j = 0; j < TARGET_FILAMENTS; ++j)
                 new_values.push_back(i == j ? 0. : old_values[b * block + src_index_per_slot[i] * src_count + src_index_per_slot[j]]);
     opt->values = std::move(new_values);
-}
-
-/// Map a 1-based source filament id to its U1 slot. Excluded filaments go to slot 1;
-/// 0 ("inherit") is preserved.
-int remap_filament_id(const std::map<int, int>& remap, int old_id)
-{
-    if (old_id <= 0)
-        return old_id;
-    auto it = remap.find(old_id);
-    return it == remap.end() ? 1 : it->second;
-}
-
-void remap_config_filament_ids(ModelConfig& cfg, const std::map<int, int>& remap)
-{
-    for (const char* key : FILAMENT_ID_KEYS) {
-        if (!cfg.has(key))
-            continue;
-        const int old_id = cfg.opt_int(key);
-        const int new_id = remap_filament_id(remap, old_id);
-        if (new_id != old_id)
-            cfg.set(key, new_id);
-    }
-}
-
-/// Remap filament assignments of objects, volumes (incl. modifiers), layer ranges and
-/// painted facets. Operates on the export copy only.
-void remap_model_filament_ids(Model& model, const std::map<int, int>& remap)
-{
-    EnforcerBlockerStateMap state_map;
-    state_map[0] = EnforcerBlockerType::NONE;
-    for (size_t i = 1; i < state_map.size(); ++i)
-        state_map[i] = EnforcerBlockerType(remap_filament_id(remap, int(i)));
-
-    for (ModelObject* obj : model.objects) {
-        remap_config_filament_ids(obj->config, remap);
-        for (auto& [range, range_cfg] : obj->layer_config_ranges)
-            remap_config_filament_ids(range_cfg, remap);
-        for (ModelVolume* vol : obj->volumes) {
-            remap_config_filament_ids(vol->config, remap);
-            vol->remap_extruder_ids(TARGET_FILAMENTS, state_map);
-        }
-    }
 }
 
 void add_embedded_preset(std::vector<Preset*>& presets, const Preset* preset)
@@ -349,7 +300,7 @@ void Plater::export_snapmaker_u1()
         extruder_remap[m.original_extruder_id] = m.new_extruder_id;
 
     Model export_model = live_model;
-    remap_model_filament_ids(export_model, extruder_remap);
+    remap_model_filament_ids(export_model, extruder_remap, TARGET_FILAMENTS);
 
     PlateDataGuard plate_data;
     get_partplate_list().store_to_3mf_structure(plate_data.list, false, -1);

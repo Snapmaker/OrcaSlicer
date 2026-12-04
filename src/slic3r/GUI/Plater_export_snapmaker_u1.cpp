@@ -48,7 +48,8 @@ namespace {
 
 constexpr size_t TARGET_FILAMENTS = SNAPMAKER_U1_MAX_FILAMENTS;
 
-// Preferred preset per type when several U1-compatible presets exist.
+// Preferred PLA preset when several U1-compatible presets exist. The official profiles
+// now ship it per nozzle ("... @U1 0.4 nozzle" etc.) with this name in renamed_from.
 constexpr const char* PREFERRED_PLA_PRESET = "Snapmaker PLA SnapSpeed @U1";
 
 std::vector<std::string> get_config_strings(const DynamicPrintConfig& cfg, const std::string& key)
@@ -85,7 +86,9 @@ const Preset* find_u1_printer_preset(const PresetCollection& printers)
 
 int filament_preset_rank(const Preset& preset)
 {
-    if (preset.name == PREFERRED_PLA_PRESET)            return 0;
+    if (preset.name == PREFERRED_PLA_PRESET ||
+        std::find(preset.renamed_from.begin(), preset.renamed_from.end(), PREFERRED_PLA_PRESET) != preset.renamed_from.end())
+        return 0;
     if (boost::starts_with(preset.name, "Snapmaker "))  return 1;
     if (boost::starts_with(preset.name, "Generic "))    return 2;
     return 3;

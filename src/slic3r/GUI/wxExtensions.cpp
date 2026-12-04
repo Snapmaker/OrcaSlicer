@@ -624,8 +624,9 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
 
 wxBitmap *get_extruder_color_icon(std::string color, std::string label, int icon_width, int icon_height)
 {
-    // Smallest font scale the badge label may shrink to. Numeric numbers ("10".."45") land around
-    // 0.85; anything below stays full size and clipped (e.g. a tray name), not unreadable.
+    // Smallest font scale the badge label may shrink to. Two-digit numbers only shrink when they
+    // do not fit (at low-DPI scaling they land around 0.8; at high DPI they fit natively and stay
+    // full size). Anything below this stays full size and clipped (e.g. a tray name), not unreadable.
     static const double kMinLabelShrinkRatio = 0.6;
 
     static Slic3r::GUI::BitmapCache bmp_cache;

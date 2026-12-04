@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <sstream>
 #include <wx/display.h>
@@ -294,10 +295,11 @@ namespace {
 /// The dialog itself is the reference, so one dragged to a secondary display is measured on
 /// that display. The caller must centre it on the parent first: the native handle already
 /// exists, so otherwise wxDisplay resolves to the dialog's default position. Parent and then
-/// the main frame are the fallbacks. Empty when unresolvable (headless). GUI thread only.
+/// the main frame are the fallbacks. GUI thread only.
+/// \return The client area, or an empty rectangle when unresolvable (headless).
 wxRect dialog_work_area(const wxWindow* dlg)
 {
-    const wxWindow* candidates[] = {
+    const std::array<const wxWindow*, 3> candidates = {
         dlg,
         dlg != nullptr ? dlg->GetParent() : nullptr,
         wxGetApp().mainframe,
@@ -949,7 +951,7 @@ std::vector<float> WipingPanel::read_matrix_values() {
                 output.push_back(0.);
             }
             else {
-                output.push_back((float) val / flush_multipler);
+                output.push_back(static_cast<float>(val) / flush_multipler);
             }
         }
     }

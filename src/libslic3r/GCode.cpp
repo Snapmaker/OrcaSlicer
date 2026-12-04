@@ -636,7 +636,9 @@ GCodeString WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::T
     // BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
     gcodegen.m_writer.add_object_end_labels(gcode);
 
-    double current_z = gcodegen.writer().get_position().z();
+    // Until the deferred layer-change travel is emitted, the writer holds the previous layer's Z. The tower
+    // belongs to the layer being printed, so a tool change that opens a layer uses that layer's height.
+    double current_z = gcodegen.m_need_change_layer_lift_z ? gcodegen.m_nominal_z : gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
         z = current_z;
     if (!is_approx(z, current_z)) {
@@ -897,7 +899,9 @@ GCodeString WipeTowerIntegration::append_tcr2(GCode& gcodegen, const WipeTower::
 
     Vec2f plate_origin_2d(m_plate_origin(0), m_plate_origin(1));
 
-    double current_z = gcodegen.writer().get_position().z();
+    // Until the deferred layer-change travel is emitted, the writer holds the previous layer's Z. The tower
+    // belongs to the layer being printed, so a tool change that opens a layer uses that layer's height.
+    double current_z = gcodegen.m_need_change_layer_lift_z ? gcodegen.m_nominal_z : gcodegen.writer().get_position().z();
     if (z == -1.) // in case no specific z was provided, print at current_z pos
         z = current_z;
 

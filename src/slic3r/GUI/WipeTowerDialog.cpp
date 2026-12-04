@@ -360,8 +360,10 @@ void fit_wiping_dialog_to_display(wxDialog* dlg, wxScrolledWindow* viewport, Wip
     wxSize     view_size   = content_size;
     if (work_area.GetWidth() > 0 && work_area.GetHeight() > 0) {
         const wxSize max_size(work_area.GetWidth() * 4 / 5, work_area.GetHeight() * 4 / 5);
-        view_size.x = std::max(view_size.x - std::max(0, full_size.x - max_size.x), dlg->FromDIP(MIN_WIPING_VIEW_WIDTH_DIP));
-        view_size.y = std::max(view_size.y - std::max(0, full_size.y - max_size.y), dlg->FromDIP(MIN_WIPING_VIEW_HEIGHT_DIP));
+        const int min_view_w = dlg->FromDIP(MIN_WIPING_VIEW_WIDTH_DIP);
+        const int min_view_h = dlg->FromDIP(MIN_WIPING_VIEW_HEIGHT_DIP);
+        view_size.x = std::max(view_size.x - std::max(0, full_size.x - max_size.x), min_view_w);
+        view_size.y = std::max(view_size.y - std::max(0, full_size.y - max_size.y), min_view_h);
     }
 
     viewport->SetMinSize(view_size);
@@ -427,11 +429,13 @@ WipingDialog::WipingDialog(wxWindow* parent, const std::vector<float>& matrix, c
     // filament), so host it in a scrolling viewport instead of letting the dialog grow
     // with the content: the dialog is kept inside the display work area below, and
     // whatever does not fit (the last rows and columns) stays reachable by scrolling.
-    wxScrolledWindow* viewport = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL);
+    wxScrolledWindow* viewport = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition,
+                                                      wxDefaultSize, wxHSCROLL | wxVSCROLL);
     viewport->SetScrollRate(FromDIP(SCROLL_RATE_DIP), FromDIP(SCROLL_RATE_DIP));
     viewport->SetBackgroundColour(*wxWHITE);
 
-    m_panel_wiping = new WipingPanel(viewport, matrix, extruders, extruder_colours, nullptr, extra_flush_volume, flush_multiplier);
+    m_panel_wiping = new WipingPanel(viewport, matrix, extruders, extruder_colours, nullptr,
+                                     extra_flush_volume, flush_multiplier);
 
     auto viewport_sizer = new wxBoxSizer(wxVERTICAL);
     // proportion 1: when the viewport is larger than the matrix, the panel still fills it

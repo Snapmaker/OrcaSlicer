@@ -340,10 +340,9 @@ void fit_wiping_dialog_to_display(wxDialog* dlg, wxScrolledWindow* viewport, Wip
         return;
 
     // Clear the minimum before measuring: GetBestSize() ends with IncTo(GetMinSize()), so a
-    // stale minimum would leak in and make the size grow-only across DPI changes. Keep this
-    // unconditional - the source of that minimum may change with the wx version (in 3.1.5 the
-    // pre-SetSizer SetSizeHints() is a no-op, but a reordering would make it pin the size).
-    // Do not remove it as dead code.
+    // stale minimum would leak in and make the size grow-only across DPI changes. The minimum's
+    // source is the panel's business and may already be set here, so clear it unconditionally -
+    // do not remove it as dead code.
     content->SetMinSize(wxDefaultSize);
     const wxSize content_size = content->GetBestSize();
 

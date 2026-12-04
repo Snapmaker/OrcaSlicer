@@ -9,8 +9,8 @@
 // - a missing bitmap no longer throws: a placeholder is drawn and the name is
 //   registered in the missing-bitmap registry (the old throw ran from widget
 //   construction, where nothing caught it - it was a crash, not a policy);
-// - DIP conversion falls back to the raw pixel count when the window is null
-//   (the default UiAppearance exposes no mainframe).
+// - DIP conversion still applies when the window is null (e.g. while the main
+//   frame is still under construction): wx falls back to the screen DPI.
 
 #include <string>
 #include <vector>

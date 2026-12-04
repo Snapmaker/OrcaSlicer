@@ -8,8 +8,8 @@
 // The function:
 //   1. Reads the currently-loaded model's filament info from the active config.
 //   2. Shows ExportSnapmakerU1Dialog for user confirmation / remapping.
-//   3. Builds a modified DynamicPrintConfig that targets the Snapmaker U1,
-//      taking every per-filament setting from the chosen U1 filament presets.
+//   3. Builds a modified DynamicPrintConfig that targets the Snapmaker U1: U1 printer
+//      and process presets, and every per-filament setting from the chosen U1 filament presets.
 //   4. Remaps filament ids on a copy of the model and writes it with store_bbs_3mf().
 
 #include "Plater.hpp"
@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -111,6 +112,29 @@ std::map<std::string, const Preset*> find_u1_filament_presets(const PresetBundle
         const auto key = [](const Preset& p) { return std::make_tuple(filament_preset_rank(p), !p.is_visible, p.name); };
         if (slot == nullptr || key(preset) < key(*slot))
             slot = &preset;
+    }
+    return best;
+}
+
+/// The U1 process preset compatible with `u1_printer` whose layer height is closest to
+/// `layer_height`, preferring visible "Standard" presets on ties.
+const Preset* find_u1_print_preset(const PresetBundle& bundle, const Preset& u1_printer, double layer_height)
+{
+    const PresetWithVendorProfile printer_with_vendor = bundle.printers.get_preset_with_vendor_profile(u1_printer);
+
+    const Preset* best = nullptr;
+    auto key = [layer_height](const Preset& p) {
+        const auto* lh = p.config.option<ConfigOptionFloat>("layer_height");
+        return std::make_tuple(lh ? std::abs(lh->value - layer_height) : 1e9, !p.is_visible,
+                               !boost::contains(p.name, "Standard"), p.name);
+    };
+    for (const Preset& preset : bundle.prints) {
+        if (preset.is_default || !preset.is_system)
+            continue;
+        if (!is_compatible_with_printer(bundle.prints.get_preset_with_vendor_profile(preset), printer_with_vendor))
+            continue;
+        if (best == nullptr || key(preset) < key(*best))
+            best = &preset;
     }
     return best;
 }
@@ -253,12 +277,24 @@ void Plater::export_snapmaker_u1()
     const std::string output_path = save_dlg.GetPath().utf8_str().data();
 
     // ------------------------------------------------------------------
-    // 4. Build the U1 config: printer preset + per-slot filament settings
+    // 4. Build the U1 config: printer + process presets + per-slot filament settings
     // ------------------------------------------------------------------
     DynamicPrintConfig u1_cfg = active_cfg;
+    const Preset* u1_print = nullptr;
     if (u1_printer != nullptr) {
         u1_cfg.apply(u1_printer->config);
         u1_cfg.set_key_value("printer_settings_id", new ConfigOptionString(u1_printer->name));
+
+        // Swap the process to the official U1 one closest to the current layer height.
+        // Per-object and per-range overrides stay on the model.
+        const auto* lh = active_cfg.option<ConfigOptionFloat>("layer_height");
+        u1_print = find_u1_print_preset(bundle, *u1_printer, lh ? lh->value : 0.2);
+        if (u1_print != nullptr) {
+            u1_cfg.apply(u1_print->config);
+            u1_cfg.set_key_value("print_settings_id", new ConfigOptionString(u1_print->name));
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "export_snapmaker_u1: no U1 process preset found, keeping the current one";
+        }
     }
 
     // Slot i takes its fallback values from source filament src_index_per_slot[i];
@@ -309,7 +345,7 @@ void Plater::export_snapmaker_u1()
     get_partplate_list().store_to_3mf_structure(plate_data.list, false, -1);
 
     std::vector<Preset*> project_presets;
-    add_embedded_preset(project_presets, &bundle.prints.get_selected_preset());
+    add_embedded_preset(project_presets, u1_print != nullptr ? u1_print : &bundle.prints.get_selected_preset());
     add_embedded_preset(project_presets, u1_printer);
     for (const Preset* preset : preset_per_slot)
         add_embedded_preset(project_presets, preset);

@@ -39,6 +39,7 @@ class TextInput;
 
 namespace Slic3r { namespace GUI {
 
+class MixModePopup;
 struct GapPreviewState;
 
 wxDECLARE_EVENT(EVT_TEXTURE_COMPUTE_DONE, wxCommandEvent);
@@ -611,7 +612,7 @@ private:
 
     wxPanel*               m_mix_mode_trigger = nullptr;
     int                    m_mix_mode_index = 0;
-    wxPopupTransientWindow* m_mix_mode_popup = nullptr;
+    MixModePopup*          m_mix_mode_popup = nullptr;
     // Step shell: the step indicator and the per-step panel hosts. The preview
     // canvas lives between the two step panels in the content sizer and never
     // changes parent on step switches; the window keeps the standard native

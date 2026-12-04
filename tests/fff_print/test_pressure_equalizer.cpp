@@ -32,9 +32,32 @@ static void init_config(GCodeConfig &config, float slope, float segment_length =
 static std::string process_single_layer(const GCodeConfig &config, const std::string &gcode)
 {
     PressureEqualizer pe(config);
-    pe.process_layer(LayerResult{ gcode, 0, false, false, false });
+    pe.process_layer(LayerResult{GCodeString(gcode), 0, false, false, false});
     LayerResult out = pe.process_layer(LayerResult::make_nop_layer_result());
-    return out.gcode;
+    return out.gcode.to_string();
+}
+
+TEST_CASE("PressureEqualizer consumes chunk boundaries and unterminated final lines", "[PressureEqualizer][GCodeString]")
+{
+    GCodeConfig config;
+    init_config(config, 1.f);
+    std::string       text    = "G1 X1 F600\n";
+    const std::string comment = ";" + std::string(127, 'x') + "\n";
+    for (size_t i = 0; i < 12000; ++i)
+        text += comment;
+    text += "\nG1 X2";
+    REQUIRE(process_single_layer(config, text) == text + '\n');
+}
+
+TEST_CASE("PressureEqualizer rewinds speed lines followed by a blank line across blocks", "[PressureEqualizer][GCodeString]")
+{
+    GCodeConfig config;
+    init_config(config, 0.5f);
+    const std::string speed = "G1 F1200 ;_EXTRUDE_SET_SPEED\n";
+    const std::string body = speed + "\nG1 X10 Y0 E0.5\nG1 X20 Y0 E0.5 F300\nG1 X30 Y0 E0.5 F300\n;_EXTRUDE_END\n";
+    const std::string padding = ";" + std::string(GCodeString::BLOCK_SIZE - speed.size() - 2, 'x') + "\n";
+    const std::string role = ";_EXTRUSION_ROLE:1\n";
+    REQUIRE(process_single_layer(config, role + padding + body) == padding + process_single_layer(config, role + body));
 }
 
 // Cross-section of the 1.75mm filament configured above [mm^2].
@@ -506,26 +529,24 @@ SCENARIO("PressureEqualizer buffers one layer and returns the previous layer", "
     PressureEqualizer pe(config);
 
     WHEN("the first layer is submitted") {
-        LayerResult res = pe.process_layer(LayerResult{ layer1, 0, false, false, false });
+        LayerResult res = pe.process_layer(LayerResult{GCodeString(layer1), 0, false, false, false});
         THEN("a NOP result is returned while the layer is buffered") {
             REQUIRE(res.nop_layer_result);
         }
     }
     WHEN("the second layer is submitted") {
-        pe.process_layer(LayerResult{ layer1, 0, false, false, false });
-        LayerResult res = pe.process_layer(LayerResult{ layer2, 1, false, false, false });
+        pe.process_layer(LayerResult{GCodeString(layer1), 0, false, false, false});
+        LayerResult res = pe.process_layer(LayerResult{GCodeString(layer2), 1, false, false, false});
         THEN("the processed first layer is returned unchanged") {
             REQUIRE(!res.nop_layer_result);
-            REQUIRE(res.gcode == layer1);
+            REQUIRE(res.gcode.equals(layer1));
         }
     }
     WHEN("the stream is flushed with a NOP result") {
-        pe.process_layer(LayerResult{ layer1, 0, false, false, false });
-        pe.process_layer(LayerResult{ layer2, 1, false, false, false });
+        pe.process_layer(LayerResult{GCodeString(layer1), 0, false, false, false});
+        pe.process_layer(LayerResult{GCodeString(layer2), 1, false, false, false});
         LayerResult res = pe.process_layer(LayerResult::make_nop_layer_result());
-        THEN("the buffered second layer is returned") {
-            REQUIRE(res.gcode == layer2);
-        }
+        THEN("the buffered second layer is returned") { REQUIRE(res.gcode.equals(layer2)); }
     }
 }
 

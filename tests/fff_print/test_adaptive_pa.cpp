@@ -9,6 +9,12 @@
 
 using namespace Slic3r; // AdaptivePAProcessor
 
+// Convert explicitly at the test boundary; production passes keep chunk ownership.
+static std::string process_layer(AdaptivePAProcessor& processor, std::string_view text)
+{
+    return processor.process_layer(GCodeString(text)).to_string();
+}
+
 // PchipInterpolatorHelper and AdaptivePAInterpolator live in the global namespace.
 
 // A valid model: 2 accelerations (5000/10000) x 2 flow rates (0.5/1.0 mm^3/s).
@@ -129,6 +135,41 @@ SCENARIO("AdaptivePAInterpolator returns the value for a single acceleration", "
 
 // --- Scope: AdaptivePAProcessor ------------------------------------------------
 
+TEST_CASE("AdaptivePA transfers unchanged layer blocks and normalizes the final newline", "[AdaptivePA][GCodeString]")
+{
+    FullPrintConfig config = FullPrintConfig::defaults();
+    GCode           generator;
+    generator.apply_print_config(config);
+    generator.writer().set_extruders({0});
+    generator.writer().set_extruder(0);
+    AdaptivePAProcessor processor(generator, {0});
+    GCodeString         input;
+    const std::string   line = "G1 X10 Y20 E0.1\r\n";
+    std::string         expected;
+    for (size_t i = 0; i < 40000; ++i) {
+        input.append(line);
+        expected += line;
+    }
+    const char* first = nullptr;
+    input.for_each_block([&](const char* data, size_t) {
+        if (!first)
+            first = data;
+    });
+    auto        output   = processor.process_layer(std::move(input));
+    const char* returned = nullptr;
+    output.for_each_block([&](const char* data, size_t) {
+        if (!returned)
+            returned = data;
+    });
+    REQUIRE(input.empty());
+    REQUIRE(output.equals(expected));
+    REQUIRE(returned == first);
+    auto unterminated = processor.process_layer(GCodeString("G1 F600\r\nG1 X1 Y2 E0.1"));
+    REQUIRE(unterminated.equals("G1 F600\r\nG1 X1 Y2 E0.1\n"));
+    auto malformed = processor.process_layer(GCodeString("G1 F600\n; PA_CHANGE:invalid\nG1 X2 Y3 E0.1"));
+    REQUIRE(malformed.equals("G1 F600\nG1 X2 Y3 E0.1\n"));
+}
+
 // Build a GCode + AdaptivePAProcessor with adaptive PA enabled for tool 0, using the
 // given model CSV, then hand the processor to a callback (GCode must outlive it).
 template <typename Fn>
@@ -150,16 +191,25 @@ static void with_processor(const std::string &model, double fallback_pa, Fn &&fn
     fn(proc);
 }
 
+TEST_CASE("AdaptivePA retains feedrate state across an unchanged layer", "[AdaptivePA][GCodeString]")
+{
+    with_processor(kModelCSV, 0.03, [](AdaptivePAProcessor& processor) {
+        auto unchanged = processor.process_layer(GCodeString("G1 F6000\nG1 X10 Y0 E0.1\n"));
+        REQUIRE(unchanged.equals("G1 F6000\nG1 X10 Y0 E0.1\n"));
+        auto changed = processor.process_layer(GCodeString("; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\nG1 X20 Y0 E0.1\n"));
+        REQUIRE(changed.to_string().find("M900 K0.05") != std::string::npos);
+    });
+}
+
 SCENARIO("AdaptivePAProcessor injects the correct pressure advance on PA_CHANGE", "[AdaptivePA]") {
     GIVEN("a processor with a valid model and a PA_CHANGE-tagged layer") {
         with_processor(kModelCSV, 0.05, [](Slic3r::AdaptivePAProcessor &proc) {
             WHEN("a tagged layer is processed") {
                 // MM3MM:0.005 x 100mm/s = 0.5 mm^3/s, the model's first flow node ->
                 // predicted PA = 0.05 at accel 5000.
-                std::string out = proc.process_layer(
-                    "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
-                    "G1 F6000\n"
-                    "G1 X10 Y0 E1\n");
+                std::string out = process_layer(proc, "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
+                                                      "G1 F6000\n"
+                                                      "G1 X10 Y0 E1\n");
 
                 THEN("M900 K0.05 is injected (not just any M900)") {
                     REQUIRE(out.find("M900 K0.05") != std::string::npos);
@@ -173,13 +223,12 @@ SCENARIO("AdaptivePAProcessor suppresses duplicate pressure advance", "[Adaptive
     GIVEN("a processor and two identical PA_CHANGE tags") {
         with_processor(kModelCSV, 0.05, [](Slic3r::AdaptivePAProcessor &proc) {
             WHEN("two identical PA_CHANGE tags are processed") {
-                std::string out = proc.process_layer(
-                    "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
-                    "G1 F6000\n"
-                    "G1 X10 Y0 E1\n"
-                    "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
-                    "G1 F6000\n"
-                    "G1 X20 Y0 E1\n");
+                std::string out = process_layer(proc, "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
+                                                      "G1 F6000\n"
+                                                      "G1 X10 Y0 E1\n"
+                                                      "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
+                                                      "G1 F6000\n"
+                                                      "G1 X20 Y0 E1\n");
 
                 THEN("only one pressure-advance command is emitted") {
                     size_t first = out.find("M900 K");
@@ -195,10 +244,9 @@ SCENARIO("AdaptivePAProcessor falls back to the default pressure advance on bad 
     GIVEN("a processor whose model fails to parse") {
         with_processor("abc,0.5,5000\n", 0.03, [](Slic3r::AdaptivePAProcessor &proc) {
             WHEN("a tagged layer is processed") {
-                std::string out = proc.process_layer(
-                    "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
-                    "G1 F6000\n"
-                    "G1 X10 Y0 E1\n");
+                std::string out = process_layer(proc, "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:0 RC:0 OV:0\n"
+                                                      "G1 F6000\n"
+                                                      "G1 X10 Y0 E1\n");
 
                 THEN("the fallback pressure_advance (0.03) is used, distinct from the model value") {
                     REQUIRE(out.find("M900 K0.03") != std::string::npos);
@@ -212,10 +260,9 @@ SCENARIO("AdaptivePAProcessor uses the bridge PA override", "[AdaptivePA]") {
     GIVEN("a processor and a BR:1 (bridge) PA_CHANGE tag") {
         with_processor(kModelCSV, 0.05, [](Slic3r::AdaptivePAProcessor &proc) {
             WHEN("a bridge-tagged layer is processed") {
-                std::string out = proc.process_layer(
-                    "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:1 RC:0 OV:0\n"
-                    "G1 F6000\n"
-                    "G1 X10 Y0 E1\n");
+                std::string out = process_layer(proc, "; PA_CHANGE:T0 MM3MM:0.005 ACCEL:5000 BR:1 RC:0 OV:0\n"
+                                                      "G1 F6000\n"
+                                                      "G1 X10 Y0 E1\n");
 
                 THEN("the adaptive_pressure_advance_bridges value (0.09) is used") {
                     REQUIRE(out.find("M900 K0.09") != std::string::npos);

@@ -7665,8 +7665,20 @@ bool is_machine_flow_variant_option(const std::string &key)
 
 size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigned int filament_id)
 {
-    const ConfigOptionEnumsGeneric* volume_types = enums_option(config, "filament_volume_type");
-    const ConfigOptionStrings*      flow_support = strings_option(config, flow_support_key(domain));
+    // Cache only immutable option names; configuration values are read on every call.
+    static const std::string volume_type_key("filament_volume_type");
+    static const std::string filament_support_key("filament_flow_support");
+    static const std::string process_support_key("process_flow_support");
+    static const std::string printer_support_key("printer_flow_support");
+    static const std::string step_size_key("filament_flow_step_size");
+    const std::string& support_key = domain == ConfigFlowDomain::Filament ? filament_support_key :
+                                     domain == ConfigFlowDomain::Process ? process_support_key : printer_support_key;
+    const ConfigOption* volume_option = config.option(volume_type_key);
+    const ConfigOptionEnumsGeneric* volume_types = volume_option != nullptr && volume_option->type() == coEnums ?
+        static_cast<const ConfigOptionEnumsGeneric*>(volume_option) : nullptr;
+    const ConfigOption* support_option = config.option(support_key);
+    const ConfigOptionStrings* flow_support = support_option != nullptr && support_option->type() == coStrings ?
+        static_cast<const ConfigOptionStrings*>(support_option) : nullptr;
 
     switch (domain) {
     case ConfigFlowDomain::Process:
@@ -7681,7 +7693,9 @@ size_t get_config_idx(const ConfigBase &config, ConfigFlowDomain domain, unsigne
         return flow_variant_index(flow_support->values, flow_type);
     }
     case ConfigFlowDomain::Filament: {
-        const ConfigOptionInts* step_sizes = ints_option(config, "filament_flow_step_size");
+        const ConfigOption* step_option = config.option(step_size_key);
+        const ConfigOptionInts* step_sizes = step_option != nullptr && step_option->type() == coInts ?
+            static_cast<const ConfigOptionInts*>(step_option) : nullptr;
         if (step_sizes == nullptr || step_sizes->values.empty())
             return filament_id;
 

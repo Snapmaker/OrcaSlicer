@@ -8,6 +8,11 @@ add_executable(${_TEST_NAME}_tests
 	test_flow.cpp
 	test_gcode.cpp
 	test_gcodewriter.cpp
+	test_gcode_instance_names.cpp
+	test_gcode_instance_name_cache.cpp
+	test_seamplacer.cpp
+	test_nul_compat.cpp
+	test_gcode_arena_consumers.cpp
 	test_model.cpp
 	test_print.cpp
 	test_printgcode.cpp

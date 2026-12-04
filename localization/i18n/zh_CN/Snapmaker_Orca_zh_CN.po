@@ -16083,6 +16083,10 @@ msgid "The project supports up to %d filament. Extra filaments will be discarded
 msgid_plural "The project supports up to %d filaments. Extra filaments will be discarded."
 msgstr[0] "项目最多支持 %d 卷耗材，多余的将被丢弃。"
 
+#, c-format, boost-format
+msgid "The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."
+msgstr "项目最多支持%d卷物理耗材丝或最多支持%d种混色，多余的将被舍弃。"
+
 msgid "Texture Import Warning"
 msgstr "纹理导入警告"
 

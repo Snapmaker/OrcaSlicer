@@ -79,10 +79,13 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
         return create_scaled_bitmap2(bmp_name_in, cache, win, px_cnt, grayscale, resize, array_new_color);
     }
     unsigned int width = 0;
-    // win may be null (the default UiAppearance exposes no mainframe): fall back
-// to raw pixels for the DIP conversion.
-    unsigned int height =
-        static_cast<unsigned int>((win ? win->FromDIP(px_cnt) : px_cnt) + 0.5f);
+    // win may be null while the main frame is still under construction (the
+    // default UiAppearance exposes no mainframe yet). Keep the DIP conversion
+    // in that case as well: wx's static FromDIP overload falls back to the
+    // screen DPI for a null window, matching the pre-extraction behaviour.
+    unsigned int height = static_cast<unsigned int>(
+        (win ? win->FromDIP(px_cnt)
+             : wxWindowBase::FromDIP(px_cnt, nullptr)) + 0.5f);
 
     std::string bmp_name = bmp_name_in;
     boost::replace_last(bmp_name, ".png", "");
@@ -96,7 +99,7 @@ wxBitmap create_scaled_bitmap(  const std::string& bmp_name_in,
     // Try loading an SVG first, then PNG if SVG was not found:
     wxBitmap *bmp = cache.load_svg(bmp_name, width, height, grayscale, dark_mode, new_color, resize ? em_unit(win) * 0.1f : 0.f);
     if (bmp == nullptr) {
-        bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? (win ? win->FromDIP(10) : 10) * 0.1f : 0.f);
+        bmp = cache.load_png(bmp_name, width, height, grayscale, resize ? (win ? win->FromDIP(10) : wxWindowBase::FromDIP(10, nullptr)) * 0.1f : 0.f);
     }
 
     if (bmp == nullptr) {
@@ -120,8 +123,9 @@ wxBitmap create_scaled_bitmap2(const std::string& bmp_name_in, Slic3r::GUI::Bitm
     const std::vector<std::string>& array_new_color/* = vector<std::string>()*/) // color witch will used instead of orange
 {
     unsigned int width = 0;
-    unsigned int height =
-        static_cast<unsigned int>((win ? win->FromDIP(px_cnt) : px_cnt) + 0.5f);
+    unsigned int height = static_cast<unsigned int>(
+        (win ? win->FromDIP(px_cnt)
+             : wxWindowBase::FromDIP(px_cnt, nullptr)) + 0.5f);
 
     std::string bmp_name = bmp_name_in;
     boost::replace_last(bmp_name, ".png", "");
@@ -154,7 +158,10 @@ ScalableBitmap::ScalableBitmap( wxWindow *parent,
     m_bmp = create_scaled_bitmap(icon_name, parent, px_cnt, m_grayscale, std::string(), false, resize, bitmap2, new_color);
     if (px_cnt == 0) {
         m_px_cnt = m_bmp.GetHeight(); // scale
-        unsigned int height = (unsigned int) (parent->FromDIP(m_px_cnt) + 0.5f);
+        // parent may be null (e.g. pre-loading a bitmap before the owning
+        // control exists): wx's static FromDIP overload falls back to the
+        // screen DPI instead of dereferencing the null window.
+        unsigned int height = (unsigned int) (wxWindowBase::FromDIP(m_px_cnt, parent) + 0.5f);
         if (height != GetBmpHeight())
             msw_rescale();
     }

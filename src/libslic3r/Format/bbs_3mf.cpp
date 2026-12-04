@@ -18,6 +18,7 @@
 #include <limits>
 #include <stdexcept>
 #include <iomanip>
+#include <algorithm>
 #include <set>
 
 #include <boost/assign.hpp>
@@ -487,6 +488,29 @@ int bbs_get_attribute_value_int(const char** attributes, unsigned int attributes
     return value;
 }
 
+// p1 of a <triangle> whose color is in the object's group (no pid, or the object's pid), else -1
+static int triangle_p1(const char** attributes, unsigned int attributes_size, int object_pid)
+{
+    const char* p1 = bbs_get_attribute_value_charptr(attributes, attributes_size, P1_ATTR);
+    if (p1 == nullptr)
+        return -1;
+    if (bbs_get_attribute_value_charptr(attributes, attributes_size, PID_ATTR) != nullptr &&
+        bbs_get_attribute_value_int(attributes, attributes_size, PID_ATTR) != object_pid)
+        return -1;
+    return atoi(p1);
+}
+
+// paint_color of a whole, unsplit triangle in one filament (TriangleSelector serialization: 4, 8, 0C, 1C ...).
+// shortcut: filaments 1..17 only (one nibble after C); higher ones are left unpainted and print with the object's filament.
+static std::string whole_triangle_paint(int extruder)
+{
+    static constexpr const char* hex = "0123456789ABCDEF";
+    if (extruder == 1) return "4";
+    if (extruder == 2) return "8";
+    if (extruder >= 3 && extruder <= 17) return std::string(1, hex[extruder - 3]) + "C";
+    return {};
+}
+
 bool bbs_get_attribute_value_bool(const char** attributes, unsigned int attributes_size, const char* attribute_key)
 {
     const char* text = bbs_get_attribute_value_charptr(attributes, attributes_size, attribute_key);
@@ -786,7 +810,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             int         pindex{0};
             // p1 shared by all triangles of the object, -1 if none, -2 if they differ (OpenSCAD colors per triangle)
             int         triangles_p1{-1};
+            // per triangle: p1 of the triangle (same pid as the object) or -1, kept to paint mixed objects (triangles_p1 == -2)
+            std::vector<int> triangle_color;
             int color_index() const { return triangles_p1 >= 0 ? triangles_p1 : pindex; }
+            int triangle_color_index(size_t i) const { return i < triangle_color.size() && triangle_color[i] >= 0 ? triangle_color[i] : pindex; }
+            // color of the object itself: for a mixed object the one most of its triangles carry, the rest get painted
+            int base_color_index() const {
+                if (triangles_p1 != -2 || triangle_color.empty())
+                    return color_index();
+                std::map<int, size_t> count;
+                for (size_t i = 0; i < triangle_color.size(); ++i)
+                    ++count[triangle_color_index(i)];
+                return std::max_element(count.begin(), count.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+            }
             //bool is_model_object;
 
             CurrentObject() { reset(); }
@@ -803,6 +839,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 pid = -1;
                 pindex = 0;
                 triangles_p1 = -1;
+                triangle_color.clear();
             }
         };
 
@@ -2004,8 +2041,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Only colors some object points to get a filament, so an unused entry (e.g. OpenSCAD's
         // "Default" color at index 0) does not take filament 1.
         std::set<std::pair<int, int>> used_colors;
-        for (const auto& obj : m_current_objects)
-            used_colors.insert({obj.second.pid, obj.second.color_index()});
+        for (const auto& obj : m_current_objects) {
+            // an object whose triangles carry different colors uses each of them, and its pindex only if a triangle has no p1
+            if (obj.second.triangles_p1 == -2 && !obj.second.triangle_color.empty())
+                for (size_t i = 0; i < obj.second.triangle_color.size(); ++i)
+                    used_colors.insert({obj.second.pid, obj.second.triangle_color_index(i)});
+            else
+                used_colors.insert({obj.second.pid, obj.second.color_index()});
+        }
         int extruder_id = 0;
         for (auto group_iter = m_group_id_to_color.begin(); group_iter != m_group_id_to_color.end(); ++group_iter) {
             if (used_colors.count(group_iter->first) == 0)
@@ -2115,7 +2158,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volumes.emplace_back(object_id.second);
                 }
 
-                IdToCurrentObjectMap::const_iterator current_object = m_current_objects.find(object.first);
+                IdToCurrentObjectMap::iterator current_object = m_current_objects.find(object.first);
                 if (current_object != m_current_objects.end()) {
                     // get name
                     if (!current_object->second.name.empty())
@@ -2124,9 +2167,20 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         model_object->name = "Object_"+std::to_string(object.second+1);
 
                     // get color
-                    auto extruder_itor = color_group_id_to_extruder_id_map.find({current_object->second.pid, current_object->second.color_index()});
+                    auto extruder_itor = color_group_id_to_extruder_id_map.find({current_object->second.pid, current_object->second.base_color_index()});
                     if (extruder_itor != color_group_id_to_extruder_id_map.end()) {
                         model_object->config.set_key_value("extruder", new ConfigOptionInt(extruder_itor->second));
+                        // OpenSCAD writes one object with a color per triangle (p1): paint the triangles whose filament
+                        // differs from the object's, unless the file already painted them
+                        CurrentObject& co = current_object->second;
+                        if (co.triangles_p1 == -2 && co.triangle_color.size() == co.geometry.triangles.size()) {
+                            for (size_t i = 0; i < co.triangle_color.size(); ++i) {
+                                auto it = color_group_id_to_extruder_id_map.find({co.pid, co.triangle_color_index(i)});
+                                if (it != color_group_id_to_extruder_id_map.end() && it->second != extruder_itor->second &&
+                                    i < co.geometry.mmu_segmentation.size() && co.geometry.mmu_segmentation[i].empty())
+                                    co.geometry.mmu_segmentation[i] = whole_triangle_paint(it->second);
+                            }
+                        }
                     }
                 }
 
@@ -3725,6 +3779,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 int         idx = p1 == nullptr ? -1 : pid == m_curr_object->pid ? atoi(p1) : -2;
                 m_curr_object->triangles_p1 = (m_curr_object->geometry.triangles.empty() || m_curr_object->triangles_p1 == idx) ? idx : -2;
             }
+            if (m_curr_object->pid >= 0)
+                m_curr_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, m_curr_object->pid));
             m_curr_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
                 bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),
@@ -5395,6 +5451,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 int         idx = p1 == nullptr ? -1 : pid == current_object->pid ? atoi(p1) : -2;
                 current_object->triangles_p1 = (current_object->geometry.triangles.empty() || current_object->triangles_p1 == idx) ? idx : -2;
             }
+            if (current_object->pid >= 0)
+                current_object->triangle_color.push_back(triangle_p1(attributes, num_attributes, current_object->pid));
             current_object->geometry.triangles.emplace_back(
                 bbs_get_attribute_value_int(attributes, num_attributes, V1_ATTR),
                 bbs_get_attribute_value_int(attributes, num_attributes, V2_ATTR),

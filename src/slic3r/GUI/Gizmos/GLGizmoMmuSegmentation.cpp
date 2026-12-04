@@ -1409,9 +1409,6 @@ void GLGizmoMmuSegmentation::remap_filament_assignments()
             continue;
 
         state_map[src_state] = static_cast<EnforcerBlockerType>(dst_state);
-        if (src_state == 1)
-            state_map[0] = static_cast<EnforcerBlockerType>(dst_state);
-
         any_change = true;
     }
     if (!any_change)
@@ -1421,24 +1418,106 @@ void GLGizmoMmuSegmentation::remap_filament_assignments()
                                   "Remap filament assignments",
                                   UndoRedo::SnapshotType::GizmoAction);
 
-    bool updated = false;
-    int idx = -1;
     ModelObject* mo = m_c->selection_info()->model_object();
     if (!mo) return;
 
+    // Map an extruder id through the remap table, which is indexed by display
+    // position. Ids that are not displayed (e.g. virtual mixed filaments) are
+    // returned unchanged.
+    auto remap_extruder_id = [this](int extruder_id) -> int {
+        if (extruder_id <= 0)
+            return extruder_id;
+        const auto it = std::find(m_display_filament_ids.begin(), m_display_filament_ids.end(),
+                                  static_cast<unsigned int>(extruder_id));
+        if (it == m_display_filament_ids.end())
+            return extruder_id;
+        const size_t pos = size_t(it - m_display_filament_ids.begin());
+        if (pos >= m_extruder_remap.size())
+            return extruder_id;
+        const size_t dst_pos = m_extruder_remap[pos];
+        if (dst_pos >= m_display_filament_ids.size())
+            return extruder_id;
+        return int(m_display_filament_ids[dst_pos]);
+    };
+
+    // Does the remap change any painted triangle? Checked against the stored
+    // facet data before remapping, so the success message below only fires
+    // when the remap visibly changed something.
+    bool paint_changed = false;
+    for (const ModelVolume* mv : mo->volumes) {
+        if (!mv->is_model_part())
+            continue;
+        const auto &used_states = mv->mmu_segmentation_facets.get_data().used_states;
+        for (size_t s = size_t(EnforcerBlockerType::Extruder1); s < used_states.size() && s <= MAX_EBT; ++s) {
+            if (used_states[s] && state_map[s] != static_cast<EnforcerBlockerType>(s)) {
+                paint_changed = true;
+                break;
+            }
+        }
+        if (paint_changed)
+            break;
+    }
+
+    // Pre-read the object's extruder once. ModelVolume::extruder_id() falls
+    // back to the object config, and the loop below rewrites it, so re-reading
+    // it mid-loop would resolve inheriting volumes against the just-written
+    // value. An absent/zero object extruder means "default", which the model
+    // resolves as physical filament 1.
+    const ConfigOption* obj_opt      = mo->config.option("extruder");
+    const int           orig_obj_eid = (obj_opt ? obj_opt->getInt() : 0);
+    const int           eff_obj_eid  = (orig_obj_eid > 0) ? orig_obj_eid : 1;
+    const int           new_obj_eid  = remap_extruder_id(eff_obj_eid);
+    bool volume_extruder_changed = false;
+    if (new_obj_eid != eff_obj_eid) {
+        // Remap the object-level filament independently of the volume loop: in
+        // multi-part objects where every volume owns its own extruder, no volume
+        // inherits from the object, so the parent row would otherwise keep its
+        // stale filament.
+        mo->config.set("extruder", new_obj_eid);
+        volume_extruder_changed = true;
+    }
+
+    bool updated = false;
+    int idx = -1;
     for (ModelVolume* mv : mo->volumes) {
         if (!mv->is_model_part()) continue;
         ++idx;
         TriangleSelectorGUI* ts = m_triangle_selectors[idx].get();
         if (!ts) continue;
+
+        // Remap painted triangles. State NONE (0) is deliberately left alone:
+        // it means "use the volume's extruder", and the volume extruder is
+        // remapped below, so unpainted triangles follow the remap without
+        // being painted.
         ts->remap_triangle_state(state_map);
         ts->request_update_render_data(true);
+
+        // Remap the volume's own extruder assignment (per-part colours).
+        // Volumes without their own extruder inherit the object's, which was
+        // already remapped above.
+        const ConfigOption* vol_opt = mv->config.option("extruder");
+        if (vol_opt != nullptr && vol_opt->getInt() != 0) {
+            const int new_eid = remap_extruder_id(vol_opt->getInt());
+            if (new_eid != vol_opt->getInt()) {
+                mv->config.set("extruder", new_eid);
+                volume_extruder_changed = true;
+            }
+        }
+        if (idx < int(m_volumes_extruder_idxs.size()))
+            m_volumes_extruder_idxs[idx] = mv->extruder_id();
         updated = true;
     }
 
     if (updated) {
-        wxGetApp().plater()->get_notification_manager()->push_notification(
-            _L("Filament remapping finished.").ToStdString());
+        if (volume_extruder_changed) {
+            // Refresh the paint colours (state NONE renders the volume's
+            // extruder colour) and the object list's extruder column.
+            this->update_triangle_selectors_colors();
+            wxGetApp().obj_list()->update_objects_list_filament_column(size_t(std::max(wxGetApp().filaments_cnt(), 0)));
+        }
+        if (paint_changed || volume_extruder_changed)
+            wxGetApp().plater()->get_notification_manager()->push_notification(
+                _L("Filament remapping finished.").ToStdString());
         update_model_object();
         m_parent.set_as_dirty();
     }

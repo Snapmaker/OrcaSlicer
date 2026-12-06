@@ -1369,10 +1369,18 @@ static inline void compute_local_z_gradient_component_heights(int mix_b_percent,
     const double pct_a = 1.0 - pct_b;
     const double lo    = std::max<double>(0.01, lower_bound);
     const double hi    = std::max<double>(lo, upper_bound);
-    // Preserve the requested ratio at the target cycle height. The pass planner
-    // applies the height bounds later; adding lo to each component biases the mix toward 50/50.
-    h_a = pct_a * (lo + hi);
-    h_b = pct_b * (lo + hi);
+    // Preserve the requested ratio at the target cycle height; adding lo to each
+    // component biases the mix toward 50/50 (GH #614). The pass planner does
+    // bound the final pass heights, but it scores its candidates against the
+    // ratio these heights imply — so clamp each component into [lo, hi] here,
+    // making the requested ratio the closest achievable one. At extreme mixes
+    // the proportional heights fall outside the per-sublayer bounds (e.g. 10/90
+    // gives h_a = 0.02 with the default bounds lo = 0.04, hi = 0.16, an
+    // unachievable 10% target); clamped, 10/90 requests 20% instead. Mixes
+    // from 20/80 to 80/20 are unaffected.
+    const double cycle_h = lo + hi;
+    h_a = std::clamp(pct_a * cycle_h, lo, hi);
+    h_b = std::clamp(pct_b * cycle_h, lo, hi);
 }
 
 static bool choose_local_z_start_with_component_a(const std::vector<double> &pass_heights,

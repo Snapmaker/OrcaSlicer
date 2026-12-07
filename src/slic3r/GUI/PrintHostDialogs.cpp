@@ -153,20 +153,14 @@ void PrintHostSendDialog::init()
         return true;
     };
 
-    // TextInput always uses wxTE_PROCESS_ENTER, which stops Enter from activating the
-    // dialog default button. Bind Enter to the same path as Upload so Win/Linux/macOS
-    // keep the previous wxTextCtrl "press Enter to upload" behavior.
-    auto do_upload = [this, validate_path]() {
+    auto* btn_ok = add_button(wxID_OK, true, _L("Upload"));
+    btn_ok->Bind(wxEVT_BUTTON, [this, validate_path](wxCommandEvent&) {
         sentryReportLog(SENTRY_LOG_TRACE, BP_UPLOAD, BP_UPLOAD);
         if (validate_path(txt_filename->GetValue())) {
             post_upload_action = PrintHostPostUploadAction::None;
             EndDialog(wxID_OK);
         }
-    };
-
-    auto* btn_ok = add_button(wxID_OK, true, _L("Upload"));
-    btn_ok->Bind(wxEVT_BUTTON, [do_upload](wxCommandEvent&) { do_upload(); });
-    txt_filename->Bind(wxEVT_TEXT_ENTER, [do_upload](wxCommandEvent&) { do_upload(); });
+    });
     txt_filename->GetTextCtrl()->SetFocus();
     
     // if (post_actions.has(PrintHostPostUploadAction::QueuePrint)) {
@@ -906,17 +900,13 @@ void ElegooPrintHostSendDialog::init() {
         return true;
     };
 
-    // TextInput always uses wxTE_PROCESS_ENTER; keep Enter == Upload like the old wxTextCtrl.
-    auto do_upload = [this, validate_path]() {
+    auto* btn_ok = add_button(wxID_OK, true, _L("Upload"));
+    btn_ok->Bind(wxEVT_BUTTON, [this, validate_path](wxCommandEvent&) {
         if (validate_path(txt_filename->GetValue())) {
             // post_upload_action = PrintHostPostUploadAction::None;
             EndDialog(wxID_OK);
         }
-    };
-
-    auto* btn_ok = add_button(wxID_OK, true, _L("Upload"));
-    btn_ok->Bind(wxEVT_BUTTON, [do_upload](wxCommandEvent&) { do_upload(); });
-    txt_filename->Bind(wxEVT_TEXT_ENTER, [do_upload](wxCommandEvent&) { do_upload(); });
+    });
     txt_filename->GetTextCtrl()->SetFocus();
 
     add_button(wxID_CANCEL, false, _L("Cancel"));

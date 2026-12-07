@@ -4061,7 +4061,8 @@ std::string GCode::placeholder_parser_process(const std::string&   name,
 
     try {
         ppi.update_from_gcodewriter(m_writer);
-        std::string output = ppi.parser.process(templ, current_extruder_id, &process_config_override, &ppi.output_config, &ppi.context);
+        std::string output = ppi.parser.process_gcode(templ, current_extruder_id, &process_config_override, &ppi.output_config,
+                                                      &ppi.context);
         ppi.validate_output_vector_variables();
 
         if (const std::vector<double>& pos = ppi.opt_position->values; ppi.position != pos) {
@@ -4082,9 +4083,6 @@ std::string GCode::placeholder_parser_process(const std::string&   name,
             }
         }
 
-        // A placeholder may itself expand to text containing a NUL.
-        if (const auto nul = output.find('\0'); nul != std::string::npos)
-            output.resize(nul);
         return output;
     } catch (std::runtime_error& err) {
         // Collect the names of failed template substitutions for error reporting.

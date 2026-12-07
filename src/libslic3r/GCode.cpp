@@ -4082,6 +4082,9 @@ std::string GCode::placeholder_parser_process(const std::string&   name,
             }
         }
 
+        // A placeholder may itself expand to text containing a NUL.
+        if (const auto nul = output.find('\0'); nul != std::string::npos)
+            output.resize(nul);
         return output;
     } catch (std::runtime_error& err) {
         // Collect the names of failed template substitutions for error reporting.
@@ -5157,8 +5160,8 @@ static std::string emit_custom_gcode_per_print_z(GCode&                   gcodeg
             gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code) + "\n";
             if (gcode_type == CustomGCode::Template) // Template Custom Gcode
                 gcode += gcodegen.placeholder_parser_process("template_custom_gcode", config.template_custom_gcode, current_extruder_id);
-            else // custom Gcode
-                gcode += custom_gcode->extra;
+            else // Raw per-height script, stored with the model rather than in the print config.
+                gcode.append(custom_gcode->extra, 0, custom_gcode->extra.find('\0'));
         }
         gcode += "\n";
 #if 0
@@ -5325,18 +5328,17 @@ const std::string& GCode::cached_instance_name(const PrintObject* object, size_t
     return found->second;
 }
 
-
-GCodeString GCode::generate_skirt(const Print&                     print,
-                                  const ExtrusionEntityCollection& skirt,
-                                  const Point&                     offset,
-                                  const float                      skirt_start_angle,
-                                  const LayerTools&                layer_tools,
-                                  const Layer&                     layer,
-                                  unsigned int                     extruder_id,
-                                  std::vector<coordf_t>&           skirt_done)
+void GCode::generate_skirt(GCodeString&                     gcode,
+                           const Print&                     print,
+                           const ExtrusionEntityCollection& skirt,
+                           const Point&                     offset,
+                           float                            skirt_start_angle,
+                           const LayerTools&                layer_tools,
+                           const Layer&                     layer,
+                           unsigned int                     extruder_id,
+                           std::vector<coordf_t>&           skirt_done)
 {
-    bool        first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
-    GCodeString gcode(m_gcode_arena);
+    const bool first_layer = (layer.id() == 0 && abs(layer.bottom_z()) < EPSILON);
     // Extrude skirt at the print_z of the raft layers and normal object layers
     // not at the print_z of the interlaced support material layers.
     // Map from extruder ID to <begin, end> index of skirt loops to be extruded with that extruder.
@@ -5387,7 +5389,6 @@ GCodeString GCode::generate_skirt(const Print&                     print,
         if (first_layer && loops.first == 0)
             m_avoid_crossing_perimeters.disable_once();
     }
-    return gcode;
 }
 
 // In sequential mode, process_layer is called once per each object and its copy,
@@ -6699,8 +6700,8 @@ LayerResult GCode::process_layer(const Print& print,
     // Extrude the skirt, brim, support, perimeters, infill ordered by the extruders.
     for (unsigned int extruder_id : layer_extruders) {
         if (print.config().skirt_type == stCombined && !print.skirt().empty())
-            gcode += generate_skirt(print, print.skirt(), Point(0, 0), layer.object()->config().skirt_start_angle, layer_tools, layer,
-                                    extruder_id, m_skirt_done);
+            generate_skirt(gcode, print, print.skirt(), Point(0, 0), layer.object()->config().skirt_start_angle, layer_tools, layer,
+                           extruder_id, m_skirt_done);
 
         GCodeString gcode_toolchange(m_gcode_arena);
         if (has_wipe_tower) {
@@ -6836,9 +6837,9 @@ LayerResult GCode::process_layer(const Print& print,
                 LayerTools object_skirt_tools = layer_tools;
                 object_skirt_tools.extruders.assign(1, extruder_id);
                 object_skirt_tools.has_skirt  = true;
-                gcode += generate_skirt(print, instance_to_print.print_object.object_skirt(), offset,
-                                        instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, layer, extruder_id,
-                                        object_skirt_done);
+                generate_skirt(gcode, print, instance_to_print.print_object.object_skirt(), offset,
+                               instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, layer, extruder_id,
+                               object_skirt_done);
             }
         }
 
@@ -6867,9 +6868,9 @@ LayerResult GCode::process_layer(const Print& print,
                     LayerTools object_skirt_tools = layer_tools;
                     object_skirt_tools.extruders.assign(1, extruder_id);
                     object_skirt_tools.has_skirt  = true;
-                    gcode += generate_skirt(print, instance_to_print.print_object.object_skirt(), offset,
-                                            instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, layer, extruder_id,
-                                            object_skirt_done);
+                    generate_skirt(gcode, print, instance_to_print.print_object.object_skirt(), offset,
+                                   instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, layer, extruder_id,
+                                   object_skirt_done);
                 }
 
                 const auto&         inst           = instance_to_print.print_object.instances()[instance_to_print.instance_id];
@@ -7907,10 +7908,28 @@ void GCode::GCodeOutputStream::write(const char* what)
 void GCode::GCodeOutputStream::write(const char* what, size_t len)
 {
     if (what != nullptr) {
-        // writes string to file
-        fwrite(what, 1, len, this->f);
-        m_processor.process_buffer(what, len);
+        GCodeReader::GCodeLine scratch;
+        write_block(std::string_view(what, len), scratch);
     }
+}
+
+void GCode::GCodeOutputStream::write_block(std::string_view text, GCodeReader::GCodeLine& scratch)
+{
+    // A generated line can also contain text from the model (e.g. an object name).
+    // Keep later lines intact and give the file and preview the same complete lines.
+    std::string cleaned;
+    if (auto nul = text.find('\0'); nul != std::string_view::npos) {
+        do {
+            cleaned.append(text.substr(0, nul));
+            const auto end = text.find_first_of("\r\n", nul);
+            text.remove_prefix(std::min(end, text.size()));
+            nul = text.find('\0');
+        } while (nul != std::string_view::npos);
+        cleaned.append(text);
+        text = cleaned;
+    }
+    fwrite(text.data(), 1, text.size(), f);
+    m_processor.process_buffer(text, scratch);
 }
 
 void GCode::GCodeOutputStream::write(const GCodeString &what)
@@ -7918,14 +7937,7 @@ void GCode::GCodeOutputStream::write(const GCodeString &what)
     // Chunk boundaries of a GCodeString fall on line boundaries, therefore each block may be
     // written out and fed to the processor independently, with no intermediate flattening copy.
     GCodeReader::GCodeLine scratch;
-    bool parsing_stopped = false;
-    what.for_each_block([this, &scratch, &parsing_stopped](const char *data, size_t len) {
-        fwrite(data, 1, len, this->f);
-        if (!parsing_stopped) {
-            this->m_processor.process_buffer(std::string_view(data, len), scratch);
-            parsing_stopped = std::memchr(data, '\0', len) != nullptr;
-        }
-    });
+    what.for_each_block([this, &scratch](const char* data, size_t len) { write_block(std::string_view(data, len), scratch); });
 }
 
 void GCode::GCodeOutputStream::writeln(const std::string& what)

@@ -1,11 +1,58 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <algorithm>
+#include <iterator>
+#include "test_data.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/CoolingBuffer.hpp"
 #include "libslic3r/GCode/FanMover.hpp"
 #include "libslic3r/GCode/PressureEqualizer.hpp"
 #include "libslic3r/GCode/SpiralVase.hpp"
+#include "libslic3r/Utils.hpp"
 using namespace Slic3r;
+
+TEST_CASE("Export stops at a custom script NUL and resumes with the next script", "[NulCompatibility][GCodeExport]")
+{
+    const std::string setting = GENERATE("machine_start_gcode", "layer_change_gcode", "filament_end_gcode");
+    auto              config  = Test::default_print_config();
+    const std::string script  = std::string("G90\nG1 X137.25 Y7 F600") + '\0' + "\nG1 X138.5 Y7 F600\n{invalid_placeholder}";
+    if (setting == "filament_end_gcode")
+        config.set_key_value(setting, new ConfigOptionStrings{script});
+    else
+        config.set_key_value(setting, new ConfigOptionString(script));
+    config.set_key_value("machine_end_gcode", new ConfigOptionString("G90\nG1 X139.75 Y7 F600\n"));
+    Print print;
+    Model model;
+    Test::init_print({make_cube(2, 2, 0.4)}, print, model, config);
+    CHECK((setting == "filament_end_gcode" ? config.opt_string(setting, 0u) : config.opt_string(setting)) == script);
+    print.process();
+
+    namespace fs              = boost::filesystem;
+    const auto           path = fs::temp_directory_path() / fs::unique_path("nul-script-%%%%-%%%%.gcode");
+    ScopeGuard           cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+        fs::remove(path.string() + ".tmp", ec);
+    });
+    GCode                generator;
+    GCodeProcessorResult preview;
+    generator.do_export(&print, path.string().c_str(), &preview);
+    boost::nowide::ifstream file(path.string(), std::ios::binary);
+    REQUIRE(file.good());
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    CHECK(text.find('\0') == std::string::npos);
+    CHECK(text.find("\nG1 X137.25 Y7 F600\n") != std::string::npos);
+    CHECK(text.find("X138.5") == std::string::npos);
+    CHECK(text.find("\nG1 X139.75 Y7 F600\n") != std::string::npos);
+    const auto has_move = [&](float x) {
+        return std::any_of(preview.moves.begin(), preview.moves.end(), [x](const auto& move) { return move.position.x() == x; });
+    };
+    CHECK(has_move(137.25f));
+    CHECK_FALSE(has_move(138.5f));
+    CHECK(has_move(139.75f));
+}
 
 static std::string nul_layer(bool before_boundary, bool at_line_start, bool mid_number = false)
 {

@@ -23,6 +23,7 @@
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
+#include "Widgets/TextInput.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -43,7 +44,13 @@ static const char* CONFIG_KEY_STORAGE = "printhost_storage";
 PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUploadActions post_actions, const wxArrayString &groups, const wxArrayString& storage_paths, const wxArrayString& storage_names, bool switch_to_device_tab)
     : MsgDialog(static_cast<wxWindow*>(wxGetApp().mainframe), _L("Send G-code to printer host"), _L("Upload to Printer Host with the following filename:"), 0) // Set style = 0 to avoid default creation of the "OK" button. 
                                                                                                                                                                // All buttons will be added later in this constructor 
-    , txt_filename(new wxTextCtrl(this, wxID_ANY))
+    , txt_filename(new ::TextInput(this,
+                                   wxEmptyString,
+                                   wxEmptyString,
+                                   wxEmptyString,
+                                   wxDefaultPosition,
+                                   wxDefaultSize,
+                                   wxTE_PROCESS_ENTER))
     , combo_groups(!groups.IsEmpty() ? new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, groups, wxCB_READONLY) : nullptr)
     , combo_storage(storage_names.GetCount() > 1 ? new wxComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, storage_names, wxCB_READONLY) : nullptr)
     , post_upload_action(PrintHostPostUploadAction::None)
@@ -54,8 +61,10 @@ PrintHostSendDialog::PrintHostSendDialog(const fs::path &path, PrintHostPostUplo
     , m_storage_names(storage_names)
     , m_ori_file_path(path)
 {
+    // Match other filename editors (SavePresetDialog / SendToPrinter): keep a compact single-line height.
+    txt_filename->SetMinSize(wxSize(-1, FromDIP(32)));
 #ifdef __APPLE__
-    txt_filename->OSXDisableAllSmartSubstitutions();
+    txt_filename->GetTextCtrl()->OSXDisableAllSmartSubstitutions();
 #endif
 }
 void PrintHostSendDialog::init()
@@ -159,7 +168,7 @@ void PrintHostSendDialog::init()
             EndDialog(wxID_OK);
         }
     });
-    txt_filename->SetFocus();
+    txt_filename->GetTextCtrl()->SetFocus();
     
     // if (post_actions.has(PrintHostPostUploadAction::QueuePrint)) {
     //     auto* btn_print = add_button(wxID_ADD, false, _L("Upload to Queue"));
@@ -201,9 +210,11 @@ void PrintHostSendDialog::init()
     // and as a result the text is invisible with light mode
     // see https://github.com/prusa3d/PrusaSlicer/issues/4532
     // Workaround: Unselect text selection explicitly on kill focus
+    // TextInput rebroadcasts KILL_FOCUS from the inner wxTextCtrl with TextInput's id.
     txt_filename->Bind(wxEVT_KILL_FOCUS, [this](wxEvent& e) {
         e.Skip();
-        txt_filename->SetInsertionPoint(txt_filename->GetLastPosition());
+        wxTextCtrl* ctrl = txt_filename->GetTextCtrl();
+        ctrl->SetInsertionPoint(ctrl->GetLastPosition());
     }, txt_filename->GetId());
 #endif /* __linux__ */
 
@@ -211,8 +222,9 @@ void PrintHostSendDialog::init()
         // Another similar case where the function only works with EVT_SHOW + CallAfter,
         // this time on Mac.
         CallAfter([=]() {
-            txt_filename->SetInsertionPoint(0);
-            txt_filename->SetSelection(recent_path_len, recent_path_len + stem_len);
+            wxTextCtrl* ctrl = txt_filename->GetTextCtrl();
+            ctrl->SetInsertionPoint(0);
+            ctrl->SetSelection(recent_path_len, recent_path_len + stem_len);
         });
     });
 }
@@ -902,7 +914,7 @@ void ElegooPrintHostSendDialog::init() {
             EndDialog(wxID_OK);
         }
     });
-    txt_filename->SetFocus();
+    txt_filename->GetTextCtrl()->SetFocus();
 
     add_button(wxID_CANCEL, false, _L("Cancel"));
     finalize();
@@ -912,11 +924,13 @@ void ElegooPrintHostSendDialog::init() {
     // and as a result the text is invisible with light mode
     // see https://github.com/prusa3d/PrusaSlicer/issues/4532
     // Workaround: Unselect text selection explicitly on kill focus
+    // TextInput rebroadcasts KILL_FOCUS from the inner wxTextCtrl with TextInput's id.
     txt_filename->Bind(
         wxEVT_KILL_FOCUS,
         [this](wxEvent& e) {
             e.Skip();
-            txt_filename->SetInsertionPoint(txt_filename->GetLastPosition());
+            wxTextCtrl* ctrl = txt_filename->GetTextCtrl();
+            ctrl->SetInsertionPoint(ctrl->GetLastPosition());
         },
         txt_filename->GetId());
 #endif /* __linux__ */
@@ -925,8 +939,9 @@ void ElegooPrintHostSendDialog::init() {
         // Another similar case where the function only works with EVT_SHOW + CallAfter,
         // this time on Mac.
         CallAfter([=]() {
-            txt_filename->SetInsertionPoint(0);
-            txt_filename->SetSelection(recent_path_len, recent_path_len + stem_len);
+            wxTextCtrl* ctrl = txt_filename->GetTextCtrl();
+            ctrl->SetInsertionPoint(0);
+            ctrl->SetSelection(recent_path_len, recent_path_len + stem_len);
         });
     });
 }

@@ -45,6 +45,11 @@ resources/profiles/Snapmaker/machine/
 resources/profiles/Snapmaker/process/
 resources/profiles/Snapmaker.json
 
+# U1C conversion rules are mirrored from src/projectcore/3mf_engine/rules by the
+# sync_u1c_entry_assets target.
+resources/u1c/rules/u1_craft_migration.yaml
+resources/u1c/rules/orca_override_fields.json
+
 *.code-workspace
 deps_src/build/
 deps_src_github/

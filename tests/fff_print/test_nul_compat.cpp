@@ -88,6 +88,23 @@ TEST_CASE("A NUL in a placeholder preserves subsequent G-code and extruder state
     CHECK(std::none_of(preview.moves.begin(), preview.moves.end(), [](const auto& m) { return m.position.x() == 138.5f; }));
 }
 
+TEST_CASE("G-code config keeps later filament notes after a NUL in one note", "[NulCompatibility][GCodeExport]")
+{
+    const std::vector<std::string> notes{std::string("A") + '\0' + "tail", "B", "C", "D"};
+    auto                           config = Test::default_print_config();
+    config.set_key_value("filament_notes", new ConfigOptionStrings(notes));
+    Model model;
+    Print print;
+    Test::init_print({make_cube(2, 2, 0.4)}, print, model, config);
+    print.process();
+
+    GCodeProcessorResult preview;
+    const auto           text = export_with_preview(print, preview);
+    CHECK(text.find("\n; filament_notes = A;B;C;D\n") != std::string::npos);
+    CHECK(text.find('\0') == std::string::npos);
+    CHECK(print.full_print_config().option<ConfigOptionStrings>("filament_notes")->values == notes);
+}
+
 static std::string nul_layer(bool before_boundary, bool at_line_start, bool mid_number = false)
 {
     std::string prefix =

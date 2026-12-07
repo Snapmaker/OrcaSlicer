@@ -7171,6 +7171,22 @@ void GCode::apply_print_config(const PrintConfig& print_config)
 #endif
 }
 
+static std::string serialize_gcode_config_value(const ConfigOption& option)
+{
+    if (option.type() == coStrings) {
+        const auto& values = static_cast<const ConfigOptionStrings&>(option).values;
+        if (std::any_of(values.begin(), values.end(), [](const std::string& value) { return value.find('\0') != std::string::npos; })) {
+            // Stop at each field's NUL before adding quotes or separators between fields.
+            std::vector<std::string> printable;
+            printable.reserve(values.size());
+            for (const std::string& value : values)
+                printable.emplace_back(value.c_str());
+            return escape_strings_cstyle(printable);
+        }
+    }
+    return option.serialize();
+}
+
 static std::string serialize_gcode_config_option(const DynamicPrintConfig &config, const std::string &key)
 {
     if (key == "filament_flow_support" || key == "process_flow_support" || key == "printer_flow_support") {
@@ -7182,14 +7198,14 @@ static std::string serialize_gcode_config_option(const DynamicPrintConfig &confi
         for (size_t i = 0; i < support->values.size(); ++i) {
             if (i > 0)
                 serialized << ',';
-            serialized << support->values[i];
+            serialized << support->values[i].c_str();
         }
         return serialized.str();
     }
 
-    const ConfigOption *source = config.option(key);
-    if (source == nullptr || source->is_scalar() || !is_filament_flow_variant_option(key))
-        return config.opt_serialize(key);
+    const ConfigOption &source = *config.option(key);
+    if (source.is_scalar() || !is_filament_flow_variant_option(key))
+        return serialize_gcode_config_value(source);
 
     const auto *volume_types = config.option<ConfigOptionEnumsGeneric>("filament_volume_type");
     const auto *step_sizes   = config.option<ConfigOptionInts>("filament_flow_step_size");
@@ -7199,27 +7215,27 @@ static std::string serialize_gcode_config_option(const DynamicPrintConfig &confi
     else if (step_sizes != nullptr)
         filament_count = step_sizes->values.size();
     if (filament_count == 0)
-        return config.opt_serialize(key);
+        return serialize_gcode_config_value(source);
 
-    const auto *source_vector = static_cast<const ConfigOptionVectorBase *>(source);
+    const auto *source_vector = static_cast<const ConfigOptionVectorBase *>(&source);
     if (source_vector->empty())
-        return config.opt_serialize(key);
+        return serialize_gcode_config_value(source);
 
     std::vector<size_t> selected_indices;
     selected_indices.reserve(filament_count);
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const size_t index = get_config_idx(config, ConfigFlowDomain::Filament, unsigned(filament_id));
         if (index >= source_vector->size())
-            return config.opt_serialize(key);
+            return serialize_gcode_config_value(source);
         selected_indices.emplace_back(index);
     }
 
-    std::unique_ptr<ConfigOption> selected(source->clone());
+    std::unique_ptr<ConfigOption> selected(source.clone());
     auto *selected_vector = static_cast<ConfigOptionVectorBase *>(selected.get());
     selected_vector->resize(filament_count);
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id)
-        selected_vector->set_at(source, filament_id, selected_indices[filament_id]);
-    return selected->serialize();
+        selected_vector->set_at(&source, filament_id, selected_indices[filament_id]);
+    return serialize_gcode_config_value(*selected);
 }
 
 void GCode::append_full_config(const Print& print, std::string& str)
@@ -7238,7 +7254,7 @@ void GCode::append_full_config(const Print& print, std::string& str)
                    << dynamic_cast<const ConfigOptionFloats*>(cfg.option(key))->get_at(print.get_plate_index()) << "\n";
             }
             if (key == "extruder_colour")
-                ss << "; " << key << " = " << cfg.opt_serialize("filament_colour") << "\n";
+                ss << "; " << key << " = " << serialize_gcode_config_value(*cfg.option("filament_colour")) << "\n";
             else
                 ss << "; " << key << " = " << serialize_gcode_config_option(cfg, key) << "\n";
         }

@@ -87,6 +87,7 @@ class SkeletalTrapezoidation
 public:
     using Segment  = PolygonsSegmentIndex;
     using NodeSet  = ankerl::unordered_dense::set<node_t*>;
+    using EdgeSet  = ankerl::unordered_dense::set<edge_t*>;
 
     /*!
      * Construct a new trapezoidation problem to solve.
@@ -301,9 +302,12 @@ protected:
      * from the \p origin_transition. If this doesn't align with the direction
      * according to the R diff on a consecutive edge we know there was a local
      * optimum.
+     * \param visited Set of half-edge pairs already processed during this pass. The skeleton graph may contain
+     * cycles and multi-path junctions; without this set the same transition could be collected twice through
+     * different paths, which makes filterTransitionMids() erase the same list node twice.
      * \return Whether the origin transition should be dissolved.
      */
-    std::list<TransitionMidRef> dissolveNearbyTransitions(edge_t* edge_to_start, TransitionMiddle& origin_transition, coord_t traveled_dist, coord_t max_dist, bool going_up);
+    std::list<TransitionMidRef> dissolveNearbyTransitions(edge_t* edge_to_start, TransitionMiddle& origin_transition, coord_t traveled_dist, coord_t max_dist, bool going_up, EdgeSet& visited);
 
     /*!
      * Spread a certain bead count over a region in the graph.

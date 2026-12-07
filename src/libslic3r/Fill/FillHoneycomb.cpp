@@ -1,9 +1,18 @@
 #include "../ClipperUtils.hpp"
-#include "../ShortestPath.hpp"
-#include "../Surface.hpp"
 
+#include "libslic3r/Fill/FillBase.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/BoundingBox.hpp"
 #include "FillCornerSmoothing.hpp"
+#include <utility>
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polyline.hpp"
+#include "libslic3r/libslic3r.h"
+#include <cmath>
+#include <cstddef>
+#include <algorithm>
 #include "FillHoneycomb.hpp"
+#include "libslic3r/Polygon.hpp"
 
 namespace Slic3r {
 
@@ -32,6 +41,11 @@ void FillHoneycomb::_fill_surface_single(
         m.hex_center        = Point(m.hex_width/2, m.hex_side);
     }
     CacheData &m = it_m->second;
+    // Degenerate pattern (zero filler spacing): every step below collapses to zero,
+    // the generation loops would never advance / align_to_grid() would divide by
+    // zero. Emit no infill instead of hanging or crashing.
+    if (m.distance <= 0 || m.hex_width <= 0 || m.pattern_height <= 0)
+        return;
 
     Polylines all_polylines;
     {
@@ -70,10 +84,9 @@ void FillHoneycomb::_fill_surface_single(
                 x += m.distance;
             }
             p.rotate(-direction.first, m.hex_center);
-            p.simplify(5 * spacing); // simplify to 5x line width
             // Orca: round the corners of the honeycomb cells. Done before the clipping, so that the
             // curves are cut by the region boundary just like the sharp path would be.
-            smooth_polyline_corners(p, params.smooth_factor, scaled<double>(params.resolution));
+            smooth_polyline_corners(p, params.corner_smoothing());
             all_polylines.push_back(p);
         }
     }
@@ -81,6 +94,7 @@ void FillHoneycomb::_fill_surface_single(
     multiline_fill(all_polylines, params, spacing);
 
     all_polylines = intersection_pl(std::move(all_polylines), expolygon);
+    join_cut_outlines(all_polylines, params);
     chain_or_connect_infill(std::move(all_polylines), expolygon, polylines_out, this->spacing, params);
 }
 

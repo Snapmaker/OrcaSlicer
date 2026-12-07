@@ -2,6 +2,8 @@ app-id: io.github.Snapmaker.Snapmaker_Orca
 runtime: org.gnome.Platform
 runtime-version: "49"
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm21
 command: entrypoint
 separate-locales: true
 rename-icon: Snapmaker_Orca 
@@ -21,8 +23,31 @@ finish-args:
   - --env=SPNAV_SOCKET=/run/spnav.sock
 
 build-options:
+  append-path: /usr/lib/sdk/llvm21/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm21/lib
   env:
+    CC: clang
+    CXX: clang++
+    LDFLAGS: "-fuse-ld=lld"
     CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+# orca_deps installs static libs and headers into /app for SLIC3R_STATIC linking, and
+# module "cleanup:" only removes files that module installed, so the build-only
+# artifacts go here (~140MB bundles vs ~600MB). The cleanup phase runs after every
+# module, including this manifest's test-commands, which reconfigure with
+# -DBUILD_TESTS=ON and still need the headers, static libs and wx-config.
+cleanup-commands:
+  - |
+    set -euo pipefail
+    rm -rf /app/include
+    find /app/lib /app/lib64 -name '*.a' -delete
+    find /app/lib /app/lib64 -name '*.la' -delete
+    rm -rf /app/lib/cmake /app/lib/pkgconfig
+    rm -rf /app/lib64/cmake /app/lib64/pkgconfig
+    rm -rf /app/share/doc /app/share/ECM /app/share/cmake /app/share/man /app/share/info
+    for _tool in vdb_print qconvex qdelaunay qhalf qhull qvoronoi rbox openssl c_rehash curl-config env.sh wx-config wxrc wxrc-3.1; do
+      rm -f "/app/bin/${_tool}"
+    done
 
 modules:
 
@@ -37,21 +62,8 @@ modules:
       - -Dtests=disabled
     sources:
       - type: archive
-        url: https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.22.8.tar.xz
-        sha256: e305b9f07f52743ca481da0a4e0c76c35efd60adaf1b0694eb3bb021e2137e39
-
-  - name: glu
-    config-opts:
-      - --disable-static
-    sources:
-      - type: archive
-        url: https://ftp.osuosl.org/pub/blfs/conglomeration/glu/glu-9.0.2.tar.xz
-        sha256: 6e7280ff585c6a1d9dfcdf2fca489251634b3377bfc33c29e4002466a38d02d4
-    cleanup:
-      - /include
-      - /lib/*.a
-      - /lib/*.la
-      - /lib/pkgconfig
+        url: https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-1.26.11.tar.xz
+        sha256: 001deb0876d5d743cd3448abf74a27adec3fd850012fcb1b00994861bd6c1145
 
   - name: kde-extra-cmake-modules
     buildsystem: cmake-ninja
@@ -70,55 +82,58 @@ modules:
         url: https://github.com/FreeSpacenav/libspnav/releases/download/v1.2/libspnav-1.2.tar.gz
         sha256: 093747e7e03b232e08ff77f1ad7f48552c06ac5236316a5012db4269951c39db
 
+  # wxWidgets built as a separate module (no network at build time).
+  # Config-opts mirror deps/wxWidgets/wxWidgets.cmake with FLATPAK=ON, DEP_WX_GTK3=ON
   - name: orca_wxwidgets
-    buildsystem: simple
-    build-commands:
-      - |
-        set -euo pipefail
-        export CMAKE_POLICY_VERSION_MINIMUM=3.5
-        mkdir builddir && cd builddir
-        cmake ../ -GNinja \
-          -DwxBUILD_PRECOMP=ON \
-          -DwxBUILD_TOOLKIT=gtk3 \
-          -DwxBUILD_DEBUG_LEVEL=0 \
-          -DwxBUILD_SAMPLES=OFF \
-          -DwxBUILD_SHARED=ON \
-          -DwxUSE_MEDIACTRL=ON \
-          -DwxUSE_DETECT_SM=OFF \
-          -DwxUSE_UNICODE=ON \
-          -DwxUSE_PRIVATE_FONTS=ON \
-          -DwxUSE_OPENGL=ON \
-          -DwxUSE_WEBREQUEST=ON \
-          -DwxUSE_WEBVIEW=ON \
-          -DwxUSE_WEBVIEW_EDGE=OFF \
-          -DwxUSE_WEBVIEW_IE=OFF \
-          -DwxUSE_REGEX=builtin \
-          -DwxUSE_LIBSDL=OFF \
-          -DwxUSE_XTEST=OFF \
-          -DwxUSE_STC=OFF \
-          -DwxUSE_AUI=ON \
-          -DwxUSE_LIBPNG=sys \
-          -DwxUSE_ZLIB=sys \
-          -DwxUSE_LIBJPEG=sys \
-          -DwxUSE_LIBTIFF=OFF \
-          -DwxUSE_EXPAT=sys \
-          -DBUILD_SHARED_LIBS:BOOL=ON \
-          -DCMAKE_INSTALL_PREFIX:STRING=/app \
-          -DCMAKE_PREFIX_PATH=/app \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-        cmake --build . --target install -j$FLATPAK_BUILDER_N_JOBS
+    buildsystem: cmake-ninja
+    build-options:
+      env:
+        CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DwxBUILD_PRECOMP=ON
+      - -DwxBUILD_TOOLKIT=gtk3
+      - -DCMAKE_DEBUG_POSTFIX:STRING=d
+      - -DwxBUILD_DEBUG_LEVEL=0
+      - -DwxBUILD_SAMPLES=OFF
+      - -DwxBUILD_SHARED=ON
+      - -DBUILD_SHARED_LIBS=ON
+      - -DwxUSE_MEDIACTRL=ON
+      - -DwxUSE_DETECT_SM=OFF
+      - -DwxUSE_PRIVATE_FONTS=ON
+      - -DwxUSE_OPENGL=ON
+      - -DwxUSE_GLCANVAS_EGL=ON
+      - -DwxUSE_WEBREQUEST=ON
+      - -DwxUSE_WEBVIEW=ON
+      - -DwxUSE_WEBVIEW_EDGE=OFF
+      - -DwxUSE_WEBVIEW_IE=OFF
+      - -DwxUSE_REGEX=builtin
+      - -DwxUSE_LIBSDL=OFF
+      - -DwxUSE_XTEST=OFF
+      - -DwxUSE_STC=OFF
+      - -DwxUSE_AUI=ON
+      - -DwxUSE_LIBPNG=sys
+      - -DwxUSE_ZLIB=sys
+      - -DwxUSE_LIBJPEG=sys
+      - -DwxUSE_LIBTIFF=OFF
+      # sys, not builtin (unlike the static deps build): wxWidgets installs the
+      # builtin libwxwebp*.so only for static builds, so a shared build leaves
+      # them missing at runtime. The GNOME runtime provides libwebp.
+      - -DwxUSE_LIBWEBP=sys
+      - -DwxUSE_EXPAT=sys
+      - -DwxUSE_NANOSVG=OFF
+      - -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld
+      - -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld
+      - -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld
     sources:
+      # Use git instead of archive: wxWidgets 3.3 relies on multiple git
+      # submodules (PCRE2, etc.) that are not included in GitHub tarballs.
       - type: git
-        url: https://github.com/SoftFever/Orca-deps-wxWidgets
-        branch: master
-        path: ../
-    cleanup:
-      - "*.la"
-      - "*.a"
-      - "*.cmake"
-      - /include
-      - /app/bin/*
+        url: https://github.com/OrcaSlicer/Orca-deps-wxWidgets.git
+        # No branch and no tag: flatpak-builder checks that a named branch's tip is the pinned
+        # commit, which fails once the fork's branch moves past it. With the commit alone it
+        # fetches as much history as the commit needs on its own.
+        commit: 89844cb1f80b17a5916d5274cd88317cac3e2a3c
 
   - name: orca_deps
     buildsystem: simple
@@ -138,10 +153,14 @@ modules:
           -DCMAKE_INSTALL_PREFIX=/app \
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5
         cmake --build . -j"${FLATPAK_BUILDER_N_JOBS}"
-        test -f /app/include/openvdb/version.h
-        test -f /app/lib/libopenvdb.a -o -f /app/lib64/libopenvdb.a
         rm -rf /run/build/orca_deps/external-packages
-    
+
+      # uv runs from the app resources at runtime and CMake finds it there
+      # instead of downloading it (no network in the build sandbox). It has to
+      # be in place before the Snapmaker_Orca module configures, which this module
+      # always precedes.
+      - install -Dm755 uv/uv /app/share/Snapmaker_Orca/tools/uv/uv
+
     cleanup:
       # Keep headers and static libs in /app for the Snapmaker_Orca module (SLIC3R_STATIC=ON).
       - "*.la"
@@ -159,11 +178,26 @@ modules:
       - type: dir 
         path: ../../
 
-      # Blosc
-      - type: file
-        url: https://github.com/tamasmeszaros/c-blosc/archive/refs/heads/v1.17.0_tm.zip
-        dest: external-packages/Blosc
-        sha256: dcb48bf43a672fa3de6a4b1de2c4c238709dad5893d1e097b8374ad84b1fc3b3
+      # Blosc, OpenEXR and OpenVDB are only built with -DSLIC3R_OPENVDB=ON (default OFF).
+      # Uncomment these three entries for such a build.
+
+      # # Blosc 1.17.0 (tamasmeszaros fork)
+      # - type: file
+      #   url: https://github.com/tamasmeszaros/c-blosc/archive/refs/heads/v1.17.0_tm.zip
+      #   sha256: dcb48bf43a672fa3de6a4b1de2c4c238709dad5893d1e097b8374ad84b1fc3b3
+      #   dest: external-packages/Blosc
+
+      # # OpenEXR v2.5.5
+      # - type: file
+      #   url: https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v2.5.5.zip
+      #   sha256: 0307a3d7e1fa1e77e9d84d7e9a8694583fbbbfd50bdc6884e2c96b8ef6b902de
+      #   dest: external-packages/OpenEXR
+
+      # # OpenVDB (custom fork)
+      # - type: file
+      #   url: https://github.com/tamasmeszaros/openvdb/archive/a68fd58d0e2b85f01adeb8b13d7555183ab10aa5.zip
+      #   sha256: f353e7b99bd0cbfc27ac9082de51acf32a8bc0b3e21ff9661ecca6f205ec1d81
+      #   dest: external-packages/OpenVDB
 
       # Cereal
       - type: file
@@ -173,25 +207,27 @@ modules:
 
       # CGAL
       - type: file
-        url: https://github.com/CGAL/cgal/archive/refs/tags/v5.4.zip
+        url: https://github.com/CGAL/cgal/releases/download/v6.2.1/CGAL-6.2.1.zip
         dest: external-packages/CGAL
-        sha256: d7605e0a5a5ca17da7547592f6f6e4a59430a0bc861948974254d0de43eab4c0
+        sha256: eebd737d9b7f0199647ba5c1f9f6c7a3d0651aacef9c2fd4dedc52da6c25edbe
 
       # GMP
       - type: file
-        url: https://github.com/SoftFever/OrcaSlicer_deps/releases/download/gmp-6.2.1/gmp-6.2.1.tar.bz2
+        url: https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz
+        mirror-urls:
+          - https://github.com/SoftFever/OrcaSlicer_deps/releases/download/gmp-6.3.0/gmp-6.3.0.tar.xz
         dest: external-packages/GMP
-        sha256: eae9326beb4158c386e39a356818031bd28f3124cf915f8c5b1dc4c7a36b4d7c
+        sha256: a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
 
       # curl
       - type: file
-        url: https://github.com/curl/curl/archive/refs/tags/curl-7_75_0.zip
+        url: https://github.com/curl/curl/archive/refs/tags/curl-8_23_0.zip
         dest: external-packages/CURL
-        sha256: a63ae025bb0a14f119e73250f2c923f4bf89aa93b8d4fafa4a9f5353a96a765a
+        sha256: 4f443969ea4ea6ccb5ac984488683bb92384bc4df0affa3938ce77f20b30d853
 
       # MPFR
       - type: file
-        url: https://www.mpfr.org/mpfr-4.2.2/mpfr-4.2.2.tar.bz2
+        url: https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.bz2
         dest: external-packages/MPFR
         sha256: 9ad62c7dc910303cd384ff8f1f4767a655124980bb6d8650fe62c815a231bb7b
 
@@ -203,45 +239,33 @@ modules:
 
       # OCCT
       - type: file
-        url: https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V7_6_0.zip
+        url: https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_1.zip
         dest: external-packages/OCCT
-        sha256: 28334f0e98f1b1629799783e9b4d21e05349d89e695809d7e6dfa45ea43e1dbc
+        sha256: 7c033d917ee8f040c0512d289dcc5f02c148889d5bac17c3e25639accb44f0da
 
-      # OpenCSG
+      # SolveSpace libslvs (sketch constraint solver, Design tab); built only with SLIC3R_CAD.
       - type: file
-        url: https://github.com/floriankirsch/OpenCSG/archive/refs/tags/opencsg-1-4-2-release.zip
-        dest: external-packages/OpenCSG
-        sha256: 51afe0db79af8386e2027d56d685177135581e0ee82ade9d7f2caff8deab5ec5
+        url: https://github.com/JacobStoren/SolveSpaceLib/archive/4d8704523e4bf212fadf5189f92484244f670fea.zip
+        dest: external-packages/SLVS
+        sha256: 1c4bdde9c3c6ef20ea4b50b73601de56769f2eb131b36927d7c6489f102e6c30
 
       # OpenCV
       - type: file
-        url: https://github.com/opencv/opencv/archive/refs/tags/4.6.0.tar.gz
+        url: https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz
         dest: external-packages/OpenCV
-        sha256: 1ec1cba65f9f20fe5a41fda1586e01c70ea0c9a6d7b67c9e13edf0cfe2239277
-
-      # OpenEXR
-      - type: file
-        url: https://github.com/AcademySoftwareFoundation/openexr/archive/refs/tags/v2.5.5.zip
-        dest: external-packages/OpenEXR
-        sha256: 0307a3d7e1fa1e77e9d84d7e9a8694583fbbbfd50bdc6884e2c96b8ef6b902de
+        sha256: ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e
 
       # OpenSSL
       - type: file
-        url: https://github.com/openssl/openssl/archive/OpenSSL_1_1_1w.tar.gz
+        url: https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
         dest: external-packages/OpenSSL
-        sha256: 2130e8c2fb3b79d1086186f78e59e8bc8d1a6aedf17ab3907f4cb9ae20918c41
-
-      # OpenVDB
-      - type: file
-        url: https://github.com/tamasmeszaros/openvdb/archive/a68fd58d0e2b85f01adeb8b13d7555183ab10aa5.zip
-        dest: external-packages/OpenVDB
-        sha256: f353e7b99bd0cbfc27ac9082de51acf32a8bc0b3e21ff9661ecca6f205ec1d81
+        sha256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 
       # Qhull
       - type: file
-        url: https://github.com/qhull/qhull/archive/v8.0.1.zip
+        url: https://github.com/qhull/qhull/archive/v8.0.2.zip
         dest: external-packages/Qhull
-        sha256: 5287f5edd6a0372588f5d6640799086a4033d89d19711023ef8229dd9301d69b
+        sha256: a378e9a39e718e289102c20d45632f873bfdc58a7a5f924246ea4b176e185f1e
 
       # TBB
       - type: file
@@ -257,24 +281,117 @@ modules:
 
       # GLFW
       - type: file
-        url: https://github.com/glfw/glfw/archive/refs/tags/3.3.7.zip
+        url: https://github.com/glfw/glfw/archive/refs/tags/3.4.zip
         dest: external-packages/GLFW
-        sha256: e02d956935e5b9fb4abf90e2c2e07c9a0526d7eacae8ee5353484c69a2a76cd0
+        sha256: a133ddc3d3c66143eba9035621db8e0bcf34dba1ee9514a9e23e96afd39fd57a
       # libnoise
       - type: file
         url: https://github.com/SoftFever/Orca-deps-libnoise/archive/refs/tags/1.0.zip
         dest: external-packages/libnoise
         sha256: 96ffd6cc47898dd8147aab53d7d1b1911b507d9dbaecd5613ca2649468afd8b6
 
-  - name: Snapmaker_Orca 
+      # Eigen 5.0.1
+      - type: file
+        url: https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.zip
+        dest: external-packages/Eigen
+        sha256: 0dbb1f9e3aaad66f352c03227d8c983f6f0b49e0b07e71a7300f4abcc01aee12
+
+      # Draco 1.5.7
+      - type: file
+        url: https://github.com/google/draco/archive/refs/tags/1.5.7.zip
+        dest: external-packages/Draco
+        sha256: 27b72ba2d5ff3d0a9814ad40d4cb88f8dc89a35491c0866d952473f8f9416b77
+
+      # Assimp 5.4.3
+      - type: file
+        url: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
+
+      # FFmpeg n7.0.3
+      - type: file
+        url: https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n7.0.3.tar.gz
+        dest: external-packages/FFMPEG
+        sha256: deedcabe339165214a3637df4c86a507aef0d793cf8774ff68735f4737e8ddbc
+
+      # wxInspector 1.0.0
+      - type: file
+        url: https://github.com/Noisyfox/wxInspector/archive/refs/tags/v1.0.0.zip
+        dest: external-packages/wxInspector
+        sha256: 0ba163956f2d468b19a91b96c5aba66ee9610843ea41dda628ea44cdafde7db7
+
+      # CPython 3.12.13
+      - type: file
+        url: https://www.python.org/ftp/python/3.12.13/Python-3.12.13.tar.xz
+        dest: external-packages/python3
+        sha256: c08bc65a81971c1dd5783182826503369466c7e67374d1646519adf05207b684
+
+      # libdatachannel v0.24.5
+      # The Git checkout includes the submodules that are missing from the
+      # GitHub source archive. DataChannel.cmake consumes it as SOURCE_DIR.
+      - type: git
+        url: https://github.com/paullouisageneau/libdatachannel.git
+        tag: v0.24.5
+        commit: 443f6934d9007eb7076ab7825ba330f355fcbead
+        dest: external-packages/DataChannel
+
+      # Fallback archives for deps normally provided by the GNOME SDK;
+      # only used if find_package() fails to locate them.
+
+      # ZLIB 1.2.13
+      - type: file
+        url: https://github.com/madler/zlib/archive/refs/tags/v1.2.13.zip
+        dest: external-packages/ZLIB
+        sha256: c2856951bbf30e30861ace3765595d86ba13f2cf01279d901f6c62258c57f4ff
+
+      # libpng 1.6.59
+      - type: file
+        url: https://github.com/glennrp/libpng/archive/refs/tags/v1.6.59.zip
+        sha256: 6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433
+        dest: external-packages/PNG
+
+      # libjpeg-turbo 3.2.0
+      - type: file
+        url: https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.0.zip
+        sha256: 1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63
+        dest: external-packages/JPEG
+
+      # Expat 2.10.0
+      # The entity-amplification guard is a security boundary: the release
+      # archive is pinned by hash and CMake verifies the same hash.
+      - type: file
+        url: https://github.com/libexpat/libexpat/releases/download/R_2_10_0/expat-2.10.0.tar.gz
+        sha256: 5466a341f9c692ef7a958a6881311be597f8e1ce345984cf78414f54793dea4c
+        dest: external-packages/EXPAT
+
+      # ---------------------------------------------------------------
+      # uv 0.13.7, pinned per arch (only the matching one is fetched).
+      # Keep the version and hashes in sync with ORCA_UV_VERSION and
+      # ORCA_UV_SHA256_* in CMakeLists.txt. Installed by the build commands
+      # above; CMake uses that copy instead of downloading its own, because
+      # the build sandbox has no network.
+      # ---------------------------------------------------------------
+      - type: archive
+        url: https://github.com/astral-sh/uv/releases/download/0.13.7/uv-x86_64-unknown-linux-gnu.tar.gz
+        sha256: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
+        only-arches:
+          - x86_64
+        dest: uv
+
+      - type: archive
+        url: https://github.com/astral-sh/uv/releases/download/0.13.7/uv-aarch64-unknown-linux-gnu.tar.gz
+        sha256: 71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc
+        only-arches:
+          - aarch64
+        dest: uv
+
+  - name: Snapmaker_Orca
     buildsystem: simple
     build-commands:
       - |
         set -euo pipefail
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export FLATPAK_BUILDER_N_JOBS="${FLATPAK_BUILDER_N_JOBS:-4}"
-        test -f /app/include/openvdb/version.h
-        test -f /app/lib/libopenvdb.a -o -f /app/lib64/libopenvdb.a
         mkdir -p build_flatpak
         CXXFLAGS=-std=gnu++20 cmake . -B build_flatpak \
           -DSLIC3R_PCH=OFF \
@@ -294,24 +411,37 @@ modules:
         ./scripts/run_gettext.sh
         CXXFLAGS=-std=gnu++20 cmake --build build_flatpak --target install -j"${FLATPAK_BUILDER_N_JOBS:-4}"
 
+    # Built (not run) here when CI injects run-tests, then shipped to a separate
+    # test job. Only the test sources compile; nothing installs to /app.
+    test-commands:
+      # CXXFLAGS and CMAKE_POLICY_VERSION_MINIMUM match the build block above;
+      # this reconfigures the same build tree and must not contradict it.
+      - CXXFLAGS=-std=gnu++20 cmake . -B build_flatpak -DBUILD_TESTS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      # A suite missing from this list fails the leg loudly, since ctest registers a
+      # <target>_NOT_BUILT test for it. (tests/all is a Ninja subdirectory target and
+      # this build uses the default Makefile generator, so it is not available here.)
+      - CXXFLAGS=-std=gnu++20 cmake --build build_flatpak -j"${FLATPAK_BUILDER_N_JOBS:-$(nproc)}" --target
+          libslic3r_tests fff_print_tests sla_print_tests libnest2d_tests slic3rutils_tests
+          automation_tests gateway_tests filament_group_tests
+
     cleanup:
       - /include
 
     post-install:
-      # orca_deps installs static libs and headers into /app for SLIC3R_STATIC linking.
-      # Module "cleanup:" only removes files installed by *this* module, so strip build-only
-      # artifacts here (matches ~140MB Flathub bundles vs ~600MB if left in place).
+      # Dependency debug info only: flatpak-builder splits this module's own out
+      # after post-install, so --with-debuginfo still ships the app's symbols.
       - |
         set -euo pipefail
-        rm -rf /app/include
-        find /app/lib /app/lib64 -name '*.a' -delete
-        find /app/lib /app/lib64 -name '*.la' -delete
-        rm -rf /app/lib/cmake /app/lib/pkgconfig /app/lib/debug
-        rm -rf /app/lib64/cmake /app/lib64/pkgconfig
-        rm -rf /app/share/doc /app/share/ECM /app/share/cmake /app/share/man /app/share/info
-        for _tool in vdb_print qconvex qdelaunay qhalf qhull qvoronoi rbox openssl c_rehash curl-config env.sh wx-config wxrc wxrc-3.1; do
-          rm -f "/app/bin/${_tool}"
-        done
+        rm -rf /app/lib/debug
+
+      - | # Keep the AppStream <release> entry in sync with version.inc (it went stale at 2.3.6 otherwise)
+        set -euo pipefail
+        _ver=$(sed -n 's/^set(Snapmaker_VERSION "\([^"]*\)").*/\1/p' version.inc)
+        test -n "${_ver}"
+        sed -e "s|<release version=\"[^\"]*\" date=\"[^\"]*\">|<release version=\"${_ver}\" date=\"$(date -u +%Y-%m-%d)\">|" \
+            -e "s|<p>Version [^ ]* release|<p>Version ${_ver} release|" ${FLATPAK_ID}.metainfo.xml > ${FLATPAK_ID}.metainfo.xml.tmp
+        mv ${FLATPAK_ID}.metainfo.xml.tmp ${FLATPAK_ID}.metainfo.xml
+        grep -q "<release version=\"${_ver}\" date=" ${FLATPAK_ID}.metainfo.xml
 
       - | # Desktop Integration files
         install -Dm644 -t /app/share/icons/hicolor/scalable/apps/ resources/images/Snapmaker_Orca.svg

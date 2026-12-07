@@ -1,18 +1,28 @@
 // Implementation of web communication protocol for Slicer Studio
 #include "SSWCP.hpp"
+#include "libslic3r/SSWCPProtocol.hpp"
 #include "FilamentColorUtils.hpp"
 #include "GUI_App.hpp"
+#include "DeviceManager.hpp"
 #include "MainFrame.hpp"
+#include "Plater.hpp"
+#include "PartPlate.hpp"
+#include "MsgDialog.hpp"
+#include "GUI.hpp"
+#include "libslic3r/Print.hpp"
 #include "DownloadManager.hpp"
 #include "Timelapse/TimelapseDownloadPopup.hpp"
 #include "nlohmann/json.hpp"
 #include "slic3r/GUI/Tab.hpp"
 #include "libslic3r/Model.hpp"
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
+#include "slic3r/Utils/SnapLogClient.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <iterator>
 #include <exception>
 #include <cstdlib>
+#include <cmath>
 #include <iomanip>
 #include <regex>
 #include <thread>
@@ -29,6 +39,10 @@
 #include <boost/asio/ip/host_name.hpp>
 #include <wx/stdpaths.h>
 #include <wx/msgdlg.h>
+#include <wx/recguard.h>
+#include <boost/uuid/uuid.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include "slic3r/Utils/Http.hpp"
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
@@ -36,7 +50,6 @@
 
 #include "MoonRaker.hpp"
 
-#include "slic3r/GUI/WebPresetDialog.hpp"
 #include "slic3r/GUI/HttpServer.hpp"
 #include <mutex>
 
@@ -48,13 +61,79 @@
 #include "slic3r/Utils/Http.hpp"
 #include "libslic3r/Utils.hpp"
 #include <boost/filesystem/operations.hpp>
-#include <openssl/sha.h>
 
 namespace pt = boost::property_tree;
+namespace fs = boost::filesystem;
 
 using namespace nlohmann;
 
 namespace Slic3r { namespace GUI {
+
+namespace {
+
+long long preprint_color_to_int(const std::string& color)
+{
+    auto hex_digit = [](char digit) {
+        if (digit >= '0' && digit <= '9')
+            return digit - '0';
+        if (digit >= 'a' && digit <= 'f')
+            return digit - 'a' + 10;
+        if (digit >= 'A' && digit <= 'F')
+            return digit - 'A' + 10;
+        return -1;
+    };
+
+    if ((color.size() != 7 && color.size() != 9) || color.front() != '#')
+        return 0;
+
+    long long result = 0;
+    for (size_t index = 1; index < color.size(); ++index) {
+        const int digit = hex_digit(color[index]);
+        if (digit < 0)
+            return 0;
+        result = result * 16 + digit;
+    }
+    return result;
+}
+
+bool parse_thumbnail_dimension(const std::string& value, double& result)
+{
+    if (value.empty())
+        return false;
+
+    errno             = 0;
+    char* end         = nullptr;
+    result            = std::strtod(value.c_str(), &end);
+    const bool consumed_value = end == value.c_str() + value.size();
+    return consumed_value && errno != ERANGE && std::isfinite(result) && result > 0.0;
+}
+
+// Flow types of the file in the wire spelling: tool heads as sliced (else the project's); a
+// filament reports the type of the tool head that prints it.
+void append_flow_type_fields(json& response, const DynamicPrintConfig& full_config)
+{
+    size_t filament_count = 0;
+    if (const auto* ftype_opt = full_config.option<ConfigOptionStrings>("filament_type"))
+        filament_count = std::max(filament_count, ftype_opt->values.size());
+    if (const auto* fcolour_opt = full_config.option<ConfigOptionStrings>("filament_colour"))
+        filament_count = std::max(filament_count, fcolour_opt->values.size());
+    if (filament_count == 0) filament_count = 1;
+
+    const auto* volume_types = full_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (volume_types == nullptr)
+        volume_types = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    const std::vector<int> head_types = volume_types != nullptr ? volume_types->values : std::vector<int>();
+    size_t head_count = head_types.size();
+    if (const auto* diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter"))
+        head_count = diameters->values.size();
+
+    const std::vector<int> filament_types = SSWCPProtocol::filament_volume_types_by_head(
+        head_types, wxGetApp().plater()->filament_tool_heads(filament_count, head_count), filament_count);
+    response["filament_volume_type"] = SSWCPProtocol::build_filament_volume_types(&filament_types, filament_count);
+    response["nozzle_volume_types"]  = SSWCPProtocol::build_nozzle_volume_types(head_types, head_count);
+}
+
+} // namespace
 
 // WCP_Logger
 WCP_Logger::WCP_Logger() {
@@ -252,7 +331,7 @@ std::vector<std::string> load_thumbnails(const std::string& file, size_t image_c
     ifs.clear();
     ifs.seekg(0);
 
-    return std::move(res);
+    return res;
 }
 
 // Util
@@ -395,24 +474,13 @@ std::string make_wcp_download_url(const std::string& file_path)
 // Compute SHA-256 digest → standard Base64, matching Flutter's base64Encode(sha256.convert(bytes).bytes)
 static std::string calc_sha256_base64(const std::string& file_path)
 {
-    std::ifstream ifs(file_path, std::ios::binary);
-    if (!ifs.is_open()) {
+    // The digest lives in libslic3r (EVP, UTF-8 path, never a partial hash) so that it has a unit
+    // test. "" means "no checksum", which is what an unreadable file always produced here.
+    std::array<unsigned char, 32> digest;
+    if (!Slic3r::calc_file_sha256(file_path, digest)) {
         return "";
     }
-
-    SHA256_CTX ctx;
-    SHA256_Init(&ctx);
-
-    static constexpr size_t kChunkSize = 64 * 1024;
-    std::string             buf(kChunkSize, 0);
-    while (ifs.read(buf.data(), buf.size()) || ifs.gcount() > 0) {
-        SHA256_Update(&ctx, buf.data(), ifs.gcount());
-    }
-
-    unsigned char digest[SHA256_DIGEST_LENGTH];
-    SHA256_Final(digest, &ctx);
-
-    return base64_encode((const char*) digest, SHA256_DIGEST_LENGTH);
+    return base64_encode((const char*) digest.data(), digest.size());
 }
 
 json get_or_create_zip_json(const std::string& name1,   // origin file "1.gcode"
@@ -461,12 +529,6 @@ void SSWCP_Instance::process() {
         async_test();
     } else if (m_cmd == "sw_test_mqtt_moonraker") {
         test_mqtt_request();
-    } else if (m_cmd == "sw_SetCache") {
-        sw_SetCache();
-    } else if (m_cmd == "sw_GetCache") {
-        sw_GetCache();
-    } else if (m_cmd == "sw_RemoveCache") {
-        sw_RemoveCache();
     } else if (m_cmd == "sw_SwitchTab") {
         sw_SwitchTab();
     } else if (m_cmd == "sw_Webview_Unsubscribe") {
@@ -489,12 +551,10 @@ void SSWCP_Instance::process() {
         sw_Exit();
     } else  if(m_cmd == "sw_FileLog") {
         sw_FileLog();
-    } else if (m_cmd == "sw_SubscribeCacheKey") {
-        sw_SubscribeCacheKey();
-    } else if (m_cmd == "sw_UnsubscribeCacheKeys") {
-        sw_UnsubscribeCacheKeys();
     } else if (m_cmd == "sw_UploadEvent") {
         sw_UploadEvent();
+    } else if (m_cmd == "sw_SnapLog") {
+        sw_SnapLog();
     } else if (m_cmd == "sw_OpenOrcaWebview") {
         sw_OpenOrcaWebview();
     } else if (m_cmd == "sw_OpenBrowser") {
@@ -544,6 +604,90 @@ void SSWCP_Instance::sw_UploadEvent() {
     catch (std::exception& e) {
         handle_general_fail();
     }
+}
+
+namespace {
+// Snapmaker Orca: limits for what a web page may put into the SnapLog queue. The client caps a
+// rendered line much lower (2000 bytes per value, 8000 per ext object), but only when it renders;
+// until then the queue of up to 4096 entries would hold whatever a page sends.
+constexpr std::size_t SNAPLOG_WCP_MAX_TEXT_BYTES = 64 * 1024;
+constexpr std::size_t SNAPLOG_WCP_MAX_LOG_BYTES  = 8 * 1024;
+constexpr std::size_t SNAPLOG_WCP_MAX_EXT_PAIRS  = 64;
+
+// Cuts on a UTF-8 character boundary.
+void snaplog_wcp_clip(std::string& text, std::size_t max_bytes)
+{
+    if (text.size() <= max_bytes)
+        return;
+    std::size_t cut = max_bytes;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
+        --cut;
+    text.resize(cut);
+}
+} // namespace
+
+// Forwards a page event to SnapLog, clipped by snaplog_wcp_clip(). Exists in every build: without
+// SnapLog the event is dropped, but "log" still reaches the local log and the page gets an answer.
+void SSWCP_Instance::sw_SnapLog()
+{
+    const auto require_string = [this](const char* name) -> bool {
+        auto it = m_param_data.find(name);
+        if (it == m_param_data.end() || !it->is_string()) return false;
+        return true;
+    };
+    if (!require_string("level")) {
+        handle_general_fail(-1, "param [level] required!");
+        return;
+    }
+    if (!require_string("message")) {
+        handle_general_fail(-1, "param [message] required!");
+        return;
+    }
+    if (m_param_data.count("policy") && !m_param_data["policy"].is_string()) {
+        handle_general_fail(-1, "param [policy] must be a string!");
+        return;
+    }
+
+    std::string level_str = m_param_data["level"].get<std::string>();
+    std::string message   = m_param_data["message"].get<std::string>();
+    snaplog_wcp_clip(message, SNAPLOG_WCP_MAX_TEXT_BYTES);
+
+    if (m_param_data.count("log") && !m_param_data["log"].empty()) {
+        const auto& log_value = m_param_data["log"];
+        std::string local_log = log_value.is_string() ? log_value.get<std::string>() : log_value.dump();
+        boost::algorithm::trim(local_log);
+        snaplog_wcp_clip(local_log, SNAPLOG_WCP_MAX_LOG_BYTES);
+        if (!local_log.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << "[WCP] [SnapLog] " << local_log;
+        }
+    }
+
+    using namespace Slic3r::SnapLog::v1;
+    SnapLogExt ext;
+    if (m_param_data.count("ext") && m_param_data["ext"].is_object()) {
+        for (auto it = m_param_data["ext"].begin(); it != m_param_data["ext"].end(); ++it) {
+            if (ext.size() >= SNAPLOG_WCP_MAX_EXT_PAIRS)
+                break;
+            ext.emplace_back(it.key(), it.value().is_string() ? it.value().get<std::string>() : it.value().dump());
+            snaplog_wcp_clip(ext.back().first, SNAPLOG_WCP_MAX_TEXT_BYTES);
+            snaplog_wcp_clip(ext.back().second, SNAPLOG_WCP_MAX_TEXT_BYTES);
+        }
+    }
+    ext.emplace_back("source", "flutter");
+
+    std::string policy_str = m_param_data.count("policy")
+        ? m_param_data["policy"].get<std::string>() : "realtime";
+
+    SnapLogLevel lvl = (level_str == "ERROR" || level_str == "error") ? SnapLogLevel::Error
+                    : (level_str == "WARN"  || level_str == "warning") ? SnapLogLevel::Warning
+                    : SnapLogLevel::Info;
+    SnapLogPolicy pol = (policy_str == "batched" || policy_str == "batch")
+        ? SnapLogPolicy::Buffered : SnapLogPolicy::Realtime;
+
+    SnapLogClient::instance().log(lvl, message, std::move(ext), pol, "flutter", 0);
+
+    send_to_js();
+    finish_job();
 }
 
 void SSWCP_Instance::sw_GetSoftwareInfo()
@@ -670,6 +814,41 @@ void SSWCP_Instance::sw_Exit() {
     wxGetApp().Exit();
 }
 
+nlohmann::json SSWCP::build_active_file_metadata()
+{
+    nlohmann::json metadata_json = nlohmann::json::object();
+    if (wxGetApp().model().model_info) {
+        auto& items = wxGetApp().model().model_info->metadata_items;
+        auto lookup = [&](const std::string& key) {
+            auto it = items.find(key);
+            if (it != items.end())
+                metadata_json[key] = it->second;
+        };
+        lookup("DesignModelId");
+        lookup("DesignProfileId");
+        lookup("DesignRegion");
+    }
+    return metadata_json;
+}
+
+nlohmann::json SSWCP::build_active_file_json(const std::string& file_path, const std::string& file_name, bool /*is_zip*/)
+{
+    std::string url_path = file_path;
+    std::replace(url_path.begin(), url_path.end(), '\\', '/');
+
+    nlohmann::json result;
+    result["metadata"]  = build_active_file_metadata();
+    result["file_name"] = file_name;
+    result["file_path"] = file_path;
+    result["url"]       = wxGetApp().gateway_localfile_url(url_path);
+
+    boost::system::error_code file_error;
+    const bool                file_exists = boost::filesystem::is_regular_file(file_path, file_error);
+    result["origin_size"] = file_exists ? boost::filesystem::file_size(file_path) : 0;
+    result["checksum"]    = file_exists ? calc_sha256_base64(file_path) : std::string{};
+    return result;
+}
+
 void SSWCP_Instance::sw_GetActiveFile()
 {
     std::string file_path = SSWCP::get_active_filename();
@@ -717,7 +896,7 @@ void SSWCP_Instance::sw_GetActiveFile()
                 self->m_res_data["origin_size"] = SSWCP::m_active_file_size;
                 std::string url_zip_path = std::string(wxString(zipname).ToUTF8());
                 std::replace(url_zip_path.begin(), url_zip_path.end(), '\\', '/');
-                self->m_res_data["url"] = LOCALHOST_URL + std::to_string(wxGetApp().get_page_http_port()) + "/localfile/" + Http::url_encode(url_zip_path);
+                self->m_res_data["url"] = wxGetApp().gateway_localfile_url(url_zip_path);
                 SSWCP::m_file_size_mutex.unlock();
 
                 // checksum: SHA-256 digest as standard Base64, for Flutter-side integrity verification
@@ -748,7 +927,7 @@ void SSWCP_Instance::sw_GetActiveFile()
 
         // checksum: SHA-256 digest as standard Base64, for Flutter-side integrity verification
         m_res_data["checksum"] = calc_sha256_base64(file_path);
-        m_res_data["url"]      = LOCALHOST_URL + std::to_string(wxGetApp().get_page_http_port()) + "/localfile/" + Http::url_encode(url_path);
+        m_res_data["url"]      = wxGetApp().gateway_localfile_url(url_path);
 
         send_to_js();
         finish_job();
@@ -994,9 +1173,6 @@ void SSWCP_Instance::send_to_js()
                 WebView::RunScript(self->m_webview, str_res);
             }
 
-            // Flutter debug: copy message to Flutter debug interface via WebSocket
-            // This is independent of the original communication path above
-            SSWCP::send_message_to_flutter(json_str);
         } 
     });
 
@@ -1023,9 +1199,6 @@ void SSWCP_Instance::async_test() {
     .perform();
 }
 
-// Synchronous test implementation
-std::unordered_map<std::string, json> SSWCP_Instance::m_wcp_cache;
-
 void SSWCP_Instance::sync_test() {
     m_res_data = m_param_data;
     send_to_js();
@@ -1049,7 +1222,6 @@ void SSWCP_Instance::test_mqtt_request() {
                 SSWCP_Instance::on_mqtt_msg_arrived(self, response);
             }
         });
-        // host->async_get_printer_info([self](const json& response) { SSWCP_Instance::on_mqtt_msg_arrived(self, response); });
     } catch (std::exception& e) {
         handle_general_fail();
     }
@@ -1060,156 +1232,16 @@ void SSWCP_Instance::sw_SwitchTab() {
 
         if (m_param_data.count("target")) {
             std::string target_tab = m_param_data["target"].get<std::string>();
-            if (SSWCP::m_tab_map.count(target_tab)) {
-                wxGetApp().mainframe->request_select_tab(SSWCP::m_tab_map[target_tab]);
+            auto tab_item = std::find_if(SSWCP::m_tab_map.begin(), SSWCP::m_tab_map.end(),
+                                         [&target_tab](const auto& tab) { return boost::iequals(tab.first, target_tab); });
+            if (tab_item != SSWCP::m_tab_map.end()) {
+                wxGetApp().mainframe->request_select_tab(tab_item->second);
                 send_to_js();
                 finish_job();
                 return;
             }
         }        
         handle_general_fail();
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_Instance::sw_SetCache() {
-    try {
-        if (m_param_data.count("objects") && m_param_data["objects"].is_array() &&
-            m_param_data["objects"].size() > 0) {
-            json objects = m_param_data["objects"];
-            for (size_t i = 0; i < objects.size(); ++i) {
-                m_wcp_cache.insert({objects[i]["key"].get<std::string>(), objects[i]["value"]});
-                wxGetApp().cache_notify(objects[i]["key"].get<std::string>(), objects[i]["value"]);
-            }
-
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-
-}
-
-void SSWCP_Instance::sw_GetCache()
-{
-    try {
-        if (m_param_data.count("keys") && m_param_data["keys"].is_array() && m_param_data["keys"].size() > 0) {
-            json res_data;
-            json keys = m_param_data["keys"];
-            for (size_t i = 0; i < keys.size(); ++i) {
-                std::string key = keys[i].get<std::string>();
-                if (m_wcp_cache.count(key)) {
-                    res_data.push_back(m_wcp_cache[key]);
-                } else {
-                    res_data.push_back(json::object());
-                }
-            }
-            m_res_data = res_data;
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-
-void SSWCP_Instance::sw_RemoveCache()
-{
-    try {
-        if (m_param_data.count("keys") && m_param_data["keys"].is_array()) {
-            json keys = m_param_data["keys"];
-            if (keys.size() == 0) {
-                for (const auto& item : m_wcp_cache) {
-                    wxGetApp().cache_notify(item.first, json::value_t::null);
-                }
-                m_wcp_cache.clear();
-            } else {
-                for (size_t i = 0; i < keys.size(); ++i) {
-                    std::string key = keys[i].get<std::string>();
-                    if (m_wcp_cache.count(key)) {
-                        wxGetApp().cache_notify(key, json::value_t::null);
-                        m_wcp_cache.erase(key);
-                    }
-                }
-            }
-
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_Instance::sw_SubscribeCacheKey()
-{
-    try {
-        if (!m_param_data.count("key") || !m_param_data["key"].is_string()) {
-            handle_general_fail(-1, "param [keys] required or wrong type");
-            return;
-        }
-
-        std::string key       = m_param_data["key"].get<std::string>();
-        auto& cache_map = wxGetApp().m_cache_subscribers;
-
-        for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-            if (iter->first.first == m_webview && iter->second == key) {
-                // remove the old sub
-                iter = cache_map.erase(iter);
-            } else {
-                ++iter;
-            }
-        }
-
-        std::weak_ptr<SSWCP_Instance> weak_self = shared_from_this();
-        cache_map[{m_webview, weak_self}]       = key;
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_Instance::sw_UnsubscribeCacheKeys()
-{
-    try {
-        if (!m_param_data.count("keys") || !m_param_data["keys"].is_array()) {
-            handle_general_fail(-1, "param [keys] required or wrong type!");
-            return;
-        }
-
-        json keys = m_param_data["keys"];
-        auto& cache_map = wxGetApp().m_cache_subscribers;
-        if (keys.size() == 0) {
-            for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-                if (iter->first.first == m_webview) {
-                    iter = cache_map.erase(iter);
-                } else {
-                    iter++;
-                }
-            }
-        } else {
-            for (size_t i = 0; i < keys.size(); ++i) {
-                std::string delete_key = keys[i].get<std::string>();
-                for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-                    if (iter->first.first == m_webview && iter->second == delete_key) {
-                        iter = cache_map.erase(iter);
-                    } else {
-                        iter++;
-                    }
-                }
-            }
-        }
     }
     catch (std::exception& e) {
         handle_general_fail();
@@ -1261,35 +1293,15 @@ void SSWCP_Instance::on_mqtt_msg_arrived(std::shared_ptr<SSWCP_Instance> obj, co
 }
 
 void SSWCP_Instance::sw_UnsubscribeAll() {
-    wxGetApp().m_device_card_subscribers.clear();
     wxGetApp().m_recent_file_subscribers.clear();
-    wxGetApp().m_user_login_subscribers.clear();
-    wxGetApp().m_cache_subscribers.clear();
     wxGetApp().m_user_update_privacy_subscribers.clear();
+    wxGetApp().m_foreground_change_subscribers.clear();
 
     send_to_js();
     finish_job();
 }
 
 void SSWCP_Instance::sw_Webview_Unsubscribe() {
-    auto& device_map = wxGetApp().m_device_card_subscribers;
-    for (auto iter = device_map.begin(); iter != device_map.end();) {
-        if (iter->first == m_webview) {
-            iter = device_map.erase(iter);
-        } else {
-            iter++;
-        }
-    }
-
-    auto& login_map = wxGetApp().m_user_login_subscribers;
-    for (auto iter = login_map.begin(); iter != login_map.end();) {
-        if (iter->first == m_webview) {
-            iter = login_map.erase(iter);
-        } else {
-            iter++;
-        }
-    }
-
     auto& recent_file_map = wxGetApp().m_recent_file_subscribers;
     for (auto iter = recent_file_map.begin(); iter != recent_file_map.end();) {
         if (iter->first == m_webview) {
@@ -1299,19 +1311,19 @@ void SSWCP_Instance::sw_Webview_Unsubscribe() {
         }
     }
 
-    auto& cache_map = wxGetApp().m_cache_subscribers;
-    for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-        if (iter->first.first == m_webview) {
-            iter = cache_map.erase(iter);
+    auto& privacy_map = wxGetApp().m_user_update_privacy_subscribers;
+    for (auto iter = privacy_map.begin(); iter != privacy_map.end();) {
+        if (iter->first == m_webview) {
+            iter = privacy_map.erase(iter);
         } else {
             iter++;
         }
     }
 
-    auto& privacy_map = wxGetApp().m_user_update_privacy_subscribers;
-    for (auto iter = privacy_map.begin(); iter != privacy_map.end();) {
+    auto& foreground_map = wxGetApp().m_foreground_change_subscribers;
+    for (auto iter = foreground_map.begin(); iter != foreground_map.end();) {
         if (iter->first == m_webview) {
-            iter = privacy_map.erase(iter);
+            iter = foreground_map.erase(iter);
         } else {
             iter++;
         }
@@ -1331,99 +1343,9 @@ void SSWCP_Instance::sw_Unsubscribe_Filter() {
             return;
         }
 
-        auto&       device_map = wxGetApp().m_device_card_subscribers;
-        auto&       login_map  = wxGetApp().m_user_login_subscribers;
         auto&       privacy_map     = wxGetApp().m_user_update_privacy_subscribers;
         auto&       recent_file_map = wxGetApp().m_recent_file_subscribers;
-        auto&       cache_map       = wxGetApp().m_cache_subscribers;
-
-        if (cmd == "") {
-            for (auto iter = device_map.begin(); iter != device_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (ptr->m_event_id == event_id) {
-                            iter = device_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = device_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-
-            for (auto iter = login_map.begin(); iter != login_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (ptr->m_event_id == event_id) {
-                            iter = login_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = login_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-
-             for (auto iter = privacy_map.begin(); iter != privacy_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (ptr->m_event_id == event_id) {
-                            iter = privacy_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = privacy_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-
-            for (auto iter = recent_file_map.begin(); iter != recent_file_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (ptr->m_event_id == event_id) {
-                            iter = recent_file_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = recent_file_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-
-            for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-                if (iter->first.first == m_webview) {
-                    auto ptr = iter->first.second.lock();
-                    if (ptr) {
-                        if (ptr->m_event_id == event_id) {
-                            iter = cache_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = cache_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-
-        } else if (cmd == "sw_SubscribeRecentFiles") {
+        if (cmd == "sw_SubscribeRecentFiles") {
             for (auto iter = recent_file_map.begin(); iter != recent_file_map.end();) {
                 if (iter->first == m_webview) {
                     auto ptr = iter->second.lock();
@@ -1435,23 +1357,6 @@ void SSWCP_Instance::sw_Unsubscribe_Filter() {
                         }
                     } else {
                         iter = recent_file_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-        } else if (cmd == "sw_SubscribeUserLoginState") {
-            for (auto iter = login_map.begin(); iter != login_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (event_id == "" || (event_id != "" && event_id == ptr->m_event_id)) {
-                            iter = login_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = login_map.erase(iter);
                     }
                 } else {
                     iter++;
@@ -1459,7 +1364,7 @@ void SSWCP_Instance::sw_Unsubscribe_Filter() {
             }
         } else if (cmd == UPDATE_PRIVACY_STATUS) {
 
-             for (auto iter = privacy_map.begin(); iter != privacy_map.end();) {
+            for (auto iter = privacy_map.begin(); iter != privacy_map.end();) {
                 if (iter->first == m_webview) {
                     auto ptr = iter->second.lock();
                     if (ptr) {
@@ -1475,44 +1380,7 @@ void SSWCP_Instance::sw_Unsubscribe_Filter() {
                     iter++;
                 }
             }
-
-        }else if (cmd == "sw_SubscribeLocalDevices") {
-            for (auto iter = device_map.begin(); iter != device_map.end();) {
-                if (iter->first == m_webview) {
-                    auto ptr = iter->second.lock();
-                    if (ptr) {
-                        if (event_id == "" || (event_id != "" && event_id == ptr->m_event_id)) {
-                            iter = device_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = device_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-        } else if (cmd == "sw_SubscribeCacheKey") {
-            for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-                if (iter->first.first == m_webview) {
-                    auto ptr = iter->first.second.lock();
-                    if (ptr) {
-                        if (event_id == "" || (event_id != "" && event_id == ptr->m_event_id)) {
-                            iter = cache_map.erase(iter);
-                        } else {
-                            iter++;
-                        }
-                    } else {
-                        iter = cache_map.erase(iter);
-                    }
-                } else {
-                    iter++;
-                }
-            }
-        }
-        else
-        {
+        } else {
             BOOST_LOG_TRIVIAL(warning) << "unknown command: " << cmd;
         }
         send_to_js();
@@ -1528,199 +1396,6 @@ void SSWCP_Instance::sw_Unsubscribe_Filter() {
 void SSWCP_Instance::on_timeout() {
     handle_general_fail(-2, "time out");
     finish_job();
-}
-
-void SSWCP_Instance::update_filament_info(const json& objects, bool send_message)
-{
-    if (objects.size() < 1) {
-        if (send_message)
-            handle_general_fail(-1, "objects is empty!");
-        return;
-    }
-
-    if (!objects[0].count("key") || !objects[0]["key"].is_string()) {
-        if (send_message)
-            handle_general_fail(-1, "param [key] required or wrong type!");
-        return;
-    }
-
-    if (!objects[0].count("value") || !objects[0]["value"].is_string()) {
-        if (send_message)
-            handle_general_fail(-1, "param [value] required or wrong type!");
-        return;
-    }
-
-    std::string sn    = objects[0]["key"].get<std::string>();
-    std::string value = objects[0]["value"].get<std::string>();
-
-    DeviceInfo info;
-    if (!wxGetApp().app_config->get_device_info(sn, info)) {
-        m_msg = "sn does not exist!";
-        if (send_message) {
-            handle_general_fail(-1, m_msg);
-        }
-        return;
-    } else {
-        if (!info.connected) {
-            m_msg = "The machine is not connected!";
-            if (send_message) {
-                handle_general_fail(-1, m_msg);
-            }
-            return;
-        } else {
-            json j_value;
-            try {
-                j_value = json::parse(value);
-            } catch (std::exception& e) {
-                if (send_message)
-                    handle_general_fail(-1, "value parse failed");
-                return;
-            }
-
-            if (!j_value.count("nozzle_diameters") ||!j_value.count("filament_vendor") || !j_value["filament_vendor"].is_array() ||
-                !j_value.count("filament_type") ||
-                !j_value["filament_type"].is_array() || !j_value.count("filament_sub_type") || !j_value["filament_sub_type"].is_array() ||
-                ((!j_value.count("filament_color") || !j_value["filament_color"].is_array()) &&
-                 (!j_value.count("filament_color_rgba") || !j_value["filament_color_rgba"].is_array())) ||
-                !j_value.count("extruder_map_table") || !j_value["extruder_map_table"].is_array() || !j_value.count("filament_official") ||
-                !j_value["filament_official"].is_array()) {
-                if (send_message) {
-                    handle_general_fail(-1, "value parse failed");
-                }
-                return;
-            }
-
-            // save filament and update the gui filament
-            auto& filaments = wxGetApp().preset_bundle->machine_filaments;
-            auto& machine_nozzles = wxGetApp().preset_bundle->m_connect_machine_info_list;
-            static auto tmp_filaments = filaments;
-
-            if (m_first_connected) {
-                tmp_filaments = filaments;
-                m_first_connected = false;
-            }
-
-            machine_nozzles.clear();
-            filaments.clear();
-
-            size_t count = 0;
-            for (size_t i = 0; i < j_value["filament_official"].size(); ++i) {
-                bool is_official = j_value["filament_official"][i].get<bool>();
-                ConnectMachineInfo machineData;
-                if (/*is_official*/ true) {
-                    std::string vendor   = j_value["filament_vendor"][i].get<std::string>();
-                    std::string type     = j_value["filament_type"][i].get<std::string>();
-                    std::string sub_type = j_value["filament_sub_type"][i].get<std::string>();
-
-                    machineData.filament_type = type;
-
-                    std::string name = "";
-
-                    if (sub_type == "Support") {
-                        name = vendor + " Support" + " For " + type;
-                    } else {
-                        name = vendor + " " + type + ((sub_type != "NONE" && sub_type != "") ? " " + sub_type : "");
-                    }
-
-                    int extruder = j_value["extruder_map_table"][i].get<int>();
-                    machineData.index = static_cast<int>(i);
-                    machineData.filament_info = name;
-
-                    json::const_iterator multiColorIt = j_value.find("filament_color_multi");
-                    if (multiColorIt != j_value.end() && multiColorIt->is_array() && multiColorIt->size() > i &&
-                        (*multiColorIt)[i].is_object())
-                    {
-                        const json& multiColor = (*multiColorIt)[i];
-                        json::const_iterator colorsIt = multiColor.find("colors");
-                        if (colorsIt != multiColor.end() && colorsIt->is_array())
-                        {
-                            for (const json& colorJson : *colorsIt)
-                            {
-                                if (!colorJson.is_string())
-                                    continue;
-
-                                const std::string colorText = colorJson.get<std::string>();
-                                const std::string normalized = FilamentColorUtils::NormalizeHexColor(colorText);
-                                if (!normalized.empty())
-                                    machineData.multiColors.emplace_back(normalized);
-                            }
-                        }
-
-                        json::const_iterator modeIt = multiColor.find("mode");
-                        if (machineData.multiColors.size() > 1 && modeIt != multiColor.end() && modeIt->is_number_integer())
-                            machineData.colorMode = FilamentColorModeFromConfig(modeIt->get<int>());
-                    }
-
-                    if (j_value.count("filament_color_rgba") && j_value["filament_color_rgba"].is_array() &&
-                        j_value["filament_color_rgba"].size() != 0) {
-                        std::string str_color = "#" + j_value["filament_color_rgba"][i].get<std::string>();
-                        const std::string normalizedColor = FilamentColorUtils::NormalizeHexColor(str_color, "#FFFFFF");
-                        str_color = normalizedColor.empty() ? str_color : normalizedColor;
-                        filaments.insert({int(i), {name, str_color}});
-                        machineData.color_info = str_color;
-                    } else {
-                        if (j_value["filament_color"][i].is_number()) {
-                            int                color = j_value["filament_color"][i].get<int>();
-                            std::ostringstream oss;
-                            oss << "#" << std::uppercase << std::setfill('0') << std::setw(6) << std::hex
-                                << (color & 0x00FFFFFF); // lower 24
-
-                            std::string str_color = oss.str();
-                            filaments.insert({int(i), {name, str_color}});
-                            machineData.color_info    = str_color;
-                        } else {
-                            std::string str_color = "#" + j_value["filament_color"][i].get<std::string>();
-                            const std::string normalizedColor = FilamentColorUtils::NormalizeHexColor(str_color, "#FFFFFF");
-                            str_color = normalizedColor.empty() ? str_color : normalizedColor;
-                            filaments.insert({int(i), {name, str_color}});
-                            machineData.color_info    = str_color;
-                        }
-                    }
-                    if (machineData.multiColors.empty() && !machineData.color_info.empty())
-                        machineData.multiColors.emplace_back(machineData.color_info);
-                    if (machineData.multiColors.size() <= 1)
-                        machineData.colorMode = FilamentColorMode::Segment;
-                    if (j_value["nozzle_diameters"].is_array() && !j_value["nozzle_diameters"].empty())
-                        machineData.nozzle_info = j_value["nozzle_diameters"][i].get<std::string>();
-                    machine_nozzles.push_back(machineData);
-                }
-            }
-
-            bool need_load_preset = false;
-
-            if (filaments.size() == 0 && tmp_filaments.size() != 0)
-                need_load_preset = true;
-
-            for (auto iter = filaments.begin(); iter != filaments.end(); iter++) {
-                if (tmp_filaments.count(iter->first)) {
-                    auto pair     = iter->second;
-                    auto tmp_pair = tmp_filaments[iter->first];
-                    if (pair.first == tmp_pair.first && pair.second == tmp_pair.second) {
-                        continue;
-                    } else {
-                        need_load_preset = true;
-                        break;
-                    }
-                } else {
-                    auto pair        = iter->second;
-                    if (pair.first.find("NONE") != std::string::npos) {
-                        continue;
-                    }
-                    need_load_preset = true;
-                    break;
-                }
-            }
-            if (need_load_preset) {
-                tmp_filaments = filaments;
-                wxGetApp().load_current_presets();
-            }
-
-            if (send_message) {
-                send_to_js();
-                finish_job();
-            }
-        }
-    }
 }
 
 // SSWCP_MachineFind_Instance implementation
@@ -1822,8 +1497,11 @@ void SSWCP_MachineFind_Instance::sw_WakeupFind()
 void SSWCP_MachineFind_Instance::sw_StartMachineFind()
 {
     try {
+        SNAP_LOG_BATCH(Info, "device discovery start",
+            {"eventName", "device_discovery_start"},
+            {"source", "cpp"});
 
-        std::vector<string> protocols;
+        std::vector<std::string> protocols;
 
         float last_time = -1;
         if (m_param_data.count("last_time") && m_param_data["last_time"].is_number()) {
@@ -2029,36 +1707,6 @@ void SSWCP_MachineFind_Instance::add_machine_to_list(const json& machine_info)
 
             m_res_data[key]["connected"] = false;
 
-            DeviceInfo info;
-            if (wxGetApp().app_config->get_device_info(sn, info)) {
-                if (info.connected) {
-                    m_res_data[key]["connected"] = true;
-                }
-                std::string ip = value["ip"].get<std::string>();
-                if (0) {
-                    info.ip = ip;
-                    wxGetApp().app_config->save_device_info(info);
-
-
-
-                    wxGetApp().CallAfter([]() {
-                        auto devices = wxGetApp().app_config->get_devices();
-                        json param;
-                        param["command"]       = "local_devices_arrived";
-                        param["sequece_id"]    = "10001";
-                        param["data"]          = devices;
-                        std::string logout_cmd = param.dump();
-                        wxString    strJS      = wxString::Format("window.postMessage(%s)", logout_cmd);
-                        GUI::wxGetApp().run_script(strJS);
-
-                        // wcp sub
-                        json data = devices;
-                        wxGetApp().device_card_notify(data);
-                    });
-
-                }
-            }
-
             if (need_send) {
                 send_to_js();
             }
@@ -2092,22 +1740,6 @@ void SSWCP_MachineOption_Instance::process()
         sw_SendGCodes();
     } else if (m_cmd == "sw_FileGetStatus") {
         sw_FileGetStatus();
-    } else if (m_cmd == "sw_SystemGetDeviceInfo") {
-        sw_SystemGetDeviceInfo();
-    } else if (m_cmd == "sw_GetMachineState") {
-        sw_GetMachineState();
-    } else if (m_cmd == "sw_SubscribeMachineState") {
-        sw_SubscribeMachineState();
-    } else if (m_cmd == "sw_GetMachineObjects") {
-        sw_GetMachineObjects();
-    } else if (m_cmd == "sw_SetSubscribeFilter") {
-        sw_SetMachineSubscribeFilter();
-    } else if (m_cmd == "sw_StopMachineStateSubscription") {
-        sw_UnSubscribeMachineState();
-    } else if (m_cmd == "sw_GetPrinterInfo") {
-        sw_GetPrintInfo();
-    } else if (m_cmd == "sw_GetMachineSystemInfo") {
-        sw_GetSystemInfo();
     } else if (m_cmd == "sw_MachinePrintStart") {
         sw_MachinePrintStart();
     } else if (m_cmd == "sw_MachinePrintPause") {
@@ -2180,8 +1812,6 @@ void SSWCP_MachineOption_Instance::process()
         sw_exception_query();
     } else if (m_cmd == "sw_GetFileListPage") {
         sw_GetFileListPage();
-    } else if (m_cmd == "sw_UpdateMachineFilamentInfo") {
-        sw_UpdateMachineFilamentInfo();
     } else if (m_cmd == "sw_UploadCameraTimelapse") {
         sw_UploadCameraTimelapse();
     } else if (m_cmd == "sw_UploadAsyncTimelapseInstance") {
@@ -2201,152 +1831,6 @@ void SSWCP_MachineOption_Instance::process()
         sw_GetDeviceDataStorageSpace();
     }
     else {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_UnSubscribeMachineState() {
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-
-        if (!host) {
-            m_status = 1;
-            m_msg    = "failure";
-            send_to_js();
-            finish_job();
-        }
-
-        auto weak_self  = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        std::string key       = m_event_id + std::to_string(int64_t(m_webview));
-        host->async_unsubscribe_machine_info(key, [weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-            }
-        });
-
-        SSWCP::stop_subscribe_machine();
-
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_SubscribeMachineState() {
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-
-        if (!host) {
-            m_status = 1;
-            m_msg    = "failure";
-            send_to_js();
-            finish_job();
-            return;
-        }
-
-        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        std::string key       = m_event_id + std::to_string(int64_t(m_webview));
-        host->async_subscribe_machine_info(key, [weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_status_msg_arrived(self, response);
-            }
-        });
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_GetPrintInfo() {
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-
-        if (!host) {
-            handle_general_fail();
-            return;
-        }
-
-        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        host->async_get_printer_info([weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-            }
-        });
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_GetMachineState() {
-    try {
-        if (m_param_data.count("objects")) {
-            std::shared_ptr<PrintHost> host = nullptr;
-            wxGetApp().get_connect_host(host);
-            std::vector<std::pair<std::string, std::vector<std::string>>> targets;
-
-            json items = m_param_data["objects"];
-            for (auto& [key, value] : items.items()) {
-                if (value.is_null()) {
-                    targets.push_back({key, {}});
-                } else {
-                    std::vector<std::string> items;
-                    if (value.is_array()) {
-                        for (size_t i = 0; i < value.size(); ++i) {
-                            items.push_back(value[i].get<std::string>());
-                        }
-                    } else {
-                        items.push_back(value.get<std::string>());
-                    }
-                    targets.push_back({key, items});
-                }
-            }
-
-            if (!host) {
-                handle_general_fail();
-                return;
-            }
-
-            auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-            host->async_get_machine_info(targets, [weak_self](const json& response) {
-                auto self = weak_self.lock();
-                if (self) {
-                    SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-                }
-            });
-        } else {
-            handle_general_fail();
-        }
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_SystemGetDeviceInfo() {
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-        if (!host) {
-            handle_general_fail();
-            return;
-        }
-
-        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        host->async_get_device_info([weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-            }
-        });
-
-    } catch (const std::exception&) {
         handle_general_fail();
     }
 }
@@ -2507,98 +1991,6 @@ void SSWCP_MachineOption_Instance::sw_MachinePrintCancel()
     }
 }
 
-void SSWCP_MachineOption_Instance::sw_GetSystemInfo()
-{
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-
-        if (!host) {
-            handle_general_fail();
-            return;
-        }
-
-        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        host->async_get_system_info([weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-            }
-        });
-    }
-    catch(std::exception& e){
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_SetMachineSubscribeFilter()
-{
-    try {
-        if (m_param_data.count("objects")) {
-            std::shared_ptr<PrintHost> host = nullptr;
-            wxGetApp().get_connect_host(host);
-            std::vector<std::pair<std::string, std::vector<std::string>>> targets;
-
-            json items = m_param_data["objects"];
-            for (auto& [key, value] : items.items()) {
-                if (value.is_null()) {
-                    targets.push_back({key, {}});
-                } else {
-                    std::vector<std::string> items;
-                    if (value.is_array()) {
-                        for (size_t i = 0; i < value.size(); ++i) {
-                            items.push_back(value[i].get<std::string>());
-                        }
-                    } else {
-                        items.push_back(value.get<std::string>());
-                    }
-                    targets.push_back({key, items});
-                }
-            }
-
-            if (!host) {
-                handle_general_fail();
-            } else {
-                auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-                host->async_set_machine_subscribe_filter(targets, [weak_self](const json& response) {
-                    auto self = weak_self.lock();
-                    if (self) {
-                        SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-                    }
-                });
-            }
-        } else {
-            handle_general_fail();
-        }
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-void SSWCP_MachineOption_Instance::sw_GetMachineObjects()
-{
-    try {
-        std::shared_ptr<PrintHost> host = nullptr;
-        wxGetApp().get_connect_host(host);
-
-        if (!host) {
-            handle_general_fail(-1, "Can't find the active machine");
-            return;
-        }
-
-        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-        host->async_get_machine_objects([weak_self](const json& response) {
-            auto self = weak_self.lock();
-            if (self) {
-                SSWCP_Instance::on_mqtt_msg_arrived(self, response);
-            }
-        });
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
 void SSWCP_MachineOption_Instance::sw_PullCloudFile()
 {
     try {
@@ -2620,22 +2012,6 @@ void SSWCP_MachineOption_Instance::sw_PullCloudFile()
             }
         });
     } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineOption_Instance::sw_UpdateMachineFilamentInfo()
-{
-    try {
-        if (!m_param_data.count("objects") || !m_param_data["objects"].is_array()) {
-            handle_general_fail(-1, "param [objects] required or wrong type!");
-            return;
-        }
-
-        update_filament_info(m_param_data["objects"], true);
-
-    }
-    catch (std::exception& e) {
         handle_general_fail();
     }
 }
@@ -2992,7 +2368,11 @@ void SSWCP_MachineOption_Instance::sw_UploadFiletoMachine() {
 
         wxString wildcard = "All files (*.*)|*.*";
 
-        wxGetApp().CallAfter([wildcard, this, upload_url]() {
+        // The callbacks hold the instance as a shared_ptr: the 80 s timeout of m_instance_list may drop
+        // the list's reference meanwhile. The timeout is paused while the modal dialog is open and
+        // renewed by every progress report of the transfer.
+        auto self = std::static_pointer_cast<SSWCP_MachineOption_Instance>(shared_from_this());
+        wxGetApp().CallAfter([wildcard, self, upload_url]() {
             
             wxFileDialog picFileDialog(nullptr,
                                         L("select file"),                    // title
@@ -3001,8 +2381,11 @@ void SSWCP_MachineOption_Instance::sw_UploadFiletoMachine() {
                                         wildcard,                            // filter 
                                         wxFD_OPEN | wxFD_OVERWRITE_PROMPT);  // style
 
-            if (picFileDialog.ShowModal() == wxID_CANCEL) {                
-                handle_general_fail();
+            SSWCP::hold_instance_timeout(self.get());
+            const int answer = picFileDialog.ShowModal();
+            SSWCP::renew_instance_timeout(self.get());
+            if (answer == wxID_CANCEL) {
+                self->handle_general_fail();
                 return;
             }
             
@@ -3016,34 +2399,32 @@ void SSWCP_MachineOption_Instance::sw_UploadFiletoMachine() {
             http_object
                 .form_add("print", "false")
                 .form_add_file("file", std::string(filepath.ToUTF8()), std::string(filename.ToUTF8()))
-                .on_error([=](std::string body, std::string error, unsigned status) {
-                    handle_general_fail();
-                    wxGetApp().CallAfter([filename]() {
+                .on_error([self, filename](std::string body, std::string error, unsigned status) {
+                    // Http thread: the instance is touched on the UI thread only.
+                    wxGetApp().CallAfter([self, filename]() {
+                        self->handle_general_fail();
                         MessageDialog msg_window(nullptr, " " + filename + _L(" upload failed") + "\n", _L("UpLoad Failed"),
                                                  wxICON_QUESTION | wxOK);
                         msg_window.ShowModal();
                     });
                 })
-                .on_complete([=](std::string body, unsigned) {
-                    try {
-                        wxGetApp().CallAfter([=]() {
-                            json response;
-                            response["filename"] = std::string(filename.ToUTF8());
-                            m_res_data           = response;
-                            send_to_js();
+                .on_complete([self, filename](std::string body, unsigned) {
+                    wxGetApp().CallAfter([self, filename]() {
+                        json response;
+                        response["filename"] = std::string(filename.ToUTF8());
+                        self->m_res_data     = response;
+                        self->send_to_js();
 
 
-                            MessageDialog msg_window(nullptr, " " + filename + _L(" has already been uploaded") + "\n",
-                                                     _L("UpLoad Successfully"), wxICON_QUESTION | wxOK);
-                            msg_window.ShowModal();
-                            finish_job();
-                        });
-                    } catch (std::exception& e) {
-                        handle_general_fail();
-                    }
+                        MessageDialog msg_window(nullptr, " " + filename + _L(" has already been uploaded") + "\n",
+                                                 _L("UpLoad Successfully"), wxICON_QUESTION | wxOK);
+                        msg_window.ShowModal();
+                        self->finish_job();
+                    });
                 })
-                .on_progress([&](Http::Progress progress, bool& cancel) {
-
+                .on_progress([self](Http::Progress progress, bool& cancel) {
+                    // A transfer over Wi-Fi may take longer than the instance timeout.
+                    SSWCP::renew_instance_timeout(self.get());
                 })
                 .perform();
         });
@@ -3089,7 +2470,9 @@ void SSWCP_MachineOption_Instance::sw_DownloadMachineFile() {
             wildcard = "All files (*.*)|*.*";
         }
 
-        wxGetApp().CallAfter([filename, extension, wildcard, this, download_url]() {
+        // Shared_ptr, paused timeout, renewal per progress report: see sw_UploadFiletoMachine.
+        auto self = std::static_pointer_cast<SSWCP_MachineOption_Instance>(shared_from_this());
+        wxGetApp().CallAfter([filename, wildcard, self, download_url]() {
             
             wxFileDialog saveFileDialog(nullptr,
                                         L("Save file"),                     // title
@@ -3098,9 +2481,12 @@ void SSWCP_MachineOption_Instance::sw_DownloadMachineFile() {
                                         wildcard,                           // filter
                                         wxFD_SAVE | wxFD_OVERWRITE_PROMPT); // style
 
-            if (saveFileDialog.ShowModal() == wxID_CANCEL) {
+            SSWCP::hold_instance_timeout(self.get());
+            const int answer = saveFileDialog.ShowModal();
+            SSWCP::renew_instance_timeout(self.get());
+            if (answer == wxID_CANCEL) {
                 // use cancel download
-                handle_general_fail();
+                self->handle_general_fail();
                 return;
             }
             
@@ -3110,36 +2496,48 @@ void SSWCP_MachineOption_Instance::sw_DownloadMachineFile() {
 
             Http http_object = Http::get(final_url);
             http_object
-                .on_error([=](std::string body, std::string error, unsigned status) {
-                    handle_general_fail();
-                    wxGetApp().CallAfter([filename]() {
+                .on_error([self, filename](std::string body, std::string error, unsigned status) {
+                    // Http thread: the instance is touched on the UI thread only.
+                    wxGetApp().CallAfter([self, filename]() {
+                        self->handle_general_fail();
                         MessageDialog msg_window(nullptr, " " + filename + _L(" download failed") + "\n", _L("DownLoad Failed"),
                                                  wxICON_QUESTION | wxOK);
                         msg_window.ShowModal();
                     });
                 })
-                .on_complete([=](std::string body, unsigned) {
+                .on_complete([self, filename, path](std::string body, unsigned) {
+                    bool written = false;
                     try {
                         boost::nowide::ofstream file(path.ToStdString(wxConvUTF8), std::ios::binary);
-                        if (!file.is_open()) {
+                        if (file.is_open()) {
+                            file.write(body.c_str(), body.size());
+                            file.close();
+                            written = true;
+                        } else {
                             BOOST_LOG_TRIVIAL(error) << "Failed to open file for writing: " << path;
+                        }
+                    } catch (std::exception& e) {
+                        BOOST_LOG_TRIVIAL(error) << "Failed to write " << path << ": " << e.what();
+                    }
+                    // The request is answered either way, so the page never sees a spurious "time out".
+                    wxGetApp().CallAfter([self, filename, path, written]() {
+                        if (!written) {
+                            self->handle_general_fail();
                             return;
                         }
-
-                        file.write(body.c_str(), body.size());
-                        file.close();
-
-                        wxGetApp().CallAfter([=]() {
-                            MessageDialog msg_window(nullptr, " " + filename + _L(" has already been downloaded") + "\n",
-                                                     _L("DownLoad Successfully"), wxICON_QUESTION | wxOK);
-                            msg_window.ShowModal();
-                        });
-                    } catch (std::exception& e) {
-                        handle_general_fail();
-                    }
+                        json response;
+                        response["filename"] = std::string(filename.ToUTF8());
+                        response["path"]     = std::string(path.ToUTF8());
+                        self->m_res_data     = response;
+                        self->send_to_js();
+                        MessageDialog msg_window(nullptr, " " + filename + _L(" has already been downloaded") + "\n",
+                                                 _L("DownLoad Successfully"), wxICON_QUESTION | wxOK);
+                        msg_window.ShowModal();
+                        self->finish_job();
+                    });
                 })
-                .on_progress([&](Http::Progress progress, bool& cancel) {
-
+                .on_progress([self](Http::Progress progress, bool& cancel) {
+                    SSWCP::renew_instance_timeout(self.get());
                 })
                 .perform();
         });
@@ -3160,12 +2558,225 @@ void SSWCP_MachineOption_Instance::sw_FinishFilamentMapping()
                 }else{
                     dialog->SafeEndModal(wxID_CANCEL);
                 }
+
+                // Dispatch the post-close action selected by params.event. Absent, unknown and
+                // malformed values close the webview only.
+                switch (SSWCPProtocol::parse_finish_filament_mapping_event(m_param_data)) {
+                case SSWCPProtocol::FinishFilamentMappingEvent::CustomFlowRegroup:
+                    on_finish_filament_mapping_custom_flow_regroup();
+                    break;
+                case SSWCPProtocol::FinishFilamentMappingEvent::None:
+                    break;
+                }
             }
         }
     } catch (std::exception& e) {
         handle_general_fail();
     }
 }
+void SSWCP_MachineOption_Instance::on_finish_filament_mapping_custom_flow_regroup()
+{
+    // Filaments print with the flow type of their tool head, so the request opens the Flow row of
+    // the sidebar nozzle tabs. CallAfter lets the modal webview close first.
+    wxGetApp().CallAfter([]() {
+        if (wxGetApp().plater() != nullptr)
+            wxGetApp().plater()->show_tool_head_flow_types();
+    });
+}
+nlohmann::json SSWCP::build_filament_mapping_json(const std::string& filename, const std::string& display_name)
+{
+    json response = json::object();
+    try {
+        if (filename.empty() || !boost::filesystem::exists(filename) || !boost::filesystem::is_regular_file(filename))
+            return response;
+
+        auto* current_plate = wxGetApp().plater() ? wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
+        if (current_plate == nullptr)
+            return response;
+
+        auto* print = current_plate->fff_print();
+        if (print == nullptr)
+            return response;
+
+        auto& config = print->config();
+        auto full_config = print->full_print_config();
+        auto* slice_result = current_plate->get_slice_result();
+        if (slice_result == nullptr)
+            return response;
+
+        auto& result = *slice_result;
+        response["estimated_time"] = result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
+
+        auto color_to_int = [](const std::string& original_color) -> long long { return preprint_color_to_int(original_color); };
+
+        if (config.has("filament_colour")) {
+            std::vector<std::string> filament_color = config.option<ConfigOptionStrings>("filament_colour")->values;
+            const ConfigOptionStrings* filament_multi_colors = nullptr;
+            if (config.has("filament_multi_colors"))
+                filament_multi_colors = config.option<ConfigOptionStrings>("filament_multi_colors");
+            const ConfigOptionInts* filament_colour_modes = nullptr;
+            if (config.has("filament_colour_mode"))
+                filament_colour_modes = config.option<ConfigOptionInts>("filament_colour_mode");
+
+            std::vector<long long> number_result(filament_color.size(), 0);
+            std::vector<std::string> string_result(filament_color.size());
+            json multi_color_result = json::array();
+            for (size_t i = 0; i < filament_color.size(); ++i) {
+                number_result[i] = color_to_int(filament_color[i]);
+                string_result[i] = filament_color[i];
+                const bool has_multi_colors = filament_multi_colors != nullptr && filament_multi_colors->values.size() > i;
+                const bool has_mode = filament_colour_modes != nullptr && filament_colour_modes->values.size() > i;
+                const std::string multi_colors = has_multi_colors ? filament_multi_colors->values[i] : std::string{};
+                FilamentColorMode color_mode = FilamentColorMode::Segment;
+                if (has_mode)
+                    color_mode = FilamentColorModeFromConfig(filament_colour_modes->values[i]);
+                multi_color_result.push_back(FilamentColorUtils::BuildPreprintColorMultiItem(multi_colors, color_mode, filament_color[i]));
+            }
+            response["filament_color"] = number_result;
+            response["filament_color_rgba"] = string_result;
+            response["filament_color_multi"] = multi_color_result;
+        }
+
+        if (const auto* filament_type_opt = full_config.option<ConfigOptionStrings>("filament_type");
+            filament_type_opt != nullptr && !filament_type_opt->values.empty()) {
+            std::vector<std::string> filament_types;
+            size_t filament_count = filament_type_opt->values.size();
+            if (const auto* filament_colour_opt = full_config.option<ConfigOptionStrings>("filament_colour"))
+                filament_count = std::max(filament_count, filament_colour_opt->values.size());
+            filament_types.reserve(filament_count);
+            for (size_t i = 0; i < filament_count; ++i) {
+                std::string filament_type = filament_type_opt->get_at(int(i));
+                boost::trim(filament_type);
+                filament_types.emplace_back(std::move(filament_type));
+            }
+            response["filament_type"] = filament_types;
+        }
+
+        append_flow_type_fields(response, full_config);
+
+        if (full_config.has("nozzle_diameter")) {
+            const auto* nozzle_diameters_opt = full_config.option<ConfigOptionFloats>("nozzle_diameter");
+            if (nozzle_diameters_opt != nullptr) {
+                std::vector<std::string> nozzle_diameters;
+                nozzle_diameters.reserve(nozzle_diameters_opt->values.size());
+                for (double diameter : nozzle_diameters_opt->values) {
+                    std::ostringstream stream;
+                    stream << std::fixed << std::setprecision(1) << diameter;
+                    nozzle_diameters.emplace_back(stream.str());
+                }
+                response["nozzle_diameters"] = nozzle_diameters;
+            }
+        }
+
+        if (config.has("filament_density")) {
+            auto filament_density = config.option<ConfigOptionFloats>("filament_density")->values;
+            std::vector<double> filament_used_g(filament_density.size(), 0);
+            double total_weight = 0;
+            for (const auto& item : result.print_statistics.total_volumes_per_extruder) {
+                if (item.first >= filament_density.size())
+                    continue;
+                filament_used_g[item.first] = filament_density[item.first] * item.second * 0.001;
+                total_weight += filament_used_g[item.first];
+            }
+            response["filament_weight"] = filament_used_g;
+            response["filament_weight_total"] = total_weight;
+        }
+
+        if (config.has("filament_diameter")) {
+            const auto* filament_diameter_opt = config.option<ConfigOptionFloats>("filament_diameter");
+            if (!filament_diameter_opt)
+                return response;
+            auto filament_diameter = filament_diameter_opt->values;
+            std::vector<double> filament_used_mm(filament_diameter.size(), 0);
+            for (const auto& item : result.print_statistics.total_volumes_per_extruder) {
+                if (item.first >= filament_diameter.size())
+                    continue;
+                const double diameter = static_cast<double>(filament_diameter[item.first]);
+                if (diameter > 0)
+                    filament_used_mm[item.first] = item.second / (M_PI * diameter * 0.5 * diameter * 0.5);
+            }
+            response["filament_used_mm"] = filament_used_mm;
+        }
+
+        auto& filament_extruder_map = wxGetApp().app_config->get_filament_extruder_map_ref();
+        if (!filament_extruder_map.empty()) {
+            json object;
+            for (const auto& item : filament_extruder_map)
+                object[std::to_string(item.first)] = std::to_string(item.second);
+            response["filament_extruder_map"] = object;
+        }
+
+        if (current_plate) {
+            auto* current_print = current_plate->fff_print();
+            auto* nozzle_opt = current_print ? current_print->config().option<ConfigOptionFloats>("nozzle_diameter") : nullptr;
+            if (nozzle_opt) {
+                std::vector<std::string> nozzle_list;
+                for (float diameter : nozzle_opt->values) {
+                    nozzle_list.push_back(std::abs(diameter - 0.2f) < 1e-5f ? "0.2" :
+                                          std::abs(diameter - 0.4f) < 1e-5f ? "0.4" :
+                                          std::abs(diameter - 0.6f) < 1e-5f ? "0.6" :
+                                          std::abs(diameter - 0.8f) < 1e-5f ? "0.8" : std::to_string(diameter));
+                }
+                response["nozzle_info"] = nozzle_list;
+            }
+        }
+
+        auto current_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
+        std::string preset_name;
+        if (current_preset.is_system) {
+            preset_name = current_preset.name;
+        } else {
+            auto base_preset = wxGetApp().preset_bundle->printers.get_preset_base(current_preset);
+            preset_name = base_preset->name;
+        }
+        response["machine_model"] = preset_name;
+
+        json thumbnails = json::array();
+        if (config.has("thumbnails")) {
+            std::string thumbnail_description = config.option<ConfigOptionString>("thumbnails")->value;
+            std::vector<std::pair<double, double>> thumbnail_sizes;
+            do {
+                const size_t separator = thumbnail_description.find(", ");
+                std::string item;
+                if (separator != std::string::npos) {
+                    item = thumbnail_description.substr(0, separator);
+                    thumbnail_description = thumbnail_description.substr(separator + 2);
+                } else {
+                    item = thumbnail_description;
+                    thumbnail_description.clear();
+                }
+                const size_t slash = item.find("/");
+                if (slash == std::string::npos)
+                    break;
+                item = item.substr(0, slash);
+                const size_t x = item.find("x");
+                if (x == std::string::npos)
+                    break;
+                double width  = 0.0;
+                double height = 0.0;
+                if (!parse_thumbnail_dimension(item.substr(0, x), width) || !parse_thumbnail_dimension(item.substr(x + 1), height))
+                    break;
+                thumbnail_sizes.emplace_back(width, height);
+            } while (!thumbnail_description.empty());
+
+            auto thumbnail_list = load_thumbnails(filename, int(thumbnail_sizes.size()));
+            for (size_t i = 0; i < thumbnail_list.size(); ++i) {
+                json thumbnail;
+                thumbnail["url"] = "data:image/png;base64," + thumbnail_list[i];
+                thumbnail["width"] = thumbnail_sizes[i].first;
+                thumbnail["height"] = thumbnail_sizes[i].second;
+                thumbnails.push_back(std::move(thumbnail));
+            }
+        }
+        response["thumbnails"] = thumbnails;
+        response["filename"] = display_name;
+        response["filepath"] = filename;
+    } catch (...) {
+        return json::object();
+    }
+    return response;
+}
+
 void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
 {
     try {
@@ -3187,42 +2798,36 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
             return;
         }
 
-        auto* print = wxGetApp().plater()->get_partplate_list().get_curr_plate()->fff_print();
+        auto* current_plate = wxGetApp().plater() ? wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
+        if (current_plate == nullptr) {
+            handle_general_fail();
+            return;
+        }
+
+        auto* print = current_plate->fff_print();
+        if (print == nullptr) {
+            handle_general_fail();
+            return;
+        }
+
         auto& config = print->config();
         auto full_config = print->full_print_config();
-        auto& result = *(wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_slice_result());
+        auto* slice_result = current_plate->get_slice_result();
+        if (slice_result == nullptr) {
+            handle_general_fail();
+            return;
+        }
+
+        auto& result = *slice_result;
         /*GCodeProcessor processor;
         processor.process_file(filename.data());
         auto& result = processor.result();
         auto& config = processor.current_dynamic_config();*/
 
-        auto time = wxGetApp()
-            .mainframe->plater()
-            ->get_partplate_list()
-            .get_curr_plate()
-            ->get_slice_result()
-            ->print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)]
-            .time;
+        auto time = result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
         response["estimated_time"] = time;
 
-        auto color_to_int = [](const std::string& oriclr) -> long long {
-
-            long long res = 0;
-            if ((oriclr.size() != 7 && oriclr.size() != 9) || oriclr[0] != '#') {
-                return 0;
-            }
-
-            auto colorSize = oriclr.size();//7 or 9
-            for (auto i = 1; i < colorSize; i++)
-            {
-                if (oriclr[colorSize - i] - '0' >= 0 && oriclr[colorSize - i] - '0' <= 9) {
-                    res += std::pow(16, i - 1) * (oriclr[colorSize - i] - '0');
-                } else {
-                    res += std::pow(16, i - 1) * (oriclr[colorSize - i] - 'A' + 10);
-                }
-            }
-            return res;
-        };
+        auto color_to_int = [](const std::string& oriclr) -> long long { return preprint_color_to_int(oriclr); };
 
         // filament colour
         if (config.has("filament_colour")) {
@@ -3274,7 +2879,8 @@ void SSWCP_MachineOption_Instance::sw_GetFileFilamentMapping()
             response["filament_type"] = filament_types;
         }
 
-        // file nozzle diameters
+        append_flow_type_fields(response, full_config);
+
         if (full_config.has("nozzle_diameter")) {
             const auto *opt_nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
             if (opt_nozzle_diameters != nullptr) {
@@ -4116,6 +3722,13 @@ void SSWCP_MachineOption_Instance::sw_exception_query()
 
 // SSWCP_MachineConnect_Instance
 void SSWCP_MachineConnect_Instance::process() {
+    if (m_cmd == "sw_SubscribeForegroundChange") {
+        if (m_event_id != "") {
+            m_header["event_id"] = m_event_id;
+            sw_SubscribeForegroundChange();
+        }
+        return;
+    }
     if (m_event_id != "") {
         json header;
         send_to_js();
@@ -4129,8 +3742,6 @@ void SSWCP_MachineConnect_Instance::process() {
         sw_connect();
     } else if (m_cmd == "sw_Disconnect") {
         sw_disconnect();
-    } else if (m_cmd == "sw_GetConnectedMachine") {
-        sw_get_connect_machine();
     } else if (m_cmd == "sw_ConnectOtherMachine"){
         sw_connect_other_device();
     } else if (m_cmd == "sw_GetPincode") {
@@ -4150,53 +3761,73 @@ void SSWCP_MachineConnect_Instance::sw_get_pin_code()
             std::string nickname  = m_param_data["nickname"].get<std::string>();
             int  port      = m_param_data.count("port") ? m_param_data["port"].get<int>() : 1884;
 
-            auto        weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
+            auto weak_self = std::weak_ptr<SSWCP_MachineConnect_Instance>(
+                std::static_pointer_cast<SSWCP_MachineConnect_Instance>(shared_from_this()));
             wxGetApp().CallAfter([=]() {
-                MqttClient* mqtt_client = new MqttClient("mqtt://" + ip + ":" + std::to_string(port), "Snapmaker Orca");
+                auto self = weak_self.lock();
+                if (!self)
+                    return;   // timed out before the UI thread got here
+                // The factory records the client's own weak reference, which its reconnect checker needs.
+                std::shared_ptr<MqttClient> mqtt_client = MqttClient::create("mqtt://" + ip + ":" + std::to_string(port), "Snapmaker Orca");
+                // Every early return below hands the client to dispose_async, so a failed Connect,
+                // Subscribe or Publish does not leak it with its connection or reconnect loop.
                 std::string connect_msg = "";
-                if (mqtt_client->Connect(connect_msg)) {
-                    std::string sub_msg = "success";
-                    if (mqtt_client->Subscribe("cloud/config/response", 1, sub_msg)) {
-                        mqtt_client->SetMessageCallback([weak_self, mqtt_client](const std::string& topic, const std::string& message) {
-                            auto self = weak_self.lock();
-                            if (self) {
-                                if (topic == "cloud/config/response") {
-                                    json response = json::parse(message);
-                                    if (response.count("result")) {
-                                        self->m_res_data = response["result"];
-                                        self->send_to_js();
-                                        self->finish_job();
-
-                                        std::string dc_msg = "success";
-                                        bool flag = mqtt_client->Disconnect(dc_msg);
-                                        wxGetApp().CallAfter([mqtt_client]() { delete mqtt_client; });
-                                        return;
-                                    }
-                                    self->handle_general_fail();
-                                }
-                            }
-                        });
-                        
-                        json req_body;
-                        req_body["jsonrpc"] = "2.0",
-                        req_body["method"]  = "server.client_manager.request_pin_code";
-                        req_body["params"] = json::object();
-                        req_body["params"]["userid"] = userid;
-                        req_body["params"]["nickname"] = nickname;
-                        Moonraker_Mqtt::SequenceGenerator generator;
-                        req_body["id"]                 = generator.generate_seq_id();
-                        
-                        std::string pub_msg = "success";
-                        if (mqtt_client->Publish("cloud/config/request", req_body.dump(), 1, pub_msg)) {
-                            return;
-                        }
-                    }
+                if (!mqtt_client->Connect(connect_msg)) {
+                    self->handle_general_fail();
+                    MqttClient::dispose_async(std::move(mqtt_client));
                     return;
                 }
-                auto self = weak_self.lock();
-                if (self) {
+                std::string sub_msg = "success";
+                if (!mqtt_client->Subscribe("cloud/config/response", 1, sub_msg)) {
                     self->handle_general_fail();
+                    MqttClient::dispose_async(std::move(mqtt_client));
+                    return;
                 }
+                // Runs on the MQTT client's thread; holding the client would be a cycle. Parses
+                // without throwing (no handler on that thread) and touches the instance on the UI thread.
+                mqtt_client->SetMessageCallback([weak_self](const std::string& topic, const std::string& message) {
+                    if (topic != "cloud/config/response")
+                        return;
+                    json result;
+                    const bool parsed = SSWCPProtocol::parse_pin_code_response(message, result);
+                    if (!parsed)
+                        BOOST_LOG_TRIVIAL(warning) << "sw_get_pin_code: unexpected message on cloud/config/response: "
+                                                   << message.substr(0, 200);
+                    wxGetApp().CallAfter([weak_self, parsed, result]() {
+                        auto self = weak_self.lock();
+                        if (!self)
+                            return;
+                        if (parsed) {
+                            self->m_res_data = result;
+                            self->send_to_js();
+                            self->finish_job();
+                        } else {
+                            self->handle_general_fail();
+                        }
+                        // The client's destructor disconnects; the wait for the broker's
+                        // acknowledgement happens on the disposal thread, not here.
+                        self->release_pin_code_client();
+                    });
+                });
+
+                json req_body;
+                req_body["jsonrpc"] = "2.0";
+                req_body["method"]  = "server.client_manager.request_pin_code";
+                req_body["params"] = json::object();
+                req_body["params"]["userid"] = userid;
+                req_body["params"]["nickname"] = nickname;
+                Moonraker_Mqtt::SequenceGenerator generator;
+                req_body["id"]                 = generator.generate_seq_id();
+
+                std::string pub_msg = "success";
+                if (!mqtt_client->Publish("cloud/config/request", req_body.dump(), 1, pub_msg)) {
+                    self->handle_general_fail();
+                    MqttClient::dispose_async(std::move(mqtt_client));
+                    return;
+                }
+                // Awaiting the answer: released with it, or with the instance when the request
+                // times out (SSWCP::DEFAULT_INSTANCE_TIMEOUT).
+                self->m_pin_code_client = std::move(mqtt_client);
             });
         } else {
             handle_general_fail();
@@ -4204,6 +3835,12 @@ void SSWCP_MachineConnect_Instance::sw_get_pin_code()
     } catch (std::exception& e) {
         handle_general_fail();
     }
+}
+
+void SSWCP_MachineConnect_Instance::sw_SubscribeForegroundChange()
+{
+    auto self = shared_from_this();
+    wxGetApp().m_foreground_change_subscribers[m_webview] = self;
 }
 
 
@@ -4297,55 +3934,16 @@ void SSWCP_MachineConnect_Instance::sw_connect() {
 
 }
 
-void SSWCP_MachineConnect_Instance::sw_get_connect_machine() {
-    try {
-        auto devices = wxGetApp().app_config->get_devices();
-        for (const auto& device : devices) {
-            if (device.connected) {
-                m_res_data = device;
-                break;
-            }
-        }
-
-        send_to_js();
-        finish_job();
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
 void SSWCP_MachineConnect_Instance::sw_disconnect() {
     bool need_reload = m_param_data.count("need_reload") ? m_param_data["need_reload"].get<bool>() : true;
-
-    std::string dev_id = m_param_data.count("dev_id") ? m_param_data["dev_id"] : "";
 
     auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
 
     if (m_work_thread.joinable())
         m_work_thread.join();
 
-    m_work_thread = std::thread([weak_self, need_reload, dev_id](){
+    m_work_thread = std::thread([weak_self, need_reload](){
         auto                       self = weak_self.lock();
-
-        if (dev_id != "") {
-            DeviceInfo info;
-            if (wxGetApp().app_config->get_device_info(dev_id, info)) {
-                if (info.connected == false) {
-                    if (self) {
-                        self->handle_general_fail(-3, dev_id + " is not connected before disconnect!");
-                        return;
-                    }
-                }
-            } else {
-                if (self) {
-                    self->handle_general_fail(-1, dev_id + " is not exist!");
-                    return;
-                }
-            }
-        }
-
-
 
         bool res = wxGetApp().sm_disconnect_current_machine(need_reload);
         m_first_connected = true;
@@ -4360,7 +3958,6 @@ void SSWCP_MachineConnect_Instance::sw_disconnect() {
         wxGetApp().CallAfter([]() {
 
             wxGetApp().app_config->clear_filament_extruder_map();
-            wxGetApp().preset_bundle->machine_filaments.clear();
             wxGetApp().load_current_presets();
         });
 
@@ -4523,16 +4120,7 @@ void SSWCP_UserLogin_Instance::process()
         m_header.clear();
         m_header["event_id"] = m_event_id;
     }
-    if (m_cmd == "sw_UserLogin") {
-        sw_UserLogin();
-    } else if (m_cmd == "sw_UserLogout") {
-        sw_UserLogout();
-    } else if (m_cmd == "sw_GetUserLoginState") {
-        sw_GetUserLoginState();
-    } else if (m_cmd == "sw_SubscribeUserLoginState") {
-        sw_SubscribeUserLoginState();
-    }
-    else if (m_cmd == UPDATE_PRIVACY_STATUS) {
+    if (m_cmd == UPDATE_PRIVACY_STATUS) {
         sw_SubUserUpdatePrivacy();
     } else if (m_cmd == GET_PRIVACY_STATUS) {
         sw_GetUserUpdatePrivacy();
@@ -4556,62 +4144,6 @@ void SSWCP_UserLogin_Instance::process()
         sw_NotifyUploadTimelaspe();
     }
     else {
-        handle_general_fail();
-    }
-}
-void SSWCP_UserLogin_Instance::sw_UserLogin()
-{
-    try {
-        send_to_js();
-        finish_job();
-        bool show = m_param_data.count("show") ? m_param_data["show"].get<bool>() : true;
-
-        wxGetApp().CallAfter([show]() {
-            wxGetApp().sm_request_login(show);
-        });               
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_UserLogin_Instance::sw_UserLogout()
-{
-    try {
-        send_to_js();
-        wxGetApp().sm_request_user_logout();
-        finish_job();
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_UserLogin_Instance::sw_GetUserLoginState()
-{
-    try {
-        json data;
-        auto pInfo = wxGetApp().sm_get_userinfo();
-        if (pInfo) {
-            bool islogin = pInfo->is_user_login();
-            if (islogin) {
-                data["status"] = "online";
-                data["nickname"] = pInfo->get_user_name();
-                data["icon"]     = pInfo->get_user_icon_url();
-                data["token"]    = pInfo->get_user_token();
-                data["userid"]   = pInfo->get_user_id();
-                data["account"]  = pInfo->get_user_account();
-            } else {
-                data["status"] = "offline";
-            }
-
-            m_res_data = data;
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    }
-    catch (std::exception& e) {
         handle_general_fail();
     }
 }
@@ -4650,12 +4182,20 @@ void SSWCP_UserLogin_Instance::sw_DownloadFileAndOpen()
             return;
         }
 
+        // Reserve on the UI thread before posting: ShowModal can dispatch a second request.
+        static wxRecursionGuardFlag download_open_active = 0;
+        auto                        guard                = std::make_shared<wxRecursionGuard>(download_open_active);
+        if (guard->IsInside()) {
+            handle_general_fail(-1, "Download and open already in progress");
+            return;
+        }
+
         // WebView script message runs inside the webview event handler; calling ShowModal() synchronously
         // (via GenericDownloadDialog in downloadOpenProject) causes re-entrancy / crashes on Windows.
-        // Defer to the next event-loop iteration — same pattern as sw_UserLogin().
+        // Defer to the next event-loop iteration to avoid webview event re-entrancy.
         std::shared_ptr<SSWCP_UserLogin_Instance> self =
             std::static_pointer_cast<SSWCP_UserLogin_Instance>(shared_from_this());
-        wxGetApp().CallAfter([self, fileUrl, fileName]() {
+        wxGetApp().CallAfter([self, fileUrl, fileName, guard]() {
             if (!wxGetApp().mainframe) {
                 self->handle_general_fail(-1, wxString::FromUTF8("Main window not available"));
                 return;
@@ -5728,7 +5268,6 @@ void SSWCP_UserLogin_Instance::push_timelapse_state(const std::string& sn,
             if (it != m_subscribe_map.end() && it->second && it->second->webview) {
                 WebView::RunScript(it->second->webview, script);
             }
-            SSWCP::send_message_to_flutter(json_str);
         });
     }
 }
@@ -5995,71 +5534,6 @@ void SSWCP_UserLogin_Instance::sw_SubUserUpdatePrivacy()
 
 }
 
-void SSWCP_UserLogin_Instance::sw_SubscribeUserLoginState()
-{
-    try {
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        wxGetApp().m_user_login_subscribers[m_webview]  = weak_ptr;
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-// SSWCP_MachineManage_Instance
-void SSWCP_MachineManage_Instance::process()
-{
-    if (m_event_id != "") {
-        json header;
-        send_to_js();
-
-        m_header.clear();
-        m_header["event_id"] = m_event_id;
-    }
-
-    if (m_cmd == "sw_GetLocalDevices") {
-        sw_GetLocalDevices();
-    } else if (m_cmd == "sw_AddDevice") {
-        sw_AddDevice();
-    } else if (m_cmd == "sw_SubscribeLocalDevices") {
-        sw_SubscribeLocalDevices();
-    } else if (m_cmd == "sw_RenameDevice") {
-        sw_RenameDevice();
-    } else if (m_cmd == "sw_SwitchModel") {
-        sw_SwitchModel();
-    } else if (m_cmd == "sw_DeleteDevices") {
-        sw_DeleteDevices();
-    } else {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineManage_Instance::sw_GetLocalDevices()
-{
-    try {
-        auto devices = wxGetApp().app_config->get_devices();
-        m_res_data = devices;
-
-        send_to_js();
-        finish_job();
-    }
-    catch (std::exception& e)
-    {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineManage_Instance::sw_SubscribeLocalDevices()
-{
-    try {
-        auto self = shared_from_this();
-        wxGetApp().m_device_card_subscribers[m_webview] = self;
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-// SSWCP_PageStateChange_Instance
 void SSWCP_PageStateChange_Instance::process()
 {
     if (m_event_id != "") {
@@ -6119,1247 +5593,6 @@ void SSWCP_PageStateChange_Instance::sw_UnsubscribePageStateChange()
     }
 }
 
-void SSWCP_MachineManage_Instance::sw_AddDevice()
-{
-    try {
-        wxGetApp().CallAfter([] {
-            if (wxGetApp().web_device_dialog)
-                delete wxGetApp().web_device_dialog;
-
-            wxGetApp().web_device_dialog = new WebDeviceDialog;
-            wxGetApp().web_device_dialog->run();
-        });
-        send_to_js();
-
-        finish_job();
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineManage_Instance::sw_RenameDevice()
-{
-    try {
-        if (m_param_data.count("dev_id") && m_param_data.count("dev_name")) {
-            std::string dev_id = m_param_data["dev_id"].get<std::string>();
-            std::string dev_name = m_param_data["dev_name"].get<std::string>();
-
-            DeviceInfo info;
-            wxGetApp().app_config->get_device_info(dev_id, info);
-            info.dev_name = dev_name;
-            wxGetApp().app_config->save_device_info(info);
-
-            wxGetApp().CallAfter([] {
-
-                // wcp订阅
-                json data = wxGetApp().app_config->get_devices();
-                wxGetApp().device_card_notify(data);
-            });
-
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineManage_Instance::sw_DeleteDevices()
-{
-    try {
-        if (m_param_data.count("dev_ids") && m_param_data["dev_ids"].is_array()) {
-            auto ids = m_param_data["dev_ids"];
-            if (ids.size() == 0) {
-                auto devices = wxGetApp().app_config->get_devices();
-                for (size_t i = 0; i < devices.size(); ++i) {
-                    if (devices[i].connected) {
-                        std::shared_ptr<PrintHost> current_host;
-                        wxGetApp().get_connect_host(current_host);
-                        if (current_host && current_host->get_sn() == devices[i].sn) {
-                            wxString msg = "";
-                            json     param;
-                            current_host->disconnect(msg, param);
-                        }
-                    }
-                }
-                wxGetApp().app_config->clear_device_info();
-            } else {
-                for (size_t i = 0; i < ids.size(); ++i) {
-                    std::string dev_id = ids[i].get<std::string>();
-
-                    DeviceInfo info;
-                    if (wxGetApp().app_config->get_device_info(dev_id, info)) {
-                        if (info.connected) {
-                            std::shared_ptr<PrintHost> current_host;
-                            wxGetApp().get_connect_host(current_host);
-                            wxString msg = "";
-                            json     param;
-                            current_host->disconnect(msg, param);
-                        }
-                    }
-                    wxGetApp().app_config->remove_device_info(dev_id);
-
-                }
-            }
-
-            wxGetApp().CallAfter([] {
-                // wcp sub
-                json data = wxGetApp().app_config->get_devices();
-                wxGetApp().device_card_notify(data);
-            });
-
-            send_to_js();
-            finish_job();
-        } else {
-            handle_general_fail();
-        }
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MachineManage_Instance::sw_SwitchModel()
-{
-    try {
-        if (m_param_data.count("dev_id")) {
-            std::string dev_id = m_param_data["dev_id"].get<std::string>();
-            send_to_js();
-            wxGetApp().CallAfter([dev_id]() {
-                WebPresetDialog dialog(&wxGetApp());
-                dialog.m_device_id = dev_id;
-                dialog.run();
-            });
-            finish_job();
-
-        } else {
-            handle_general_fail();
-        }
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-// SSWCP_MqttAgent_Instance
-
-std::unordered_map<wxWebView*, std::pair<std::string, std::shared_ptr<MqttClient>>> SSWCP_MqttAgent_Instance::m_mqtt_engine_map;
-std::mutex                                          SSWCP_MqttAgent_Instance::m_engine_map_mtx;
-std::map<std::pair<std::string, wxWebView*>, std::string>   SSWCP_MqttAgent_Instance::m_subscribe_map;
-std::map<std::pair<std::string, wxWebView*>, std::weak_ptr<SSWCP_Instance>> SSWCP_MqttAgent_Instance::m_subscribe_instance_map;
-WebPresetDialog*                                                                    SSWCP_MqttAgent_Instance::m_dialog = nullptr;
-
-void SSWCP_MqttAgent_Instance::process()
-{
-    if (m_cmd == "sw_create_mqtt_client") {
-        sw_create_mqtt_client();
-    } else if (m_cmd == "sw_mqtt_connect") {
-        sw_mqtt_connect();
-    } else if (m_cmd == "sw_mqtt_disconnect") {
-        sw_mqtt_disconnect();
-    } else if (m_cmd == "sw_mqtt_subscribe") {
-        sw_mqtt_subscribe();
-    } else if (m_cmd == "sw_mqtt_unsubscribe") {
-        sw_mqtt_unsubscribe();
-    } else if (m_cmd == "sw_mqtt_publish") {
-        sw_mqtt_publish();
-    } else if (m_cmd == "sw_mqtt_set_engine") {
-        sw_mqtt_set_engine();
-    } else {
-        handle_general_fail();
-    }
-}
-
-// check mqtt id
-bool SSWCP_MqttAgent_Instance::validate_id(const std::string& id)
-{
-    bool flag = true;
-
-    m_engine_map_mtx.lock();
-    if (!m_mqtt_engine_map.count(m_webview)) {
-        flag = false;
-    } else {
-        flag = m_mqtt_engine_map[m_webview].first == id;
-    }
-
-    m_engine_map_mtx.unlock();
-
-    return flag;
-}
-
-// webview illegal call back
-void SSWCP_MqttAgent_Instance::set_Instance_illegal()
-{
-    SSWCP_Instance::set_Instance_illegal();
-
-    clean_current_engine();
-}
-
-// detele mqtt instance
-void SSWCP_MqttAgent_Instance::clean_current_engine()
-{
-
-    for (auto iter = m_subscribe_map.begin(); iter != m_subscribe_map.end();) {
-        if (iter->first.second == m_webview) {
-            iter = m_subscribe_map.erase(iter);
-        } else {
-            iter++;
-        }
-    }
-
-    for (auto iter = m_subscribe_instance_map.begin(); iter != m_subscribe_instance_map.end();) {
-        if (iter->first.second == m_webview) {
-            iter = m_subscribe_instance_map.erase(iter);
-        } else {
-            iter++;
-        }
-    }
-
-    m_engine_map_mtx.lock();
-    m_mqtt_engine_map.erase(m_webview);
-    m_engine_map_mtx.unlock();
-}
-
-// mqtt static msg callback
-void SSWCP_MqttAgent_Instance::mqtt_msg_cb(const std::string& topic, const std::string& payload, void* client)
-{
-    auto& wcp_loger = GUI::WCP_Logger::getInstance();
-    {
-        wxGetApp().CallAfter([topic, payload, client]() {
-            for (const auto& item : SSWCP_MqttAgent_Instance::m_subscribe_map) {
-
-                std::string id_topic = item.second;
-                std::string target_topic = topic;
-                if (id_topic.find("+") != std::string::npos) {
-                    id_topic = id_topic.substr(id_topic.find_first_of("/"));
-                    target_topic = topic.substr(topic.find_first_of("/"));
-
-                }
-
-                if (id_topic == target_topic) {
-                    if (SSWCP_MqttAgent_Instance::m_subscribe_instance_map.count(item.first)) {
-                        auto& instance                = SSWCP_MqttAgent_Instance::m_subscribe_instance_map[item.first];
-                        if (auto self = instance.lock()) {
-                            auto mqtt_self            = dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
-
-                            if (mqtt_self && (void*)(mqtt_self->get_current_engine().get()) == client) {
-                                self->m_res_data["topic"] = topic;
-                                self->m_res_data["data"]  = payload;
-                                self->send_to_js();
-                            }
-                        }
-
-                    } else {
-                        return;
-                    }
-                }
-            }
-        });
-
-    }
-}
-
-void SSWCP_MqttAgent_Instance::sw_create_mqtt_client()
-{
-    try {
-        std::string server_address = "";
-        std::string clientId       = "";
-        std::string ca             = "";
-        std::string cert           = "";
-        std::string key            = "";
-        std::string username       = "";
-        std::string password       = "";
-        bool        clean_session  = false;
-
-        if (m_param_data.count("server_address") || !m_param_data["server_address"].is_string()) {
-            server_address = m_param_data["server_address"].get<std::string>();
-            if (server_address == "") {
-                handle_general_fail(-1, "the value of param [server_address] is illegal");
-                return;
-            }
-        }
-        else {
-            handle_general_fail(-1, "param [server_address] is required or wrong type");
-            return;
-        }
-
-        if (m_param_data.count("clientId") || !m_param_data["clientId"].is_string()) {
-            clientId = m_param_data["clientId"].get<std::string>();
-            if (clientId == "") {
-                handle_general_fail(-1, "the value of param [clientId] is illegal");
-                return;
-            }
-        } else {
-            handle_general_fail(-1, "param [clientId] is required or wroing type");
-            return;
-        }
-
-        ca = m_param_data.count("ca") ? m_param_data["ca"].get<std::string>() : "";
-        cert = m_param_data.count("cert") ? m_param_data["cert"].get<std::string>() : "";
-        key  = m_param_data.count("key") ? m_param_data["key"].get<std::string>() : "";
-
-        clean_session = m_param_data.count("clean_session") ? m_param_data["clean_session"].get<bool>() : false;
-
-        username = m_param_data.count("username") ? m_param_data["username"].get<std::string>() : "";
-        password = m_param_data.count("password") ? m_param_data["password"].get<std::string>() : "";
-
-        
-        std::shared_ptr<MqttClient> client = nullptr;
-        std::string type = "mqtt";
-        if (ca != "" && cert != "" && key != "") {
-            type = "mqtts";
-            client.reset(new MqttClient(server_address, clientId, ca, cert, key, username, password, clean_session));
-        }else{
-            client.reset(new MqttClient(server_address, clientId, username, password, clean_session));
-        }
-
-        if (client == nullptr) {            
-            handle_general_fail(-1, "create instance failed");
-            return;
-        }
-
-        // clear list for current sub machine
-        auto ptr = get_current_engine();
-        if (!ptr) {
-            ptr.reset();
-        }
-        clean_current_engine();
-
-        //
-        bool flag = set_current_engine({std::to_string(int64_t(client.get())), client});
-        if (!flag) {
-            handle_general_fail(-1, "create failed");
-            return;
-        }
-        
-        client->SetMessageCallback(SSWCP_MqttAgent_Instance::mqtt_msg_cb);
-
-        m_res_data["type"] = type;
-        m_res_data["id"]   = std::to_string(int64_t(get_current_engine().get()));
-
-        send_to_js();
-        finish_job();
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-// mqtt connect
-void SSWCP_MqttAgent_Instance::sw_mqtt_connect()
-{
-    try {
-        if (!m_param_data.count("id") || !m_param_data["id"].is_string()) {
-            handle_general_fail(-1, "param [id] is required or wrong type");
-
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_connect param [id] is required or wrong type"), DEVICE_CONNECT_ERR);
-            return;
-        }
-
-        std::string id = m_param_data["id"].get<std::string>();
-
-        if (!validate_id(id)) {
-            handle_general_fail(-1, "id is illegal");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_connect id is illegal"),DEVICE_CONNECT_ERR);
-            return;
-        }
-
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        auto                          engine   = get_current_engine();
-
-        if (m_work_thread.joinable())
-            m_work_thread.join();
-
-        m_work_thread = std::thread([weak_ptr, engine]() {
-            if (!weak_ptr.lock()) {
-                return;
-            }
-            auto self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(weak_ptr.lock());
-
-            engine->SetConnectionFailureCallback([engine]() {
-                std::string msg = "";
-                engine->Disconnect(msg);
-            });
-
-            std::string msg;
-            bool flag = engine->Connect(msg);
-
-            wxGetApp().CallAfter([weak_ptr, msg, flag]() {
-                auto self = weak_ptr.lock();
-                if (self) {
-                    if (flag) {
-                        self->m_msg = msg;
-                        self->send_to_js();
-                        self->finish_job();
-                    } else {
-                        self->handle_general_fail(-1, msg);
-                    }
-                }
-            });
-        });
-
-
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-
-void SSWCP_MqttAgent_Instance::sw_mqtt_disconnect()
-{
-    try {
-        if (!m_param_data.count("id") || !m_param_data["id"].is_string()) {
-            handle_general_fail(-1, "param [id] is required or wrong type");
-            return;
-        }
-
-        std::string id = m_param_data["id"].get<std::string>();
-
-        if (!validate_id(id)) {
-            handle_general_fail(-1, "id is illegal");
-            return;
-        }
-
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        auto                          engine   = get_current_engine();
-
-        if (m_work_thread.joinable())
-            m_work_thread.join();
-
-        m_work_thread                          = std::thread([weak_ptr, engine]() {
-            if (!weak_ptr.lock()) {
-                return;
-            }
-            auto self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(weak_ptr.lock());
-
-            std::string msg  = "success";
-            bool        flag = engine->Disconnect(msg);
-
-            wxGetApp().CallAfter([weak_ptr, msg, flag]() {
-                auto self = weak_ptr.lock();
-                if (self) {
-                    if (flag) {
-                        self->m_msg = msg;
-                        self->send_to_js();
-                        self->finish_job();
-                    } else {
-                        self->handle_general_fail(-1, msg);
-                    }
-                }
-            });
-        });
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MqttAgent_Instance::sw_mqtt_subscribe()
-{
-    try {
-        if (!m_param_data.count("id") || !m_param_data["id"].is_string()) {
-            handle_general_fail(-1, "param [id] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_subscribe param [id] is required or wrong type"), DEVICE_SUBSCRIBE_ERR);
-            return;
-        }
-
-        std::string id = m_param_data["id"].get<std::string>();
-
-        if (!validate_id(id)) {
-            handle_general_fail(-1, "id is illegal");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_subscribe id is illegal with:")+id,DEVICE_SUBSCRIBE_ERR);
-            return;
-        }
-
-        if (m_event_id == "") {
-            handle_general_fail(-1, "event_id is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_subscribe event_id is required or wrong type with:") + id,DEVICE_SUBSCRIBE_ERR);
-            return;
-        }
-
-        std::string event_id = m_event_id;
-
-        if (!m_param_data.count("topic") || !m_param_data["topic"].is_string()) {
-            handle_general_fail(-1, "param [topic] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_subscribe param [topic] is required or wrong type"),DEVICE_SUBSCRIBE_ERR);
-            return;
-        }
-        std::string topic = m_param_data["topic"].get<std::string>();
-
-
-        m_subscribe_map[{event_id, m_webview}] = topic;
-        m_subscribe_instance_map[{event_id, m_webview}] = shared_from_this();
-
-        if (!m_param_data.count("qos") || !m_param_data["qos"].is_number()) {
-            handle_general_fail(-1, "param [qos] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_subscribe param [qos] is required or wrong type"), DEVICE_SUBSCRIBE_ERR);
-            return;
-        }
-        int qos = m_param_data["qos"].get<int>();
-
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        auto                          engine   = get_current_engine();
-
-        if (m_work_thread.joinable())
-            m_work_thread.join();
-
-        m_work_thread                          = std::thread([weak_ptr, engine, topic, qos]() {
-            if (!weak_ptr.lock()) {
-                return;
-            }
-            auto self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(weak_ptr.lock());
-
-            std::string msg  = "success";
-            bool        flag = engine->Subscribe(topic, qos, msg);
-
-            wxGetApp().CallAfter([weak_ptr, msg, flag]() {
-                auto self = weak_ptr.lock();
-                if (self) {
-                    if (flag) {
-                        // response set event_id 
-                        if (self->m_event_id != "") {
-                            self->m_msg = msg;
-                            self->send_to_js();
-
-                            json header;
-                            self->m_header.clear();
-                            self->m_header["event_id"] = self->m_event_id;
-                        } else {
-                            self->handle_general_fail(-1, "event_id is null");
-                        }
-
-                    } else {
-                        self->handle_general_fail(-1, msg);
-                    }
-                }
-            });
-        });
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MqttAgent_Instance::sw_mqtt_unsubscribe() {
-    try {
-        if (!m_param_data.count("id") || !m_param_data["id"].is_string()) {
-            handle_general_fail(-1, "param [id] is required or wrong type");
-            return;
-        }
-
-        std::string id = m_param_data["id"].get<std::string>();
-
-        if (!validate_id(id)) {
-            handle_general_fail(-1, "id is illegal");
-            return;
-        }
-
-        if (!m_param_data.count("topic") || !m_param_data["topic"].is_string()) {
-            handle_general_fail(-1, "param [topic] is required or wrong type");
-            return;
-        }
-        std::string topic = m_param_data["topic"].get<std::string>();
-        
-        for (auto iter = m_subscribe_map.begin();
-            iter != m_subscribe_map.end(); ) {
-            if (iter->second == topic) {
-                if (m_subscribe_instance_map.count(iter->first)) {
-                    m_subscribe_instance_map.erase(iter->first);
-                }
-                iter = m_subscribe_map.erase(iter);
-            } else {
-                ++iter;
-            }
-        }
-
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        auto                          engine   = get_current_engine();
-
-        if (m_work_thread.joinable())
-            m_work_thread.join();
-
-        m_work_thread                          = std::thread([weak_ptr, engine, topic]() {
-            if (!weak_ptr.lock()) {
-                return;
-            }
-            auto self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(weak_ptr.lock());
-
-            std::string msg  = "success";
-            bool        flag = engine->Unsubscribe(topic, msg);
-
-            wxGetApp().CallAfter([weak_ptr, msg, flag]() {
-                auto self = weak_ptr.lock();
-                if (self) {
-                    if (flag) {
-                        self->m_msg = msg;
-                        self->send_to_js();
-                        self->finish_job();
-                    } else {
-                        self->handle_general_fail(-1, msg);
-                    }
-                }
-            });
-        });
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MqttAgent_Instance::sw_mqtt_set_engine()
-{
-    try {
-        if (!m_param_data.count("engine_id") || !m_param_data["engine_id"].is_string()) {
-            handle_general_fail(-1, "param [engine_id] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine param [engine_id] is required or wrong type"),DEVICE_SET_ENGINE_ERR);
-            return;
-        }
-
-        std::string engine_id = m_param_data["engine_id"].get<std::string>();
-
-        if (!validate_id(engine_id)) {
-            handle_general_fail(-1, "id is illegal");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine id is illegal with:") + engine_id, DEVICE_SET_ENGINE_ERR);
-            return;
-        }
-
-        if (!m_param_data.count("ip") || !m_param_data["ip"].is_string()) {
-            handle_general_fail(-1, "param [ip] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine param [ip] is required or wrong type"),DEVICE_SET_ENGINE_ERR);
-            return;
-        }
-        std::string ip = m_param_data["ip"].get<std::string>();
-
-        if (!m_param_data.count("port") || !m_param_data["port"].is_number()) {
-            handle_general_fail(-1, "param [port] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine param [port] is required or wrong type"), DEVICE_SET_ENGINE_ERR);
-            return;
-        }
-
-        bool reload_device_view = m_param_data.count("need_reload") ? m_param_data["need_reload"].get<bool>() : true;
-
-        int port = m_param_data["port"].get<int>();
-
-        auto config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-
-        PrintHostType type = PrintHostType::htMoonRaker_mqtt;
-        // todo : add cin-type
-
-        config.option<ConfigOptionEnum<PrintHostType>>("host_type")->value = type;
-
-        config.set("print_host", ip + (port == -1 ? "" : ":" + std::to_string(port)));
-
-        std::shared_ptr<PrintHost> tmp_host(PrintHost::get_print_host(&config));
-        wxGetApp().set_connect_host(tmp_host);
-        wxGetApp().set_host_config(config);
-
-        // Device switch: every in-progress timelapse download is now stale —
-        // stop them all and mark each unfinished file as "Download Failed".
-        cancel_all_active_timelapse();
-
-        std::shared_ptr<Moonraker_Mqtt> host = dynamic_pointer_cast<Moonraker_Mqtt>(tmp_host);
-        if (host) {
-            auto engine = get_current_engine();
-
-            if (engine == nullptr) {
-                handle_general_fail(-1, "invalid engine");
-                Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine invalid engine"),DEVICE_SET_ENGINE_ERR);
-                return;
-            }            
-
-            if (!engine->CheckConnected()) {
-                BOOST_LOG_TRIVIAL(error) << "[SSWCP_MqttAgent_Instance] connect error";
-                handle_general_fail(-1, "engine connection lost");
-                Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine engine connection lost"), DEVICE_SET_ENGINE_ERR);
-                return;
-            }            
-
-            std::string msg    = "success";          
-            bool flag = host->set_engine(engine, msg);            
-
-            if (flag)
-            {
-                if (m_param_data.count("ip")) {
-                    std::string ip = m_param_data["ip"].get<std::string>();
-
-                    int port = -1;
-                    if (m_param_data.count("port") && m_param_data["port"].is_number_integer()) {
-                        port = m_param_data["port"].get<int>();
-                    }
-
-                    // test
-                    if (port == -1 || port == 1883) {
-                        port = 1884;
-                    }
-
-                    json connect_params;
-                    if (m_param_data.count("sn") && m_param_data["sn"].is_string()) {
-                        connect_params["sn"] = m_param_data["sn"].get<std::string>();
-
-                        host->m_sn_mtx.lock();
-                        host->m_sn = m_param_data["sn"].get<std::string>();
-                        host->m_sn_mtx.unlock();
-                    } else {
-                        handle_general_fail(-1, "param [sn] is required or wrong type");
-                        return;
-                    }
-                    
-                    if (m_param_data.count("code")){
-                        connect_params["code"] = m_param_data["code"];
-                    }
-
-
-                    if (m_param_data.count("ca")) {
-                        connect_params["ca"] = m_param_data["ca"];
-                        host->m_ca           = m_param_data["ca"].get<std::string>();
-                    }
-
-
-                    if (m_param_data.count("cert")) {
-                        connect_params["cert"] = m_param_data["cert"];
-                        host->m_cert           = m_param_data["cert"].get<std::string>();
-                    }
-
-
-                    if (m_param_data.count("key")) {
-                        connect_params["key"] = m_param_data["key"];
-                        host->m_key           = m_param_data["key"].get<std::string>();
-                    }
-
-                    if (m_param_data.count("user")) {
-                        connect_params["user"] = m_param_data["user"];
-                        host->m_user_name           = m_param_data["user"].get<std::string>();
-                    }
-
-                    if (m_param_data.count("password")) {
-                        connect_params["password"] = m_param_data["password"];
-                        host->m_password           = m_param_data["password"].get<std::string>();
-                    }
-
-                    if (m_param_data.count("port")) {
-                        connect_params["port"] = m_param_data["port"];
-                        host->m_port           = m_param_data["port"].get<int>();
-                    }
-
-                    if (m_param_data.count("clientId")) {
-                        connect_params["clientId"] = m_param_data["clientId"];
-                        host->m_client_id           = m_param_data["clientId"].get<std::string>();
-                    }
-
-
-                    std::string link_mode       = m_param_data.count("link_mode") ? m_param_data["link_mode"] : "lan";
-                    connect_params["link_mode"] = link_mode;
-
-                    std::string id     = m_param_data.count("id") ? m_param_data["id"].get<std::string>() : "";
-                    std::string userid = m_param_data.count("userid") ? m_param_data["userid"].get<std::string>() : "";
-
-                    if (!host) {
-                        handle_general_fail(-1, "host created failed");
-                        Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_set_engine host created failed"), DEVICE_SET_ENGINE_ERR);
-                        return;
-                    } else {
-                        auto weak_self = std::weak_ptr<SSWCP_Instance>(shared_from_this());
-
-                        if (m_work_thread.joinable())
-                            m_work_thread.join();
-
-                        m_work_thread = std::thread([weak_self, host, connect_params, link_mode, id, userid, reload_device_view] {
-                            auto     self = weak_self.lock();
-                            wxString msg  = "";
-                            json     params;
-                            host->set_connection_lost([]() {
-                                wxGetApp().CallAfter([]() {
-                                    SSWCP_Instance::m_first_connected = true;
-                                    wxGetApp().app_config->clear_filament_extruder_map();
-                                    wxGetApp().preset_bundle->machine_filaments.clear();
-                                    wxGetApp().load_current_presets();
-                                });
-                                wxGetApp().CallAfter([]() {
-                                    wxGetApp().app_config->set("use_new_connect", "false");
-                                    auto p_config = &(wxGetApp().preset_bundle->printers.get_edited_preset().config);
-                                    p_config->set("print_host", "");
-
-                                    std::shared_ptr<PrintHost> ptr = nullptr;
-                                    wxGetApp().get_connect_host(ptr);
-                                    if (ptr) {
-                                        wxString disconn_msg = "";
-                                        json     disconn_param;
-                                        ptr->disconnect(disconn_msg, disconn_param);
-                                    }
-
-                                    wxGetApp().set_connect_host(nullptr);
-
-                                    auto devices = wxGetApp().app_config->get_devices();
-                                    for (size_t i = 0; i < devices.size(); ++i) {
-                                        if (devices[i].connected) {
-                                            devices[i].connected = false;
-                                            wxGetApp().app_config->save_device_info(devices[i]);
-                                            break;
-                                        }
-                                    }
-
-                                    // update card
-                                    json param;
-                                    param["command"]       = "local_devices_arrived";
-                                    param["sequece_id"]    = "10001";
-                                    param["data"]          = devices;
-                                    std::string logout_cmd = param.dump();
-                                    wxString    strJS      = wxString::Format("window.postMessage(%s)", logout_cmd);
-                                    GUI::wxGetApp().run_script(strJS);
-
-                                    // wcp sub
-                                    json data = devices;
-                                    wxGetApp().device_card_notify(data);
-
-                                    MessageDialog msg_window(nullptr, " " + _L("Connection has been disconnected and recovery attempt failed. Please reconnect.") + "\n", _L("Machine Disconnected"),
-                                                             wxICON_QUESTION | wxOK);
-                                    msg_window.ShowModal();
-
-                                    wxGetApp().set_connect_host(nullptr);
-
-                                    wxGetApp().mainframe->plater()->sidebar().update_all_preset_comboboxes();
-                                });
-                            });
-                            bool res = true;
-
-                            std::string ip_port = host->get_host();
-                            if (res) {
-                                int         pos = ip_port.find(':');
-                                std::string ip  = ip_port;
-                                if (pos != std::string::npos) {
-                                    ip = ip_port.substr(0, pos);
-                                }
-
-                                // update the other machine status to dis connect
-                                auto devices = wxGetApp().app_config->get_devices();
-                                for (size_t i = 0; i < devices.size(); ++i) {
-                                    if (devices[i].connected) {
-                                        devices[i].connected = false;
-                                        wxGetApp().app_config->save_device_info(devices[i]);
-                                        break;
-                                    }
-                                }
-
-                                // get the mahine type and iameters info
-                                std::string              machine_type = "";
-                                std::vector<std::string> nozzle_diameters;
-                                std::string              device_name = "";
-
-                                std::shared_ptr<PrintHost> host = nullptr;
-                                wxGetApp().get_connect_host(host);
-
-                                // set sn
-                                if (SSWCP::query_machine_info(host, machine_type, nozzle_diameters, device_name) && machine_type != "") {
-                                    wxGetApp().CallAfter([ip, host, link_mode, machine_type, connect_params, nozzle_diameters, device_name,
-                                                          id, userid, reload_device_view]() {
-                                        
-                                        DeviceInfo info;
-                                        info.ip        = ip;
-                                        info.dev_id    = host->get_sn() != "" ? host->get_sn() : ip;
-                                        info.dev_name  = ip;
-                                        info.connected = true;
-                                        info.link_mode = link_mode;
-                                        info.id        = id;
-                                        info.userid    = userid;
-
-                                        info.model_name = machine_type;
-                                        info.protocol   = int(PrintHostType::htMoonRaker_mqtt);
-                                        if (connect_params.count("sn") && connect_params["sn"].is_string()) {
-                                            std::string sn = host->get_sn();
-                                            info.sn        = connect_params["sn"].get<std::string>();
-                                            if (sn != "" && sn != info.sn) {
-                                                info.sn = sn;
-                                            }
-                                            info.dev_name = info.sn != "" ? info.sn : info.dev_name;
-                                            info.dev_id   = info.sn != "" ? info.sn : info.ip;
-                                        }
-
-                                        if (device_name != "") {
-                                            info.dev_name = device_name;
-                                        }
-
-                                        size_t vendor_pos = machine_type.find_first_of(" ");
-                                        if (vendor_pos != std::string::npos) {
-                                            std::string vendor        = machine_type.substr(0, vendor_pos);
-                                            std::string machine_cover = LOCALHOST_URL +
-                                                                        std::to_string(wxGetApp().m_page_http_server.get_port()) +
-                                                                        "/profiles/" + vendor + "/" + machine_type + "_cover.png";
-                                            info.img = machine_cover;
-                                        }
-
-                                        auto auth_info = host->get_auth_info();
-                                        {
-                                            info.ca       = /* auth_info["ca"]*/ "";
-                                            info.cert     = /* auth_info["cert"]*/ "";
-                                            info.key      = /* auth_info["key"]*/ "";
-                                            info.user     = auth_info["user"];
-                                            info.password = auth_info["password"];
-                                            info.port     = auth_info["port"];
-                                            info.clientId = auth_info["clientId"];
-                                        }
-
-                                        DeviceInfo query_info;
-                                        bool       exist = wxGetApp().app_config->get_device_info(info.dev_id, query_info);
-                                        if (nozzle_diameters.empty()) {
-                                            if (exist) {
-                                                query_info.connected = true;
-                                                wxGetApp().app_config->save_device_info(query_info);
-                                            } else {
-                                                wxGetApp().app_config->save_device_info(info);
-                                                MessageDialog msg_window(nullptr,
-                                                                         ip + " " + _L("The target machine model has been detected as") +
-                                                                             "" + machine_type + "\n" +
-                                                                             _L("Please bind the nozzle information") + "\n",
-                                                                         _L("Nozzle Bind"), wxICON_QUESTION | wxOK);
-                                                msg_window.ShowModal();
-
-                                                m_dialog->m_bind_nozzle = true;
-                                                m_dialog->m_device_id  = ip;
-                                                m_dialog->run();
-                                            }
-
-                                        } else {
-
-                                            info.nozzle_sizes = nozzle_diameters;
-                                            info.preset_name  = machine_type + " (" + nozzle_diameters[0] + " nozzle)";
-                                            wxGetApp().app_config->save_device_info(info);
-
-                                            m_dialog->m_device_id = ip;
-                                            
-                                            {
-                                                std::lock_guard<std::mutex> lock(m_ProfileJson_mutex);
-                                                int  nModel = m_ProfileJson["model"].size();
-                                                bool isFind = false;
-                                                for (int m = 0; m < nModel; m++) {
-                                                    if (m_ProfileJson["model"][m]["model"].get<std::string>() == info.model_name) {
-                                            
-                                                        isFind                      = true;
-                                                        std::string nozzle_selected = m_ProfileJson["model"][m]["nozzle_selected"]
-                                                                                              .get<std::string>();
-                                                        std::string se_nozz_selected = nozzle_diameters[0];
-                                                        if (nozzle_selected.find(se_nozz_selected) == std::string::npos) {
-                                                            nozzle_selected += ";" + se_nozz_selected;
-                                                            m_ProfileJson["model"][m]["nozzle_selected"] = nozzle_selected;
-                                                        }
-
-                                                        break;
-                                                    }
-                                                }
-
-                                                if (!isFind) {
-                                                    json new_item;
-                                                    new_item["vendor"]          = "Snapmaker";
-                                                    new_item["model"]           = info.model_name;
-                                                    new_item["nozzle_selected"] = nozzle_diameters[0];
-                                                    m_ProfileJson["model"].push_back(new_item);
-                                                }
-                                            }
-
-                                            wxGetApp().mainframe->plater()->sidebar().update_all_preset_comboboxes(false);
-
-                                            m_dialog->SaveProfile();
-                                            bool flag = false;
-                                            m_dialog->apply_config(wxGetApp().app_config, wxGetApp().preset_bundle, wxGetApp().preset_updater,
-                                                                flag);
-                                            wxGetApp().update_mode();
-                                        }
-                                    });
-                                } else {
-                                    wxGetApp().CallAfter([connect_params, ip, host, link_mode, id, userid]() {
-                                        // is haved connected the device
-                                        DeviceInfo  query_info;
-                                        std::string dev_id = connect_params.count("sn") ? connect_params["sn"].get<std::string>() : ip;
-                                        if (wxGetApp().app_config->get_device_info(dev_id, query_info)) {
-                                            query_info.connected = true;
-                                            wxGetApp().app_config->save_device_info(query_info);
-                                        } else {
-                                            auto machine_ip_type = MachineIPType::getInstance();
-                                            if (machine_ip_type) {
-                                                std::string machine_type = "";
-                                                if (machine_ip_type->get_machine_type(ip, machine_type)) {
-
-                                                if (machine_type == "lava" || machine_type == "Snapmaker test") {
-                                                    machine_type = "Snapmaker U1";
-                                                }
-
-                                                    DeviceInfo info;
-                                                    host->get_auth_info();
-                                                    auto auth_info = host->get_auth_info();
-                                                    {
-                                                        info.ca       = auth_info["ca"];
-                                                        info.cert     = auth_info["cert"];
-                                                        info.key      = auth_info["key"];
-                                                        info.user     = auth_info["user"];
-                                                        info.password = auth_info["password"];
-                                                        info.port     = auth_info["port"];
-                                                        info.clientId = auth_info["clientId"];
-                                                    }
-                                                    info.ip         = ip;
-                                                    info.dev_id     = dev_id;
-                                                    info.dev_name   = ip;
-                                                    info.connected  = true;
-                                                    info.model_name = machine_type;
-                                                    info.protocol   = int(PrintHostType::htMoonRaker_mqtt);
-                                                    info.link_mode  = link_mode;
-                                                    info.id         = id;
-                                                    info.userid     = userid;
-                                                    if (connect_params.count("sn") && connect_params["sn"].is_string()) {
-                                                        info.sn       = connect_params["sn"].get<std::string>();
-                                                        info.dev_name = info.sn != "" ? info.sn : info.dev_name;
-                                                        info.dev_id   = info.sn != "" ? info.sn : info.dev_name;
-                                                    }
-
-                                                    size_t vendor_pos = machine_type.find_first_of(" ");
-                                                    if (vendor_pos != std::string::npos) {
-                                                        std::string vendor        = machine_type.substr(0, vendor_pos);
-                                                        std::string machine_cover = LOCALHOST_URL +
-                                                                                    std::to_string(
-                                                                                        wxGetApp().m_page_http_server.get_port()) +
-                                                                                    "/profiles/" + vendor + "/" + machine_type +
-                                                                                    "_cover.png";
-                                                        info.img = machine_cover;
-                                                    }
-
-                                                    wxGetApp().app_config->save_device_info(info);
-                                                    // todo connect nozzle
-
-                                                    MessageDialog msg_window(nullptr,
-                                                                             ip + " " + _L("The target machine model has been detected as") +
-                                                                                 " " + machine_type + "\n" +
-                                                                                 _L("Please bind the nozzle information") + "\n",
-                                                                             _L("Nozzle Bind"), wxICON_QUESTION | wxOK);
-                                                    msg_window.ShowModal();
-
-                                                    m_dialog->m_bind_nozzle = true;
-                                                    m_dialog->m_device_id   = ip;
-                                                    m_dialog->run();
-
-                                                    if (info.nozzle_sizes.empty())
-                                                        info.nozzle_sizes.push_back("0.4");
-
-                                                    info.preset_name = machine_type + " (" + info.nozzle_sizes[0] + " nozzle)";
-
-                                                    wxGetApp().app_config->save_device_info(info);
-                                                } else {
-                                                    DeviceInfo info;
-                                                    auto       auth_info = host->get_auth_info();
-                                                    {
-                                                        info.ca       = auth_info["ca"];
-                                                        info.cert     = auth_info["cert"];
-                                                        info.key      = auth_info["key"];
-                                                        info.user     = auth_info["user"];
-                                                        info.password = auth_info["password"];
-                                                        info.port     = auth_info["port"];
-                                                        info.clientId = auth_info["clientId"];
-                                                    }
-                                                    info.ip        = ip;
-                                                    info.dev_id    = dev_id;
-                                                    info.dev_name  = ip;
-                                                    info.connected = true;
-                                                    info.link_mode = link_mode;
-                                                    info.id        = id;
-                                                    info.userid    = id;
-                                                    info.protocol  = int(PrintHostType::htMoonRaker_mqtt);
-                                                    if (connect_params.count("sn") && connect_params["sn"].is_string()) {
-                                                        info.sn       = connect_params["sn"].get<std::string>();
-                                                        info.dev_name = info.sn != "" ? info.sn : info.dev_name;
-                                                        info.dev_id   = info.sn != "" ? info.sn : info.dev_name;
-                                                    }
-                                                    wxGetApp().app_config->save_device_info(info);
-                                                    MessageDialog msg_window(
-                                                        nullptr,
-                                                        ip + " " +
-                                                            _L("The target machine model has not been detected. Please bind manually."),
-                                                        _L("Machine Bind"), wxICON_QUESTION | wxOK);
-                                                    msg_window.ShowModal();
-
-                                                    m_dialog->m_device_id = info.dev_id;
-                                                    m_dialog->run();
-                                                }
-                                            }
-                                        }
-                                    });
-                                }
-
-                                wxGetApp().CallAfter([weak_self, reload_device_view]() {
-                                    // update home card info
-                                    auto devices = wxGetApp().app_config->get_devices();
-
-                                    json param;
-                                    param["command"]       = "local_devices_arrived";
-                                    param["sequece_id"]    = "10001";
-                                    param["data"]          = devices;
-                                    std::string logout_cmd = param.dump();
-                                    wxString    strJS      = wxString::Format("window.postMessage(%s)", logout_cmd);
-                                    GUI::wxGetApp().run_script(strJS);
-
-                                    // wcp sub
-                                    json data = devices;
-                                    wxGetApp().device_card_notify(data);
-
-                                    /*MessageDialog msg_window(nullptr, ip + " " + _L("connected sucessfully !") + "\n", _L("Machine
-                                    Connected"), wxICON_QUESTION | wxOK); msg_window.ShowModal();*/
-
-                                    auto dialog = wxGetApp().get_web_device_dialog();
-                                    if (dialog) {
-                                        dialog->EndModal(1);
-                                    }
-
-                                    wxGetApp().app_config->set("use_new_connect", "true");
-                                    wxGetApp().mainframe->plater()->sidebar().update_all_preset_comboboxes(reload_device_view);
-                                    wxGetApp().mainframe->m_print_enable = true;
-                                    wxGetApp().mainframe->update_slice_print_status(MainFrame::eEventPlateUpdate);
-
-                                    if (!wxGetApp().mainframe->m_printer_view->isSnapmakerPage()) {
-                                        wxString url      = wxString::FromUTF8(LOCALHOST_URL + std::to_string(wxGetApp().get_page_http_port()) +
-                                                                               "/web/flutter_web/index.html?path=2");
-                                        auto     real_url = wxGetApp().get_international_url(url);
-                                        wxGetApp().mainframe->load_printer_url(real_url); 
-                                    } else {
-                                        if (reload_device_view) {
-                                            wxString url      = wxString::FromUTF8(LOCALHOST_URL + std::to_string(wxGetApp().get_page_http_port()) +
-                                                                                   "/web/flutter_web/index.html?path=2");
-                                            auto     real_url = wxGetApp().get_international_url(url);
-
-                                            wxGetApp().mainframe->load_printer_url(real_url);
-                                        }
-
-                                    }
-
-                                    auto self = weak_self.lock();
-                                    if (!self) {
-                                        return;
-                                    }
-
-                                    wxGetApp().app_config->clear_filament_extruder_map();
-
-                                    if (self->m_wcp_cache.count("deviceFilamentInfo")) {
-                                        std::string value_str = m_wcp_cache["deviceFilamentInfo"].get<std::string>();
-                                        json value                 = json::parse(value_str);
-                                        json value_item            = value["value"];
-                                        auto machines     = wxGetApp().app_config->get_devices();
-                                        bool find                  = false;
-                                        for (auto& [key, value] : value_item.items()) {
-                                            if (find) {
-                                                break;
-                                            }
-
-                                            for (const auto& machine : machines) {
-                                                if (machine.sn == key && machine.connected) {
-                                                    find = true;
-                                                    json target = json::array();
-                                                    json object = json::object();
-                                                    object["key"] = key;
-                                                    object["value"]    = value.dump();
-                                                    target.push_back(object);
-                                                    self->update_filament_info(target, false);
-                                                    break;
-                                                }
-                                            }
-
-                                        }
-                                    }
-
-                                    auto mqtt_self = dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(self);
-                                    mqtt_self->clean_current_engine();
-                                    self->send_to_js();
-                                    self->finish_job();
-                                });
-
-                            }
-                        });
-                    }
-
-                } else {
-                    handle_general_fail(-1, "param [ip] required");
-                }
-            } else {
-                handle_general_fail();
-            }
-        } else {
-            handle_general_fail();
-        }
-
-    }
-    catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-void SSWCP_MqttAgent_Instance::sw_mqtt_publish()
-{
-    try {
-        if (!m_param_data.count("id") || !m_param_data["id"].is_string()) {
-            handle_general_fail(-1, "param [id] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_publish host created failed"), DEVICE_PBLISH_ERR);
-            return;
-        }
-
-        std::string id = m_param_data["id"].get<std::string>();
-
-        if (!validate_id(id)) {
-            handle_general_fail(-1, "id is illegal");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_publish id is illegal"), DEVICE_PBLISH_ERR);
-            return;
-        }
-
-        if (!m_param_data.count("topic") || !m_param_data["topic"].is_string()) {
-            handle_general_fail(-1, "param [topic] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_publish param [topic] is required or wrong type"), DEVICE_PBLISH_ERR);
-            return;
-        }
-        std::string topic = m_param_data["topic"].get<std::string>();
-
-        if (!m_param_data.count("qos") || !m_param_data["qos"].is_number()) {
-            handle_general_fail(-1, "param [qos] is required or wrong type");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_publish param [qos] is required or wrong type"), DEVICE_PBLISH_ERR);
-            return;
-        }
-        int qos = m_param_data["qos"].get<int>();
-
-        if (!m_param_data.count("payload") || !m_param_data["payload"].is_string()) {
-            handle_general_fail(-1, "param [payload] required");
-            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_ERROR, std::string("device_publish param [payload] required"), DEVICE_PBLISH_ERR);
-            return;
-        }
-        std::string payload = m_param_data["payload"].get<std::string>();
-
-
-        std::weak_ptr<SSWCP_Instance> weak_ptr = shared_from_this();
-        auto                          engine   = get_current_engine();
-
-        if (m_work_thread.joinable())
-            m_work_thread.join();
-
-        m_work_thread                          = std::thread([weak_ptr, engine, topic, payload, qos]() {
-            if (!weak_ptr.lock()) {
-                return;
-            }
-            auto self = std::dynamic_pointer_cast<SSWCP_MqttAgent_Instance>(weak_ptr.lock());
-
-            std::string msg  = "success";
-            bool        flag = engine->Publish(topic, payload, qos, msg);
-
-            wxGetApp().CallAfter([weak_ptr, msg, flag]() {
-                auto self = weak_ptr.lock();
-                if (self) {
-                    if (flag) {
-                        self->m_msg = msg;
-                        self->send_to_js();
-                        self->finish_job();
-                    } else {
-                        self->handle_general_fail(-1, msg);
-                    }
-                }
-            });
-        });
-    } catch (std::exception& e) {
-        handle_general_fail();
-    }
-}
-
-
-
-// SSWCP
 TimeoutMap<SSWCP_Instance*, std::shared_ptr<SSWCP_Instance>> SSWCP::m_instance_list;
 constexpr std::chrono::milliseconds SSWCP::DEFAULT_INSTANCE_TIMEOUT;
 
@@ -7369,12 +5602,7 @@ long long   SSWCP::m_active_file_size       = 0;
 
 std::unordered_map<std::string, std::shared_ptr<SSWCP_UserLogin_Instance::SubscribeInfo>>
     SSWCP_UserLogin_Instance::m_subscribe_map;
-std::mutex  SSWCP::m_file_size_mutex;
-
-// WebSocket Debug Server static members
-std::unique_ptr<WebSocketDebugServer> SSWCP::m_debug_server = nullptr;
-std::mutex SSWCP::m_debug_server_mutex;
-bool SSWCP::m_debug_mode_enabled = false;
+std::mutex SSWCP::m_file_size_mutex;
 
 // Tab pages are addressed by stable name ids (see TAB_ID_* in MainFrame.hpp);
 // ids without a registered page make the switch request a no-op.
@@ -7398,21 +5626,12 @@ std::unordered_set<std::string> SSWCP::m_machine_find_cmd_list = {
 };
 
 std::unordered_set<std::string> SSWCP::m_machine_option_cmd_list = {
-    "system.get_device_info",
     "sw_SendGCodes",
     "sw_FileGetStatus",
-    "sw_SystemGetDeviceInfo",
-    "sw_GetMachineState",
-    "sw_SubscribeMachineState",
-    "sw_GetMachineObjects",
-    "sw_SetSubscribeFilter",
-    "sw_StopMachineStateSubscription",
-    "sw_GetPrinterInfo",
     "sw_MachinePrintStart",
     "sw_MachinePrintPause",
     "sw_MachinePrintResume",
     "sw_MachinePrintCancel",
-    "sw_GetMachineSystemInfo",
     "sw_MachineFilesRoots",
     "sw_MachineFilesMetadata",
     "sw_MachineFilesThumbnails",
@@ -7445,7 +5664,6 @@ std::unordered_set<std::string> SSWCP::m_machine_option_cmd_list = {
     "sw_FilesThumbnailsBase64",
     "sw_exception_query",
     "sw_GetFileListPage",
-    "sw_UpdateMachineFilamentInfo",
     "sw_UploadCameraTimelapse",
     "sw_UploadAsyncTimelapseInstance",
     "sw_DeleteCameraTimelapse",
@@ -7460,29 +5678,20 @@ std::unordered_set<std::string> SSWCP::m_machine_connect_cmd_list = {
     "sw_Test_connect",
     "sw_Connect",
     "sw_Disconnect",
-    "sw_GetConnectedMachine",
     "sw_ConnectOtherMachine",
-    "sw_GetPincode"
+    "sw_GetPincode",
+    "sw_SubscribeForegroundChange"
 };
 
 std::unordered_set<std::string> SSWCP::m_project_cmd_list = {
     "sw_NewProject", "sw_OpenProject", "sw_GetRecentProjects", "sw_OpenRecentFile", "sw_DeleteRecentFiles", "sw_SubscribeRecentFiles",
 };
 
-std::unordered_set<std::string> SSWCP::m_login_cmd_list = {"sw_UserLogin", "sw_UserLogout", "sw_GetUserLoginState", "sw_SubscribeUserLoginState",
-                                                           UPDATE_PRIVACY_STATUS,  GET_PRIVACY_STATUS,
+std::unordered_set<std::string> SSWCP::m_login_cmd_list = {UPDATE_PRIVACY_STATUS,  GET_PRIVACY_STATUS,
                                                            FILE_VIEW, OPEN_TIMELAPSE_FOLDER, CANCEL_DOWNLOAD, DOWNLOAD_FILE_AND_OPEN, DOWN_LOAD_FILE, SUBSCRIBE_DOWNLOAD_STATE, UNSUBSCRIBE_DOWNLOAD_STATE, NOTIFY_UPLOAD_TIMELASPE, GET_FILES_FROM_DIR};
-
-std::unordered_set<std::string> SSWCP::m_machine_manage_cmd_list = {
-    "sw_GetLocalDevices", "sw_AddDevice", "sw_SubscribeLocalDevices", "sw_RenameDevice", "sw_SwitchModel", "sw_DeleteDevices"
-};
 
 std::unordered_set<std::string> SSWCP::m_page_state_cmd_list = {
     "sw_SubscribePageStateChange", "sw_UnsubscribePageStateChange"
-};
-
-std::unordered_set<std::string> SSWCP::m_mqtt_agent_cmd_list = {
-    "sw_create_mqtt_client", "sw_mqtt_connect", "sw_mqtt_disconnect", "sw_mqtt_subscribe", "sw_mqtt_unpublish", "sw_mqtt_publish", "sw_mqtt_set_engine"
 };
 
 std::shared_ptr<SSWCP_Instance> SSWCP::create_sswcp_instance(std::string cmd, const json& header, const json& data, std::string event_id, wxWebView* webview)
@@ -7499,12 +5708,8 @@ std::shared_ptr<SSWCP_Instance> SSWCP::create_sswcp_instance(std::string cmd, co
         instance = std::make_shared<SSWCP_SliceProject_Instance>(cmd, header, data, event_id, webview);
     } else if (m_login_cmd_list.find(cmd) != m_login_cmd_list.end()) {
         instance = std::make_shared<SSWCP_UserLogin_Instance>(cmd, header, data, event_id, webview);
-    } else if (m_machine_manage_cmd_list.find(cmd) != m_machine_manage_cmd_list.end()) {
-        instance = std::make_shared<SSWCP_MachineManage_Instance>(cmd, header, data, event_id, webview);
     } else if (m_page_state_cmd_list.find(cmd) != m_page_state_cmd_list.end()) {
         instance = std::make_shared<SSWCP_PageStateChange_Instance>(cmd, header, data, event_id, webview);
-    } else if(m_mqtt_agent_cmd_list.find(cmd) != m_mqtt_agent_cmd_list.end()) {
-        instance = std::make_shared<SSWCP_MqttAgent_Instance>(cmd, header, data, event_id, webview);
     }
     else {
         instance = std::make_shared<SSWCP_Instance>(cmd, header, data, event_id, webview);
@@ -7560,46 +5765,6 @@ void SSWCP::handle_web_message(std::string message, wxWebView* webview) {
     }
 }
 
-// Handle incoming web messages for Flutter debug (no webview required)
-void SSWCP::handle_webmsg_for_debug(std::string message) {
-    {
-        WCP_Logger::getInstance().add_log(message, false, "", "WCP", "info");
-
-        json j_message = json::parse(message);
-
-        if (j_message.empty() || !j_message.count("header") || !j_message.count("payload") || !j_message["payload"].count("cmd")) {
-            return;
-        }
-
-        json header = j_message["header"];
-        json payload = j_message["payload"];
-
-        std::string cmd = "";
-        std::string event_id = "";
-        json params;
-
-        if (payload.count("cmd")) {
-            cmd = payload["cmd"].get<std::string>();
-        }
-        if (payload.count("params")) {
-            params = payload["params"];
-        }
-
-        if (payload.count("event_id") && !payload["event_id"].is_null()) {
-            event_id = payload["event_id"].get<std::string>();
-        }
-        std::shared_ptr<SSWCP_Instance> instance = create_sswcp_instance(cmd, header, params, event_id, nullptr);
-        if (instance) {
-            if (event_id != "") {
-                m_instance_list.add_infinite(instance.get(), instance);
-            } else {
-                m_instance_list.add(instance.get(), instance, DEFAULT_INSTANCE_TIMEOUT);
-            }
-            instance->process();
-        }
-    }
-}
-
 // Delete instance from list
 void SSWCP::delete_target(SSWCP_Instance* target) {
     wxGetApp().CallAfter([target]() {
@@ -7607,29 +5772,14 @@ void SSWCP::delete_target(SSWCP_Instance* target) {
     });
 }
 
-// Stop all machine subscriptions
-void SSWCP::stop_subscribe_machine()
-{
-    wxGetApp().CallAfter([]() {
-        std::vector<SSWCP_Instance*> instances_to_stop;
+// Extend a one-shot instance's timeout by the default timeout (also ends a hold)
+void SSWCP::renew_instance_timeout(SSWCP_Instance* instance) {
+    m_instance_list.update_timeout(instance, DEFAULT_INSTANCE_TIMEOUT);
+}
 
-        auto snapshot = m_instance_list.get_snapshot();
-
-        // Get all subscription instances to stop
-        for (const auto& instance : snapshot) {
-            if (instance.second->getType() == SSWCP_MachineFind_Instance::MACHINE_OPTION && instance.second->m_cmd == "sw_SubscribeMachineState") {
-                instances_to_stop.push_back(instance.first);
-            }
-        }
-
-        // Stop each instance
-        for (auto* instance : instances_to_stop) {
-            auto instance_ptr = m_instance_list.get(instance);
-            if (instance_ptr) {
-                (*instance_ptr)->finish_job();
-            }
-        }
-    });
+// Suspend a one-shot instance's timeout while a modal dialog of its own is open
+void SSWCP::hold_instance_timeout(SSWCP_Instance* instance) {
+    m_instance_list.pause(instance);
 }
 
 // Stop all machine discovery instances
@@ -7656,44 +5806,31 @@ void SSWCP::stop_machine_find() {
     });
 }
 
+// Snapmaker Orca: application exit. Everything SSWCP still holds is released here, before the
+// statics are destroyed with the application object gone.
+void SSWCP::shutdown()
+{
+    m_instance_list.clear();
+}
+
 // Handle webview deletion
 void SSWCP::on_webview_delete(wxWebView* view)
 {
-    // Mark all instances associated with this webview as invalid
-    std::vector<SSWCP_Instance*> instances_to_invalidate;
-
-    // Get all instances using this webview
-    for (const auto& instance : m_instance_list) {
-        if (instance.second->value->get_web_view() == view) {
-            instances_to_invalidate.push_back(instance.first);
-            instance.second->value->set_web_view(nullptr);
+    // Mark all instances of this webview as invalid. Walks a snapshot taken under the lock, since the
+    // TimeoutMap checker thread erases expiring entries concurrently; the copies keep the instances alive.
+    std::vector<std::shared_ptr<SSWCP_Instance>> instances_to_invalidate;
+    for (const auto& entry : m_instance_list.get_snapshot()) {
+        if (entry.second && entry.second->get_web_view() == view) {
+            entry.second->set_web_view(nullptr);
+            instances_to_invalidate.push_back(entry.second);
         }
     }
-
-    // Mark each instance as invalid
-    for (auto* instance : instances_to_invalidate) {
-        auto instance_ptr = m_instance_list.get(instance);
-        if (instance_ptr) {
-            (*instance_ptr)->set_Instance_illegal();
-        }
-    }
-
-    auto& device_map = wxGetApp().m_device_card_subscribers;
-    for (auto iter = device_map.begin(); iter != device_map.end();) {
-        if (iter->first == view) {
-            iter = device_map.erase(iter);
-        } else {
-            iter++;
-        }
-    }
-
-    auto& login_map = wxGetApp().m_user_login_subscribers;
-    for (auto iter = login_map.begin(); iter != login_map.end();) {
-        if (iter->first == view) {
-            iter = login_map.erase(iter);
-        } else {
-            iter++;
-        }
+    // An illegal instance answers nothing any more; the subscriptions of the view (add_infinite)
+    // would otherwise stay in the list for the life of the process, and a one-shot request of
+    // the view has nobody left to answer to.
+    for (const auto& instance : instances_to_invalidate) {
+        instance->set_Instance_illegal();
+        m_instance_list.remove(instance.get());
     }
 
     auto& privacy_map = wxGetApp().m_user_update_privacy_subscribers;
@@ -7714,19 +5851,19 @@ void SSWCP::on_webview_delete(wxWebView* view)
         }
     }
 
-    auto& cache_map = wxGetApp().m_cache_subscribers;
-    for (auto iter = cache_map.begin(); iter != cache_map.end();) {
-        if (iter->first.first == view) {
-            iter = cache_map.erase(iter);
+    auto& page_state_map = wxGetApp().m_page_state_subscribers;
+    for (auto iter = page_state_map.begin(); iter != page_state_map.end();) {
+        if (iter->first == view) {
+            iter = page_state_map.erase(iter);
         } else {
             iter++;
         }
     }
 
-    auto& page_state_map = wxGetApp().m_page_state_subscribers;
-    for (auto iter = page_state_map.begin(); iter != page_state_map.end();) {
+    auto& foreground_map = wxGetApp().m_foreground_change_subscribers;
+    for (auto iter = foreground_map.begin(); iter != foreground_map.end();) {
         if (iter->first == view) {
-            iter = page_state_map.erase(iter);
+            iter = foreground_map.erase(iter);
         } else {
             iter++;
         }
@@ -7768,207 +5905,10 @@ void SSWCP::update_active_filename(const std::string& filename)
     m_active_gcode_filename = filename;
 }
 
-// query the info of the machine
-bool SSWCP::query_machine_info(std::shared_ptr<PrintHost>& host, std::string& out_model, std::vector<std::string>& out_nozzle_diameters, std::string& device_name, int timeout_second)
-{
-    if (!host) return false;
-
-    // Create condition variables and mutexes for synchronized waiting.
-    std::condition_variable cv;
-    std::shared_ptr<std::mutex> mutex(new std::mutex);
-    std::weak_ptr<std::mutex>   cb_mutex = mutex;
-    bool received = false;
-    bool timeout = false;
-    json system_info;
-
-    // send to check request
-    host->async_get_system_info(
-        [&, cb_mutex](const json& response) {
-            if (cb_mutex.expired()) {
-                return;
-            }
-            std::lock_guard<std::mutex> lock(*mutex);
-            if (!response.is_null() && !response.count("error")) {
-                system_info = response;
-            }
-            received = true;
-            cv.notify_one();
-        }
-    );
-
-    // wait response
-    {
-        std::unique_lock<std::mutex> lock(*mutex);
-        auto predicate = [&received]() { return received; };
-        timeout = !cv.wait_for(lock, std::chrono::seconds(timeout_second), predicate);
-    }
-
-    if (!timeout && !system_info.is_null()) {
-        // success to get data
-        if (system_info.count("data")) {
-            system_info = system_info["data"];
-        }
-        if (system_info.contains("system_info")) {
-            auto& system_data = system_info["system_info"];
-
-            if(system_data.contains("product_info")){
-                auto& product_info = system_data["product_info"];
-
-                // get the type for machine
-                if(product_info.contains("machine_type")){
-                    out_model = product_info["machine_type"].get<std::string>();
-                }
-
-                // get diameter
-                if(product_info.contains("nozzle_diameter")){
-                    try {
-                        if (product_info["nozzle_diameter"].is_array()) {
-                            for (const auto& nozzle : product_info["nozzle_diameter"]) {
-                                // todo not sure is string
-                                if (nozzle.is_number()) {
-                                    double temp = nozzle.get<double>();
-                                    if (fabs(temp - 0.2) < 1e-6) {
-                                        out_nozzle_diameters.push_back("0.2");
-                                    } else if (fabs(temp - 0.4) < 1e-6) {
-                                        out_nozzle_diameters.push_back("0.4");
-                                    } else if (fabs(temp - 0.6) < 1e-6) {
-                                        out_nozzle_diameters.push_back("0.6");
-                                    } else if (fabs(temp - 0.8) < 1e-6) {
-                                        out_nozzle_diameters.push_back("0.8");
-                                    }
-
-                                } else {
-                                    std::string temp = nozzle.get<std::string>();
-                                    if (temp == "0.2" || temp == "0.4" || temp == "0.6" || temp == "0.8") {
-                                        out_nozzle_diameters.push_back(temp);
-                                    }
-                                }
-
-                            }
-                        } else {                            
-                            if (product_info["nozzle_diameter"].is_number()) {
-                                double temp = product_info["nozzle_diameter"].get<double>();
-                                if (fabs(temp - 0.2) < 1e-6) {
-                                    out_nozzle_diameters.push_back("0.2");
-                                } else if (fabs(temp - 0.4) < 1e-6) {
-                                    out_nozzle_diameters.push_back("0.2");
-                                } else if (fabs(temp - 0.6) < 1e-6) {
-                                    out_nozzle_diameters.push_back("0.2");
-                                } else if (fabs(temp - 0.8) < 1e-6) {
-                                    out_nozzle_diameters.push_back("0.2");
-                                }
-
-                            } else {
-                                std::string temp = product_info["nozzle_diameter"].get<std::string>();
-                                if (temp == "0.2" || temp == "0.4" || temp == "0.6" || temp == "0.8") {
-                                    out_nozzle_diameters.push_back(temp);
-                                }
-                            }
-                        }
-                    }
-                    catch (std::exception& e) {
-                        return false;
-                    }
-                }
-                if (product_info.contains("device_name")) {
-                    device_name = product_info["device_name"].get<std::string>();
-                }
-            }
-            return true;
-        }
-    }
-
-    return false;
-}
-
 MachineIPType* MachineIPType::getInstance()
 {
     static MachineIPType mipt_instance;
     return &mipt_instance;
-}
-
-// WebSocket Debug Server implementation
-void SSWCP::enable_debug_mode(bool enable, unsigned short port)
-{
-    std::lock_guard<std::mutex> lock(m_debug_server_mutex);
-
-    if (enable && !m_debug_server) {
-        BOOST_LOG_TRIVIAL(info) << "Enabling WebSocket debug mode on port " << port;
-
-        m_debug_server = std::make_unique<WebSocketDebugServer>(port);
-
-        // Set message callback to handle messages from Flutter Web
-        m_debug_server->set_message_callback([](const std::string& message) {
-            BOOST_LOG_TRIVIAL(debug) << "Received message from Flutter Web via WebSocket";
-
-            // Handle the message using existing logic (no webview in debug/Flutter path)
-            wxGetApp().CallAfter([message]() {
-                SSWCP::handle_webmsg_for_debug(message);
-            });
-        });
-
-        if (m_debug_server->start()) {
-            m_debug_mode_enabled = true;
-            BOOST_LOG_TRIVIAL(debug) << " WebSocket debug mode enabled successfully";
-            BOOST_LOG_TRIVIAL(debug) << " Flutter Web can connect to: ws://localhost:" << port;
-        } else {
-            BOOST_LOG_TRIVIAL(error) << "Failed to start WebSocket debug server";
-            m_debug_server.reset();
-            m_debug_mode_enabled = false;
-        }
-    } else if (!enable && m_debug_server) {
-        BOOST_LOG_TRIVIAL(debug) << "Disabling WebSocket debug mode";
-        m_debug_server->stop();
-        m_debug_server.reset();
-        m_debug_mode_enabled = false;
-    }
-}
-
-void SSWCP::disable_debug_mode()
-{
-    enable_debug_mode(false);
-}
-
-bool SSWCP::is_debug_mode_enabled()
-{
-    std::lock_guard<std::mutex> lock(m_debug_server_mutex);
-    return m_debug_mode_enabled;
-}
-
-void SSWCP::send_message_to_flutter(const std::string& message)
-{
-    std::lock_guard<std::mutex> lock(m_debug_server_mutex);
-
-    if (m_debug_server && m_debug_mode_enabled) {
-        m_debug_server->send_message(message);
-    } else {
-        BOOST_LOG_TRIVIAL(debug) << "Cannot send message: WebSocket debug mode not enabled";
-    }
-}
-
-void SSWCP::send_message_auto(const std::string& message, wxWebView* webview)
-{
-    // Original production path: send via WebView postMessage (unchanged, not affected by debug logic)
-    if (webview && webview->GetRefData()) {
-        BOOST_LOG_TRIVIAL(debug) << "Sending message to Flutter via WebView postMessage";
-        std::string js_code = "window.postMessage(JSON.stringify(" + message + "), '*');";
-        WebView::RunScript(webview, js_code);
-    }
-
-    // Debug path: copy the message to Flutter debug interface via WebSocket (independent of original path)
-    {
-        std::lock_guard<std::mutex> lock(m_debug_server_mutex);
-        if (m_debug_mode_enabled && m_debug_server && m_debug_server->has_client()) {
-            BOOST_LOG_TRIVIAL(debug) << "[DEBUG] Sending message to Flutter via WebSocket";
-            m_debug_server->send_message(message);
-        }
-    }
-
-    // Warning if no channel is available
-    if ((!webview || !webview->GetRefData()) &&
-        (!m_debug_mode_enabled || !m_debug_server || !m_debug_server->has_client())) {
-        BOOST_LOG_TRIVIAL(warning) << "Cannot send message: no WebSocket client and no WebView available";
-    }
 }
 
 }}; // namespace Slic3r::GUI

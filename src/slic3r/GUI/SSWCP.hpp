@@ -13,11 +13,11 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include "nlohmann/json.hpp"
+#include "libslic3r/SSWCPProtocol.hpp"
 #include "slic3r/Utils/Bonjour.hpp"
 #include "slic3r/Utils/TimeoutMap.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/MQTT.hpp"
-#include "WebSocketDebugServer.hpp"
 
 
 using namespace nlohmann;
@@ -148,22 +148,12 @@ public:
 
     static void on_mqtt_status_msg_arrived(std::shared_ptr<SSWCP_Instance> obj, const json& response);
 
-    static std::unordered_map<std::string, json> m_wcp_cache;
-
 private:
     // Test methods
     void sync_test();
     void async_test();
 
     void test_mqtt_request();
-
-    // Cache methods
-    void sw_SetCache();
-    void sw_GetCache();
-    void sw_RemoveCache();
-
-    void sw_SubscribeCacheKey();
-    void sw_UnsubscribeCacheKeys();
 
     // select tab
     void sw_SwitchTab();
@@ -194,6 +184,8 @@ private:
 
     // Sentry
     void sw_UploadEvent();
+    // SnapLog
+    void sw_SnapLog();
 
     // Get software basic info
     void sw_GetSoftwareInfo();
@@ -201,9 +193,6 @@ private:
     // open network dialog
     void sw_OpenNetworkDialog();
 
-
-public:    
-    void update_filament_info(const json& objects, bool send_message = false);
 
 protected:
     std::thread m_work_thread; // Worker thread
@@ -243,6 +232,10 @@ public:
     {
         if (m_work_thread.joinable())
             m_work_thread.detach();
+        // The instance may die on the checker thread of SSWCP::m_instance_list, under its lock,
+        // when the printer never answered the pin code request; the client's destructor can wait
+        // seconds, so it is not run here.
+        MqttClient::dispose_async(std::move(m_pin_code_client));
     }
 
     void process() override;
@@ -253,80 +246,16 @@ private:
     void sw_connect();
     void sw_disconnect();
 
-    void sw_get_connect_machine();
-
     void sw_connect_other_device();
 
     void sw_get_pin_code();
+    // Snapmaker Orca: the instance owns the MQTT client of sw_get_pin_code until the answer
+    // (release_pin_code_client, UI thread) or the timeout; its callback holds only a weak reference.
+    void release_pin_code_client() { MqttClient::dispose_async(std::move(m_pin_code_client)); }
+    std::shared_ptr<MqttClient> m_pin_code_client;
 
-};
-
-// mqtt-agent
-class WebPresetDialog;
-class SSWCP_MqttAgent_Instance : public SSWCP_Instance
-{
-public:
-    SSWCP_MqttAgent_Instance(std::string cmd, const json& header, const json& data, std::string event_id, wxWebView* webview)
-        : SSWCP_Instance(cmd, header, data, event_id, webview)
-    {
-        m_type = MQTT_AGENT;
-    }
-
-    ~SSWCP_MqttAgent_Instance()
-    {
-        if (m_work_thread.joinable())
-            m_work_thread.detach();
-    }
-
-    void process() override;
-
-public:
-    static std::unordered_map<wxWebView*, std::pair<std::string, std::shared_ptr<MqttClient>>> m_mqtt_engine_map; // (id, client)
-    static std::mutex                                          m_engine_map_mtx;
-
-    static std::map<std::pair<std::string, wxWebView*>, std::string> m_subscribe_map;          // ((event_id, webview), topic)
-    static std::map<std::pair<std::string, wxWebView*>, std::weak_ptr<SSWCP_Instance>> m_subscribe_instance_map; // ((event_id, webview), instance)
-
-    static WebPresetDialog* m_dialog;
-
-public:
-    bool validate_id(const std::string& id);
-    std::shared_ptr<MqttClient> get_current_engine() {
-        m_engine_map_mtx.lock();
-        std::shared_ptr<MqttClient> ptr = nullptr;
-        if (m_mqtt_engine_map.count(m_webview)) {
-            ptr = m_mqtt_engine_map[m_webview].second;
-        } 
-        
-        m_engine_map_mtx.unlock();
-
-        return ptr;
-    }
-    bool set_current_engine(const std::pair<std::string, std::shared_ptr<MqttClient>>& target) {
-        bool flag = true;
-        m_engine_map_mtx.lock();
-        m_mqtt_engine_map[m_webview] = target;
-        
-        m_engine_map_mtx.unlock();
-        return flag;
-    }
-
-    void set_Instance_illegal() override;
-
-private:
-
-    void sw_create_mqtt_client();
-    void sw_mqtt_connect();
-    void sw_mqtt_disconnect();
-    void sw_mqtt_subscribe();
-    void sw_mqtt_unsubscribe();
-    void sw_mqtt_publish();
-    void sw_mqtt_set_engine();
-
-private:
-    void clean_current_engine();
-
-    static void mqtt_msg_cb(const std::string& topic, const std::string& payload, void* client);
+    // Subscribe to foreground/background change events (event_id=205890)
+    void sw_SubscribeForegroundChange();
 
 };
 
@@ -342,8 +271,8 @@ public:
 
     void process() override;
 
-    bool is_stop() { return m_stop; }
-    void set_stop(bool stop);
+    bool is_stop() override { return m_stop; }
+    void set_stop(bool stop) override;
 
 private:
     // Machine discovery methods
@@ -392,14 +321,6 @@ private:
     // Machine option methods
     void sw_SendGCodes();
     void sw_FileGetStatus();
-    void sw_SystemGetDeviceInfo();
-    void sw_GetMachineState();
-    void sw_GetPrintInfo();
-    void sw_SubscribeMachineState();
-    void sw_UnSubscribeMachineState();
-    void sw_GetMachineObjects();
-    void sw_SetMachineSubscribeFilter();
-    void sw_GetSystemInfo();
     void sw_MachinePrintStart();
     void sw_MachinePrintPause();
     void sw_MachinePrintResume();
@@ -418,6 +339,8 @@ private:
     void sw_GetFileFilamentMapping();
     void sw_SetFilamentMappingComplete();
     void sw_FinishFilamentMapping();
+    // params.event == 1 of sw_FinishFilamentMapping, run after the preprint webview closed.
+    void on_finish_filament_mapping_custom_flow_regroup();
 
     // new
     void sw_SetDeviceName();
@@ -472,36 +395,6 @@ private:
     // Request device heartbeat
     void sw_MachineHeartbeat();
 
-    // update machine filament info
-    void sw_UpdateMachineFilamentInfo();
-};
-
-// Instance class for Snapmaker machine manage
-class SSWCP_MachineManage_Instance : public SSWCP_Instance
-{
-public:
-    SSWCP_MachineManage_Instance(std::string cmd, const json& header, const json& data, std::string event_id, wxWebView* webview)
-        : SSWCP_Instance(cmd, header, data, event_id, webview)
-    {
-        m_type = MACHINE_MANAGE;
-    }
-
-    ~SSWCP_MachineManage_Instance() {}
-
-    void process() override;
-
-private:
-    void sw_GetLocalDevices();
-    
-    void sw_AddDevice();
-
-    void sw_SubscribeLocalDevices();
-
-    void sw_RenameDevice();
-
-    void sw_SwitchModel();
-
-    void sw_DeleteDevices();
 };
 
 // Instance class for page state change subscription
@@ -539,14 +432,6 @@ public:
     void process() override;
 
 private:
-    void sw_UserLogin();
-
-    void sw_UserLogout();
-
-    void sw_GetUserLoginState();
-
-    void sw_SubscribeUserLoginState();
-
     void sw_GetUserUpdatePrivacy();
 
     void sw_SubUserUpdatePrivacy();
@@ -627,9 +512,6 @@ public:
     // Handle incoming web messages
     static void handle_web_message(std::string message, wxWebView* webview);
 
-    // Handle incoming web messages for Flutter debug (no webview required)
-    static void handle_webmsg_for_debug(std::string message);
-
     // Create new SSWCP instance
     static std::shared_ptr<SSWCP_Instance> create_sswcp_instance(
         std::string cmd, const json& header, const json& data, std::string event_id, wxWebView* webview);
@@ -637,17 +519,21 @@ public:
     // Delete instance
     static void delete_target(SSWCP_Instance* target);
 
+    // Extend a one-shot instance's timeout by the default timeout; used by
+    // long-running modal commands so their pending response is not dropped
+    // after the default 80 s.
+    static void renew_instance_timeout(SSWCP_Instance* instance);
+    // Snapmaker Orca: suspends the timeout of a one-shot instance while a modal dialog of its own
+    // is open (the user's time is not the printer's); renew_instance_timeout arms it again.
+    static void hold_instance_timeout(SSWCP_Instance* instance);
+
     // Stop machine discovery
     static void stop_machine_find();
 
-    // Stop machine subscription
-    static void stop_subscribe_machine();
-
     // Handle webview deletion
     static void on_webview_delete(wxWebView* webview);
-
-    // query the info of the machine
-    static bool query_machine_info(std::shared_ptr<PrintHost>& host, std::string& out_model, std::vector<std::string>& out_nozzle_diameters, std::string& device_name, int timeout_second = 5);
+    // Snapmaker Orca: releases the instance list at exit (GUI_App::OnExit), before static destruction.
+    static void shutdown();
 
     // update the active file name
     static void update_active_filename(const std::string& filename);
@@ -660,18 +546,15 @@ public:
 
     static std::string get_display_filename();
 
+    static nlohmann::json build_active_file_metadata();
+    static nlohmann::json build_active_file_json(const std::string& file_path, const std::string& file_name, bool is_zip = false);
+    static nlohmann::json build_filament_mapping_json(const std::string& filename, const std::string& display_name);
+
     static std::mutex m_file_size_mutex;
     static long long m_active_file_size;
 
 
     static std::unordered_map<std::string, wxString> m_tab_map; // for switching tab (TAB_ID_* names)
-
-    // WebSocket Debug Server methods
-    static void enable_debug_mode(bool enable = true, unsigned short port = 8766);
-    static void disable_debug_mode();
-    static bool is_debug_mode_enabled();
-    static void send_message_to_flutter(const std::string& message);
-    static void send_message_auto(const std::string& message, wxWebView* webview = nullptr);
 
 private:
     static std::unordered_set<std::string> m_machine_find_cmd_list;     // Machine find commands
@@ -679,8 +562,6 @@ private:
     static std::unordered_set<std::string> m_machine_connect_cmd_list;  // Machine connect commands
     static std::unordered_set<std::string> m_project_cmd_list; // homepage project commands
     static std::unordered_set<std::string> m_login_cmd_list; // homepage login commands
-    static std::unordered_set<std::string> m_machine_manage_cmd_list; // homepage machine manage commands;
-    static std::unordered_set<std::string> m_mqtt_agent_cmd_list; // mqtt-agent commands;
     static std::unordered_set<std::string> m_page_state_cmd_list; // page state change commands;
 
     static TimeoutMap<SSWCP_Instance*, std::shared_ptr<SSWCP_Instance>> m_instance_list;  // Active instances
@@ -689,10 +570,6 @@ private:
     static std::string m_active_gcode_filename; // name of the file which is pretend to be upload and print
     static std::string m_display_gcode_filename; // name for display
 
-    // WebSocket Debug Server
-    static std::unique_ptr<WebSocketDebugServer> m_debug_server;
-    static std::mutex m_debug_server_mutex;
-    static bool m_debug_mode_enabled;
 }; 
 
 class MachineIPType

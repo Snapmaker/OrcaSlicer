@@ -1,30 +1,61 @@
-#include <boost/log/trivial.hpp>
-
 #include <algorithm>
-#include <array>
-#include <cmath>
+#include <boost/log/trivial.hpp>
+#include <limits>
+
+#include <cstddef>
+#include <functional>
+#include <cassert>
 #include <cstdlib>
+#include <memory>
+#include <math.h>
+#include <cmath>
+#include <iterator>
+#include <array>
 #include <fstream>
 #include <iomanip>
-#include <limits>
 #include <numeric>
 #include <sstream>
+#include <unordered_map>
 #include <tbb/parallel_for.h>
+#include <vector>
+#include <utility>
+
+#include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
+#include "ExPolygon.hpp"
 #include "Exception.hpp"
+#include "Flow.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
 #include "MixedFilament.hpp"
+#include "Model.hpp"
 #include "MultiMaterialSegmentation.hpp"
+#include "ObjectID.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
 #include "Print.hpp"
 #include "SVG.hpp"
+#include "BeltTransform.hpp"
+#include "BeltSliceStrategy.hpp"
+#include "Geometry.hpp"
 //BBS
+#include "PrintConfig.hpp"
+#include "PrintBase.hpp"
 #include "ShortestPath.hpp"
+#include "libslic3r.h"
+#include "TriangleMeshSlicer.hpp"
+#include "TriangleMesh.hpp"
+#include "Slicing.hpp"
+#include "Surface.hpp"
+#include "Utils.hpp"
 #include "libslic3r/Feature/Interlocking/InterlockingGenerator.hpp"
+#include "Config.hpp"
+#include "SurfaceCollection.hpp"
 
 //! macro used to mark string used at localization, return same string
 #define L(s) Slic3r::I18N::translate(s)
+
 
 namespace Slic3r {
 
@@ -160,7 +191,8 @@ static std::vector<ExPolygons> slice_volume(
 static inline bool model_volume_needs_slicing(const ModelVolume &mv)
 {
     ModelVolumeType type = mv.type();
-    return type == ModelVolumeType::MODEL_PART || type == ModelVolumeType::NEGATIVE_VOLUME || type == ModelVolumeType::PARAMETER_MODIFIER;
+    return type == ModelVolumeType::MODEL_PART || type == ModelVolumeType::NEGATIVE_VOLUME || type == ModelVolumeType::PARAMETER_MODIFIER ||
+           type == ModelVolumeType::PAINTED_MODIFIER;
 }
 
 // Slice printable volumes, negative volumes and modifier volumes, sorted by ModelVolume::id().
@@ -174,7 +206,8 @@ static std::vector<VolumeSlices> slice_volumes_inner(
     ModelVolumePtrs                                           model_volumes,
     const std::vector<PrintObjectRegions::LayerRangeRegions> &layer_ranges,
     const std::vector<float>                                 &zs,
-    const std::function<void()>                              &throw_on_cancel_callback)
+    const std::function<void()>                              &throw_on_cancel_callback,
+    double                                                   *out_belt_min_z = nullptr)
 {
     model_volumes_sort_by_id(model_volumes);
 
@@ -189,6 +222,10 @@ static std::vector<VolumeSlices> slice_volumes_inner(
     params_base.closing_radius = print_object_config.slice_closing_radius.value;
     params_base.extra_offset   = 0;
     params_base.trafo          = object_trafo;
+    // Pre-slice mesh transforms: axis remap (standalone — works without belt
+    // mode), belt rotation, and the per-object Z-shift.  Owned by BeltSliceStrategy
+    // so this belt/remap-specific logic stays out of the generic slicing pipeline.
+    BeltSliceStrategy::apply_preslice_transforms(params_base.trafo, print_config, model_volumes, out_belt_min_z);
     //BBS: 0.0025mm is safe enough to simplify the data to speed slicing up for high-resolution model.
     //Also has on influence on arc fitting which has default resolution 0.0125mm.
     params_base.resolution = print_config.resolution <= 0.001 ? 0.0f : 0.0025;
@@ -213,26 +250,31 @@ static std::vector<VolumeSlices> slice_volumes_inner(
             MeshSlicingParamsEx params { params_base };
             if (! model_volume->is_negative_volume())
                 params.extra_offset = extra_offset;
-            if (layer_ranges.size() == 1) {
-                if (const PrintObjectRegions::LayerRangeRegions &layer_range = layer_ranges.front(); layer_range.has_volume(model_volume->id())) {
-                    if (model_volume->is_model_part() && print_config.spiral_mode) {
-                        auto it = std::find_if(layer_range.volume_regions.begin(), layer_range.volume_regions.end(),
-                            [model_volume](const auto &slice){ return model_volume == slice.model_volume; });
+            if (model_volume->is_model_part() && print_config.spiral_mode) {
+                if (const auto layer_range_it = std::find_if(layer_ranges.begin(), layer_ranges.end(),
+                        [model_volume](const auto &layer_range) { return layer_range.has_volume(model_volume->id()); });
+                    layer_range_it != layer_ranges.end()) {
+                    if (const auto volume_region_it = std::find_if(layer_range_it->volume_regions.begin(), layer_range_it->volume_regions.end(),
+                            [model_volume](const auto &slice) { return model_volume == slice.model_volume; });
+                        volume_region_it != layer_range_it->volume_regions.end()) {
                         params.mode = MeshSlicingParams::SlicingMode::PositiveLargestContour;
                         // Slice the bottom layers with SlicingMode::Regular.
                         // This needs to be in sync with LayerRegion::make_perimeters() spiral_mode!
-                        const PrintRegionConfig &region_config = it->region->config();
+                        const PrintRegionConfig &region_config = volume_region_it->region->config();
                         params.slicing_mode_normal_below_layer = size_t(region_config.bottom_shell_layers.value);
                         for (; params.slicing_mode_normal_below_layer < zs.size() && zs[params.slicing_mode_normal_below_layer] < region_config.bottom_shell_thickness - EPSILON;
                             ++ params.slicing_mode_normal_below_layer);
                     }
+                }
+            }
+            if (layer_ranges.size() == 1) {
+                if (const PrintObjectRegions::LayerRangeRegions &layer_range = layer_ranges.front(); layer_range.has_volume(model_volume->id())) {
                     out.push_back({
                         model_volume->id(),
                         slice_volume(*model_volume, zs, params, throw_on_cancel_callback)
                     });
                 }
             } else {
-                assert(! print_config.spiral_mode);
                 slicing_ranges.clear();
                 for (const PrintObjectRegions::LayerRangeRegions &layer_range : layer_ranges)
                     if (layer_range.has_volume(model_volume->id()))
@@ -290,6 +332,7 @@ static std::vector<PrintObjectRegions::LayerRangeRegions>::const_iterator layer_
 
 static std::vector<std::vector<ExPolygons>> slices_to_regions(
     const PrintConfig                                        &print_config,
+    bool                                                      overlap_area_carving,
     const PrintObject                                        &print_object,
     ModelVolumePtrs                                           model_volumes,
     const PrintObjectRegions                                 &print_object_regions,
@@ -322,20 +365,50 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                 }
             } else {
                 zs_complex.reserve(zs.size());
+                // region.bbox is computed in pre-belt-transform slicer space (see PrintApply.cpp::trafo_for_bbox).
+                // When belt transforms are active, layer Z values are in post-rotation/shear/scale/remap space,
+                // so the Z components of region.bbox aren't comparable to z. Skipping the Z filter here
+                // pushes those layers into the parallel_for path below, which handles multi-volume
+                // clipping per layer without relying on the bbox Z range.
+                const bool bbox_z_in_layer_frame = !(print_config.belt_printer.value &&
+                    BeltTransformPipeline::has_rotation(print_config));
+                // Belt-transform addendum: with bbox-Z untrusted, the simple path's
+                // "first model_part wins" logic drops subsequent volumes' slices unless
+                // they XY-overlap with the first.  Assemblies whose volumes are stacked
+                // or side-by-side in pre-transform Z (different bbox.z ranges) thus lose
+                // the volumes that originally sat outside the first volume's Z range —
+                // showing up as truncation at the top or bottom of the assembly.  Force
+                // every layer in a multi-volume range through the parallel_for path,
+                // which correctly merges all volumes per layer.
+                int num_model_parts = 0;
+                for (const PrintObjectRegions::VolumeRegion &vr : layer_range.volume_regions)
+                    if (vr.model_volume->is_model_part())
+                        ++num_model_parts;
+                const bool force_complex_for_belt = !bbox_z_in_layer_frame && num_model_parts > 1;
                 for (; z_idx < zs.size() && zs[z_idx] < layer_range.layer_height_range.second; ++ z_idx) {
                     float z                          = zs[z_idx];
+                    if (force_complex_for_belt) {
+                        zs_complex.push_back({ z_idx, z });
+                        continue;
+                    }
                     int   idx_first_printable_region = -1;
                     bool  complex                    = false;
+                    std::vector<int> printable_region_ids;
                     for (int idx_region = 0; idx_region < int(layer_range.volume_regions.size()); ++ idx_region) {
                         const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[idx_region];
-                        if (region.bbox->min().z() <= z && region.bbox->max().z() >= z) {
-                            if (idx_first_printable_region == -1 && region.model_volume->is_model_part())
+                        if (!bbox_z_in_layer_frame || (region.bbox->min().z() <= z && region.bbox->max().z() >= z)) {
+                            if (region.model_volume->is_model_part())
+                                printable_region_ids.push_back(idx_region);
+                            if (idx_first_printable_region == -1 && region.model_volume->is_model_part()) {
                                 idx_first_printable_region = idx_region;
+                            }
                             else if (idx_first_printable_region != -1) {
                                 // Test for overlap with some other region.
                                 for (int idx_region2 = idx_first_printable_region; idx_region2 < idx_region; ++ idx_region2) {
                                     const PrintObjectRegions::VolumeRegion &region2 = layer_range.volume_regions[idx_region2];
-                                    if (region2.bbox->min().z() <= z && region2.bbox->max().z() >= z && overlap_in_xy(*region.bbox, *region2.bbox)) {
+                                    const bool region2_in_z = !bbox_z_in_layer_frame
+                                        || (region2.bbox->min().z() <= z && region2.bbox->max().z() >= z);
+                                    if (region2_in_z && overlap_in_xy(*region.bbox, *region2.bbox)) {
                                         complex = true;
                                         break;
                                     }
@@ -346,22 +419,10 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                     if (complex)
                         zs_complex.push_back({ z_idx, z });
                     else if (idx_first_printable_region >= 0) {
-                        // No printable volumes overlap in XY at this z: every printable volume's
-                        // slices land in their own region without any clipping. Assigning only the
-                        // first printable region here dropped the slices of the remaining disjoint
-                        // parts entirely (e.g. a two-part object with per-part extruders printed
-                        // only its first part) once trafo_for_bbox() started keeping the volumes'
-                        // local XY offsets (d322b1a156).
-                        for (int idx_region = idx_first_printable_region; idx_region < int(layer_range.volume_regions.size()); ++ idx_region) {
-                            const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[idx_region];
-                            if (region.model_volume->is_model_part() && region.bbox->min().z() <= z && region.bbox->max().z() >= z) {
-                                ExPolygons &dst = slices_by_region[region.region->print_object_region_id()][z_idx];
-                                ExPolygons  src = std::move(volume_slices_find_by_id(volume_slices, region.model_volume->id()).slices[z_idx]);
-                                if (dst.empty())
-                                    dst = std::move(src);
-                                else
-                                    append(dst, std::move(src));
-                            }
+                        // Every printable volume that is disjoint in XY at this z contributes its own slices (#15499).
+                        for (int printable_region_id : printable_region_ids) {
+                            const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[printable_region_id];
+                            append(slices_by_region[region.region->print_object_region_id()][z_idx], std::move(volume_slices_find_by_id(volume_slices, region.model_volume->id()).slices[z_idx]));
                         }
                     }
                 }
@@ -381,7 +442,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
         }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, zs_complex.size()),
-            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, clip_multipart_objects, &throw_on_cancel_callback]
+            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, clip_multipart_objects, &throw_on_cancel_callback, overlap_area_carving]
                 (const tbb::blocked_range<size_t> &range) {
                 float z              = zs_complex[range.begin()].second;
                 auto  it_layer_range = layer_range_first(print_object_regions.layer_ranges, z);
@@ -446,7 +507,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                     for (int idx_region = 0; idx_region < int(layer_range.volume_regions.size()); ++ idx_region)
                         if (! temp_slices[idx_region].expolygons.empty()) {
                             const PrintObjectRegions::VolumeRegion &region = layer_range.volume_regions[idx_region];
-                            if (region.model_volume->is_modifier()) {
+                            if (region.model_volume->is_region_modifier()) {
                                 assert(region.parent > -1);
                                 bool next_region_same_modifier = idx_region + 1 < int(temp_slices.size()) && layer_range.volume_regions[idx_region + 1].model_volume == region.model_volume;
                                 RegionSlice &parent_slice = temp_slices[region.parent];
@@ -463,24 +524,60 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                                     temp_slices[idx_region + 1].expolygons = std::move(source);
                             } else if ((region.model_volume->is_model_part() && clip_multipart_objects) || region.model_volume->is_negative_volume()) {
                                 // Clip every non-zero region preceding it.
+                                // Overlap carving contract (developer switch enable_overlap_area_carving):
+                                //   off (default) - upstream legacy: the part listed last carves everything
+                                //     before it ("last listed wins").
+                                //   on  - exactly what 2.4.1 shipped (ddc522ba21): on each layer the smaller
+                                //     slice area wins, and while the two areas stay within 1.5x the region
+                                //     listed first wins. Same-region pairs, null-region pairs and negative
+                                //     volumes take the plain diff in both states.
+                                // Pre-pass: accumulate per-layer XY area per print_object_region_id (2.4.1
+                                // semantics: areas are sampled before this region's carvings start and go
+                                // stale as the loop below mutates temp_slices - kept verbatim).
+                                std::unordered_map<int, double> region_area_map;
+                                if (overlap_area_carving)
+                                    for (int i = 0; i < int(temp_slices.size()); ++i) {
+                                        const RegionSlice &ts = temp_slices[i];
+                                        if (ts.region_id >= 0 && !ts.expolygons.empty())
+                                            region_area_map[ts.region_id] += area(ts.expolygons);
+                                    }
                                 for (int idx_region2 = 0; idx_region2 < idx_region; ++ idx_region2)
                                     if (! temp_slices[idx_region2].expolygons.empty()) {
                                         // Skip trim_overlap for now, because it slow down the performace so much for some special cases
-#if 1
-                                        if (const PrintObjectRegions::VolumeRegion& region2 = layer_range.volume_regions[idx_region2];
-                                            !region2.model_volume->is_negative_volume() && overlap_in_xy(*region.bbox, *region2.bbox))
-                                            temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
-#else
                                         const PrintObjectRegions::VolumeRegion& region2 = layer_range.volume_regions[idx_region2];
-                                        if (!region2.model_volume->is_negative_volume() && overlap_in_xy(*region.bbox, *region2.bbox))
-                                            //BBS: handle negative_volume seperately, always minus the negative volume and don't need to trim overlap
-                                            if (!region.model_volume->is_negative_volume())
-                                                trim_overlap(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
-                                            else
+                                        if (!region2.model_volume->is_negative_volume() && overlap_in_xy(*region.bbox, *region2.bbox)) {
+                                            if (region.model_volume->is_negative_volume()) {
+                                                // Negative volume: always subtract with diff_ex
                                                 temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
-#endif
+                                            } else if (region.region && region2.region && region.region->print_object_region_id() != region2.region->print_object_region_id()) {
+                                                if (overlap_area_carving) {
+                                                    // 2.4.1: smaller per-layer XY area carves larger
+                                                    int pid_current = region.region->print_object_region_id();
+                                                    int pid_other   = region2.region->print_object_region_id();
+                                                    double area_current = region_area_map[pid_current];
+                                                    double area_other   = region_area_map[pid_other];
+                                                    // Hysteresis guard: only switch carving direction if area ratio is significant
+                                                    bool smaller_carves = false;
+                                                    if (std::max(area_current, area_other) / std::min(area_current, area_other) < 1.5)
+                                                        smaller_carves = (pid_current <= pid_other);
+                                                    else
+                                                        smaller_carves = (area_current <= area_other);
+                                                    if (smaller_carves)
+                                                        temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
+                                                    else
+                                                        temp_slices[idx_region].expolygons = diff_ex(temp_slices[idx_region].expolygons, temp_slices[idx_region2].expolygons);
+                                                } else {
+                                                    // Legacy upstream: last listed wins
+                                                    temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
+                                                }
+                                            } else {
+                                                // Same print region: the later volume carves the earlier one.
+                                                temp_slices[idx_region2].expolygons = diff_ex(temp_slices[idx_region2].expolygons, temp_slices[idx_region].expolygons);
+                                            }
+                                        }
                                     }
                             }
+
                         }
                     // Sort by region_id, push empty slices to the end.
                     std::sort(temp_slices.begin(), temp_slices.end());
@@ -518,7 +615,11 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
 }
 
 //BBS: justify whether a volume is connected to another one
-bool doesVolumeIntersect(VolumeSlices& vs1, VolumeSlices& vs2)
+// bboxes1 and bboxes2 hold the extents of each layer's slices. Slices whose boxes are disjoint cannot overlap, so
+// the Clipper test runs only for slices that are close. The layers are scanned serially because this is called
+// for every pair of volumes: a parallel_for per call costs far more in thread wake-ups than the scan itself.
+static bool doesVolumeIntersect(const VolumeSlices& vs1, const std::vector<BoundingBox>& bboxes1,
+                                const VolumeSlices& vs2, const std::vector<BoundingBox>& bboxes2)
 {
     if (vs1.volume_id == vs2.volume_id) return true;
     // two volumes in the same object should have same number of layers, otherwise the slicing is incorrect.
@@ -526,28 +627,17 @@ bool doesVolumeIntersect(VolumeSlices& vs1, VolumeSlices& vs2)
 
     auto& vs1s = vs1.slices;
     auto& vs2s = vs2.slices;
-    bool is_intersect = false;
+    auto layers_overlap = [&](size_t i, size_t j) {
+        return bboxes1[i].defined && bboxes2[j].defined && bboxes1[i].overlap(bboxes2[j]) && overlaps(vs1s[i], vs2s[j]);
+    };
 
-    tbb::parallel_for(tbb::blocked_range<int>(0, vs1s.size()),
-        [&vs1s, &vs2s, &is_intersect](const tbb::blocked_range<int>& range) {
-            for (auto i = range.begin(); i != range.end(); ++i) {
-                if (vs1s[i].empty()) continue;
-
-                if (overlaps(vs1s[i], vs2s[i])) {
-                    is_intersect = true;
-                    break;
-                }
-                if (i + 1 != vs2s.size() && overlaps(vs1s[i], vs2s[i + 1])) {
-                    is_intersect = true;
-                    break;
-                }
-                if (i - 1 >= 0 && overlaps(vs1s[i], vs2s[i - 1])) {
-                    is_intersect = true;
-                    break;
-                }
-            }
-        });
-    return is_intersect;
+    for (size_t i = 0; i < vs1s.size(); ++i) {
+        if (layers_overlap(i, i) ||
+            (i + 1 < vs2s.size() && layers_overlap(i, i + 1)) ||
+            (i > 0 && layers_overlap(i, i - 1)))
+            return true;
+    }
+    return false;
 }
 
 //BBS: grouping the volumes of an object according to their connection relationship
@@ -557,14 +647,17 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
     double offsetValue = 0.05 / SCALING_FACTOR;
 
     std::vector<std::vector<int>> osvIndex;
+    // Extents of each volume's offset slices per layer, for the prefilter in doesVolumeIntersect().
+    std::vector<std::vector<BoundingBox>> bboxes(objSliceByVolume.size());
     for (int i = 0; i != objSliceByVolume.size(); ++i) {
+        bboxes[i].resize(objSliceByVolume[i].slices.size());
         for (int j = 0; j != objSliceByVolume[i].slices.size(); ++j) {
             osvIndex.push_back({ i,j });
         }
     }
 
     tbb::parallel_for(tbb::blocked_range<int>(0, osvIndex.size()),
-        [&osvIndex, &objSliceByVolume, &offsetValue, &resolution](const tbb::blocked_range<int>& range) {
+        [&osvIndex, &objSliceByVolume, &resolution](const tbb::blocked_range<int>& range) {
             for (auto k = range.begin(); k != range.end(); ++k) {
                 for (ExPolygon& poly_ex : objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]])
                     poly_ex.douglas_peucker(resolution);
@@ -572,9 +665,10 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
         });
 
     tbb::parallel_for(tbb::blocked_range<int>(0, osvIndex.size()),
-        [&osvIndex, &objSliceByVolume,&offsetValue, &resolution](const tbb::blocked_range<int>& range) {
+        [&osvIndex, &objSliceByVolume,&offsetValue, &bboxes](const tbb::blocked_range<int>& range) {
             for (auto k = range.begin(); k != range.end(); ++k) {
                 objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]] = offset_ex(objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]], offsetValue);
+                bboxes[osvIndex[k][0]][osvIndex[k][1]] = get_extents(objSliceByVolume[osvIndex[k][0]].slices[osvIndex[k][1]]);
             }
         });
 
@@ -583,7 +677,7 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
             groupIndex[i] = i;
         }
         for (int j = i + 1; j != objSliceByVolume.size(); ++j) {
-            if (doesVolumeIntersect(objSliceByVolume[i], objSliceByVolume[j])) {
+            if (doesVolumeIntersect(objSliceByVolume[i], bboxes[i], objSliceByVolume[j], bboxes[j])) {
                 if (groupIndex[j] < 0) groupIndex[j] = groupIndex[i];
                 if (groupIndex[j] != groupIndex[i]) {
                     int retain = std::min(groupIndex[i], groupIndex[j]);
@@ -708,7 +802,6 @@ void reGroupingLayerPolygons(std::vector<groupedVolumeSlices>& gvss, ExPolygons 
     }
 }
 
-/*
 std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const std::function<void()> &throw_if_canceled, int &firstLayerReplacedBy)
 {
     std::string error_msg;//BBS
@@ -760,7 +853,6 @@ std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const std
                     continue;
                 assert(layer->slicing_errors);
                 // Try to repair the layer surfaces by merging all contours and all holes from neighbor layers.
-                // BOOST_LOG_TRIVIAL(trace) << "Attempting to repair layer" << idx_layer;
                 for (size_t region_id = 0; region_id < layer->region_count(); ++ region_id) {
                     LayerRegion *layerm = layer->get_region(region_id);
                     // Find the first valid layer below / above the current layer.
@@ -810,14 +902,9 @@ std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const std
     if(is_replaced)
         error_msg = L("Empty layers around bottom are replaced by nearest normal layers.");
 
-    // remove empty layers from bottom
-    while (! layers.empty() && (layers.front()->lslices.empty() || layers.front()->empty())) {
-        delete layers.front();
-        layers.erase(layers.begin());
-        layers.front()->lower_layer = nullptr;
-        for (size_t i = 0; i < layers.size(); ++ i)
-            layers[i]->set_id(layers[i]->id() - 1);
-    }
+    // Leading layers that stay empty (no valid layer within 1 mm, i.e. an object floating above the
+    // bed) are kept, so G-code export reports the object's empty first layer instead of printing it
+    // in the air.
 
     //BBS
     if(error_msg.empty() && !buggy_layers.empty())
@@ -830,10 +917,12 @@ std::string fix_slicing_errors(PrintObject* object, LayerPtrs &layers, const std
 
     return error_msg;
 }
-*/
 
 void groupingVolumesForBrim(PrintObject* object, LayerPtrs& layers, int firstLayerReplacedBy)
 {
+    if (layers.empty())
+        return;
+
     const auto           scaled_resolution = scaled<double>(object->print()->config().resolution.value);
     auto partsObjSliceByVolume = findPartVolumes(object->firstLayerObjSliceMod(), object->model_object()->volumes);
     groupingVolumes(partsObjSliceByVolume, object->firstLayerObjGroupsMod(), scaled_resolution, firstLayerReplacedBy);
@@ -861,8 +950,16 @@ void PrintObject::slice()
     this->update_layer_height_profile(*this->model_object(), m_slicing_params, layer_height_profile, this);
     m_print->throw_if_canceled();
     m_typed_slices = false;
+    // The belt state below is only written while belt mode is on (and the min-Z
+    // lift only when there is a rotation or remap). Start every slice from zero,
+    // or a project switched from a belt printer to a normal one, or whose tilt
+    // axis was set to None, keeps the previous offsets: the adaptive infill octree
+    // and the organic support layers (PrintObject.cpp) would still be shifted by
+    // them.
+    m_belt_min_z              = 0.;
+    m_belt_global_z_offset    = 0.;
     this->clear_layers();
-    m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile, m_config.precise_z_height.value));
+    m_layers = new_layers(this, generate_object_layers(m_slicing_params, layer_height_profile, this->precise_z_height()));
     if (has_surface_emboss_mixed_volume(*this)) {
         reset_surface_emboss_mixed_debug_file(*this);
         BOOST_LOG_TRIVIAL(warning) << "Surface emboss mixed debug enabled"
@@ -871,9 +968,23 @@ void PrintObject::slice()
     }
     this->slice_volumes();
     m_print->throw_if_canceled();
+
+    // Belt floor Z-shift: where is the belt surface in final slicer space?
+    //
+    // The belt surface is the model's Z=0 plane.  After the belt rotation and the
+    // Z-shift it is the plane Z_belt = shear_factor * from_axis + z_shift_val in
+    // slicer space, with z_shift_val = max(0, -m_belt_min_z), the lift that starts
+    // the slicing frame at the belt below the footprint.
+    if (std::abs(m_slicing_params.belt_floor_shear_factor) > EPSILON) {
+        double z_shift_val = (m_belt_min_z < 0.) ? -m_belt_min_z : 0.;
+        // The belt surface is at Z=0 in centered slicer space and bb.min.z() is
+        // already folded into m_belt_min_z.
+        m_slicing_params.belt_floor_z_shift = z_shift_val;
+    }
+
     int firstLayerReplacedBy = 0;
 
-#if 0
+#if 1
     // Fix the model.
     //FIXME is this the right place to do? It is done repeateadly at the UI and now here at the backend.
     std::string warning = fix_slicing_errors(this, m_layers, [this](){ m_print->throw_if_canceled(); }, firstLayerReplacedBy);
@@ -885,12 +996,16 @@ void PrintObject::slice()
     //    this->active_step_add_warning(PrintStateBase::WarningLevel::CRITICAL, warning, PrintStateBase::SlicingReplaceInitEmptyLayers);
     //}
 #endif
-
     // Detect and process holes that should be converted to polyholes
     this->_transform_hole_to_polyholes();
 
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
+
+    // Per-extruder layer height: combine region slices into every Nth layer where geometry allows.
+    // Must run before backup_untyped_slices() below so the combined slices survive the restore_untyped_slices*() calls in make_perimeters() / prepare_infill().
+    this->apply_extruder_layer_heights();
+    m_print->throw_if_canceled();
 
     // Update bounding boxes, back up raw slices of complex models.
     tbb::parallel_for(
@@ -907,10 +1022,960 @@ void PrintObject::slice()
             }
         });
     if (m_layers.empty())
-        throw Slic3r::SlicingError(L("No layers were detected. You might want to repair your STL file(s) or check their size or thickness and retry.\n"));
+        throw Slic3r::SlicingError(L("No layers were detected. You might want to repair the model or check its size or thickness and retry.\n"));
+
+    // Belt printer: offset all layer Z values so objects at different positions
+    // along the belt print at different heights on the tilted belt.  This is a
+    // post-slicing adjustment: the sliced geometry is the same, only the output Z
+    // coordinates change.
+    {
+        const auto &pcfg = this->print()->config();
+        BOOST_LOG_TRIVIAL(trace) << "Belt global check: belt_printer=" << pcfg.belt_printer.value
+            << " belt_slice_rotation=" << int(pcfg.belt_slice_rotation.value)
+            << " object=" << this->model_object()->name;
+        if (pcfg.belt_printer.value) {
+
+            Point inst_shift = this->instances().empty() ? Point(0, 0)
+                : this->instances().front().shift - this->center_offset();
+            BOOST_LOG_TRIVIAL(trace) << "Belt global: object " << this->model_object()->name
+                << " instances=" << this->instances().size()
+                << " shift=(" << unscale<double>(inst_shift.x()) << ", " << unscale<double>(inst_shift.y()) << ")";
+
+            // Per-object Z-shift compensation, applied regardless of global mode.
+            //
+            // BeltSliceStrategy::apply_preslice_transforms lifts the mesh by max(0, -m_belt_min_z)
+            // so the slicer can slice with slicer_z >= 0.  BeltBackTransform inverts
+            // build_forward_transform() which DOES NOT include this per-object
+            // Z-shift (it's not known until vertex scan time).  Result: G-code
+            // coords emerge offset by the un-undone Z-shift — the inverse rotation
+            // couples slicer_z back into both machine_y and machine_z.  Compensating
+            // layer.print_z by belt_z_shift here makes the back-transform produce
+            // correct machine-frame coordinates whether or not a global mode is active.
+            // The compensation must mirror the Z-shift actually applied, which
+            // is max(0, -m_belt_min_z): when the transformed mesh starts ABOVE
+            // slicer Z=0 (m_belt_min_z > 0 — possible for counter-rotated or
+            // asymmetric geometry whose centered-frame minimum lands positive)
+            // no lift was applied, and an unclamped m_belt_min_z here would
+            // leak straight into the layer Z values, floating the whole object
+            // off the belt by exactly that amount.
+            double belt_z_shift = std::min(m_belt_min_z, 0.);   // the belt surface is Z=0 in centered slicer space
+            double global_z_offset = belt_z_shift;
+
+            // Centering correction: trafo_centered pretranslates by
+            // -m_center_offset.{x,y}.  Under the belt forward transform, the
+            // Y component of that pretranslate couples into slicer-Z (shear:
+            // tan*c.y, rotation: sin*c.y).  BeltBackTransform inverts the
+            // rotation/shear but doesn't undo centering, so this Z component
+            // leaks into machine output as a position offset whenever
+            // m_center_offset != 0.  When a user moves a volume within an
+            // assembly such that the combined bbox center shifts, this shows
+            // up as a small Z translation in the print.  Compensate by adding
+            // the Z component of the centering through the forward transform.
+            {
+                Transform3d T_fwd = BeltTransformPipeline::build_forward_transform(pcfg);
+                Vec3d c_off(unscale<double>(m_center_offset.x()),
+                            unscale<double>(m_center_offset.y()),
+                            0.);
+                double centering_z_corr = (T_fwd.linear() * c_off).z();
+                global_z_offset += centering_z_corr;
+            }
+
+            {
+                // Global pre-slice mode: compute full correction c = (T.linear() - I) * d
+                // where T is the belt forward transform and d is the bed position, so
+                // objects at different bed positions print at different machine Z values
+                // along the inclined belt.
+                Transform3d T = BeltTransformPipeline::build_forward_transform(pcfg);
+                Vec3d d(unscale<double>(inst_shift.x()), unscale<double>(inst_shift.y()), 0.);
+                Vec3d c = T.linear() * d - d;
+                global_z_offset += c.z();
+
+                BOOST_LOG_TRIVIAL(trace) << "Belt preslice_global: correction=("
+                    << c.x() << ", " << c.y() << ", " << c.z() << ")"
+                    << " belt_z_shift=" << belt_z_shift << " (m_belt_min_z=" << m_belt_min_z << ")";
+            }
+
+            BOOST_LOG_TRIVIAL(trace) << "Belt global: z_offset=" << global_z_offset
+                << " (" << this->print()->objects().size() << " objects on the plate)";
+            m_belt_global_z_offset = global_z_offset;
+            if (std::abs(global_z_offset) > EPSILON) {
+                for (Layer *layer : m_layers)
+                    layer->print_z += global_z_offset;
+                // Keep belt floor clipping in sync with the shifted print_z
+                // values — the support generator sees globally-offset object
+                // layer print_z, so belt_floor_z_shift must match.
+                m_slicing_params.belt_floor_z_shift += global_z_offset;
+            }
+            if (!m_layers.empty()) {
+                BOOST_LOG_TRIVIAL(trace) << "Belt global: first_layer_z=" << m_layers.front()->print_z
+                    << " last_layer_z=" << m_layers.back()->print_z
+                    << " num_layers=" << m_layers.size()
+                    << " center_offset=(" << unscale<double>(m_center_offset.x())
+                    << ", " << unscale<double>(m_center_offset.y()) << ")";
+            }
+
+            // Cache the final patched belt_floor_z_shift so a later support-only
+            // invalidation can rebuild m_slicing_params without losing this exact
+            // (vertex-scan-derived) value.  update_slicing_parameters() will
+            // restore it after create_from_config() seeds the bbox approximation.
+            m_belt_floor_z_shift_cached      = m_slicing_params.belt_floor_z_shift;
+            m_belt_floor_z_shift_cache_valid = true;
+        }
+    }
 
     // BBS
     this->set_done(posSlice);
+}
+
+// ORCA: per-extruder layer height ("extruder_layer_height" printer option).
+// For every region whose extruder prefers an integer multiple N (> 1) of the object layer height,
+// greedily combine bottom-up runs of up to N layers, merging the common shape of the run's slices
+// into its top layer to be extruded once at the run's full height (see LayerRegion::combined_height());
+// combined-away layers carry no slices for the region and trigger no toolchange. Curved boundaries
+// turn into steps (the run prints only the shape common to all its layers) and overhangs inside a
+// run are detected against the layer below the whole run. Only geometry too short for a whole run
+// prints thinner, and a run ends early where dropping part of a layer would expose another region's
+// colour. Uniform layer heights are required (Print::validate() rejects variable layer heights).
+void PrintObject::apply_extruder_layer_heights()
+{
+    if (m_layers.size() < 2 || this->num_printing_regions() == 0)
+        return;
+    std::vector<unsigned int> multipliers(this->num_printing_regions(), 1);
+    // Half a bead of each region's nozzle (scaled), see the colour guard below.
+    std::vector<float> guard_beads(this->num_printing_regions(), 0.f);
+    // Walls-only pitch (see wall_layer_height_multiplier()): the region prints every layer, only
+    // its walls combine. Mutually exclusive with a whole-region multiplier > 1.
+    std::vector<unsigned int> wall_multipliers(this->num_printing_regions(), 1);
+    // Split wall layer heights (see wall_split_pitches()): the wall min-merge above already
+    // equals the fine class's pitch; the coarse class additionally combines to its own runs.
+    std::vector<unsigned int> split_coarses(this->num_printing_regions(), 1);
+    bool any_combined = false;
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        multipliers[region_id] = this->region_layer_height_multiplier(this->printing_region(region_id));
+        if (multipliers[region_id] <= 1) {
+            wall_multipliers[region_id] = this->wall_layer_height_multiplier(this->printing_region(region_id));
+            unsigned int fine = 0, coarse = 0;
+            bool         coarse_is_outer = false;
+            if (this->wall_split_pitches(this->printing_region(region_id), fine, coarse, coarse_is_outer))
+                split_coarses[region_id] = coarse;
+        }
+        any_combined |= multipliers[region_id] > 1 || wall_multipliers[region_id] > 1 || split_coarses[region_id] > 1;
+    }
+    if (! any_combined)
+        return;
+    if (m_print->config().spiral_mode || m_config.interface_shells)
+        // These combinations are rejected by Print::validate(), fail safe here.
+        return;
+
+    BOOST_LOG_TRIVIAL(debug) << "Combining region slices to extruder layer heights for " << this->model_object()->name;
+
+
+    // Never combine the first printed layer: it keeps its own height for bed adhesion (mirrors the
+    // id() == 0 exclusion in PrintObject::combine_infill()), and with a raft detect_surfaces_type()
+    // needs its slices to seed the object's bottom surfaces.
+    const size_t first_idx = first_combined_layer_idx;
+    if (m_layers.size() <= first_idx + 1)
+        return;
+    // Normal support detects overhangs on the outline before combining.
+    auto keep_uncombined = [](LayerRegion *layerm) {
+        if (! layerm->m_uncombined_slices)
+            layerm->m_uncombined_slices = to_expolygons(layerm->slices.surfaces);
+    };
+
+    // Runs grow to the full pitch wherever the region exists with a common shape (the intersection
+    // of the run's layers), ignoring boundary drift and overhangs: narrow rings a curved or sloped
+    // boundary adds or removes per layer are dropped and turn into steps, overhangs inside a run
+    // are detected against the layer below the whole run. Only geometry too short for a whole run
+    // - part tops, the first layer, a column's first layer where its shape jumps - prints thinner.
+    const PrintConfig &print_config = m_print->config();
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+        // Walls-only mode marks the runs on the LayerRegions for make_perimeters() instead of
+        // moving any slices: every layer keeps its geometry, fills and surfaces.
+        const bool   split      = split_coarses[region_id] > 1;
+        const bool   walls_only = wall_multipliers[region_id] > 1 || split;
+        const size_t mult       = walls_only ? wall_multipliers[region_id] : multipliers[region_id];
+        if (mult <= 1 && ! split)
+            continue;
+        // Shapes narrower than one outer wall of the region cannot be printed by it: the perimeter
+        // generator emits nothing for them, so a run must not commit such a sliver as its shape
+        // (a painted region cut to a ribbon loses the run's lateral step on a slope).
+        const double nozzle_diameter = print_config.nozzle_diameter.get_at(m_print->extruder_index_of(
+            feature_filament_idx(this->printing_region(region_id).config().outer_wall_filament_id.value)));
+        const Flow  outer_wall = this->printing_region(region_id).flow(*this, frExternalPerimeter, m_config.layer_height.value, false, 0);
+        const float bead       = 0.5f * float(scale_(outer_wall.width()));
+        // The colour guard below ignores anything narrower than a bead of the region's nozzle:
+        // such a strip prints as part of the neighboring wall anyway, in that wall's colour.
+        const float guard_bead = 0.5f * float(scale_(nozzle_diameter));
+        guard_beads[region_id]  = guard_bead;
+        // Where geometry would print below the extruders' minimum layer height, runs of at least
+        // min_run layers are kept together. All the region's pitch filaments print the runs, so the
+        // coarsest minimum decides (with a feature-derived pitch the coarse feature filament matters,
+        // not just the walls).
+        const PrintRegionConfig &region_config = this->printing_region(region_id).config();
+        double min_layer_height = 0.;
+        {
+            std::vector<unsigned int> pitch_filaments; // 0-based filament indices
+            if (walls_only) {
+                // Only the wall filaments print the combined runs here.
+                pitch_filaments.emplace_back(feature_filament_idx(region_config.outer_wall_filament_id.value));
+                if (region_prints_inner_walls(region_config))
+                    pitch_filaments.emplace_back(feature_filament_idx(region_config.inner_wall_filament_id.value));
+            } else {
+                bool pitch_from_features = false;
+                this->collect_region_pitch_filaments(region_config, pitch_filaments, pitch_from_features);
+            }
+            for (unsigned int filament : pitch_filaments)
+                min_layer_height = std::max(min_layer_height, print_config.min_layer_height.get_at(m_print->extruder_index_of(filament)));
+        }
+        size_t min_run = 1;
+        if (min_layer_height > m_config.layer_height.value + EPSILON)
+            min_run = std::min(mult, (size_t)std::ceil(min_layer_height / m_config.layer_height.value - EPSILON));
+
+        // Colour guard for whole-region runs (walls-only runs move no slices). A run drops the
+        // parts of its layers outside the common shape, which is fine wherever what it exposes is
+        // this region's own material or air (a step), or where the dropped part is covered
+        // again above (an internal void). It is not fine for a band of the region thinner than a
+        // run that lies on ANOTHER region's material and has air above it - the solid layers
+        // under a painted top face over the core of the part, a painted floor: no run can ever
+        // print such a band, so the other region's colour would print the visible surface there.
+        // A run therefore ends below the layer such a band starts on (committed as grown, so the
+        // band starts a run of its own) and at the layer the band ends on. Steps and overhangs
+        // over the region's own material or over air keep stepping, so the pitch holds
+        // everywhere else. The original per-layer shapes of the layers around the current run
+        // are kept for these checks (a committed run's layers hold only the committed shape).
+        std::vector<ExPolygons> original(walls_only ? 0 : m_layers.size());
+        size_t pruned = 0, visited = 0;
+
+        // This region's original shape at a layer (kept for visited layers, untouched above).
+        auto own_at = [this, region_id, &original, &visited](size_t l) -> ExPolygons {
+            return l <= visited ? original[l] : to_expolygons(m_layers[l]->regions()[region_id]->slices.surfaces);
+        };
+        auto other_regions_at = [this, &original](size_t l) {
+            return diff_ex(m_layers[l]->lslices, original[l]);
+        };
+        // Is `area` (own material at layer `start`, inside the run starting at `run_bottom`) safe
+        // to drop: covered above by another region, or continuing as own material up to the top
+        // of the next full run (which then prints it whatever the phase)? False where some of it
+        // meets air before that.
+        auto covered_or_thick = [&](ExPolygons area, size_t start, size_t run_bottom) {
+            const size_t next_run_top = run_bottom + 2 * mult - 1;
+            for (size_t l = start + 1; l <= next_run_top; ++ l) {
+                if (l >= m_layers.size())
+                    return false;
+                if (! opening_ex(diff_ex(area, m_layers[l]->lslices), guard_bead).empty())
+                    return false;
+                area = opening_ex(intersection_ex(area, own_at(l)), guard_bead);
+                if (area.empty())
+                    return true;
+            }
+            return true;
+        };
+        // Walking down from layer `from` through this region's dropped material, is the first
+        // thing under `area` another region's material (rather than own printed material or air)?
+        // Layers of the current run count as dropped there (nothing of the run prints below its top).
+        auto on_other_region = [&](const ExPolygons &area, size_t from, size_t run_bottom) {
+            // Resolved piece by piece: parts over own printed material or over air are fine,
+            // the rest (own material the runs drop) keeps walking down.
+            ExPolygons rest = area;
+            for (size_t l = from + 1, steps = 0; l-- > 0 && steps <= mult; ++ steps) {
+                if (l < pruned)
+                    return false;
+                if (! opening_ex(intersection_ex(rest, other_regions_at(l)), guard_bead).empty())
+                    return true;
+                if (l < run_bottom)
+                    rest = diff_ex(rest, to_expolygons(m_layers[l]->regions()[region_id]->slices.surfaces)); // own printed material
+                rest = opening_ex(intersection_ex(rest, m_layers[l]->lslices), guard_bead); // over air: resolved
+                if (rest.empty())
+                    return false;
+            }
+            return false;
+        };
+        if (! walls_only) {
+            original[first_idx - 1] = to_expolygons(m_layers[first_idx - 1]->regions()[region_id]->slices.surfaces);
+            visited = first_idx - 1;
+        }
+        // With a fine multiplier of 1 (split with the finer wall at the object layer height)
+        // there are no fine runs to walk; only the coarse pass below applies.
+        size_t idx = mult > 1 ? first_idx : m_layers.size();
+        while (idx < m_layers.size()) {
+            m_print->throw_if_canceled();
+            if (! walls_only)
+                for (; pruned + mult + 1 < idx; ++ pruned)
+                    original[pruned] = ExPolygons();
+            ExPolygons merged = to_expolygons(m_layers[idx]->regions()[region_id]->slices.surfaces);
+            if (! walls_only) {
+                original[idx] = merged;
+                visited       = idx;
+            }
+            if (merged.empty()) {
+                // The region does not exist at this layer.
+                ++ idx;
+                continue;
+            }
+            // Grow the run upwards while its layers keep a common shape. Uniform layer heights only
+            // (variable heights are rejected by Print::validate()).
+            size_t top_idx = idx;
+            while (top_idx + 1 < m_layers.size() && top_idx + 1 - idx < mult) {
+                const size_t next = top_idx + 1;
+                if (std::abs(m_layers[next]->height - m_layers[idx]->height) > EPSILON)
+                    break;
+                const ExPolygons expolys = to_expolygons(m_layers[next]->regions()[region_id]->slices.surfaces);
+                if (! walls_only) {
+                    original[next] = expolys;
+                    visited        = next;
+                }
+                if (expolys.empty())
+                    // The region ends above, the run is the clean cap of its column.
+                    break;
+                ExPolygons next_merged = intersection_ex(expolys, merged);
+                if (next_merged.empty())
+                    // Laterally displaced (a painted-boundary step): this column ends, the next anchors above.
+                    break;
+                // A column also ends where the shape displaces so far sideways that the surviving
+                // intersection cannot carry a bead of the region's nozzle anymore: committing such
+                // a sliver would erase the layers' real geometry, not step it.
+                if (opening_ex(next_merged, bead).empty())
+                    break;
+                if (! walls_only) {
+                    // Colour guard. What this layer adds beyond the common shape would be dropped
+                    // here (nothing of the run prints below its top): a thin band starting on
+                    // another region with air above it must start a run of its own instead.
+                    const ExPolygons appearing = opening_ex(diff_ex(expolys, merged), guard_bead);
+                    if (! appearing.empty() && ! covered_or_thick(appearing, next, idx) && on_other_region(appearing, next - 1, idx))
+                        break;
+                    // What this layer takes away from the common shape would be dropped from
+                    // every layer of the run so far: where that part meets air here and stands on
+                    // another region below the run, the run ends below this layer.
+                    const ExPolygons vanishing = opening_ex(diff_ex(diff_ex(merged, next_merged), m_layers[next]->lslices), guard_bead);
+                    if (! vanishing.empty() && on_other_region(vanishing, idx - 1, idx))
+                        break;
+                }
+                merged  = std::move(next_merged);
+                top_idx = next;
+            }
+            // Full runs and caps commit as grown.
+            size_t commit_length = top_idx + 1 - idx;
+            // Every region's runs keep to one ladder counted from the first combined layer (run
+            // tops at multiples of the pitch): runs of different pitches then share boundaries
+            // wherever their pitches allow, and a colour hand-off on a shared boundary drops no
+            // rows on either side. A run starting off the ladder (the region's first layers, a
+            // cap or a colour-guard break above) is shortened to reach the next rung, never
+            // below two layers or the extruders' minimum; where the rung is nearer than that,
+            // a minimum-length run steps towards it and the following run reaches it.
+            if (! walls_only && commit_length >= 2) {
+                const size_t rung_len = mult - (idx - first_idx) % mult;   // rows to the next rung, 1..mult
+                const size_t min_len  = std::max<size_t>(min_run, 2);
+                if (rung_len < commit_length) {
+                    if (rung_len >= min_len)
+                        commit_length = rung_len;
+                    else if (min_len < mult && commit_length > min_len)
+                        commit_length = min_len;
+                }
+            }
+            if (commit_length >= 2 && min_run > 1) {
+                // Don't leave a remainder shorter than min_run above: shorten so the next run can reach it.
+                size_t above = 0;
+                for (size_t i = idx + commit_length; i < m_layers.size() && above < min_run; ++ i) {
+                    if (m_layers[i]->regions()[region_id]->slices.empty())
+                        break;
+                    ++ above;
+                }
+                if (above > 0 && above < min_run) {
+                    const size_t shift = min_run - above;
+                    if (commit_length >= min_run + shift && commit_length - shift >= 2)
+                        commit_length -= shift;
+                }
+            }
+            if (commit_length < 2) {
+                // Print this layer with the object layer height.
+                ++ idx;
+                continue;
+            }
+            const size_t commit_top = idx + commit_length - 1;
+            if (commit_top != top_idx) {
+                // Shortened run: its shape is the common shape of the layers it still spans.
+                merged = to_expolygons(m_layers[idx]->regions()[region_id]->slices.surfaces);
+                for (size_t i = idx + 1; i <= commit_top; ++ i)
+                    merged = intersection_ex(to_expolygons(m_layers[i]->regions()[region_id]->slices.surfaces), merged);
+            }
+            double combined_height = 0.;
+            for (size_t i = idx; i <= commit_top; ++ i)
+                combined_height += m_layers[i]->height;
+            if (walls_only) {
+                // Commit: mark the run for LayerRegion::make_perimeters(). The run's top layer
+                // extrudes all its walls at once at the full run height; the layers below keep
+                // their slices, fills and surfaces but drop their wall extrusions (count 0). All
+                // run layers carry the run height so their perimeters are generated with the same
+                // flow and the fill boundaries line up with the walls actually printed at the top.
+                for (size_t i = idx; i <= commit_top; ++ i) {
+                    LayerRegion *layerm = m_layers[i]->regions()[region_id];
+                    layerm->m_wall_combined_count  = i == commit_top ? (unsigned short)(commit_top - idx + 1) : 0;
+                    layerm->m_wall_combined_height = combined_height;
+                }
+                idx = commit_top + 1;
+                continue;
+            }
+            // Commit: move the common shape to the top layer of the run, drop the layers below.
+            LayerRegion *top_layerm = m_layers[commit_top]->regions()[region_id];
+            ExPolygons top_remainder = to_expolygons(top_layerm->slices.surfaces);
+            keep_uncombined(top_layerm);
+            top_layerm->slices.set(std::move(merged), stInternal);
+            top_layerm->m_combined_layer_count = (unsigned short)(commit_top - idx + 1);
+            top_layerm->m_combined_height      = combined_height;
+            const ExPolygons committed = to_expolygons(top_layerm->slices.surfaces);
+            top_layerm->m_combined_away_exposed = diff_ex(top_remainder, committed);
+            for (size_t i = idx; i < commit_top; ++ i) {
+                LayerRegion *combined_away = m_layers[i]->regions()[region_id];
+                // The run prints only its common shape; this layer's own geometry outside it is
+                // approximated by the run's step. Surface detection classifies the step faces it
+                // exposes via this remainder (lslices still carry the uncombined shape).
+                combined_away->m_combined_away_exposed = diff_ex(to_expolygons(combined_away->slices.surfaces), committed);
+                keep_uncombined(combined_away);
+                combined_away->slices.clear();
+                // 0 marks "extrudes at the run top above", as opposed to genuinely absent geometry.
+                combined_away->m_combined_layer_count = 0;
+            }
+            // Do not touch Layer::lslices here: they describe the final object and keep driving
+            // top / bottom detection of the other regions, brim, supports and overhang handling.
+            idx = commit_top + 1;
+        }
+        // ORCA: split wall layer heights - group the fine cadence into coarse runs of
+        // split_coarses[region_id] layers and mark them for LayerRegion::make_perimeters(): the
+        // coarse wall class extrudes once per coarse run at the full run height and follows the
+        // fine cadence wherever no coarse run forms (both walls then print at the lower pitch,
+        // like the min-merge fallback).
+        if (split) {
+            const size_t coarse = split_coarses[region_id];
+            const size_t fine   = std::max<size_t>(1, mult);
+            size_t bottom = first_idx;
+            while (bottom + coarse <= m_layers.size()) {
+                m_print->throw_if_canceled();
+                // When the fine class combines, a coarse run must span whole fine runs so both
+                // classes' tops stay flush: every expected fine-run top must carry a full run.
+                bool aligned = true;
+                if (fine > 1)
+                    for (size_t top = bottom + fine - 1; aligned && top < bottom + coarse; top += fine)
+                        aligned = m_layers[top]->regions()[region_id]->wall_combined_count() == fine;
+                if (! aligned) {
+                    ++ bottom;
+                    continue;
+                }
+                // Uniform layer heights, the region present everywhere, and a common shape that
+                // still carries a bead (mirrors the fine walk above).
+                ExPolygons merged = to_expolygons(m_layers[bottom]->regions()[region_id]->slices.surfaces);
+                bool       valid  = ! merged.empty();
+                for (size_t i = bottom + 1; valid && i < bottom + coarse; ++ i) {
+                    const ExPolygons expolys = to_expolygons(m_layers[i]->regions()[region_id]->slices.surfaces);
+                    merged = expolys.empty() ? ExPolygons() : intersection_ex(expolys, merged);
+                    valid = ! merged.empty() && std::abs(m_layers[i]->height - m_layers[bottom]->height) <= EPSILON;
+                }
+                if (valid)
+                    valid = ! opening_ex(merged, bead).empty();
+                if (! valid) {
+                    bottom += fine;
+                    continue;
+                }
+                const size_t top = bottom + coarse - 1;
+                double split_height = 0.;
+                for (size_t i = bottom; i <= top; ++ i)
+                    split_height += m_layers[i]->height;
+                for (size_t i = bottom; i <= top; ++ i) {
+                    LayerRegion *layerm = m_layers[i]->regions()[region_id];
+                    layerm->m_wall_split_count  = i == top ? (unsigned short)coarse : 0;
+                    layerm->m_wall_split_height = split_height;
+                }
+                bottom = top + 1;
+            }
+        }
+        m_print->throw_if_canceled();
+    }
+
+    // ORCA: floating pieces at region boundaries. Combining defers or drops a region's layer
+    // geometry (cleared run members extrude at their run top; remainders outside the committed
+    // shape never print), so a neighboring region's per-layer geometry can lose both its support
+    // below and its same-layer lateral anchor: it would extrude into thin air before the covering
+    // pass exists. Unanchored pieces are dropped (recorded as exposed step faces) and the column
+    // resumes - bridging - on the first layer with a printed anchor; a piece whose only anchor is
+    // a run committing at its own layer is filled by that run instead and resumes fully supported
+    // on top of the pass. Pieces away from any deferred neighbor geometry are genuine model
+    // overhangs and print as usual.
+    const size_t num_regions = this->num_printing_regions();
+    const float  anchor_dist = float(scale_(0.1));
+    auto printed_at = [this, num_regions](size_t layer_idx) {
+        Polygons printed;
+        for (size_t region_id = 0; region_id < num_regions; ++ region_id)
+            polygons_append(printed, to_polygons(m_layers[layer_idx]->regions()[region_id]->slices.surfaces));
+        return printed;
+    };
+
+    // ORCA: enclosed voids. A run prints only the shape common to its layers, so a column of
+    // the object whose region changes inside a run - a colour hand-off, a painted or solid shell
+    // band beginning or ending mid-run, a laterally displaced shape - loses the rows on the
+    // wrong side of the hand-off from the run's intersection, and the runs of the other region
+    // are phase-locked as well and drop their side too. Nobody prints such rows: the slab above
+    // bridges an enclosed void of up to N-1 rows per region, at bridge flow and in the bridge's
+    // own direction, and the material below gets a buried "top". Fill every free row that is
+    // covered above (a step open to air is a step, not a void) and rests on printed material:
+    // first with the runs that already exist on those rows - a region whose slab starts exactly
+    // there gets the area, at its own pitch, at no extra cost - then, where no run fits, with a
+    // short run of the region printed below or above the gap, and a single row the run phases
+    // leave over is accepted as it is (the slab above rests on it well enough). Interior colour
+    // is invisible; on the skin the fill extends the neighbouring colour by less than a pitch,
+    // which fixed-pitch printing cannot avoid. Filled area prints as solid infill (void_fill()).
+    {
+        const size_t n_layers = m_layers.size();
+        auto region_nozzle = [this, &print_config](size_t region_id) {
+            return print_config.nozzle_diameter.get_at(m_print->extruder_index_of(
+                feature_filament_idx(this->printing_region(region_id).config().outer_wall_filament_id.value)));
+        };
+        // Half a bead of every region's nozzle: what its extruder can lay down at all.
+        std::vector<float>  beads(num_regions, 0.f);
+        // Shortest run a region may print (its extruders' minimum layer height), in rows.
+        std::vector<size_t> min_runs(num_regions, 1);
+        for (size_t region_id = 0; region_id < num_regions; ++ region_id) {
+            beads[region_id] = 0.5f * float(scale_(region_nozzle(region_id)));
+            if (multipliers[region_id] > 1) {
+                std::vector<unsigned int> pitch_filaments;
+                bool pitch_from_features = false;
+                this->collect_region_pitch_filaments(this->printing_region(region_id).config(), pitch_filaments, pitch_from_features);
+                double min_layer_height = 0.;
+                for (unsigned int filament : pitch_filaments)
+                    min_layer_height = std::max(min_layer_height, print_config.min_layer_height.get_at(m_print->extruder_index_of(filament)));
+                if (min_layer_height > m_config.layer_height.value + EPSILON)
+                    min_runs[region_id] = std::min<size_t>(multipliers[region_id], (size_t)std::ceil(min_layer_height / m_config.layer_height.value - EPSILON));
+            }
+        }
+        const size_t max_mult = *std::max_element(multipliers.begin(), multipliers.end());
+        auto area_of = [](const ExPolygons &ex) { double a = 0.; for (const ExPolygon &e : ex) a += e.area(); return a; };
+        auto count_at = [this](size_t l, size_t r) -> unsigned short { return m_layers[l]->regions()[r]->combined_layer_count(); };
+        auto shape_at = [this](size_t l, size_t r) { return to_expolygons(m_layers[l]->regions()[r]->slices.surfaces); };
+        // The layer a region's row l extrudes on: the row itself, or the run top above a cleared
+        // run member. n_layers if none.
+        auto top_of = [this, count_at, n_layers](size_t l, size_t r) {
+            size_t t = l;
+            while (t < n_layers && count_at(t, r) == 0)
+                ++ t;
+            return t;
+        };
+        // A region without any layer on row l: a new run may start there.
+        auto absent_at = [this, count_at](size_t l, size_t r) {
+            return count_at(l, r) == 1 && m_layers[l]->regions()[r]->slices.empty();
+        };
+        // Does layer l already extrude with the filament region f prints its walls with (any region
+        // present on the layer using that filament)? A new run of f there costs no toolchange.
+        auto filament_on_layer = [this, num_regions](size_t l, size_t f) {
+            const unsigned int filament = feature_filament_idx(this->printing_region(f).config().outer_wall_filament_id.value);
+            for (size_t r = 0; r < num_regions; ++ r)
+                if (! m_layers[l]->regions()[r]->slices.empty() &&
+                    feature_filament_idx(this->printing_region(r).config().outer_wall_filament_id.value) == filament)
+                    return true;
+            return false;
+        };
+        // What all regions together print on each row (a run's slab spans all its rows).
+        std::vector<ExPolygons> printed(n_layers);
+        for (size_t l = 0; l < n_layers; ++ l) {
+            Polygons p;
+            for (size_t r = 0; r < num_regions; ++ r)
+                if (const size_t t = top_of(l, r); t < n_layers)
+                    polygons_append(p, to_polygons(m_layers[t]->regions()[r]->slices.surfaces));
+            printed[l] = union_ex(p);
+        }
+        // Free object area per row that material covers above (directly, or through further
+        // free rows): an enclosed void. Free area under air is a step and stays one.
+        std::vector<ExPolygons> voids(n_layers);
+        for (size_t l = n_layers - 1; l-- > first_idx;) {
+            m_print->throw_if_canceled();
+            // The opening removes hairline residue along region boundaries (lslices are
+            // safety-offset unions of the region slices).
+            ExPolygons free = opening_ex(diff_ex(m_layers[l]->lslices, printed[l]), anchor_dist);
+            if (free.empty())
+                continue;
+            Polygons above = to_polygons(printed[l + 1]);
+            polygons_append(above, to_polygons(voids[l + 1]));
+            voids[l] = intersection_ex(free, union_ex(above));
+        }
+        // Single free rows accepted as they are.
+        std::vector<ExPolygons> accepted(n_layers);
+        // Give `area` to region f on rows bottom..top (extruded on `top`): it prints there now.
+        auto give = [&](size_t f, size_t bottom, size_t top, const ExPolygons &area, bool new_run) {
+            LayerRegion *f_layerm = m_layers[top]->regions()[f];
+            keep_uncombined(f_layerm);
+            if (new_run) {
+                f_layerm->slices.set(area, stInternal);
+                f_layerm->m_combined_layer_count = (unsigned short)(top - bottom + 1);
+                f_layerm->m_combined_height      = 0.;
+                for (size_t l = bottom; l <= top; ++ l)
+                    f_layerm->m_combined_height += m_layers[l]->height;
+                for (size_t l = bottom; l < top; ++ l)
+                    m_layers[l]->regions()[f]->m_combined_layer_count = 0;
+            } else {
+                Polygons merged = to_polygons(f_layerm->slices.surfaces);
+                polygons_append(merged, to_polygons(area));
+                f_layerm->slices.set(union_safety_offset_ex(merged), stInternal);
+            }
+            f_layerm->m_void_fill = union_ex(f_layerm->m_void_fill, area);
+            for (size_t l = bottom; l <= top; ++ l) {
+                printed[l] = union_ex(printed[l], area);
+                voids[l]   = diff_ex(voids[l], area);
+                // No longer an exposed step of anyone on these rows: the run above reads the
+                // fill as its support, the material below is not a top.
+                for (size_t r = 0; r < num_regions; ++ r) {
+                    LayerRegion *row = m_layers[l]->regions()[r];
+                    if (! row->m_combined_away_exposed.empty())
+                        row->m_combined_away_exposed = diff_ex(row->m_combined_away_exposed, area);
+                }
+            }
+        };
+        // The region printing `area` right below row l (through further free rows), or -1.
+        // The region printing most of `area` on row i, or -1 if nothing prints there.
+        auto dominant_at = [&](const ExPolygons &area, size_t i) -> int {
+            int    best      = -1;
+            double best_area = 0.;
+            for (size_t r = 0; r < num_regions; ++ r)
+                if (const size_t t = top_of(i, r); t < n_layers)
+                    if (const double a = area_of(intersection_ex(area, shape_at(t, r))); a > best_area) {
+                        best_area = a;
+                        best      = int(r);
+                    }
+            return best;
+        };
+        auto region_below = [&](const ExPolygons &area, size_t l) -> int {
+            for (size_t i = l; i-- > 0 && l - i <= 2 * max_mult;) {
+                if (const int r = dominant_at(area, i); r >= 0)
+                    return r;
+                if (intersection_ex(area, accepted[i]).empty())
+                    break;
+            }
+            return -1;
+        };
+        // The region printing `area` right above row l (through the free rows), or -1.
+        auto region_above = [&](const ExPolygons &area, size_t l) -> int {
+            for (size_t i = l + 1; i < n_layers; ++ i) {
+                if (const int r = dominant_at(area, i); r >= 0)
+                    return r;
+                if (intersection_ex(area, voids[i]).empty())
+                    break;
+            }
+            return -1;
+        };
+        // The skin of a row: what a stranger to the gap must never fill (its walls would show).
+        const float skin_depth = 2.f * *std::max_element(beads.begin(), beads.end());
+        // Does region f's material extruded on layer t touch `area`?
+        auto abuts = [&](size_t f, size_t t, const ExPolygons &area) {
+            return ! intersection_ex(offset_ex(area, beads[f]), shape_at(t, f)).empty();
+        };
+        for (size_t row = first_idx; row < n_layers; ++ row) {
+            if (voids[row].empty())
+                continue;
+            m_print->throw_if_canceled();
+            // Only what rests on printed material (or on an accepted single row): free rows over
+            // air are the undersides of overhangs, which the run above bridges as it should.
+            Polygons support = to_polygons(printed[row - 1]);
+            polygons_append(support, to_polygons(accepted[row - 1]));
+            ExPolygons todo = opening_ex(intersection_ex(voids[row], union_ex(support)), anchor_dist);
+            if (todo.empty())
+                continue;
+            const ExPolygons skin = diff_ex(m_layers[row]->lslices, offset_ex(m_layers[row]->lslices, -skin_depth));
+            // 1. Runs (or single layers) that already exist and start exactly on this row take
+            //    what fits into the free rows they span. Longest slab first, then the region
+            //    printed below the gap (its material simply continues).
+            {
+                struct Candidate { size_t region, top, count; };
+                std::vector<Candidate> candidates;
+                for (size_t r = 0; r < num_regions; ++ r) {
+                    const size_t t = top_of(row, r);
+                    if (t >= n_layers || m_layers[t]->regions()[r]->slices.empty())
+                        continue;
+                    const size_t c = std::max<unsigned short>(count_at(t, r), 1);
+                    if (t + 1 - c == row)
+                        candidates.push_back({ r, t, c });
+                }
+                const int below = candidates.empty() ? -1 : region_below(todo, row);
+                // A run whose own material touches the gap first (its colour continues); a
+                // stranger fills the interior only, never the skin.
+                std::vector<char> adjacent(candidates.size(), 0);
+                for (size_t i = 0; i < candidates.size(); ++ i)
+                    adjacent[i] = abuts(candidates[i].region, candidates[i].top, todo) ? 1 : 0;
+                std::vector<size_t> order(candidates.size());
+                std::iota(order.begin(), order.end(), size_t(0));
+                std::stable_sort(order.begin(), order.end(), [&](size_t ia, size_t ib) -> bool {
+                    const Candidate &a = candidates[ia], &b = candidates[ib];
+                    if (adjacent[ia] != adjacent[ib])
+                        return adjacent[ia] > adjacent[ib];
+                    return a.count != b.count ? a.count > b.count : (int(a.region) == below) > (int(b.region) == below);
+                });
+                for (size_t i : order) {
+                    const Candidate &c = candidates[i];
+                    if (todo.empty())
+                        break;
+                    ExPolygons area = adjacent[i] ? todo : diff_ex(todo, skin);
+                    for (size_t l = row + 1; l <= c.top && ! area.empty(); ++ l)
+                        area = intersection_ex(area, voids[l]);
+                    area = opening_ex(area, beads[c.region]);
+                    if (area.empty())
+                        continue;
+                    give(c.region, row, c.top, area, false);
+                    todo = diff_ex(todo, area);
+                }
+            }
+            if (todo.empty())
+                continue;
+            // A gap whose filling run starts one row higher (the run phases differ by a row):
+            // accept this row as it is, the run above then rests on it and takes the rest.
+            if (row + 1 < n_layers) {
+                ExPolygons stepped;
+                for (size_t r = 0; r < num_regions; ++ r) {
+                    const size_t t = top_of(row + 1, r);
+                    if (t >= n_layers || m_layers[t]->regions()[r]->slices.empty())
+                        continue;
+                    const size_t c = std::max<unsigned short>(count_at(t, r), 1);
+                    if (t + 1 - c != row + 1)
+                        continue;
+                    ExPolygons area = todo;
+                    for (size_t l = row + 1; l <= t && ! area.empty(); ++ l)
+                        area = intersection_ex(area, voids[l]);
+                    area = opening_ex(area, beads[r]);
+                    if (! area.empty() && abuts(r, t, area))
+                        append(stepped, std::move(area));
+                }
+                if (! stepped.empty()) {
+                    stepped = union_ex(stepped);
+                    accepted[row] = union_ex(accepted[row], stepped);
+                    for (size_t r = 0; r < num_regions; ++ r) {
+                        LayerRegion *layerm = m_layers[row]->regions()[r];
+                        if (! layerm->m_combined_away_exposed.empty())
+                            layerm->m_combined_away_exposed = diff_ex(layerm->m_combined_away_exposed, stepped);
+                    }
+                    todo = diff_ex(todo, stepped);
+                    if (todo.empty())
+                        continue;
+                }
+            }
+            // 2. No existing run fits. Longest gaps first: a new short run of a region that has
+            //    no layer on these rows, as long as the gap allows (below the region's pitch, no
+            //    shorter than its extruders' minimum layer height) - the region printed below the
+            //    gap first (its material continues), then the run that spans the gap from its own
+            //    bottom row when only single-layer rows lie above the gap up to its top (a fine
+            //    region starting on the run's dropped material): the run takes those rows over
+            //    and the fine region gives them up, the same colour quantisation as anywhere
+            //    else, without a toolchange per row. Then the region above, then any other
+            //    region (single-layer regions last: every row of theirs is a toolchange).
+            size_t max_len = 1;
+            {
+                ExPolygons rest = todo;
+                for (size_t l = row + 1; l < n_layers && max_len < 2 * max_mult; ++ l) {
+                    rest = intersection_ex(rest, voids[l]);
+                    if (rest.empty())
+                        break;
+                    ++ max_len;
+                }
+            }
+            // A new run of region f over rows row..row+len-1, or - for a single-layer region -
+            // one layer per row. Takes what fits, returns it.
+            auto new_run = [&](size_t f, size_t len, const ExPolygons &area) -> ExPolygons {
+                if (multipliers[f] > 1) {
+                    if (len < 2 || len > multipliers[f] || len < min_runs[f])
+                        return {};
+                    for (size_t l = row; l < row + len; ++ l)
+                        if (! absent_at(l, f))
+                            return {};
+                }
+                const ExPolygons fill = opening_ex(area, beads[f]);
+                if (fill.empty())
+                    return {};
+                if (multipliers[f] > 1)
+                    give(f, row, row + len - 1, fill, true);
+                else
+                    for (size_t l = row; l < row + len; ++ l)
+                        give(f, l, l, fill, false);
+                return fill;
+            };
+            // The run spanning rows row..row+len-1 from its bottom row takes them over, together
+            // with the single-layer rows above them up to its top. Returns what it took.
+            auto take_over = [&](size_t len, const ExPolygons &area) -> ExPolygons {
+                ExPolygons taken;
+                for (size_t h = 0; h < num_regions; ++ h) {
+                    if (multipliers[h] <= 1 || count_at(row, h) != 0)
+                        continue;
+                    const size_t t_h = top_of(row, h);
+                    if (t_h >= n_layers || t_h + 1 - count_at(t_h, h) != row)
+                        continue;
+                    ExPolygons fill = diff_ex(area, taken);
+                    // Nothing of any other run on the rows above the gap up to the run top.
+                    for (size_t l = row + len; l <= t_h && ! fill.empty(); ++ l)
+                        for (size_t r = 0; r < num_regions && ! fill.empty(); ++ r)
+                            if (multipliers[r] > 1 && r != h)
+                                if (const size_t t = top_of(l, r); t < n_layers)
+                                    fill = diff_ex(fill, shape_at(t, r));
+                    fill = opening_ex(fill, beads[h]);
+                    if (fill.empty())
+                        continue;
+                    // The single-layer regions give those rows up.
+                    for (size_t l = row + len; l <= t_h; ++ l)
+                        for (size_t r = 0; r < num_regions; ++ r)
+                            if (multipliers[r] <= 1)
+                                if (LayerRegion *layerm = m_layers[l]->regions()[r]; ! layerm->slices.empty()) {
+                                    keep_uncombined(layerm);
+                                    layerm->slices.set(diff_ex(to_expolygons(layerm->slices.surfaces), fill), stInternal);
+                                }
+                    give(h, row, t_h, fill, false);
+                    append(taken, std::move(fill));
+                }
+                return taken;
+            };
+            for (size_t len = max_len; len >= 1 && ! todo.empty(); -- len) {
+                ExPolygons area = todo;
+                for (size_t l = row + 1; l < row + len && ! area.empty(); ++ l)
+                    area = intersection_ex(area, voids[l]);
+                if (len == 1 && row + 1 < n_layers)
+                    area = diff_ex(area, voids[row + 1]);   // exactly one free row: the row above is printed
+                if (area.empty())
+                    continue;
+                const int below = region_below(area, row);
+                const int above = region_above(area, row + len - 1);
+                auto take = [&](const ExPolygons &fill) {
+                    if (! fill.empty()) {
+                        area = diff_ex(area, fill);
+                        todo = diff_ex(todo, fill);
+                    }
+                };
+                if (below >= 0 && multipliers[size_t(below)] > 1)
+                    take(new_run(size_t(below), len, area));
+                if (! area.empty() && above >= 0 && multipliers[size_t(above)] <= 1)
+                    take(take_over(len, area));
+                if (! area.empty() && above >= 0 && multipliers[size_t(above)] > 1)
+                    take(new_run(size_t(above), len, area));
+                if (! area.empty() && len == 1) {
+                    // A single row under a run: accepted as it is, the slab rests on it well
+                    // enough. Under a single-layer region it keeps its exposed remainder and the
+                    // row above bridges it, unless a single-layer region prints it below.
+                    ExPolygons under_run;
+                    if (row + 1 < n_layers)
+                        for (size_t r = 0; r < num_regions; ++ r)
+                            if (const size_t t = top_of(row + 1, r); t < n_layers && count_at(t, r) >= 2)
+                                append(under_run, intersection_ex(area, shape_at(t, r)));
+                    if (! under_run.empty()) {
+                        under_run = union_ex(under_run);
+                        accepted[row] = union_ex(accepted[row], under_run);
+                        for (size_t r = 0; r < num_regions; ++ r) {
+                            LayerRegion *layerm = m_layers[row]->regions()[r];
+                            if (! layerm->m_combined_away_exposed.empty())
+                                layerm->m_combined_away_exposed = diff_ex(layerm->m_combined_away_exposed, under_run);
+                        }
+                        take(under_run);
+                    }
+                }
+                // Any other region only where its filament is on the layers anyway (a run of a
+                // region printing nowhere near would add toolchanges for an invisible fill), and
+                // only in the interior: a stranger's walls must not show on the skin.
+                for (size_t r = 0; r < num_regions && ! area.empty(); ++ r)
+                    if (multipliers[r] > 1 && int(r) != below && int(r) != above && filament_on_layer(row + len - 1, r))
+                        take(new_run(r, len, diff_ex(area, skin)));
+                if (! area.empty() && below >= 0 && multipliers[size_t(below)] <= 1)
+                    take(new_run(size_t(below), len, area));
+                for (size_t r = 0; r < num_regions && ! area.empty(); ++ r)
+                    if (multipliers[r] <= 1 && int(r) != below && int(r) != above) {
+                        bool on_layers = true;
+                        for (size_t l = row; on_layers && l < row + len; ++ l)
+                            on_layers = filament_on_layer(l, r);
+                        if (on_layers)
+                            take(new_run(r, len, diff_ex(area, skin)));
+                    }
+            }
+        }
+        // An exposed remainder is what nothing prints on its row: whatever any slab spanning the
+        // row covers is neither a free face for the layer below nor unsupported for the layer
+        // above, whichever region dropped it.
+        for (size_t l = first_idx; l < n_layers; ++ l)
+            for (size_t r = 0; r < num_regions; ++ r)
+                if (LayerRegion *layerm = m_layers[l]->regions()[r]; ! layerm->m_combined_away_exposed.empty())
+                    layerm->m_combined_away_exposed = diff_ex(layerm->m_combined_away_exposed, printed[l]);
+    }
+    for (size_t idx = first_idx; idx < m_layers.size(); ++ idx) {
+        m_print->throw_if_canceled();
+        // Only layers around active combining can need work.
+        bool combining_nearby = false;
+        for (size_t region_id = 0; region_id < num_regions && ! combining_nearby; ++ region_id)
+            combining_nearby = m_layers[idx]->regions()[region_id]->combined_layer_count() != 1 ||
+                               m_layers[idx - 1]->regions()[region_id]->combined_layer_count() != 1;
+        if (! combining_nearby)
+            continue;
+        const Polygons printed_below = printed_at(idx - 1);
+        const Polygons printed_now   = printed_at(idx);
+        // Object areas of this layer nothing extrudes at: deferred to a run top above, or dropped.
+        // The opening removes hairline residue along region boundaries (lslices are safety-offset
+        // unions of the region slices), keeping only real deferred geometry.
+        const Polygons unprinted_now = to_polygons(opening_ex(diff_ex(m_layers[idx]->lslices, printed_now), anchor_dist));
+        for (size_t region_id = 0; region_id < num_regions; ++ region_id) {
+            LayerRegion *layerm = m_layers[idx]->regions()[region_id];
+            // Only plain per-layer regions: run members print at their run top, and wall-combined
+            // and split runs delegate their walls to the run top and must not be trimmed.
+            if (layerm->combined_layer_count() != 1 || layerm->wall_combined_count() != 1 ||
+                layerm->wall_split_count() != 1 || layerm->slices.empty())
+                continue;
+            const ExPolygons own      = to_expolygons(layerm->slices.surfaces);
+            ExPolygons       floating = diff_ex(own, printed_below);
+            if (floating.empty())
+                continue;
+            const Polygons anchors = diff(printed_now, to_polygons(floating));
+            // An anchored piece is normally a legitimate flush bridge. But when its anchor is a
+            // run committing at this very layer and nothing below that run's whole span carries
+            // the piece, the bridge would hang beside the pass over the run's full height of air;
+            // object volume exists through the pass height, so the run fills it instead.
+            LayerRegion *fill_target = nullptr;
+            ExPolygons   filled;
+            auto fill_by_covering_run = [&](const ExPolygon &piece, const Polygons &nearby) {
+                for (size_t other = 0; other < num_regions; ++ other) {
+                    LayerRegion *neighbor = m_layers[idx]->regions()[other];
+                    if (other == region_id || neighbor->combined_layer_count() < 2 ||
+                        intersection(nearby, to_polygons(neighbor->slices.surfaces)).empty())
+                        continue;
+                    const size_t run_bottom = idx + 1 - size_t(neighbor->combined_layer_count());
+                    if (run_bottom > 0 && ! intersection(to_polygons(piece), printed_at(run_bottom - 1)).empty())
+                        return; // carried below the covering run: the flush bridge is fine
+                    ExPolygons fill { piece };
+                    for (size_t i = run_bottom; i <= idx && ! fill.empty(); ++ i)
+                        fill = intersection_ex(fill, m_layers[i]->lslices);
+                    if (! fill.empty()) {
+                        fill_target = neighbor;
+                        append(filled, std::move(fill));
+                    }
+                    return;
+                }
+            };
+            ExPolygons dropped;
+            for (ExPolygon &piece : floating) {
+                const Polygons nearby = offset(piece, anchor_dist);
+                if (! intersection(nearby, anchors).empty())
+                    fill_by_covering_run(piece, nearby);
+                else if (! intersection(nearby, unprinted_now).empty())
+                    // Beside or over deferred geometry, with no anchor: would extrude into thin air.
+                    dropped.emplace_back(std::move(piece));
+            }
+            if (dropped.empty() && filled.empty())
+                continue;
+            ExPolygons removed = dropped;
+            append(removed, filled);
+            keep_uncombined(layerm);
+            layerm->slices.set(diff_ex(own, removed), stInternal);
+            // Dropped pieces never print and classify the surfaces around them; filled ones DO
+            // print (as the neighbor's pass), so they must not count as exposed remainders.
+            layerm->m_combined_away_exposed = union_ex(layerm->m_combined_away_exposed, std::move(dropped));
+            if (fill_target != nullptr) {
+                // Safety-offset union: the filled pieces must weld into the committed shape, or
+                // they stay separate islands walled off by their own mid-air perimeters.
+                Polygons merged = to_polygons(fill_target->slices.surfaces);
+                polygons_append(merged, to_polygons(filled));
+                keep_uncombined(fill_target);
+                fill_target->slices.set(union_safety_offset_ex(merged), stInternal);
+                // Printed by the pass now: not an exposed remainder of anyone on the rows it spans.
+                for (size_t i = idx + 1 - size_t(fill_target->combined_layer_count()); i <= idx; ++ i)
+                    for (LayerRegion *row : m_layers[i]->regions())
+                        if (! row->m_combined_away_exposed.empty())
+                            row->m_combined_away_exposed = diff_ex(row->m_combined_away_exposed, filled);
+            }
+        }
+    }
 }
 
 static bool bool_from_full_config(const DynamicPrintConfig &full_cfg, const char *key, bool fallback)
@@ -1000,7 +2065,7 @@ static bool apply_mixed_surface_indentation(PrintObject &print_object, std::vect
     if (std::abs(indentation_mm) <= EPSILON)
         return false;
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     const size_t num_channels = segmentation.front().size();
     if (num_channels <= num_physical)
         return false;
@@ -1133,7 +2198,7 @@ static bool apply_mixed_component_surface_offsets(PrintObject &print_object, std
     if (!bool_from_full_config(full_cfg, "mixed_filament_component_bias_enabled", print_cfg.mixed_filament_component_bias_enabled.value))
         return false;
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     const size_t num_channels = segmentation.front().size();
     if (num_channels <= num_physical + 1)
         return false;
@@ -1370,8 +2435,10 @@ static inline void compute_local_z_gradient_component_heights(int mix_b_percent,
     const double pct_a = 1.0 - pct_b;
     const double lo    = std::max<double>(0.01, lower_bound);
     const double hi    = std::max<double>(lo, upper_bound);
-    h_a = lo + pct_a * (hi - lo);
-    h_b = lo + pct_b * (hi - lo);
+    // Preserve the requested ratio at the target cycle height. The pass planner
+    // applies the height bounds later; adding lo to each component biases the mix toward 50/50.
+    h_a = pct_a * (lo + hi);
+    h_b = pct_b * (lo + hi);
 }
 
 static bool choose_local_z_start_with_component_a(const std::vector<double> &pass_heights,
@@ -1379,14 +2446,19 @@ static bool choose_local_z_start_with_component_a(const std::vector<double> &pas
                                                   double                     expected_h_b,
                                                   size_t                     cadence_index)
 {
-    double err_ab = 0.0;
-    double err_ba = 0.0;
+    // Match component fractions, since fitting to the nominal layer can change
+    // the absolute pass heights. Absolute errors can tie and swap unequal components.
+    double even_height  = 0.0;
+    double total_height = 0.0;
     for (size_t pass_i = 0; pass_i < pass_heights.size(); ++pass_i) {
-        const double expected_ab = (pass_i % 2) == 0 ? expected_h_a : expected_h_b;
-        const double expected_ba = (pass_i % 2) == 0 ? expected_h_b : expected_h_a;
-        err_ab += std::abs(pass_heights[pass_i] - expected_ab);
-        err_ba += std::abs(pass_heights[pass_i] - expected_ba);
+        total_height += pass_heights[pass_i];
+        if ((pass_i % 2) == 0)
+            even_height += pass_heights[pass_i];
     }
+    const double ratio_a    = expected_h_a / std::max<double>(EPSILON, expected_h_a + expected_h_b);
+    const double ratio_even = even_height / std::max<double>(EPSILON, total_height);
+    const double err_ab     = std::abs(ratio_even - ratio_a);
+    const double err_ba     = std::abs((1.0 - ratio_even) - ratio_a);
 
     if (err_ab + 1e-6 < err_ba)
         return true;
@@ -1483,7 +2555,7 @@ static std::vector<double> build_local_z_alternating_pass_heights(double base_he
         if (h_a_min > h_a_max + EPSILON)
             continue;
 
-        const double h_a = std::clamp(pair_h * ratio_a, h_a_min, h_a_max);
+        const double h_a = std::clamp(pair_h * ratio_a, h_a_min, std::max(h_a_min, h_a_max));
         const double h_b = pair_h - h_a;
 
         std::vector<double> out;
@@ -1546,7 +2618,7 @@ static std::vector<double> build_local_z_two_pass_heights(double base_height,
     if (h_a_min > h_a_max + EPSILON)
         return { base_height };
 
-    const double h_a = std::clamp(base_height * ratio_a, h_a_min, h_a_max);
+    const double h_a = std::clamp(base_height * ratio_a, h_a_min, std::max(h_a_min, h_a_max));
     const double h_b = base_height - h_a;
 
     std::vector<double> out { h_a, h_b };
@@ -2100,7 +3172,7 @@ static std::vector<double> build_local_z_direct_multicolor_pass_heights(const Mi
         const double value = *it;
         if (value < 2.0 * lo - EPSILON)
             break;
-        double first = std::clamp(value * 0.5, lo, value - lo);
+        double first = std::clamp(value * 0.5, lo, std::max(lo, value - lo));
         double second = value - first;
         if (first < lo - EPSILON || second < lo - EPSILON)
             break;
@@ -2357,7 +3429,7 @@ static bool apply_pointillism_mixed_segmentation(PrintObject &print_object, std:
         return false;
 
     const PrintConfig &print_cfg = print->config();
-    const size_t       num_physical = print_cfg.filament_colour.size();
+    const size_t       num_physical = print_cfg.filament_diameter.size();
     if (num_physical < 2)
         return false;
 
@@ -2795,7 +3867,7 @@ static std::vector<std::vector<ExPolygons>> whole_object_local_z_segmentation_by
     if (print == nullptr || print_object.layer_count() == 0)
         return segmentation;
 
-    const size_t num_physical = print->config().filament_colour.size();
+    const size_t num_physical = print->config().filament_diameter.size();
     const size_t num_total    = print->mixed_filament_manager().total_filaments(num_physical);
     if (num_total <= num_physical)
         return segmentation;
@@ -2862,7 +3934,7 @@ static std::vector<std::vector<ExPolygons>> local_z_planner_segmentation_with_wh
     if (augmented.empty())
         return paint_segmentation;
 
-    const size_t num_physical           = print->config().filament_colour.size();
+    const size_t num_physical           = print->config().filament_diameter.size();
     const MixedFilamentManager &mixed_mgr = print->mixed_filament_manager();
     size_t overlay_layers              = 0;
     size_t overlay_mixed_channels      = 0;
@@ -3097,7 +4169,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
     preferred_a = std::max<coordf_t>(0.f, preferred_a);
     preferred_b = std::max<coordf_t>(0.f, preferred_b);
 
-    const size_t num_physical = print_cfg.filament_colour.size();
+    const size_t num_physical = print_cfg.filament_diameter.size();
     if (num_physical == 0) {
         BOOST_LOG_TRIVIAL(warning) << "Local-Z plan skipped: no physical filaments"
                                    << " object=" << object_name;
@@ -3348,6 +4420,8 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         total_mixed_state_layers += mixed_state_count;
         if (!mixed_masks.empty())
             mixed_masks = union_ex(mixed_masks);
+        if (layer_id == 0)
+            interval.has_mixed_paint = false;
         if (interval.has_mixed_paint)
             ++mixed_intervals;
 
@@ -3514,7 +4588,7 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
         std::vector<double> pass_heights;
         if (interval.has_mixed_paint && !isolated_multi_row_mode) {
             // Local-Z mode should emit an A/B/A/B pattern for mixed regions and
-            // derive relative heights from mixed-filament gradient bounds.
+            // derive relative heights from the requested component ratio within the height bounds.
             if (preferred_a <= EPSILON && preferred_b <= EPSILON) {
                 if (dominant_mixed_idx < mixed_rows.size() &&
                            row_uses_direct_multicolor_solver[dominant_mixed_idx] != 0) {
@@ -3565,16 +4639,15 @@ static void build_local_z_plan(PrintObject &print_object, const std::vector<std:
                 pass_heights = build_uniform_local_z_pass_heights(interval.base_height, mixed_lower, mixed_upper);
         }
 
-        // Keep auto local-Z 2-pass cadence order stable across layers even if the
-        // dominant mixed row changes. Per-row phase assignment still controls
-        // which filament gets pass-0 vs pass-1.
-        // Skip for gradient rows, whose pass[0]/pass[1] assignment is intentional.
-        if (!dominant_is_gradient &&
-            interval.has_mixed_paint &&
-            preferred_a <= EPSILON &&
-            preferred_b <= EPSILON &&
-            pass_heights.size() == 2 &&
-            pass_heights[0] > pass_heights[1]) {
+        // Ordinary two-color rows keep the planner's A/B order, just like isolated
+        // rows. Sorting only single-row layers by height reverses their cadence
+        // when a neighboring mixed region starts or ends.
+        // Retain the existing height ordering for multicolor and pair-cycle rows.
+        const bool uses_multicolor_order = dominant_mixed_idx < mixed_rows.size() &&
+                                           (row_uses_direct_multicolor_solver[dominant_mixed_idx] != 0 ||
+                                            row_active_pairs[dominant_mixed_idx].uses_layer_cycle_sequence);
+        if (uses_multicolor_order && !dominant_is_gradient && interval.has_mixed_paint && preferred_a <= EPSILON &&
+            preferred_b <= EPSILON && pass_heights.size() == 2 && pass_heights[0] > pass_heights[1]) {
             std::swap(pass_heights[0], pass_heights[1]);
         }
 
@@ -4344,6 +5417,14 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                     default_bbox = get_extents(default_segmentation);
                     layer_split  = true;
                 }
+                auto append_to_extruder = [&by_extruder, &layer_split](size_t extruder_idx, ExPolygons masks) {
+                    if (masks.empty())
+                        return;
+                    ByExtruder& region = by_extruder[extruder_idx];
+                    append(region.expolygons, std::move(masks));
+                    region.bbox = get_extents(region.expolygons);
+                    layer_split = true;
+                };
                 for (size_t channel_idx = 1; channel_idx < num_channels; ++ channel_idx) {
                     const unsigned int channel_id = unsigned(channel_idx);
                     const size_t local_layer_slot = mixed_zone_phase_slot(layer_id, channel_idx);
@@ -4360,6 +5441,37 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                             collapse_this_channel = false;
                     }
                     ExPolygons &state_masks = segmentation[layer_id][channel_idx];
+                    if (state_masks.empty())
+                        continue;
+
+                    // Same-mix painting must retain the parent's virtual filament identity.
+                    // Resolving it to a physical tool here would split an otherwise continuous
+                    // region and could restart its cadence at the painted zone's first layer.
+                    ExPolygons matching_parent_masks;
+                    if (collapse_this_channel && mixed_mgr.is_mixed(channel_id, num_physical)) {
+                        for (const LayerRegion* parent_region : layer.regions()) {
+                            const PrintRegionConfig& parent_config = parent_region->region().config();
+                            if (parent_config.outer_wall_filament_id.value == int(channel_id) &&
+                                parent_config.inner_wall_filament_id.value == int(channel_id) &&
+                                parent_config.internal_solid_filament_id.value == int(channel_id) &&
+                                parent_config.top_surface_filament_id.value == int(channel_id) &&
+                                parent_config.bottom_surface_filament_id.value == int(channel_id) &&
+                                parent_config.sparse_infill_filament_id.value == int(channel_id))
+                                append(matching_parent_masks, to_expolygons(parent_region->slices.surfaces));
+                        }
+                        if (matching_parent_masks.size() > 1)
+                            matching_parent_masks = union_ex(matching_parent_masks);
+                    }
+                    auto append_channel_masks = [&](ExPolygons masks, unsigned int effective_filament_id) {
+                        if (effective_filament_id != channel_id && !matching_parent_masks.empty()) {
+                            append_to_extruder(channel_idx - 1, intersection_ex(masks, matching_parent_masks));
+                            masks = diff_ex(masks, matching_parent_masks);
+                        }
+                        const size_t effective_idx = effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
+                                                         size_t(effective_filament_id - 1) :
+                                                         channel_idx - 1;
+                        append_to_extruder(effective_idx, std::move(masks));
+                    };
                     const bool split_by_zone_phase =
                         collapse_this_channel &&
                         component_local_indices != nullptr &&
@@ -4383,14 +5495,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                                                                                float(preferred_a),
                                                                                float(preferred_b),
                                                                                float(base_height));
-                            const size_t effective_idx =
-                                effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
-                                    size_t(effective_filament_id - 1) :
-                                    size_t(channel_idx - 1);
-                            ByExtruder &region = by_extruder[effective_idx];
-                            region.expolygons.emplace_back(std::move(state_masks[component_idx]));
-                            region.bbox = get_extents(region.expolygons);
-                            layer_split = true;
+                            ExPolygons component_masks;
+                            component_masks.emplace_back(std::move(state_masks[component_idx]));
+                            append_channel_masks(std::move(component_masks), effective_filament_id);
 
                             if (bias_mode_enabled &&
                                 std::abs(mixed_mgr.component_surface_offset(channel_id,
@@ -4416,19 +5523,9 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                                                                            float(preferred_b),
                                                                            float(base_height)) :
                             channel_id;
-                        const size_t effective_idx =
-                            effective_filament_id >= 1 && effective_filament_id <= num_extruders ?
-                                size_t(effective_filament_id - 1) :
-                                size_t(channel_idx - 1);
-                        ByExtruder &region = by_extruder[effective_idx];
-                        append(region.expolygons, std::move(state_masks));
-                        if (! region.expolygons.empty()) {
-                            region.bbox = get_extents(region.expolygons);
-                            layer_split = true;
-                        }
+                        append_channel_masks(std::move(state_masks), effective_filament_id);
 
-                        if (!region.expolygons.empty() &&
-                            bias_mode_enabled &&
+                        if (bias_mode_enabled &&
                             mixed_mgr.is_mixed(channel_id, num_physical) &&
                             std::abs(mixed_mgr.component_surface_offset(channel_id,
                                                                        num_physical,
@@ -4510,12 +5607,12 @@ static inline void apply_mm_segmentation(PrintObject &print_object, std::vector<
                     if (clamp_parent_to_geometry)
                         clamped_parent_expolygons = intersection_ex(parent_layer_region.slices.surfaces, layer_geometry_mask);
 
-                    int               self_extruder_id         = -1; // 1-based extruder ID
+                    // 1-based extruder ID whose painted target region IS the parent region; set only by
+                    // the alias branch below. Not the outer-wall filament: with an outer-wall override
+                    // its painted region differs from the parent and takes the area, so both would print it.
+                    int               self_extruder_id         = -1;
                     ExPolygons        explicit_self_expolygons;
                     ExPolygons        default_self_expolygons;
-                    if (const int cfg_wall = parent_print_region.config().outer_wall_filament_id.value;
-                        cfg_wall >= 1 && cfg_wall <= int(by_extruder.size()))
-                        self_extruder_id = cfg_wall;
                     if (clamp_parent_to_geometry && default_bbox.defined && parent_layer_region_bbox.overlap(default_bbox))
                         default_self_expolygons = intersection_ex(parent_layer_region.slices.surfaces, default_segmentation);
                     std::vector<bool> assigned_extruder(by_extruder.size(), false);
@@ -5221,6 +6318,7 @@ void apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
     }); // end of parallel_for
 }
 
+
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
 // 3) Slices the object meshes
@@ -5257,7 +6355,14 @@ void PrintObject::slice_volumes()
     if (!slice_zs.empty()) {
         objSliceByVolume = slice_volumes_inner(
             print->config(), this->config(), this->trafo_centered(),
-            this->model_object()->volumes, m_shared_regions->layer_ranges, slice_zs, throw_on_cancel_callback);
+            this->model_object()->volumes, m_shared_regions->layer_ranges, slice_zs, throw_on_cancel_callback,
+            &m_belt_min_z);
+        // A painted modifier was sliced as its whole host, keep only what its paint covers.
+        for (const ModelVolume *model_volume : this->model_object()->volumes)
+            if (model_volume->is_painted_modifier())
+                if (auto it = std::find_if(objSliceByVolume.begin(), objSliceByVolume.end(), [model_volume](const VolumeSlices &vs) { return vs.volume_id == model_volume->id(); });
+                    it != objSliceByVolume.end())
+                    it->slices = painted_modifier_segmentation(*this, *model_volume, it->slices, throw_on_cancel_callback);
     }
 
     //BBS: "model_part" volumes are grouded according to their connections
@@ -5268,7 +6373,7 @@ void PrintObject::slice_volumes()
     firstLayerObjSliceByVolume = objSliceByVolume;
 
     std::vector<std::vector<ExPolygons>> region_slices =
-        slices_to_regions(print->config(), *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
+        slices_to_regions(print->config(), print->config().enable_overlap_area_carving, *this, this->model_object()->volumes, *m_shared_regions, slice_zs,
                           std::move(objSliceByVolume), PrintObject::clip_multipart_objects, throw_on_cancel_callback);
 
     for (size_t region_id = 0; region_id < region_slices.size(); ++ region_id) {
@@ -5445,7 +6550,7 @@ void PrintObject::slice_volumes()
                         if (min_growth < 0.f || elfoot > 0.f) {
                             // Apply the negative XY compensation. (the ones that is <0)
                             ExPolygons trimming;
-                            static const float eps = float(scale_(m_config.slice_closing_radius.value) * 1.5);
+                            const float eps = float(scale_(m_config.slice_closing_radius.value) * 1.5);
                             if (elfoot > 0.f) {
                                 ExPolygons expolygons_to_compensate = offset_ex(layer->merged(eps), -eps);
                                 lslices_elfoot_uncompensated[layer_id] = expolygons_to_compensate;
@@ -5648,6 +6753,13 @@ ExPolygons PrintObject::_shrink_contour_holes(double contour_delta, double hole_
     return union_ex(new_ex_polys);
 }
 
+Transform3d PrintObject::trafo_sliced() const
+{
+    Transform3d trafo = this->trafo_centered();
+    BeltSliceStrategy::apply_preslice_transforms(trafo, this->print()->config(), this->model_object()->volumes);
+    return trafo;
+}
+
 std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType model_volume_type) const
 {
     auto it_volume     = this->model_object()->volumes.begin();
@@ -5662,7 +6774,7 @@ std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType m
         const Print       *print = this->print();
         auto               throw_on_cancel_callback = std::function<void()>([print](){ print->throw_if_canceled(); });
         MeshSlicingParamsEx params;
-        params.trafo = this->trafo_centered();
+        params.trafo = this->trafo_sliced();
         for (; it_volume != it_volume_end; ++ it_volume)
             if ((*it_volume)->type() == model_volume_type) {
                 std::vector<ExPolygons> slices2 = slice_volume(*(*it_volume), zs, params, throw_on_cancel_callback);
@@ -5699,6 +6811,19 @@ std::vector<Polygons> PrintObject::slice_support_volumes(const ModelVolumeType m
         }
     }
     return slices;
+}
+
+std::vector<ExPolygons> PrintObject::slice_single_volume_regions(const ModelVolume* volume) const
+{
+    if (volume == nullptr)
+        return {};
+    // Match the existing slicing heights and the frame the layers were sliced in (belt
+    // pre-slice transforms included) without flattening holes.
+    const std::vector<float> zs = zs_from_layers(this->layers());
+    MeshSlicingParamsEx params;
+    params.trafo = this->trafo_sliced();
+    const Print *print = this->print();
+    return slice_volume(*volume, zs, params, [print]() { print->throw_if_canceled(); });
 }
 
 } // namespace Slic3r

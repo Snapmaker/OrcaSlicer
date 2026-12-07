@@ -1,17 +1,36 @@
 #include "OG_CustomCtrl.hpp"
 #include "OptionsGroup.hpp"
+#include "OptionStateRegistry.hpp"
 #include "MarkdownTip.hpp"
 #include "Plater.hpp"
 #include "GUI_App.hpp"
 #include "MsgDialog.hpp"
-#include "libslic3r/AppConfig.hpp"
 
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <wx/stattext.h>
+#include "slic3r/GUI/wxExtensions.hpp"
+#include <cmath>
+#include <wx/event.h>
+#include <vector>
+#include <wx/types.h>
+#include <cassert>
+#include "slic3r/GUI/Field.hpp"
+#include <wx/dcclient.h>
+#include <wx/dc.h>
+#include <wx/colour.h>
+#include <cstddef>
+#include <string>
+#include <wx/settings.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "libslic3r/Config.hpp"
+#include <algorithm>
 #include <wx/utils.h>
 #include <boost/algorithm/string/split.hpp>
-#include "libslic3r/Utils.hpp"
 #include "I18N.hpp"
-#include "format.hpp"
 #include <slic3r/GUI/Widgets/Label.hpp>
+#include <wx/validate.h>
 
 namespace Slic3r { namespace GUI {
 
@@ -21,6 +40,18 @@ namespace Slic3r { namespace GUI {
 
 #define DISABLE_BLINKING
 #define DISABLE_UNDO_SYS
+
+// Snapmaker Orca: a greyed-out preset value cannot be reset either (an object's override stays removable).
+static bool resettable(Field *field, const Line &og_line)
+{
+    wxWindow *window = field != nullptr ? field->getWindow() : nullptr;
+    return og_line.undo_to_sys || window == nullptr || window->IsEnabled();
+}
+
+static wxBitmap act_bitmap(Field *field, const Line &og_line, const wxBitmap &bmp)
+{
+    return resettable(field, og_line) ? bmp : wxBitmap(bmp.ConvertToImage().ConvertToGreyscale(), -1, bmp.GetScaleFactor());
+}
 
 static bool is_point_in_rect(const wxPoint& pt, const wxRect& rect)
 {
@@ -158,7 +189,7 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
             ctrl_line.height = size.y;
     };
 
-    auto add_buttons_width = [&h_pos, this] (int blinking_button_width) {
+    auto add_buttons_width = [&h_pos] (int blinking_button_width) {
 #ifndef DISABLE_BLINKING
 #  ifndef DISABLE_UNDO_SYS
         h_pos += 3 * blinking_button_width;
@@ -183,10 +214,11 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
                 wxSize near_label_widget_sz = line.near_label_widget_win->GetSize();
                 if (field_in)
                     h_pos += near_label_widget_sz.GetWidth() + m_h_gap;
-                else
+                else {
+                    h_pos += m_h_gap; // ORCA fixes alignment of checkboxes on Setting Overrides page
                     break;
+                }
             }
-
             wxString label = line.label;
             if (opt_group->label_width != 0)
                 add_label_width(ctrl_line, label, opt_group->label_width * m_em_unit);
@@ -196,6 +228,11 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
             if (line.widget) {
 #ifndef DISABLE_BLINKING
                 h_pos += (line.has_undo_ui() ? 3 : 1) * blinking_button_width;
+#else
+                // When blinking is disabled, widget lines still need to honour
+                // option_label_at_right the same way regular lines do below.
+                if (opt_group->option_label_at_right)
+                    add_buttons_width(blinking_button_width);
 #endif
 
                 for (auto child : line.widget_sizer->GetChildren())
@@ -349,6 +386,7 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
 {
     const wxPoint pos = event.GetLogicalPosition(wxClientDC(this));
     wxString tooltip;
+    wxString availability;
     std::string markdowntip;
 
     // BBS: markdown tip
@@ -364,6 +402,28 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
             if (!suppress_hyperlinks && !line.og_line.label_path.empty())
                 tooltip = OptionsGroup::get_url(line.og_line.label_path) + "\n\n";
             tooltip += line.og_line.label_tooltip;
+            // Snapmaker Orca: the values set for tool heads on this line (the speed selector).
+            if (opt_group->head_values_tooltip)
+                for (const Option& opt : line.og_line.get_options()) {
+                    const wxString heads = opt_group->head_values_tooltip(opt.opt_id.substr(0, opt.opt_id.find('#')));
+                    if (!heads.IsEmpty()) {
+                        tooltip += (tooltip.IsEmpty() ? "" : "\n\n") + heads;
+                        break;
+                    }
+                }
+            if (m_option_state_registry) {
+                std::vector<wxString> reasons;
+                for (const Option& option : line.og_line.get_options()) {
+                    const std::string& key = option.opt.opt_key.empty() ? option.opt_id : option.opt.opt_key;
+                    wxString reason = m_option_state_registry->description(key);
+                    if (!reason.empty() && std::find(reasons.begin(), reasons.end(), reason) == reasons.end()) {
+                        reasons.push_back(reason);
+                        if (!availability.empty())
+                            availability += "\n\n";
+                        availability += reason;
+                    }
+                }
+            }
             // BBS: markdown tip
             focusedLine = &line;
             markdowntip = line.og_line.label.empty()
@@ -381,14 +441,14 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
             if (is_point_in_rect(pos, line.rects_undo_icon[opt_idx])) {
                 if (line.og_line.has_undo_ui())
                     tooltip = *line.og_line.undo_tooltip();
-                else if (Field* field = opt_group->get_field(opt_key))
+                else if (Field* field = opt_group->get_field(opt_key); field != nullptr && resettable(field, line.og_line))
                     tooltip = *field->undo_tooltip();
                 break;
             }
             if (is_point_in_rect(pos, line.rects_undo_to_sys_icon[opt_idx])) {
                 if (line.og_line.has_undo_ui())
                     tooltip = *line.og_line.undo_to_sys_tooltip();
-                else if (Field* field = opt_group->get_field(opt_key))
+                else if (Field* field = opt_group->get_field(opt_key); field != nullptr && resettable(field, line.og_line))
                     tooltip = *field->undo_to_sys_tooltip();
                 break;
             }
@@ -409,13 +469,16 @@ void OG_CustomCtrl::OnMotion(wxMouseEvent& event)
         assert(focusedLine);
         wxPoint pos2 = { 250, focusedLine->rect_label.y };
         pos2 = ClientToScreen(pos2);
-        if (MarkdownTip::ShowTip(markdowntip, into_u8(tooltip), pos2)) {
+        if (MarkdownTip::ShowTip(markdowntip, into_u8(tooltip), pos2, into_u8(availability))) {
             tooltip.clear();
+            availability.clear();
         }
     }
     else {
         MarkdownTip::ShowTip(markdowntip, "", {tooltip.empty() ? 0 : 1, 0});
     }
+    if (!availability.empty())
+        tooltip = availability + "\n\n" + tooltip;
     if (GetToolTipText() != tooltip)
         this->SetToolTip(tooltip);
     // BBS
@@ -444,7 +507,7 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
                     if (ConfigOptionsGroup* conf_OG = dynamic_cast<ConfigOptionsGroup*>(line.ctrl->opt_group))
                         conf_OG->back_to_initial_value(opt_key);
                 }
-                else if (Field* field = opt_group->get_field(opt_key))
+                else if (Field* field = opt_group->get_field(opt_key); field != nullptr && resettable(field, line.og_line))
                     field->on_back_to_initial_value();
                 event.Skip();
                 return;
@@ -454,7 +517,7 @@ void OG_CustomCtrl::OnLeftDown(wxMouseEvent& event)
                     if (ConfigOptionsGroup* conf_OG = dynamic_cast<ConfigOptionsGroup*>(line.ctrl->opt_group))
                         conf_OG->back_to_sys_value(opt_key);
                 }
-                else if (Field* field = opt_group->get_field(opt_key))
+                else if (Field* field = opt_group->get_field(opt_key); field != nullptr && resettable(field, line.og_line))
                     field->on_back_to_sys_value();
                 event.Skip();
                 return;
@@ -602,6 +665,8 @@ void OG_CustomCtrl::msw_rescale()
 
     //m_bmp_mode_sz = create_scaled_bitmap("mode_simple", this, wxOSX ? 10 : 12).GetSize();
     m_bmp_blinking_sz = create_scaled_bitmap("blank_16", this).GetSize();
+    if (m_bmp_multi_extruder.bmp().IsOk())
+        m_bmp_multi_extruder.msw_rescale();
 
     m_max_win_width = 0;
 
@@ -631,6 +696,8 @@ void OG_CustomCtrl::msw_rescale()
 
 void OG_CustomCtrl::sys_color_changed()
 {
+    if (m_bmp_multi_extruder.bmp().IsOk())
+        m_bmp_multi_extruder.msw_rescale();
 }
 
 OG_CustomCtrl::CtrlLine::CtrlLine(  wxCoord         height,
@@ -718,6 +785,19 @@ void OG_CustomCtrl::CtrlLine::update_visibility(ConfigOptionMode mode)
         return;
     const std::vector<Option>& option_set = og_line.get_options();
 
+    // Widget-only lines (no options appended) are always visible unless explicitly hidden.
+    if (option_set.empty()) {
+        is_visible = og_line.toggle_visible;
+        if (og_line.near_label_widget_win)
+            og_line.near_label_widget_win->Show(is_visible);
+        if (og_line.widget_sizer)
+            og_line.widget_sizer->ShowItems(is_visible);
+        if (og_line.extra_widget_sizer)
+            og_line.extra_widget_sizer->ShowItems(is_visible);
+        correct_items_positions();
+        return;
+    }
+
     const ConfigOptionMode& line_mode = option_set.front().opt.mode;
     is_visible = og_line.toggle_visible && line_mode <= mode;
 
@@ -768,7 +848,8 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
         return;
     }
 
-    Field* field = ctrl->opt_group->get_field(og_line.get_options().front().opt_id);
+    Field* field = og_line.get_options().empty() ? nullptr :
+                   ctrl->opt_group->get_field(og_line.get_options().front().opt_id);
 
     bool suppress_hyperlinks = false;
     if (draw_just_act_buttons) {
@@ -776,18 +857,41 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
         if (field && field->undo_bitmap()) {
             // if (field)
             //  BBS: new layout
-            const wxPoint pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), field->undo_to_sys_bitmap()->bmp(),
-                                              field->undo_bitmap()->bmp(), field->blink());
+            const wxPoint pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), act_bitmap(field, og_line, field->undo_to_sys_bitmap()->bmp()),
+                                              act_bitmap(field, og_line, field->undo_bitmap()->bmp()), field->blink());
             if (field->has_edit_ui())
                 draw_edit_bmp(dc, pos, *field->edit_bitmap());
         }
         return;
     }
 
+    const std::vector<Option>& option_set = og_line.get_options();
+
+    // ORCA draw multi_extruder icon to spacing before field lines so labels keep aligned
+    bool is_multi_extruder = false;
+    if (ctrl->opt_group->draw_multi_extruder)
+        for (const Option& opt : option_set)
+            is_multi_extruder |= opt.opt_id.find_last_of('#') != std::string::npos;
+    if (is_multi_extruder) {
+        if (!ctrl->m_bmp_multi_extruder.bmp().IsOk())
+            ctrl->m_bmp_multi_extruder = ScalableBitmap(ctrl, "multi_extruder");
+        // Snapmaker Orca: a line with a value set for some extruder shows the head icon with a dot.
+        bool set_per_head = false;
+        if (ctrl->opt_group->head_values_tooltip)
+            for (const Option& opt : option_set)
+                if (!ctrl->opt_group->head_values_tooltip(opt.opt_id.substr(0, opt.opt_id.find('#'))).IsEmpty()) {
+                    set_per_head = true;
+                    break;
+                }
+        const wxBitmap  bmp    = set_per_head ? create_scaled_bitmap("head_override", ctrl) : ctrl->m_bmp_multi_extruder.bmp();
+        const wxSize    bmp_sz = get_bitmap_size(bmp); // Logical size. GetWidth() returns physical pixels on macOS retina which pushes icon outside of control
+        const wxCoord   icon_x = std::max(0, h_pos - bmp_sz.GetWidth() - ctrl->m_h_gap);
+        const wxCoord   icon_y = v_pos + lround((height - bmp_sz.GetHeight()) / 2);
+        dc.DrawBitmap(bmp, icon_x, icon_y, true);
+    }
+
     if (og_line.near_label_widget_win)
         h_pos += og_line.near_label_widget_win->GetSize().x + ctrl->m_h_gap;
-
-    const std::vector<Option>& option_set = og_line.get_options();
 
     wxString label = og_line.label;
     wxColour blink_color = StateColor::darkModeColorFor("#009688");
@@ -801,18 +905,9 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
                 break;
             }
         }
-        bool is_multi_extruder = false;
-        if (ctrl->opt_group->draw_multi_extruder)
-            for (const Option& opt : option_set)
-                is_multi_extruder |= opt.opt_id.find_last_of('#') != std::string::npos;
-        wxCoord icon_pos = h_pos;
-        if (is_multi_extruder) {
-            static ScalableBitmap multi_extruder(ctrl, "multi_extruder");
-            h_pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), multi_extruder.bmp(), multi_extruder.bmp(), false, 0, true).x;
-        }
         is_url_string = !suppress_hyperlinks && !og_line.label_path.empty();
         // BBS
-        h_pos = draw_text(dc, wxPoint(h_pos, v_pos), label /* + ":" */, text_clr, icon_pos + ctrl->opt_group->label_width * ctrl->m_em_unit - h_pos, is_url_string, true);
+        h_pos = draw_text(dc, wxPoint(h_pos, v_pos), label /* + ":" */, text_clr, h_pos + ctrl->opt_group->label_width * ctrl->m_em_unit - h_pos, is_url_string, true);
     }
 
     // If there's a widget, build it and set result to the correct position.
@@ -843,7 +938,8 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
 
     auto draw_buttons = [&h_pos, &dc, &v_pos, this](Field* field, size_t bmp_rect_id = 0) {
         if (field && field->undo_to_sys_bitmap()) {
-            h_pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), field->undo_to_sys_bitmap()->bmp(), field->undo_bitmap()->bmp(), field->blink(), bmp_rect_id).x;
+            h_pos = draw_act_bmps(dc, wxPoint(h_pos, v_pos), act_bitmap(field, og_line, field->undo_to_sys_bitmap()->bmp()),
+                                  act_bitmap(field, og_line, field->undo_bitmap()->bmp()), field->blink(), bmp_rect_id).x;
         }
 #ifndef DISABLE_BLINKING
         else if (field && !field->undo_to_sys_bitmap() && field->blink())
@@ -865,7 +961,9 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
             draw_buttons(field);
         // update width for full_width fields
         if (option_set.front().opt.full_width && field && field->getWindow())
-            field->getWindow()->SetSize(ctrl->GetSize().x - h_pos2 + h_pos3 - h_pos - ctrl->m_em_unit * 3, -1);
+            // Clamp to 0: before the page is allocated a real width the subtraction
+            // underflows and GTK rejects the size request (assertion).
+            field->getWindow()->SetSize(wxMax(ctrl->GetSize().x - h_pos2 + h_pos3 - h_pos - ctrl->m_em_unit * 3, 0), -1);
         return;
     }
 

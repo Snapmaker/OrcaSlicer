@@ -20,6 +20,7 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/FilamentColorLibrary.hpp" // GetFilamentMatchName (family preset scan)
 
 namespace Slic3r { namespace GUI {
 wxColour parse_mixed_color(const std::string& value)
@@ -110,6 +111,107 @@ std::vector<int> normalize_color_match_weights(const std::vector<int>& weights, 
     }
 
     return out;
+}
+
+std::vector<int> clamp_color_match_weights_to_minimum(const std::vector<int> &weights, int min_component_percent)
+{
+    const int minimum = std::clamp(min_component_percent, 0, 50);
+    std::vector<int> constrained(weights.size(), 0);
+    std::vector<unsigned char> supplied(weights.size(), 0);
+    if (constrained.empty())
+        return constrained;
+
+    // Barycentric coordinates are negative when the mouse is outside the
+    // triangle. Apply the lower bound before normalization, as the original
+    // triangle drag logic did. Exact zeros remain excluded so repeated calls do
+    // not resurrect a component that participant reduction has already removed.
+    size_t supplied_participants = 0;
+    for (size_t idx = 0; idx < weights.size(); ++idx) {
+        if (weights[idx] < 0) {
+            constrained[idx] = minimum;
+            supplied[idx] = 1;
+            ++supplied_participants;
+        } else if (weights[idx] > 0) {
+            constrained[idx] = std::max(weights[idx], minimum);
+            supplied[idx] = 1;
+            ++supplied_participants;
+        }
+    }
+
+    // A valid mix needs at least two participating colors. Preserve the legacy
+    // vertex behavior by lifting every zero when the supplied input contains
+    // fewer than two participants (100/0/0 becomes 70/15/15 at a 15% minimum).
+    if (minimum > 0 && supplied_participants < 2) {
+        for (size_t idx = 0; idx < weights.size(); ++idx)
+            if (weights[idx] == 0) {
+                constrained[idx] = minimum;
+                supplied[idx] = 1;
+            }
+    }
+
+    constrained = normalize_color_match_weights(constrained, constrained.size());
+    if (minimum <= 0)
+        return constrained;
+
+    // If the selected minimum cannot support all supplied colors (for example,
+    // three colors with a minimum above 33%), retain only the strongest colors
+    // and constrain those participating colors to a valid ratio.
+    std::vector<size_t> active;
+    active.reserve(constrained.size());
+    for (size_t idx = 0; idx < constrained.size(); ++idx)
+        if (supplied[idx])
+            active.emplace_back(idx);
+    std::sort(active.begin(), active.end(), [&weights](size_t lhs, size_t rhs) {
+        if (weights[lhs] != weights[rhs])
+            return weights[lhs] > weights[rhs];
+        return lhs < rhs;
+    });
+    const size_t max_active = std::min<size_t>(active.size(), size_t(100 / minimum));
+    if (max_active < 2)
+        return constrained;
+    active.resize(max_active);
+
+    std::vector<unsigned char> participating(constrained.size(), 0);
+    int                        excess_total = 0;
+    for (const size_t idx : active) {
+        participating[idx] = 1;
+        excess_total += std::max(0, constrained[idx] - minimum);
+    }
+
+    // Redistribute only the excess weight. This keeps the resulting sum at 100
+    // without normalizing a component back below the configured minimum.
+    std::vector<double> exact(constrained.size(), 0.0);
+    std::vector<double> remainders(constrained.size(), 0.0);
+    const int           budget   = 100 - int(max_active) * minimum;
+    int                 assigned = 0;
+    for (size_t idx = 0; idx < constrained.size(); ++idx) {
+        if (!participating[idx]) {
+            constrained[idx] = 0;
+            continue;
+        }
+        const int excess = std::max(0, constrained[idx] - minimum);
+        exact[idx] = double(minimum) + (excess_total > 0 ? double(budget) * double(excess) / double(excess_total) : 0.0);
+        constrained[idx] = int(std::floor(exact[idx]));
+        remainders[idx] = exact[idx] - double(constrained[idx]);
+        assigned += constrained[idx];
+    }
+
+    for (int missing = 100 - assigned; missing > 0; --missing) {
+        size_t best_idx = size_t(-1);
+        double best_remainder = -1.0;
+        for (const size_t idx : active) {
+            if (remainders[idx] > best_remainder) {
+                best_remainder = remainders[idx];
+                best_idx = idx;
+            }
+        }
+        if (best_idx == size_t(-1))
+            break;
+        ++constrained[best_idx];
+        remainders[best_idx] = 0.0;
+    }
+
+    return constrained;
 }
 
 std::vector<int> expand_color_match_recipe_weights(const MixedColorMatchRecipeResult& recipe, size_t num_physical)
@@ -655,6 +757,25 @@ double current_nozzle_diameter()
     }
     return nozzle;
 }
+
+// Nozzle diameter of one extruder slot (same source and clamp as
+// build_mixed_filament_display_context: nozzle_diameter[min(slot, count-1)]).
+// A negative slot means "the printer's first nozzle" (current_nozzle_diameter).
+double nozzle_diameter_for_slot(int slot)
+{
+    if (slot < 0)
+        return current_nozzle_diameter();
+    double nozzle = kFallbackNozzle;
+    auto*  pb     = wxGetApp().preset_bundle;
+    if (pb != nullptr) {
+        if (const auto* opt = pb->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+            opt != nullptr && !opt->values.empty()) {
+            const size_t idx = std::min(size_t(slot), opt->values.size() - 1);
+            nozzle = std::max(kMinNozzle, opt->get_at(unsigned(idx)));
+        }
+    }
+    return nozzle;
+}
 } // namespace
 
 // Full Spectrum preset name, with nozzle diameter resolved from the current
@@ -679,7 +800,7 @@ std::string full_spectrum_preset_name()
 
     // Fallback: the canonical 0.4 SKU (shipped today). If even that is missing
     // (profile not loaded), return the literal name so upstream fallback chains
-    // (load_full_spectrum_colors -> canonical CMYW palette) take over.
+    // (load_recommended_palette -> canonical palette) take over.
     return std::string(kFullSpectrumBase) + format_nozzle_label(kFallbackNozzle) + " nozzle";
 }
 
@@ -694,6 +815,50 @@ bool full_spectrum_preset_exists_for_current_nozzle()
     auto*            pb        = wxGetApp().preset_bundle;
     const std::string candidate = std::string(kFullSpectrumBase) + format_nozzle_label(nozzle) + " nozzle";
     return pb != nullptr && pb->filaments.find_preset(candidate) != nullptr;
+}
+
+std::string find_selectable_full_spectrum_family_preset(const std::string& family_name, int slot)
+{
+    if (family_name.empty())
+        return std::string();
+    auto* pb = wxGetApp().preset_bundle;
+    if (pb == nullptr)
+        return std::string();
+
+    // Scan by MATCH IDENTITY (GetFilamentMatchName strips the "<diameter> nozzle"
+    // suffix), never by name composition: composing "family + nozzle + nozzle" would
+    // re-encode the naming convention and inherit its case-sensitivity pitfalls
+    // (see #742, the U1 preset filename case mismatch).
+    // Normalize BOTH sides: FullSpectrumPaletteEntry::family_name comes verbatim from
+    // filaments_colours.json ("... @U1"), which GetFilamentMatchName would strip from the
+    // preset side ("... @U1 0.4 nozzle" -> "..."). Without this the raw-vs-normalized
+    // comparison never matches and every family is reported as not configured (the
+    // Confirm-time note in MixedFilamentBatchDialog fired unconditionally).
+    const std::string family_match_name = GetFilamentMatchName(family_name);
+    if (family_match_name.empty())
+        return std::string();
+
+    const double nozzle = nozzle_diameter_for_slot(slot);
+    std::string fallback_sku;   // 0.4 SKU of the family, if present (selectable or not)
+    std::string first_match;    // first visible+compatible match, lowest preference
+    for (const Preset& preset : pb->filaments) {
+        if (GetFilamentMatchName(preset.name) != family_match_name)
+            continue;
+        const bool selectable = preset.is_visible && preset.is_compatible;
+        if (!selectable)
+            continue;
+        const bool current_nozzle = preset.name.find(format_nozzle_label(nozzle) + " nozzle") != std::string::npos;
+        const bool fallback_nozzle = preset.name.find(format_nozzle_label(kFallbackNozzle) + " nozzle") != std::string::npos;
+        if (current_nozzle)
+            return preset.name;              // highest preference: the slot's nozzle SKU
+        if (fallback_nozzle)
+            fallback_sku = preset.name;      // second preference: 0.4 SKU
+        else if (first_match.empty())
+            first_match = preset.name;       // lowest preference: any other SKU
+    }
+    if (!fallback_sku.empty())
+        return fallback_sku;
+    return first_match;
 }
 
 MixedFilamentDisplayContext build_mixed_filament_display_context(const std::vector<std::string>& physical_colors)
@@ -748,7 +913,7 @@ MixedFilamentDisplayContext build_mixed_filament_display_context(const std::vect
     if (print_cfg != nullptr && print_cfg->has("wall_loops"))
         context.preview_settings.wall_loops = std::max<size_t>(1, size_t(std::max(1, print_cfg->opt_int("wall_loops"))));
     context.preview_settings.local_z_mode              = get_mixed_bool("dithering_local_z_mode", false);
-    context.preview_settings.local_z_direct_multicolor = get_mixed_bool("dithering_local_z_direct_multicolor", false) &&
+    context.preview_settings.local_z_direct_multicolor = get_mixed_bool("dithering_local_z_direct_multicolor", true) &&
                                                          context.preview_settings.preferred_a_height <= EPSILON &&
                                                          context.preview_settings.preferred_b_height <= EPSILON;
     context.component_bias_enabled = get_mixed_bool("mixed_filament_component_bias_enabled", false);
@@ -1786,112 +1951,6 @@ void populate_mixed_filaments_from_mappings(
     }
 }
 
-std::vector<std::string> recommend_best_filament_combo(
-    const std::vector<ModelColorEntry>&  model_colors,
-    const std::vector<std::string>&      all_preset_colors,
-    int                                  min_component_percent,
-    int                                  max_component_percent,
-    std::shared_ptr<std::atomic<bool>>   cancel_token)
-{
-    if (model_colors.empty() || all_preset_colors.size() < 4)
-        return {};
-
-    // Loose bounds only: this function scores colour COMBOS, it does not impose the
-    // final per-component cap (that is the Pass-2 batch_match_model_colors job, which
-    // independently validates min∈[0,50]/max∈[50,100]). So the legal range here is the
-    // full [0,100] for both — narrower limits (e.g. mirroring batch_match_model_colors's
-    // [0,50]/[50,100]) would wrongly reject valid callers like the worker's min=15.
-    // min>max is a genuine logic error: the search window is empty and every combo
-    // silently scores as "no valid recipe". Reject with a log instead of returning {}.
-    if (min_component_percent < 0 || min_component_percent > 100 ||
-        max_component_percent < 0 || max_component_percent > 100 ||
-        min_component_percent > max_component_percent) {
-        BOOST_LOG_TRIVIAL(warning)
-            << "recommend_best_filament_combo: invalid percent range min="
-            << min_component_percent << " max=" << max_component_percent
-            << " (need 0..100 and min<=max); returning empty";
-        return {};
-    }
-
-    // Step 1: Top-15 pre-filter by single-color ΔE
-    const size_t top_n = std::min<size_t>(15, all_preset_colors.size());
-    std::vector<std::pair<double, size_t>> ranked;
-    ranked.reserve(all_preset_colors.size());
-
-    // Average ΔE of each preset color against all model colors → quick filter
-    for (size_t fidx = 0; fidx < all_preset_colors.size(); ++fidx) {
-        wxColour fc;
-        if (!try_parse_color_match_hex(all_preset_colors[fidx], fc)) continue;
-        double sum_de = 0.0;
-        for (const auto& mc : model_colors)
-            sum_de += color_delta_e00(fc, mc.color);
-        ranked.emplace_back(sum_de / std::max(1.0, double(model_colors.size())), fidx);
-    }
-    std::sort(ranked.begin(), ranked.end(),
-        [](const auto& a, const auto& b) { return a.first < b.first; });
-    ranked.resize(top_n);
-
-    // Step 2: Enumerate C(N,4) combos from top-15 candidates
-    struct ComboScore { size_t i0, i1, i2, i3; double score; };
-    std::vector<ComboScore> combos;
-    const size_t n = ranked.size();
-    for (size_t i0 = 0; i0 + 3 < n; ++i0) {
-        for (size_t i1 = i0 + 1; i1 + 2 < n; ++i1) {
-            for (size_t i2 = i1 + 1; i2 + 1 < n; ++i2) {
-                for (size_t i3 = i2 + 1; i3 < n; ++i3) {
-                    if (cancel_token && cancel_token->load()) return {};
-
-                    // Build 4-color palette from original indices
-                    std::vector<std::string> combo_colors = {
-                        all_preset_colors[ranked[i0].second],
-                        all_preset_colors[ranked[i1].second],
-                        all_preset_colors[ranked[i2].second],
-                        all_preset_colors[ranked[i3].second]
-                    };
-
-                    // Score: average batch match ΔE over model colors (single-threaded, small loop).
-                    // check_compatible=false: this function is called only from the RECOMMENDED-mode
-                    // worker, whose palette is a single Full Spectrum PLA preset (same material by
-                    // construction) — no cross-type pair can exist, so the filter is a no-op. It
-                    // also keeps the worker off preset_bundle: build_compatibility_matrix reads
-                    // preset_bundle->filament_presets unsynchronized, which would race the UI thread
-                    // (data-race UB) from this worker call site. The slice gate still enforces real
-                    // incompatibility at slice time.
-                    double sum_de = 0.0;
-                    int matched = 0;
-                    for (const auto& mc : model_colors) {
-                        auto recipe = build_best_color_match_recipe(combo_colors, mc.color, min_component_percent, max_component_percent,
-                                                                     /*check_compatible=*/ false);
-                        if (recipe.valid) {
-                            sum_de += recipe.delta_e;
-                            ++matched;
-                        }
-                    }
-                    if (matched == 0) continue;
-
-                    double avg_de = sum_de / double(matched);
-                    double score = 1.0 / (1.0 + avg_de); // lower ΔE → higher score
-                    combos.push_back({ranked[i0].second, ranked[i1].second,
-                                      ranked[i2].second, ranked[i3].second, score});
-                }
-            }
-        }
-    }
-
-    if (combos.empty()) return {};
-
-    // Step 3: Return best combo
-    std::sort(combos.begin(), combos.end(),
-        [](const auto& a, const auto& b) { return a.score > b.score; });
-
-    return {
-        all_preset_colors[combos[0].i0],
-        all_preset_colors[combos[0].i1],
-        all_preset_colors[combos[0].i2],
-        all_preset_colors[combos[0].i3]
-    };
-}
-
 void apply_batch_match_to_model(const BatchMatchResult& result)
 {
     if (!result.success || result.mappings.empty()) return;
@@ -1966,8 +2025,43 @@ void apply_batch_match_to_model(const BatchMatchResult& result)
         // Write the object whenever its extruder is in the remap table so
         // the parent follows the match; inheriting volumes resolve through
         // the (already rewritten) object config.
-        if (obj_remap)
+        if (obj_remap) {
             mo->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(obj_it->second)));
+        } else if (orig_obj_eid <= 0) {
+            // An absent/zero object extruder means "default", which the model
+            // resolves as physical filament 1. A batch match can therefore map
+            // source filament 1 to a mixed slot. The Color Mapping list also
+            // contains unused palette slots, so write the object only when an
+            // inheriting volume consumes that default. A MODEL_PART consumes it
+            // through actual NONE triangles; a PARAMETER_MODIFIER has no paint
+            // state and always consumes the object's inherited filament. A
+            // fully-painted part without such a modifier must not gain a
+            // misleading explicit object assignment.
+            const auto default_it = extruder_remap.find(1);
+            if (default_it != extruder_remap.end()) {
+                for (const ModelVolume* mv : mo->volumes) {
+                    const ModelVolumeType vt          = mv->type();
+                    const bool            is_part     = (vt == ModelVolumeType::MODEL_PART);
+                    const bool            is_modifier = (vt == ModelVolumeType::PARAMETER_MODIFIER);
+                    if (!is_part && !is_modifier)
+                        continue;
+
+                    const ConfigOption* vol_opt = mv->config.option("extruder");
+                    if (vol_opt && vol_opt->getInt() > 0)
+                        continue; // owns a non-default filament
+
+                    const bool has_default_regions =
+                        !is_part || mv->mmu_segmentation_facets.empty() ||
+                        mv->mmu_segmentation_facets.has_facets_including_implicit_none(*mv);
+                    if (!has_default_regions)
+                        continue;
+
+                    mo->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(default_it->second)));
+                    break;
+                }
+            }
+        }
+
         for (ModelVolume* mv : mo->volumes) {
             const ModelVolumeType vt = mv->type();
             const bool is_part      = (vt == ModelVolumeType::MODEL_PART);

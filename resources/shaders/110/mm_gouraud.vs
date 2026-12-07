@@ -13,17 +13,20 @@ uniform vec4 clipping_plane;
 
 attribute vec3 v_position;
 attribute vec3 v_barycentric;
+attribute vec4 v_color;
 
 varying vec3 clipping_planes_dots;
 varying vec4 model_pos;
 varying vec4 world_pos;
 varying vec3 barycentric_coordinates;
+varying vec4 vertex_color;
 
 struct SlopeDetection
 {
     bool actived;
 	float normal_z;
     mat3 volume_world_normal_matrix;
+    vec3 up_direction;
 };
 uniform SlopeDetection slope;
 void main()
@@ -38,4 +41,5 @@ void main()
 
     //compute the Barycentric Coordinates
     barycentric_coordinates = v_barycentric;
+    vertex_color = v_color;
 }

@@ -5,11 +5,15 @@
 #include "Point.hpp"
 #include "Model.hpp"
 
+#include <optional>
 #include <vector>
 
 namespace Slic3r {
 
 using ModelObjectPtrs = std::vector<ModelObject*>;
+
+// A connector hole reaches this far out of the cut face, so the face is open instead of covered by a coplanar skin.
+inline constexpr double CONNECTOR_HOLE_OVERLAP = 0.05;
 
 enum class ModelObjectCutAttribute : int { KeepUpper, KeepLower, KeepAsParts, FlipUpper, FlipLower, PlaceOnCutUpper, PlaceOnCutLower, CreateDowels, InvalidateCutInfo, KeepPaint };
 using ModelObjectCutAttributes = enum_bitmask<ModelObjectCutAttribute>;
@@ -57,15 +61,38 @@ public:
 
     const ModelObjectPtrs& perform_with_plane();
     const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count);
+
+    /// Cut the object with a single dovetail groove (legacy signature).
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param rotation_m Rotation from world to the groove coordinate system.
+    /// \param keep_as_parts Keep the cut result as a single object when true.
+    /// \return Resulting model objects after the cut.
+    const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
+                                               const Transform3d& rotation_m,
+                                               bool               keep_as_parts = false);
+
+    /// Cut the object with one or more parallel dovetail grooves.
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param rotation_m Rotation from world to the groove coordinate system.
+    /// \param groove_count Number of parallel grooves to cut.
+    /// \param groove_gap Gap between adjacent grooves.
+    /// \param radius Cut plane radius used to compute the groove spacing width.
+    /// \param keep_as_parts Keep the cut result as a single object when true.
+    /// \return Resulting model objects after the cut.
     const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
                                                const Transform3d& rotation_m,
                                                const int          groove_count,
                                                const float        groove_gap,
-                                               const float        m_radius,
+                                               const float        radius,
                                                bool               keep_as_parts = false);
 
-    static float calculate_groove_width(const Cut::Groove& groove, const float m_radius);
-    }; // namespace Cut
+    /// Calculate the outer X width of one dovetail groove in the cut plane.
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param radius Cut plane radius used by the preview mesh.
+    /// \return Full outer groove width used for spacing multiple grooves.
+    static float calculate_groove_width(const Cut::Groove& groove, const float radius);
+
+}; // namespace Cut
 
 } // namespace Slic3r
 

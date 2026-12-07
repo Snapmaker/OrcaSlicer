@@ -15,37 +15,56 @@
 //	   Slic3r::GUI::Tab::Preset;
 //	       - Single preset item: name, file is default or external.
 
+#include "libslic3r/PrintConfig.hpp"
+#include <cstddef>
+#include "libslic3r/Config.hpp"
+#include <functional>
+#include "slic3r/GUI/Field.hpp"
+#include <boost/any.hpp>
+#include <string>
+#include <wx/event.h>
+#include <utility>
+#include <wx/anybutton.h>
 #include <wx/panel.h>
 #include <wx/notebook.h>
 #include <wx/listbook.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
+#include <wx/stattext.h>
 #include <wx/bmpcbox.h>
 #include <wx/bmpbuttn.h>
+#include <wx/string.h>
 #include <wx/treectrl.h>
 #include <wx/imaglist.h>
 
 #include <map>
+#include <set>
 #include <vector>
 #include <memory>
 
 //#include "BedShapeDialog.hpp"
-#include "Event.hpp"
 #include "wxExtensions.hpp"
 #include "ConfigManipulation.hpp"
 #include "OptionsGroup.hpp"
+#include "OptionStateRegistry.hpp"
+#include "Operations/Outcome.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PerHeadProcess.hpp"
 //BBS: GUI refactor
 #include "Notebook.hpp"
 #include "ParamsPanel.hpp"
-#include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/TextInput.hpp"
 #include "Widgets/CheckBox.hpp" // ORCA
+#include "Widgets/LabeledCheckBox.hpp" // ORCA
+#include "Widgets/ComboBox.hpp"
 
 class TabCtrl;
 class ModeSwitchButton;
 class SwitchButton;
 class MultiSwitchButton;
+
+class ComboBox;
+class Button;
 
 namespace Slic3r {
 
@@ -56,6 +75,7 @@ namespace GUI {
 
 class TabPresetComboBox;
 class OG_CustomCtrl;
+class HyperLink;
 
 std::vector<InputShaperType> input_shaper_types_for_flavor(GCodeFlavor flavor);
 
@@ -73,6 +93,7 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
 	// BBS: new layout
 	wxStaticText*	m_page_title;
     bool            m_show = true;
+    bool            m_visibility_applied = false;
 public:
 	//BBS: GUI refactor
     Page(wxWindow* parent, const wxString& title, int iconID, wxPanel* tab_owner);
@@ -96,6 +117,12 @@ public:
 	void		reload_config();
     void        update_visibility(ConfigOptionMode mode, bool update_contolls_visibility);
     void        activate(ConfigOptionMode mode, std::function<void()> throw_if_canceled);
+    // Whether an option group has no controls yet.
+    bool        build_pending() const;
+    // Builds the next option group that has no controls yet; true while some remain.
+    bool        build_step(ConfigOptionMode mode);
+    // Whether the controls have not been shown or hidden for a mode since they were built.
+    bool        visibility_pending() const { return !m_visibility_applied; }
     void        clear();
     void        msw_rescale();
     void        sys_color_changed();
@@ -123,6 +150,8 @@ public:
     std::map<std::string, std::string> m_opt_id_map;
 
 protected:
+    size_t      next_group_to_build() const;
+    bool        activate_group(size_t i, ConfigOptionMode mode, std::function<void()> throw_if_canceled);
 	// Color of TreeCtrlItem. The wxColour will be updated only if the new wxColour pointer differs from the currently rendered one.
 	const wxColour*		m_item_color;
 };
@@ -168,8 +197,7 @@ protected:
 
    	struct PresetDependencies {
 		Preset::Type type	  = Preset::TYPE_INVALID;
-		::CheckBox*   checkbox = nullptr;
-		wxStaticText* checkbox_title = nullptr;
+		LabeledCheckBox*   checkbox = nullptr;
 		Button 	*btn  = nullptr;
 		std::string  key_list; // "compatible_printers"
 		std::string  key_condition;
@@ -281,6 +309,13 @@ protected:
 
 	DynamicPrintConfig 	m_cache_config;
     std::vector<std::string> m_cache_options;
+    // Snapmaker Orca: the process layout the cached rows were taken from (its ids, variants,
+    // marker and variant keys), so that rows of a preset with values per tool head are transferred
+    // by (id, variant) and not by index (PerHeadProcess::transfer_columns).
+    DynamicPrintConfig  m_cache_process_source;
+    // Snapmaker Orca: the variant list and variant keys of a filament source, so that its columns
+    // are transferred by variant name (filament_transfer_columns).
+    DynamicPrintConfig  m_cache_filament_source;
 
 
 	bool				m_page_switch_running = false;
@@ -311,9 +346,54 @@ public:
     wxSizer *       m_variant_sizer   = nullptr;
     MultiSwitchButton *  m_extruder_switch = nullptr;
     MultiSwitchButton *  m_variant_combo   = nullptr;
+    // Snapmaker Orca, Filament tab: m_variant_combo may end with a High Flow entry that has no column yet;
+    // the first write under it adds the column (TabFilament::before_flow_change).
+    // m_flow_entries_updating mutes the selection handler while the entries are rebuilt.
+    bool                 m_virtual_flow_entry { false };
+    bool                 m_flow_entries_updating { false };
+    // The line under the Filament tab's selector (TabFilament::update_flow_hint).
+    wxBoxSizer *         m_flow_hint_sizer   = nullptr;
+    ogStaticText *       m_flow_hint_text    = nullptr;
+    ::Button *           m_flow_hint_button  = nullptr;
     ScalableButton *m_extruder_sync   = nullptr;
 	wxPanel *       m_extruder_sync_box  = nullptr;
+    // Orca: whether m_extruder_switch switches nozzle variants (it then offers sync between them).
+    // The printer tab also enables the switch for printers without variants, to choose the extruder
+    // its Extruder and Motion ability pages edit.
+    bool            m_extruder_switch_variants = false;
     std::vector<NozzleVolumeType> m_actual_nozzle_volumes;
+    // Snapmaker Orca: flow selector mode of m_extruder_switch. The process preset holds one column
+    // per flow type (HighFlowNotices::flow_selector_types) and the switch offers these types
+    // instead of extruders; empty in every other case.
+    std::vector<NozzleVolumeType> m_flow_selector_types;
+    // Snapmaker Orca: Process-tab speed selector (PerHeadProcess.hpp), "All extruders" plus one entry per tool head
+    // (not on Bambu two-head printers). All edits the shared columns of m_all_flow (set by m_flow_toggle);
+    // a head edits its own columns, created on first edit.
+    bool                          m_head_selector { false };
+    std::vector<NozzleVolumeType> m_head_flow_types;
+    NozzleVolumeType              m_all_flow { NozzleVolumeType::nvtStandard };
+    MultiSwitchButton            *m_flow_toggle { nullptr };
+    // -1: the toggle picks the shared column under All (m_all_flow); else the High Flow head whose printed column
+    // it picks (PerHeadProcess::flow_key). m_flow_toggle_updating mutes the handler during show_flow_toggle.
+    int                           m_flow_toggle_head { -1 };
+    bool                          m_flow_toggle_updating { false };
+    // Set while the code selects an entry of m_extruder_switch (a rebuild of the row, the
+    // sidebar's page change through select_tool_head): the selection handler then shows no nozzle
+    // tab in the sidebar; a click on a tool head does (Sidebar::show_nozzle_tab).
+    bool                          m_head_selection_by_program { false };
+    // Long ("Extruder 2 · 0.6") and short ("E2 · 0.6") selector labels from generate_extruder_options;
+    // fit_head_selector picks the set that fits (HighFlowNotices::head_selector_fit) on resize and rebuild.
+    std::vector<wxString>         m_head_labels_long;
+    std::vector<wxString>         m_head_labels_short;
+    bool                          m_head_labels_short_shown { false };
+    bool                          m_head_fit_pending { false };
+    void                          fit_head_selector();
+    // Applies the rule of the flow toggle's visibility (see the definition); called after every
+    // show of the row, which wxSizer::ShowItems shows the toggle with.
+    void                          show_flow_toggle();
+    // The active page has an indexed key whose columns differ by flow (a speed); the Quality page
+    // (line widths alone, flow-independent) has none and shows no toggle.
+    bool                          page_has_flow_dependent_key() const;
 
 public:
 	// BBS
@@ -344,6 +424,15 @@ public:
     // Select a new preset, possibly delete the current one.
     bool select_preset(std::string preset_name = "", bool delete_current = false, const std::string &last_selected_ph_printer_name = "", bool force_select = false, bool force_no_transfer = false);
 	bool		may_discard_current_dirty_preset(PresetCollection* presets = nullptr, const std::string& new_printer_name = "", bool no_transfer = false, bool no_transfer_variant = false);
+    // Whether the unsaved-changes prompt of a switch to `preset_name` offers Transfer for this tab's own
+    // changes: never on the printer tab, and not between filaments of different types.
+    bool        can_transfer_changes_to(const std::string& preset_name) const;
+
+    // How this tab's preset switches answer their unsaved-changes prompts: by a person in
+    // UnsavedChangesDialog (Ask), or with the dialog's Transfer or Discard without showing it, for a
+    // caller that already has the answer (MCP's preset_select). A caller sets it around one switch.
+    enum class DirtyPresetAnswer { Ask, Transfer, Discard };
+    DirtyPresetAnswer m_dirty_preset_answer = DirtyPresetAnswer::Ask;
 
     virtual void    clear_pages();
     virtual void    update_description_lines();
@@ -355,10 +444,24 @@ public:
 	void		compare_preset();
 	void		transfer_options(const std::string&name_from, const std::string&name_to, std::vector<std::string> options);
 	//BBS: add project embedded preset relate logic
-	void        save_preset(std::string name = std::string(), bool detach = false, bool save_to_project = false, bool from_input = false, std::string input_name = "");
+	// Returns false when the save was cancelled (the unresolved-plugin warning, the temperature
+	// safety check or the save-name dialog), so callers that were about to discard the edited
+	// preset can abort instead. `plugin_warning_confirmed` is set only by a caller that already ran
+	// the warning (UnsavedChangesDialog::save) and must not repeat it.
+	bool        save_preset(std::string name = std::string(), bool detach = false, bool save_to_project = false, bool from_input = false, std::string input_name = "", bool plugin_warning_confirmed = false);
 	//void		save_preset(std::string name = std::string(), bool detach = false);
 
-	void		delete_preset();
+	// Deletes the selected preset. Prompts::Skip skips the confirmations, for a caller that has made the
+	// same checks itself; the refusal for a preset other presets inherit from still shows.
+	void		delete_preset(Ops::Prompts prompts = Ops::Prompts::Ask);
+    // What keeps a preset from being deleted: a system (or default) preset and a preset of a bundle are
+    // never deleted, and a base preset is not while other presets inherit from it.
+    enum class DeleteBlock { None, System, FromBundle, InheritedFrom };
+    // What keeps `preset` of `presets` from being deleted. The tab applies it in two places: it shows no
+    // Delete button for the first two (Preset::can_overwrite()), and delete_preset() refuses the third in
+    // a dialog. `inherited_by` gets the presets that inherit from it when it is a base preset, whatever
+    // blocks it first.
+    static DeleteBlock can_delete_preset(const PresetCollection& presets, const Preset& preset, std::vector<std::string>* inherited_by = nullptr);
 	void		toggle_show_hide_incompatible();
 	void		update_show_hide_incompatible_button();
 	void		update_ui_from_settings();
@@ -369,13 +472,24 @@ public:
     void        update_changed_tree_ui();
 	void		update_undo_buttons();
     void        update_extruder_switch_colors();
+    // Whether the variant switch (m_extruder_switch / m_variant_combo) is enabled: on the printer tab for
+    // any multi-extruder printer, on the other tabs when it switches nozzle variants.
+    bool        variant_switch_active() const;
+    // Orca: whether `page` is the printer tab's single "Extruder" page, which edits the extruder selected on the switch.
+    bool        is_printer_extruder_page(const Page* page) const { return m_type == Preset::TYPE_PRINTER && page && page->title() == "Extruder"; }
+    // Shows the variant switch row on pages with options that follow it.
+    void        update_variant_sizer_visibility();
     void        update_all_extruder_options_status();
     void        check_extruder_options_status(int index, bool &sys_extruder, bool &modified_extruder, const std::vector<PageShp>& pages_to_check);
 
 	void		on_roll_back_value(const bool to_sys = false);
 
 	PageShp		add_options_page(const wxString& title, const std::string& icon, bool is_extruder_pages = false);
-	static wxString translate_category(const wxString& title, Preset::Type preset_type);
+	// The name a category is displayed under. A few printer pages are renamed for display (BBL
+	// "Extruder 1/2" -> "Left/Right Extruder", the shared "Extruder" page -> "Extruders" when there are
+	// several). With `translate` false the same name is returned untranslated, i.e. as an English UI
+	// displays it.
+	static wxString translate_category(const wxString& title, Preset::Type preset_type, bool translate = true);
 
 	virtual void	OnActivate();
 	virtual void	on_preset_loaded() {}
@@ -390,6 +504,40 @@ public:
 	//BBS update plater presets if update_plater_presets = true
 	void			update_tab_ui(bool update_plater_presets = false);
 	void			load_config(const DynamicPrintConfig& config);
+	// Host/plugin API: set one option of this tab's currently edited preset from its serialized
+	// string value, then run the same committed-change path a field edit runs. `opt_key` must be a
+	// setting of this tab's preset type, so a key of another preset type (e.g. a printer setting
+	// passed to the process tab) is rejected instead of written silently. `value` is parsed by the
+	// strict config deserializer, which raises std::invalid_argument for an unknown key or a value
+	// the option cannot parse, and leaves the preset unchanged. The key-specific behaviour runs
+	// through its ConfigOptionsGroup::on_change_OG(): with the option's built field it uses the
+	// field's typed value, otherwise the owning group builds the value and dispatches the same call,
+	// so a not-yet-built field still gets it. A key the GUI edits through a custom widget instead
+	// takes the shared no-field commit path, Tab::load_key_value() in saved mode.
+	void			apply_preset_config_value(const std::string& opt_key, const std::string& value);
+
+	// Host/plugin API: apply a batch of settings to this tab's currently edited preset as one
+	// transaction. Each pair is a setting of this tab's preset type and its serialized string value.
+	// The whole batch is parsed and validated before the edited preset is touched; each setting then
+	// runs the same committed-change path apply_preset_config_value() uses, so setting-specific
+	// validation, correction and on_change callbacks stay authoritative. Duplicate keys are rejected,
+	// because the transaction must not resolve an incidental write order, and the batch order is
+	// preserved. If applying the batch fails, the edited preset's config is restored to its pre-batch
+	// state and the state derived from it (compatibility marks, the preset selector, dependent tabs,
+	// the Plater and the printer agent) is recomputed, so the edited preset never keeps a subset of
+	// the staged settings.
+	//
+	// Only the edited preset is restored. A setting's on_change callback is a GUI method, not a pure
+	// function of the config, so effects outside the edited preset cannot be prepared or undone: the
+	// transaction does not reverse preset/slot selection made while resolving the target, a dialog
+	// decision the user already accepted, an undo snapshot, a dependent preset's rewritten config, or
+	// anything already sent to a device. Exact all-or-nothing across those is not achievable while the
+	// authoritative GUI callbacks run; this method guarantees the edited preset's own settings, not
+	// those external effects.
+	//
+	// Throws std::invalid_argument for an unknown key, a value the option cannot parse, or a duplicate
+	// key; std::runtime_error when the preset or main window is unavailable.
+	void			apply_preset_config_values(const std::vector<std::pair<std::string, std::string>>& values);
 	virtual void	reload_config();
     void            update_mode();
     void            update_visibility();
@@ -400,9 +548,23 @@ public:
 	std::pair<OG_CustomCtrl*, bool*> get_custom_ctrl_with_blinking_ptr(const t_config_option_key& opt_key, int opt_index = -1);
 
     Field*          get_field(const t_config_option_key &opt_key, Page** selected_page, int opt_index = -1);
-    void            toggle_option(const std::string &opt_key, bool toggle, int opt_index = -1);
-    void            toggle_line(const std::string &opt_key, bool toggle, int opt_index = -1); // BBS: hide some line
+    void            toggle_option(const std::string &opt_key, bool toggle, int opt_index = -1, const wxString& reason = {});
+    void            toggle_line(const std::string &opt_key, bool toggle, int opt_index = -1, const wxString& reason = {});
+    const OptionStateRegistry& option_state_registry() const { return m_option_state_registry; }
+    // Renames the row that owns the option. `label` is the untranslated English msgid (an L("...")
+    // string); it is translated for display and kept as the row's English search alias.
     void            set_option_label(const std::string &opt_key, const wxString &label, int opt_index = -1);
+
+    // Live state of the settings row that owns an option, read from the built pages.
+    struct SettingRowState
+    {
+        bool     visible{true}; // false when ConfigManipulation hides the row
+        wxString label;         // Line::label the row draws (may change at runtime)
+        wxString label_en;      // Line::label_en, the untranslated English of label
+        bool     multi{false};  // row packs several options, so label is precomposed
+    };
+    SettingRowState setting_row_state(const std::string &opt_id) const;
+
 	wxSizer*		description_line_widget(wxWindow* parent, ogStaticText** StaticText, wxString text = wxEmptyString);
 	bool			current_preset_is_dirty() const;
 	bool			saved_preset_is_dirty() const;
@@ -411,12 +573,13 @@ public:
 
 	DynamicPrintConfig*	get_config() { return m_config; }
     PresetCollection *  get_presets() { return m_presets; }
+    const std::vector<PageShp>& pages() const { return m_pages; }
     TabPresetComboBox *  get_combo_box() { return m_presets_choice; }
 
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value);
 
     void            update_wiping_button_visibility();
-	void			activate_option(const std::string& opt_key, const wxString& category);
+	virtual void	activate_option(const std::string& opt_key, const wxString& category);
     void			apply_searcher();
 	void			cache_config_diff(const std::vector<std::string>& selected_options, const DynamicPrintConfig* config = nullptr);
 	void			apply_config_from_cache();
@@ -429,6 +592,10 @@ public:
 	// BBS: new layout
 	void set_expanded(bool value);
 	void restore_last_select_item();
+	// page_build_pending() says whether the selected page has groups without controls or controls
+	// not yet shown for the mode, and page_build_step() does the next of those.
+	bool page_build_pending() const;
+	bool page_build_step();
 
 	static bool validate_custom_gcode(const wxString& title, const std::string& gcode);
 	bool        validate_custom_gcodes();
@@ -445,10 +612,45 @@ public:
     void        sync_excluder();
 	void        parse_extruder_selection(int selection, int &extruder_id, NozzleVolumeType &nozzle_type);
     int         calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeType nozzle_type);
-	bool        get_extruder_sync_enable_state(int extruder_id);
+	std::vector<int> get_extruder_sync_targets(int extruder_id);
+	bool        extruder_sync_enabled();
 	int         get_current_active_extruder();
 
 	std::vector<wxString>  generate_extruder_options();
+    // Snapmaker Orca: shows the sync button next to a shown extruder switch, never in flow selector mode.
+    void                   show_extruder_sync();
+    // Snapmaker Orca: shows the Standard / High Flow column of a flow type in the filament tab's
+    // variant list (HighFlowNotices::variant_column_for_type) or the process tab's flow selector.
+    // No-op when the preset has no such column or the tab has no such control.
+    void                   select_flow_column(NozzleVolumeType type);
+    // Snapmaker Orca, Filament tab: the column of the filament preset the fields show and edit,
+    // 0 without a variant selector (and under the High Flow entry without a column).
+    int                    filament_column() const;
+    // Filament tab: the selected entry is the High Flow entry without a column.
+    bool                   filament_virtual_high_flow() const;
+    // Filament tab: the edited preset may get High Flow values here: an extruder of the project is
+    // set to High Flow, the material may be printed with it, column 0 is Standard and there is no
+    // High Flow column yet.
+    bool                   flow_entry_offered() const;
+    // Snapmaker Orca: the sidebar's nozzle tab of `head` was clicked: the speed selector selects
+    // that head, the flow selector the column of `type`.
+    void                   select_tool_head(size_t head, NozzleVolumeType type);
+    // Activates the page of category `category` ("Speed") without focusing or highlighting a field.
+    void                   select_page_by_category(const wxString &category);
+    // Snapmaker Orca, speed selector: selected entry (0 = All, k = tool head k-1) and its head (-1 for All),
+    // a head's flow (project_config), the preset column a selection edits, and the entries' labels and tooltips.
+    int                    head_selection() const;
+    int                    selected_head() const { return head_selection() - 1; }
+    NozzleVolumeType       head_flow(size_t head) const;
+    // The flow whose speeds column the tool head prints (PerHeadProcess::effective_flow): the
+    // nozzle's, or the Standard column chosen for a High Flow nozzle with the flow toggle. Every
+    // reader of a head's speeds on this tab asks this one; head_flow names the nozzle.
+    NozzleVolumeType       head_speed_flow(size_t head) const;
+    // The flow toggle under a selected High Flow tool head: writes the head's entry (the nozzle's
+    // own flow clears it) and refreshes the page, the entries, the sidebar hint and the plate.
+    void                   choose_head_flow(size_t head, NozzleVolumeType flow);
+    int                    head_selection_column(int selection) const;
+    void                   update_head_entries();
     NozzleVolumeType       get_actual_nozzle_volume_type(int extruder_id);
 
 protected:
@@ -456,6 +658,17 @@ protected:
 	wxSizer*		compatible_widget_create(wxWindow* parent, PresetDependencies &deps);
 	void 			compatible_widget_reload(PresetDependencies &deps);
 	void			load_key_value(const std::string& opt_key, const boost::any& value, bool saved_value = false);
+	// Commit one option whose new value already sits in m_config through the same path a field edit
+	// runs (throwing field, otherwise the owning group's on_change_OG()). Reloads the option's page
+	// so a built field reports the committed value, but performs no tab-wide refresh. Returns true
+	// when a built field or a group owns the option, false when the GUI edits it through a custom
+	// widget with no group entry.
+	bool			commit_preset_config_value(const std::string& opt_key);
+	// The unsaved-changes prompt's Transfer: caches `selected_options` of `presets`' unsaved changes for
+	// the preset selected next, less the options of other extruder variants on a switch to a printer
+	// with other variants (`no_transfer_variant`), which a person is told about in a message box.
+	void			transfer_dirty_options(PresetCollection* presets, std::vector<std::string> selected_options, bool no_transfer,
+	                                       bool no_transfer_variant);
 
 	//BBS: GUI refactor
 	// return true if cancelled
@@ -469,10 +682,19 @@ protected:
     void			filter_diff_option(std::vector<std::string> &options);
 
     ConfigManipulation m_config_manipulation;
+    OptionStateRegistry m_option_state_registry;
     std::string m_last_sparse_infill_rotate_template_value;
     ConfigManipulation get_config_manipulation();
     friend class EditGCodeDialog;
+    friend class PublishSettingsDialog;
 };
+
+// Resolves the same object/global settings owner for navigation and availability descriptions.
+Tab* get_tab_for_option(const std::string& opt_key, Preset::Type type);
+
+// The unsaved changes of `presets`' edited preset that UnsavedChangesDialog lists, all of which its Transfer moves:
+// the changed options (key#index for one entry of a vector) that a settings page shows in the current mode.
+std::vector<std::string> listed_dirty_options(const PresetCollection& presets);
 
 class TabPrint : public Tab
 {
@@ -488,11 +710,80 @@ public:
 	void		toggle_options() override;
 	void		update() override;
 	void		clear_pages() override;
+	void		msw_rescale() override;
+	void		sys_color_changed() override;
 	bool 		supports_printer_technology(const PrinterTechnology tech) const override { return tech == ptFFF; }
+	// Column of the extruder's variant in the per-variant process vectors, as the extruder switch
+	// selects it; -1 when the printer has no such extruder variant.
+	int			extruder_variant_index(int extruder_id, NozzleVolumeType nozzle_type);
+	// Snapmaker Orca, the speed picker: shows the Speed page with tool head `head` selected and the
+	// focus on the picker (the nozzle tab hint and the notices lead here).
+	void		focus_speed_source_picker(size_t head);
+	// Snapmaker Orca: clears the line widths set for tool head `head` (the "Clear" of the notice
+	// raised when the head's nozzle size changes with an absolute width set for it).
+	void		clear_head_widths(size_t head);
+
+protected:
+	// Snapmaker Orca, the speed selector (libslic3r/PerHeadProcess.hpp): the hooks of the option
+	// groups of the Speed page, installed by build() for the process tab alone.
+	void		install_head_hooks();
+	bool		before_head_change(const std::string &opt_key, int &opt_index);
+	void		after_head_change(const std::string &opt_key, int opt_index);
+	bool		before_head_revert(const std::string &opt_key, bool to_sys);
+	bool		head_display_source(const std::string &opt_key, int opt_index, const DynamicPrintConfig *&config, int &index);
+	// The head's values were set for another nozzle size.
+	bool		head_inactive(int head) const;
+	bool		m_head_fields_locked = false;
+	wxString	head_values_tooltip(const std::string &opt_key) const;
+	// The line and the link under the selector: what the selection means, and the clear of the
+	// values set for the selected tool head (no confirmation) or for every head (confirmed).
+	wxSizer*	per_head_line_widget(wxWindow *parent, int label_em, bool stacked = false);
+	wxString	head_selection_description() const;
+	void		clear_head_values();
+	// The Quality page carries the same selector, line, picker and link for the nine line widths:
+	// which page is active, the width keys among a head's values, and the head-editable keys of
+	// the active page (its clear link clears those alone).
+	bool		quality_page_active() const;
+	static std::vector<std::string> head_width_keys(const std::vector<std::string> &keys);
+	std::set<std::string> page_head_keys() const;
+	void		refresh_after_head_change(bool relayout_columns);
+	// The "Speeds from" picker of the Speed page for the selected tool head. A pick calls PerHeadProcess::set_chosen
+	// ("" = automatic) and refreshes page, entries, sidebar hint and plate. Keys: arrows move the highlight only,
+	// Enter commits, Escape cancels.
+	void		update_speed_source_picker();
+	// The page is laid out again for the lines its wrapped description lines take, scroll range included.
+	void		fit_page_to_lines();
+	void		choose_speed_source(const std::string &name);
+	void		save_extruder_preset();
+	// Toggles the selected head's preset as the default for its nozzle size.
+	void		toggle_pinned_preset();
+	// Binds the selected head's unused values to its current nozzle.
+	void		use_head_values();
+	void		on_speed_source_key(wxKeyEvent &event);
 
 private:
+	wxString	per_head_process_description() const;
 	ogStaticText*	m_recommended_thin_wall_thickness_description_line = nullptr;
 	ogStaticText*	m_top_bottom_shell_thickness_explanation = nullptr;
+	// Snapmaker Orca: the line naming the tool heads that print with another process preset.
+	ogStaticText*	m_per_head_process_line = nullptr;
+	HyperLink*		m_per_head_clear_link = nullptr;
+	HyperLink*		m_per_head_use_link = nullptr;
+	// The speed picker row: label, combo and the reset to the automatic preset; the preset name
+	// behind every item ("" for the automatic item and the headers). Cleared with the page.
+	wxStaticText*	m_speed_source_label = nullptr;
+	::ComboBox*		m_speed_source_combo = nullptr;
+	ScalableButton*	m_speed_source_reset = nullptr;
+	ScalableButton*	m_speed_source_save = nullptr;
+	ScalableButton*	m_speed_source_pin = nullptr;
+	int				m_speed_source_label_em = 15;    // the label column of the page the picker is on (15 Speed, 20 Quality)
+	bool			m_speed_source_stacked = false;  // Quality page: the label on its own line above a full-width combo
+	std::vector<std::string> m_speed_source_items;
+	// The sources of the tool heads (PerHeadProcess::head_sources) and the composed keys edited under
+	// All, refreshed with the entries; read by the display of a tool head's fields.
+	std::vector<PerHeadProcess::Source> m_head_sources;
+	std::set<std::string>               m_all_edited_keys;
+	::CheckBox*		m_legacy_support_check = nullptr;
 };
 
 class TabPrintModel : public TabPrint
@@ -594,6 +885,8 @@ private:
     void            add_filament_overrides_page();
     void            update_filament_overrides_page(const DynamicPrintConfig* printers_config);
 	void 			update_volumetric_flow_preset_hints();
+    // The variant index the variant switch shows, 0 without one.
+    unsigned int    selected_variant_index() const;
 
     std::map<std::string, ::CheckBox*> m_overrides_options;
 
@@ -616,23 +909,59 @@ public:
 
     const std::string&	get_custom_gcode(const t_config_option_key& opt_key) override;
     void				set_custom_gcode(const t_config_option_key& opt_key, const std::string& value) override;
+
+    // Snapmaker Orca: High Flow values for any filament (FilamentFlowColumns.hpp).
+    // The selector shows a High Flow entry, with or without its column.
+    bool        high_flow_selected() const;
+    // Adds the High Flow column as a copy of Standard and selects it; false when there is none to add.
+    bool        create_high_flow_column();
+    // The hint line under the selector and its button.
+    void        update_flow_hint();
+    void        on_flow_hint_button();
+    // The Save dialog's lines about the High Flow values; empty when the edit touches none.
+    wxString    high_flow_save_info() const;
+
+private:
+    // m_before_change of every option group but those of the Dependencies and Notes pages.
+    bool        before_flow_change(const std::string &key, int &index);
+    // The filament slot the tab was opened from sits on a High Flow extruder.
+    bool        slot_on_high_flow() const;
+    // Under a High Flow entry the lines shared by both columns are read-only (last pass of
+    // toggle_options); unlock_shared_lines() undoes it before the enable rules run again.
+    void        lock_shared_lines();
+    void        unlock_shared_lines();
+    // The name of a per-column setting in the hint: its line and, on a line of several fields, the
+    // field ("Textured PEI Plate (First layer)").
+    wxString    flow_hint_label(const std::string &key) const;
+
+    enum class FlowHintAction { None, Create, ApplyToHighFlow };
+    FlowHintAction                   m_flow_hint_action { FlowHintAction::None };
+    std::vector<std::string>         m_flow_hint_keys;
+    std::vector<std::pair<std::weak_ptr<ConfigOptionsGroup>, std::string>> m_locked_fields;
 };
+
+class IMEXModesCtrl;
 
 class TabPrinter : public Tab
 {
 private:
-	bool		m_use_silent_mode = false;
 	void		append_option_line(ConfigOptionsGroupShp optgroup, const std::string opt_key, const std::string& label_path = "");
-	bool		m_rebuild_kinematics_page = false;
 	void        update_input_shaper_menu(GCodeFlavor flavor);
 
-	ogStaticText*	m_fff_print_host_upload_description_line {nullptr};
-	ogStaticText*	m_sla_print_host_upload_description_line {nullptr};
+	// R8: track the belt->non-belt transition so update_fff() only clears the belt-derived
+	// build_plate_tilt on a genuine in-place belt-off toggle, never on a manual tilt or a
+	// preset switch. m_belt_synced_tilt_{x,y} hold the exact values belt-sync last wrote.
+	bool		m_was_belt_printer = false;
+	double		m_belt_synced_tilt_x = 0.;
+	double		m_belt_synced_tilt_y = 0.;
 
     std::vector<PageShp>			m_pages_fff;
     std::vector<PageShp>			m_pages_sla;
 
-    wxBoxSizer*         m_presets_sizer                 {nullptr};
+	// Snapmaker Orca: the flow combo of the Extruder page while that page is built.
+	::ComboBox*		m_nozzle_flow_combo = nullptr;
+
+    IMEXModesCtrl*      m_imex_modes_ctrl               {nullptr};
 public:
 	ScalableButton*	m_reset_to_filament_color = nullptr;
 
@@ -664,20 +993,48 @@ public:
     void        update_pages(); // update m_pages according to printer technology
 	void        on_gcode_flavor_changed();
 	void		extruders_count_changed(size_t extruders_count);
+	// What a change of the Extruders field (Multimaterial page) does: the count, then the options list, the dirty
+	// marks and the variant switches that follow it.
+	void		change_extruders_count(size_t extruders_count);
 	PageShp		build_kinematics_page();
 	void		build_unregular_pages(bool from_initial_build = false);
 	void		on_preset_loaded() override;
+	bool		fix_min_layer_heights();
 	void		init_options_list() override;
 	void		msw_rescale() override;
 	bool 		supports_printer_technology(const PrinterTechnology /* tech */) const override { return true; }
 
 	void		set_extruder_volume_type(int extruder_id, NozzleVolumeType type);
+	// Snapmaker Orca: the "Nozzle flow" line of the Extruder page (selected extruder). It edits the project's
+	// "nozzle_volume_type" (no key of the printer preset), so it is a widget, kept in step with
+	// the Flow row of the sidebar by update_nozzle_flow_lines().
+	wxSizer*	create_nozzle_flow_widget(wxWindow* parent);
+	void		update_nozzle_flow_lines(bool refresh_page = true);
 	void		on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	wxSizer*	create_bed_shape_widget(wxWindow* parent);
 	void		cache_extruder_cnt(const DynamicPrintConfig* config = nullptr);
 	bool		apply_extruder_cnt_from_cache();
 	void		refresh_printer_agent_dropdown() const;
+
+	// Orca: a single "Extruder" page for all extruders. Its controls are created once (index 0) and
+	// switch_excluder() re-targets them to the extruder selected on m_extruder_switch.
+	Page*		extruder_page() const;
+	// Config index an "Extruder" page field (e.g. "retraction_length#0") currently edits, -1 if not on that page.
+	int			extruder_page_data_index(const std::string& field_id) const;
+	// Config index of an extruder's per-variant options (Retraction, Z-Hop, ...): its variant column
+	// for the nozzle selected on the switch, or the extruder index on a printer without variants.
+	int			extruder_variant_index(int extruder);
+	// After the config was restored (roll back): follow its extruder count, if it differs.
+	void		sync_extruders_count();
+	// Search jump to "Extruder N" / "key#N": selects extruder N on the switch, then activates the
+	// page's own field on the "Extruder" page.
+	void		activate_option(const std::string& opt_key, const wxString& category) override;
+
+protected:
+	// Orca: values of extruders added by raising the extruder count have no saved / system value to
+	// revert to; the change is shown on "extruders_count", not on each of their parameters.
+	void		update_custom_dirty(std::vector<std::string> &dirty_options, std::vector<std::string> &nonsys_options) override;
 };
 
 class TabSLAMaterial : public Tab

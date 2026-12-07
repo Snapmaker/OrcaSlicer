@@ -1,29 +1,54 @@
 #include "GCodeReader.hpp"
+#include <Shiny/ShinyMacros.h>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/cstdio.hpp>
+#include <boost/format.hpp>
+#include <cassert>
+#include <cstddef>
+#include <cstdio>
+#include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iomanip>
+#include "PrintConfig.hpp"
 #include "Utils.hpp"
 
 #include "LocalesUtils.hpp"
+#include "libslic3r.h"
 
 #include <Shiny/Shiny.h>
 #include <fast_float/fast_float.h>
+#include <memory>
+#include <utility>
+#include <vector>
+#include <string_view>
+#include <sstream>
+#include "Config.hpp"
 
 namespace Slic3r {
 
+const GCodeConfig& GCodeReader::default_config()
+{
+    static const GCodeConfig config;
+    return config;
+}
+
 void GCodeReader::apply_config(const GCodeConfig &config)
 {
-    m_config = config;
+    m_config                   = std::make_shared<const GCodeConfig>(config);
+    m_use_relative_e_distances = config.use_relative_e_distances.value;
 }
 
 void GCodeReader::apply_config(const DynamicPrintConfig &config)
 {
-    m_config.apply(config, true);
+    auto applied = std::make_shared<GCodeConfig>(m_config ? *m_config : default_config());
+    applied->apply(config, true);
+    m_use_relative_e_distances = applied->use_relative_e_distances.value;
+    m_config                   = std::move(applied);
 }
 
 const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, GCodeLine &gline, std::pair<const char*, const char*> &command)
@@ -71,7 +96,7 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
                 if (pend != c && is_end_of_word(*pend)) {
                     // The axis value has been parsed correctly.
                     if (axis != UNKNOWN_AXIS)
-	                    gline.m_axis[int(axis)] = float(v);
+	                    gline.m_axis[int(axis)] = v;
                     gline.m_mask |= 1 << int(axis);
                     c = pend;
                 } else
@@ -83,7 +108,7 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
         }
     }
     
-    if (gline.has(E) && m_config.use_relative_e_distances)
+    if (gline.has(E) && m_use_relative_e_distances)
         m_position[E] = 0;
 
     // Skip the rest of the line.
@@ -112,12 +137,29 @@ void GCodeReader::update_coordinates(GCodeLine &gline, std::pair<const char*, co
     PROFILE_FUNC();
     if (*command.first == 'G') {
         int cmd_len = int(command.second - command.first);
+        if (cmd_len == 3 && command.first[1] == '9') {
+            if (command.first[2] == '0') {
+                // G90: absolute XYZ mode
+                m_relative_xyz = false;
+                return;
+            } else if (command.first[2] == '1') {
+                // G91: relative XYZ mode
+                m_relative_xyz = true;
+                return;
+            }
+        }
         //BBS: add support of G2 and G3
         if ((cmd_len == 2 && (command.first[1] == '0' || command.first[1] == '1' || command.first[1] == '2' || command.first[1] == '3')) ||
             (cmd_len == 3 &&  command.first[1] == '9' && command.first[2] == '2')) {
+            const bool is_g92 = (cmd_len == 3 && command.first[1] == '9' && command.first[2] == '2');
             for (size_t i = 0; i < NUM_AXES; ++ i)
-                if (gline.has(Axis(i)))
-                    m_position[i] = gline.value(Axis(i));
+                if (gline.has(Axis(i))) {
+                    // In G91 mode G0/G1/G2/G3 X/Y/Z values are increments; G92 always sets the position.
+                    if (m_relative_xyz && !is_g92 && i <= Z)
+                        m_position[i] += gline.value(Axis(i));
+                    else
+                        m_position[i] = gline.value(Axis(i));
+                }
         }
     }
 }

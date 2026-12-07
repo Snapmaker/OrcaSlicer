@@ -1,16 +1,27 @@
 #include "BoundingBox.hpp"
 #include "ExPolygon.hpp"
-#include "Exception.hpp"
 #include "Geometry/MedialAxis.hpp"
+#include "Point.hpp"
+#include "MultiPoint.hpp"
 #include "Polygon.hpp"
 #include "Line.hpp"
 #include "ClipperUtils.hpp"
-#include "SVG.hpp"
+#include "Polyline.hpp"
+#include "libslic3r.h"
 #include <algorithm>
 #include <cassert>
+#include <limits>
+#include <cstddef>
+#include <cmath>
+#include <cstdlib>
 #include <list>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
+
+// From Brim.cpp — used by map_moment_to_expansion.
+extern bool compSecondMoment(const ExPolygons& expolys, double& smExpolysX, double& smExpolysY);
 
 void ExPolygon::scale(double factor)
 {
@@ -83,6 +94,22 @@ bool ExPolygon::contains(const Polyline &polyline) const
     bbox2.inflated(1);
     if (!bbox1.overlap(bbox2))
         return false;
+
+    // A polyline reaching further than SCALED_EPSILON out of the bounding box of all the outlines runs
+    // outside of them all there, which the difference keeps: no need to compute it. This does not hold for
+    // a polyline of a single point, which the difference drops.
+    if (bbox2.min != bbox2.max) {
+        auto reaches_out = [&bbox2](BoundingBox outlines) {
+            outlines.offset(SCALED_EPSILON);
+            return !outlines.contains(bbox2.min) || !outlines.contains(bbox2.max);
+        };
+        if (reaches_out(bbox1)) {
+            for (const Polygon &hole : this->holes)
+                bbox1.merge(get_extents(hole));
+            if (reaches_out(bbox1))
+                return false;
+        }
+    }
 
     return diff_pl(polyline, *this).empty();
 }
@@ -546,6 +573,76 @@ void keep_largest_contour_only(ExPolygons &polygons)
 	    polygons.clear();
 	    polygons.emplace_back(std::move(p));
 	}
+}
+
+// Split an expolygon with holes into up to 4 sub-expolygons along the centroid of the largest hole.
+// Ported from Bambu 976b5062c.
+ExPolygons ExPolygon::split_expoly_with_holes(coord_t gap_width, const ExPolygons& collision) const
+{
+    ExPolygons sub_overhangs;
+    Polygon    max_hole;
+    coordf_t   max_area = 0;
+    bool       is_collided = false;
+    for (const auto &hole : this->holes) {
+        if (!is_collided && Slic3r::overlaps({ExPolygon(hole)}, collision)) {
+            max_area = abs(hole.area());
+            max_hole = hole;
+            is_collided = true;
+        } else if (is_collided && Slic3r::overlaps({ExPolygon(hole)}, collision) && abs(hole.area()) > max_area) {
+            max_area = abs(hole.area());
+            max_hole = hole;
+        } else if (!is_collided && !Slic3r::overlaps({ExPolygon(hole)}, collision) && abs(hole.area()) > max_area) {
+            max_area = abs(hole.area());
+            max_hole = hole;
+        }
+    }
+    Point cent;
+    if (max_hole.size() > 0) {
+        BoundingBox overhang_bbx = get_extents(*this);
+        cent = max_hole.centroid();
+
+        // Quadrant 1: bottom-left of centroid
+        Point q1_min(overhang_bbx.min(0), overhang_bbx.min(1));
+        Point q1_max(cent.x() - gap_width, cent.y() - gap_width);
+        append(sub_overhangs, intersection_ex(ExPolygon(BoundingBox(q1_min, q1_max).polygon()), *this));
+
+        // Quadrant 2: top-right of centroid
+        Point q2_min(cent.x() + gap_width, cent.y() + gap_width);
+        Point q2_max(overhang_bbx.max(0), overhang_bbx.max(1));
+        append(sub_overhangs, intersection_ex(ExPolygon(BoundingBox(q2_min, q2_max).polygon()), *this));
+
+        // Quadrant 3: top-left of centroid
+        Point q3_min(overhang_bbx.min(0), cent.y() + gap_width);
+        Point q3_max(cent.x() - gap_width, overhang_bbx.max(1));
+        append(sub_overhangs, intersection_ex(ExPolygon(BoundingBox(q3_min, q3_max).polygon()), *this));
+
+        // Quadrant 4: bottom-right of centroid
+        Point q4_min(cent.x() + gap_width, overhang_bbx.min(1));
+        Point q4_max(overhang_bbx.max(0), cent.y() - gap_width);
+        append(sub_overhangs, intersection_ex(ExPolygon(BoundingBox(q4_min, q4_max).polygon()), *this));
+    }
+    return sub_overhangs;
+}
+
+double ExPolygon::map_moment_to_expansion(double speed, double height) const
+{
+    if (height <= 0 || speed <= 0) return 0;
+    double Ixx = 0, Iyy = 0;
+    ExPolygons self = {*this};
+    compSecondMoment(self, Ixx, Iyy);
+    Ixx = Ixx * pow(SCALING_FACTOR, 4);
+    Iyy = Iyy * pow(SCALING_FACTOR, 4);
+
+    auto bbox = get_extents(*this);
+    const double &bboxX = bbox.size()(0);
+    const double &bboxY = bbox.size()(1);
+    double height_to_area = std::max(
+        height / Ixx * (bboxY * SCALING_FACTOR),
+        height / Iyy * (bboxX * SCALING_FACTOR)
+    ) * height / 1920;
+
+    double brim_width = height_to_area * speed;
+    return std::max(std::min(brim_width, 10.), 1.);
 }
 
 } // namespace Slic3r

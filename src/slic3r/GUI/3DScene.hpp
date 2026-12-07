@@ -9,6 +9,7 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/MeshLod.hpp"
 // BBS
 #include "libslic3r/ObjectID.hpp"
 
@@ -16,8 +17,18 @@
 #include "GLShader.hpp"
 #include "MeshUtils.hpp"
 
+#include <array>
+#include <cfloat>
+#include <cstddef>
+#include <cmath>
 #include <functional>
+#include <map>
+#include "libslic3r/BoundingBox.hpp"
+#include <memory>
 #include <optional>
+#include <vector>
+#include <string>
+#include <utility>
 
 #ifndef NDEBUG
 #define HAS_GLSAFE
@@ -40,8 +51,8 @@ extern Slic3r::ColorRGBA              adjust_color_for_rendering(const Slic3r::C
 
 namespace Slic3r {
 namespace GUI {
-    class Size;
-    class Camera;
+    struct Camera;
+    class MeshLod;
 }
 
 class SLAPrintObject;
@@ -61,7 +72,7 @@ enum ModelInstanceEPrintVolumeState : unsigned char;
 using ModelObjectPtrs = std::vector<ModelObject*>;
 
 struct ObjectFilamentInfo {
-    ModelObject* object;
+    ModelObject* object { nullptr };
     std::map<int, int> manual_filaments; //manual mode: filament id -> extruder id can not be printed
 
     std::vector<int> auto_filaments; //auto mode: filaments in all extruder's outside area
@@ -94,6 +105,13 @@ public:
     static ColorRGBA SUPPORT_ENFORCER_COL;
     static ColorRGBA SUPPORT_BLOCKER_COL;
     static ColorRGBA MODEL_HIDDEN_COL;
+    // Precise Seam modifier colors
+    static ColorRGBA PRECISE_SEAM_CENTER_COL;
+    static ColorRGBA PRECISE_SEAM_LEFT_COL;
+    static ColorRGBA PRECISE_SEAM_RIGHT_COL;
+    static ColorRGBA PRECISE_SEAM_ENFORCED_COL;
+    static ColorRGBA PRECISE_SEAM_NEUTRAL_COL;
+    static ColorRGBA PRECISE_SEAM_BLOCKED_COL;
 
     static void update_render_colors();
     static void load_render_colors();
@@ -196,6 +214,8 @@ public:
 	    bool                visible : 1;
 	    // Whether or not this volume is active for rendering
 	    bool                is_active : 1;
+	    // Whether or not is_active was cleared because the other plates are hidden
+	    bool                on_hidden_plate : 1;
 	    // Whether or not to use this volume when applying zoom_to_volumes()
 	    bool                zoom_to_volumes : 1;
 	    // Wheter or not this volume is enabled for outside print volume detection in shader.
@@ -219,6 +239,10 @@ public:
         bool                force_neutral_color : 1;
         // Whether or not to force rendering of sinking contours
         bool                force_sinking_contours : 1;
+        // Orca: draw this volume with a positive depth bias (glPolygonOffset, pushed away from the
+        // camera), so on a surface it shares with another volume the other volume wins the depth
+        // test instead of z-fighting it
+        bool                depth_bias : 1;
         // Is render for picking
         bool                picking : 1;
         // slice error
@@ -229,6 +253,26 @@ public:
     EHoverState         	hover;
 
     GUI::GLModel            model;
+
+    // Snapmaker Orca: render LOD, the reduced models of this mesh, shared by its instances; null if
+    // none. MeshLodCache / MeshLodPool supersede upstream #737 / #844 (g_meshVolumesMap,
+    // SimplifyMesh() ...). Never set for GLWipeTowerVolume.
+    std::shared_ptr<GUI::MeshLod> m_lod;
+    // Written by GLVolumeCollection::update_lod() only, once per scene pass, and read by the
+    // colour pass (draw_model()) and the shadow pass (shadow_model()) of that scene pass, so the
+    // two always draw the same model.
+    LodLevel                m_lod_level{ LodLevel::High };
+    // The grant of one draw: true only inside GLVolumeCollection::render() of an opted-in
+    // collection, so every other caller (thumbnails, picking, ...) draws the full model.
+    bool                    m_lod_draw{ false };
+    // The model the current draw uses: a reduced one under the grant, never while picking, never
+    // for a ranged volume, and only once it is promoted; the full model otherwise.
+    GUI::GLModel&           draw_model();
+    // The same choice without the grant, for the shadow depth pass of GLCanvas3D, which follows
+    // update_lod() within the same scene pass.
+    GUI::GLModel&           shadow_model();
+    const GUI::GLModel&     shadow_model() const;
+
     // raycaster used for picking
     std::unique_ptr<GUI::MeshRaycaster> mesh_raycaster;
     // BBS
@@ -347,11 +391,19 @@ public:
 
     virtual void        render();
 
-    //BBS: add outline related logic and add virtual specifier
-    virtual void render_with_outline(const GUI::Size& cnv_size);
-
     //BBS: add simple render function for thumbnail
-    void simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light =false);
+    void simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light =false, bool ban_color_volume = false);
+    // Snapmaker Orca: whether simple_render() draws this volume from its painted (multi material
+    // segmentation) models. The one rule of simple_render() and of the render LOD, which keeps a
+    // painted volume at full detail. painted_volume receives the ModelVolume when true.
+    bool is_mmu_painted_for_render(const ModelObjectPtrs& model_objects, ModelVolume** painted_volume = nullptr) const;
+
+    /**
+     * @brief Renders the painted segment models with the picking color of this volume.
+     *
+     * Used by the picking pass so painted volumes never upload the unpainted full mesh.
+     */
+    void RenderMmuSegmentsForPicking();
 
     void                set_bounding_boxes_as_dirty() {
         m_transformed_bounding_box.reset();
@@ -381,10 +433,11 @@ class GLWipeTowerVolume : public GLVolume {
 public:
     GLWipeTowerVolume(const std::vector<ColorRGBA>& colors);
     void render() override;
-    void render_with_outline(const GUI::Size& cnv_size) override { render(); }
 
     std::vector<GUI::GLModel> model_per_colors;
     bool                              IsTransparent();
+    const std::vector<ColorRGBA>&     colors() const { return m_colors; }
+    std::vector<ColorRGBA>&           colors() { return m_colors; }
 
 private:
     std::vector<ColorRGBA> m_colors;
@@ -444,9 +497,27 @@ private:
 
     Slope m_slope;
     bool m_show_sinking_contours = false;
+    // Snapmaker Orca: render LOD is opt-in per collection. The collections of the command line
+    // slicer, of the calibration helpers and of the thumbnails never opt in.
+    bool m_lod_enabled{ false };
+    // Volumes per LodLevel as decided by the last update_lod().
+    std::array<unsigned, 3> m_lod_stats{};
+    // When update_lod() submits the jobs of its volumes again that ended worth a retry.
+    LodRetryTimer m_lod_retry;
 
 public:
     GLVolumePtrs volumes;
+
+    void set_lod_enabled(bool enabled) { m_lod_enabled = enabled; }
+    bool lod_enabled() const { return m_lod_enabled; }
+    // Snapmaker Orca: sets every volume's level, once per scene pass before drawing; takes over
+    // finished models (<= 500k faces, at least one mesh per call) and resubmits failed jobs. Full
+    // detail if !allowed or a volume reaches above pin_above_z; pixel_scale is the HiDPI factor.
+    void update_lod(const GUI::Camera& camera, bool allowed, float pixel_scale, double pin_above_z = DBL_MAX);
+    const std::array<unsigned, 3>& lod_stats() const { return m_lod_stats; }
+    // Snapmaker Orca: drops all reduced models (jobs cancelled, unshared buffers freed); needs a
+    // current OpenGL context. For collections not rebuilt when LOD is turned off (preview shells).
+    void release_lod();
 
     GLVolumeCollection() {
         set_default_slope_normal_z();
@@ -493,7 +564,6 @@ public:
 
     float get_selection_support_normal_z() const;
     // Render the volumes by OpenGL.
-    //BBS: add outline drawing logic
     // Snapmaker: the camera is optional; when supplied the renderer additionally performs CPU
     // frustum culling. Pass nullptr (or use the matrix-only overload below) when the caller
     // renders through a matrix pair that does not belong to the plater camera (thumbnails, ...).
@@ -501,12 +571,13 @@ public:
                 bool                                  disable_cullface,
                 const Transform3d &                   view_matrix,
                 const Transform3d&                    projection_matrix,
-                const GUI::Size&                      cnv_size,
                 std::function<bool(const GLVolume &)> filter_func   = std::function<bool(const GLVolume &)>(),
                 bool                                  partly_inside_enable =true,
                 // Per-extruder printable heights (extruder_printable_height); null / size<=1
                 // leaves the shader's extruder_printable_heights flag at 0.0 (single-extruder = inert).
                 std::vector<double> *                 printable_heights = nullptr,
+                // Collects the selected volumes drawn, marked in the stencil for SelectionOutline.
+                std::vector<GLVolume*> *              outlined_volumes = nullptr,
                 // Snapmaker: when non-null, volumes outside the camera frustum are skipped.
                 const GUI::Camera *                   camera = nullptr
            ) const;
@@ -515,13 +586,14 @@ public:
     void render(ERenderType                           type,
                 bool                                  disable_cullface,
                 const GUI::Camera&                    camera,
-                const GUI::Size&                      cnv_size,
                 std::function<bool(const GLVolume &)> filter_func   = std::function<bool(const GLVolume &)>(),
                 bool                                  partly_inside_enable =true,
-                std::vector<double> *                 printable_heights = nullptr
+                std::vector<double> *                 printable_heights = nullptr,
+                std::vector<GLVolume*> *              outlined_volumes = nullptr
            ) const;
 
     // Clear the geometry
+    // LOD: GLVolume::m_lod is a shared_ptr; upstream's release_volume() (#737/#844) is deliberately not ported.
     void clear() { for (auto *v : volumes) delete v; volumes.clear(); }
 
     bool empty() const { return volumes.empty(); }
@@ -552,6 +624,8 @@ public:
     void set_slope_normal_z(float normal_z) { m_slope.normal_z = normal_z; }
     void set_default_slope_normal_z() { m_slope.normal_z = -::cos(Geometry::deg2rad(90.0f - 45.0f)); }
     void set_show_sinking_contours(bool show) { m_show_sinking_contours = show; }
+    /** @brief Returns whether sinking-contour rendering is enabled for this collection. */
+    bool IsShowingSinkingContours() const { return m_show_sinking_contours; }
 
     // returns true if all the volumes are completely contained in the print volume
     // returns the containment state in the given out_state, if non-null

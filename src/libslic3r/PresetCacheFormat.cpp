@@ -1,9 +1,20 @@
 #include "libslic3r/PresetCacheFormat.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <cereal/archives/binary.hpp>
+#include <cstddef>
+#include <cereal/details/helpers.hpp>
+#include <cereal/cereal.hpp>
+#include <ios>
+#include <exception>
+#include <boost/filesystem/operations.hpp>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include <boost/crc.hpp>
@@ -14,7 +25,12 @@
 #include <boost/nowide/fstream.hpp>
 #include <cereal/types/map.hpp>
 #include <cereal/types/set.hpp>
+#include <vector>
 
+#include "Config.hpp"
+#include "PrintConfig.hpp"
+#include "Semver.hpp"
+#include "Preset.hpp"
 #include "libslic3r/Utils.hpp"
 
 namespace Slic3r {
@@ -65,6 +81,25 @@ void CacheDictionary::collect(const DynamicPrintConfig& config)
     }
 }
 
+void CacheDictionary::collect_schema(const ConfigDef& schema)
+{
+    for (const auto& kvp : schema.options)
+        if (m_key_index.try_emplace(kvp.first, uint16_t(m_keys.size())).second) {
+            m_keys.push_back(kvp.first);
+            m_types.push_back(uint16_t(kvp.second.type));
+        }
+}
+
+bool CacheDictionary::covers(const ConfigDef& schema) const
+{
+    for (const auto& kvp : schema.options) {
+        auto it = m_key_index.find(kvp.first);
+        if (it == m_key_index.end() || m_types[it->second] != uint16_t(kvp.second.type))
+            return false;
+    }
+    return true;
+}
+
 uint16_t CacheDictionary::key_index(const t_config_option_key& key) const
 {
     auto it = m_key_index.find(key);
@@ -101,9 +136,11 @@ void CacheDictionary::load(cereal::BinaryInputArchive& ar)
         throw std::runtime_error("preset cache: dictionary is missing its unnamed-enum slot");
     // Resolved once per file: every option read after this is a vector index.
     m_defs.resize(m_keys.size());
+    m_reported.assign(m_keys.size(), char(0));
+    m_key_index.clear();
     for (size_t i = 0; i < m_keys.size(); ++ i) {
-        const ConfigOptionDef* def = print_config_def.get(m_keys[i]);
-        m_defs[i] = (def != nullptr && uint16_t(def->type) == m_types[i]) ? def : nullptr;
+        m_defs[i] = print_config_def.get(m_keys[i]);
+        m_key_index.try_emplace(m_keys[i], uint16_t(i));   // for covers()
     }
 }
 
@@ -122,10 +159,14 @@ static void save_enum_option(cereal::BinaryOutputArchive& ar, const ConfigOption
     }
 }
 
-// `config` may be null, in which case the option is read and dropped.
+// `config` may be null, in which case the option is read and dropped. With
+// `text` given, the value is also returned as the text a JSON profile would
+// carry — the names, comma-separated for a vector, with an int the writer
+// could not name as a number or "nil" — for read_config to place a key this
+// build types differently through handle_legacy.
 static void load_enum_option(cereal::BinaryInputArchive& ar, ConfigOptionType type,
                              const ConfigOptionDef* def, DynamicPrintConfig* config,
-                             const CacheDictionary& dict)
+                             const CacheDictionary& dict, std::string* text = nullptr)
 {
     uint32_t cnt = 0;
     ar(cnt);
@@ -135,32 +176,38 @@ static void load_enum_option(cereal::BinaryInputArchive& ar, ConfigOptionType ty
     // whatever follows this option still loads.
     bool usable = def != nullptr && config != nullptr;
     std::vector<int> values;
-    values.reserve(cnt);
+    if (usable)
+        values.reserve(cnt);
     for (uint32_t i = 0; i < cnt; ++ i) {
         uint16_t idx = 0;
         ar(idx);
         if (! dict.valid_enum_index(idx))
             throw std::runtime_error("preset cache: enum value index past the end of the dictionary");
-        if (idx == CacheDictionary::ENUM_UNNAMED) {
-            // An int the writer could not name — a nil, or an option whose
-            // definition carried no enum_keys_map. It travels verbatim.
-            int32_t raw = 0;
+        // An int the writer could not name — a nil, or an option whose
+        // definition carried no enum_keys_map — follows its index verbatim.
+        int32_t raw = 0;
+        if (idx == CacheDictionary::ENUM_UNNAMED)
             ar(raw);
-            values.push_back(int(raw));
-            continue;
-        }
-        if (! usable)
-            continue;             // the index above was this element's whole payload
-        if (def->enum_keys_map == nullptr) {
-            usable = false;       // this build no longer maps this option's names
-            continue;
-        }
-        const auto it = def->enum_keys_map->find(dict.enum_name_at(idx));
-        if (it == def->enum_keys_map->end()) {
+        if (usable) {
+            if (idx == CacheDictionary::ENUM_UNNAMED) {
+                values.push_back(int(raw));
+                continue;
+            }
+            const auto it = def->enum_keys_map == nullptr ? def->enum_keys_map->end() : def->enum_keys_map->find(dict.enum_name_at(idx));
+            if (def->enum_keys_map != nullptr && it != def->enum_keys_map->end()) {
+                values.push_back(it->second);
+                continue;
+            }
             usable = false;       // a value this build dropped: the option goes with it
-            continue;
         }
-        values.push_back(it->second);
+        if (text != nullptr) {
+            if (! text->empty())
+                *text += ',';
+            if (idx != CacheDictionary::ENUM_UNNAMED)
+                *text += dict.enum_name_at(idx);
+            else
+                *text += raw == ConfigOptionIntsNullable::nil_value() ? std::string("nil") : std::to_string(raw);
+        }
     }
     if (! usable)
         return;
@@ -193,6 +240,41 @@ void save_config(cereal::BinaryOutputArchive& ar, const DynamicPrintConfig& conf
     }
 }
 
+// The nullable form of a vector type reads the same bytes as the plain form
+// and serializes a nil entry as "nil", which a nullable option parses back.
+static bool has_nullable_form(ConfigOptionType type)
+{
+    return type == coFloats || type == coInts || type == coPercents || type == coBools || type == coFloatsOrPercents;
+}
+
+// Place the value of a key this build types differently from the writer, the
+// way a JSON profile's text is placed: handle_legacy maps the old spelling (a
+// bool's 1 onto an enum's enabled) and a bool or enum that still does not
+// parse is substituted, silently as for a system preset. The parse goes
+// through a scratch config: set_deserialize_raw creates an option before
+// parsing into it, so a failed parse must leave nothing behind, and the
+// placing of one key must not take the whole cache down.
+static void set_from_text(DynamicPrintConfig& config, const CacheDictionary& dict, uint16_t idx,
+                          const std::string& text, ConfigSubstitutionContext& substitutions)
+{
+    const std::string& key = dict.key_at(idx);
+    DynamicPrintConfig parsed;
+    bool placed = false;
+    try {
+        placed = parsed.set_deserialize_nothrow(key, text, substitutions);
+    } catch (const std::exception&) {
+        placed = false;
+    }
+    if (placed) {
+        config.apply(parsed);
+        return;
+    }
+    if (dict.first_report(idx))
+        // The key and the types only: the value may be a G-code template.
+        BOOST_LOG_TRIVIAL(warning) << "preset cache: dropped " << key << ", written as type " << int(dict.type_at(idx))
+                                   << ", which this build cannot read as type " << int(dict.def_at(idx)->type);
+}
+
 // `config` null means: read everything, keep nothing.
 static void read_config(cereal::BinaryInputArchive& ar, DynamicPrintConfig* config, const CacheDictionary& dict)
 {
@@ -200,26 +282,42 @@ static void read_config(cereal::BinaryInputArchive& ar, DynamicPrintConfig* conf
     ar(cnt);
     if (config != nullptr)
         config->clear();
-    // Reused across the loop: constructing a ConfigOptionDef per dropped option
-    // would allocate its strings and vectors for nothing.
+    // Reused across the loop: constructing a ConfigOptionDef per option read by
+    // the writer's type would allocate its strings and vectors for nothing.
     ConfigOptionDef scratch;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
     for (uint32_t i = 0; i < cnt; ++ i) {
         uint16_t idx = 0;
         ar(idx);
         if (! dict.valid_key_index(idx))
             throw std::runtime_error("preset cache: option index past the end of the dictionary");
-        const ConfigOptionType type = dict.type_at(idx);
-        const ConfigOptionDef* def  = dict.def_at(idx);
+        const ConfigOptionType type       = dict.type_at(idx);
+        const ConfigOptionDef* def        = dict.def_at(idx);
+        const bool             as_written = def != nullptr && def->type == type;
+        // Built from the bytes where this build defines the key as written.
+        // Otherwise read by the type the writer recorded: dropped where this
+        // build has no such key, the same outcome a JSON profile gets, and
+        // placed from its text, as a JSON profile's value is, where it has the
+        // key under another type.
+        const bool   retyped  = def != nullptr && ! as_written && config != nullptr;
+        std::string  text;
+        std::string* text_out = retyped ? &text : nullptr;
         if (type == coEnum || type == coEnums) {
-            load_enum_option(ar, type, def, config, dict);
-        } else if (def != nullptr && config != nullptr) {
+            load_enum_option(ar, type, as_written ? def : nullptr, config, dict, text_out);
+            if (! retyped)
+                continue;
+        } else if (as_written && config != nullptr) {
             config->set_key_value(def->opt_key, def->load_option_from_archive(ar));
+            continue;
         } else {
-            // Read by the type the writer recorded, then drop: the same outcome
-            // a JSON profile gets for an option this build no longer has.
-            scratch.type = type;
-            std::unique_ptr<ConfigOption> discard(scratch.load_option_from_archive(ar));
+            scratch.type     = type;
+            scratch.nullable = has_nullable_form(type);
+            std::unique_ptr<ConfigOption> value(scratch.load_option_from_archive(ar));
+            if (! retyped)
+                continue;
+            text = value->serialize();
         }
+        set_from_text(*config, dict, idx, text, substitutions);
     }
 }
 
@@ -254,7 +352,7 @@ constexpr uint32_t CACHE_MAGIC   = 0x4F52435A; // "ORCZ"
 // save_entries below), or a change to the cache's own layout or the
 // meaning of its stamps. Option-schema drift is NOT such a change — the
 // dictionary handles it, which is why this no longer moves every release.
-constexpr uint32_t CACHE_VERSION = 1;
+constexpr uint32_t CACHE_VERSION = 2;
 
 // A stamp-string read that refuses an absurd length before allocating anything.
 // The stamps are read from files named from the outside (peek_version is
@@ -325,7 +423,7 @@ void visit_entry(Archive& ar, Entry& e, ConfigFn&& config)
 {
     ar(e.name, e.sub_path);
     config();
-    ar(e.inherits, e.description, e.instantiation, e.setting_id, e.filament_id, e.renamed_from);
+    ar(e.inherits, e.includes, e.description, e.instantiation, e.setting_id, e.filament_id, e.renamed_from);
 }
 
 // The count comes from a file that has already passed magic and CRC, but a
@@ -400,46 +498,24 @@ bool write_cache_blob(const std::string& path, const std::string& blob)
 {
     boost::crc_32_type crc;
     crc.process_bytes(blob.data(), blob.size());
-    // Written beside the target and moved into place, as AppConfig::save does:
-    // a cache is truncated and rewritten in full, so a write that dies partway
-    // would otherwise leave a header claiming more body than the file holds.
-    // The PID suffix also keeps two instances writing the same vendor from
-    // interleaving.
-    const std::string tmp_path = path + "." + std::to_string(get_current_pid()) + ".tmp";
+    // Written beside the target and moved into place: a cache is truncated and
+    // rewritten in full, so a write that dies partway would otherwise leave a
+    // header claiming more body than the file holds.
     try {
         boost::filesystem::create_directories(boost::filesystem::path(path).parent_path());
-        {
-            boost::nowide::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
-            if (!ofs.is_open()) {
-                BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: cannot open for writing: " << tmp_path;
-                return false;
-            }
-            CacheFileHeader fhdr;
-            fhdr.magic     = CACHE_MAGIC;
-            fhdr.version   = CACHE_VERSION;
-            fhdr.data_size = static_cast<uint64_t>(blob.size());
-            fhdr.crc32     = crc.checksum();
-            ofs.write(reinterpret_cast<const char*>(&fhdr), sizeof(fhdr));
-            ofs.write(blob.data(), static_cast<std::streamsize>(blob.size()));
-            ofs.close();   // flush; close() raises failbit on error
-            if (! ofs.good()) {
-                BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: write failed (" << tmp_path << ")";
-                boost::system::error_code ec;
-                boost::filesystem::remove(tmp_path, ec);
-                return false;
-            }
-        }
-        if (const std::error_code ec = rename_file(tmp_path, path)) {
-            BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: could not move " << tmp_path << " into place: " << ec.message();
-            boost::system::error_code rm;
-            boost::filesystem::remove(tmp_path, rm);
+        CacheFileHeader fhdr;
+        fhdr.magic     = CACHE_MAGIC;
+        fhdr.version   = CACHE_VERSION;
+        fhdr.data_size = static_cast<uint64_t>(blob.size());
+        fhdr.crc32     = crc.checksum();
+        const std::string_view header(reinterpret_cast<const char*>(&fhdr), sizeof(fhdr));
+        if (const std::error_code ec = write_file_atomically(path, { header, std::string_view(blob) }, /*binary=*/true)) {
+            BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: write failed (" << path << "): " << ec.message();
             return false;
         }
         return true;
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: write failed (" << path << "): " << e.what();
-        boost::system::error_code ec;
-        boost::filesystem::remove(tmp_path, ec);
         return false;
     }
 }
@@ -448,15 +524,18 @@ bool write_cache_blob(const std::string& path, const std::string& blob)
 
 // static
 bool VendorCacheFile::save(const std::string& path, const std::string& vendor_name,
-                           const std::string& vendor_version, const VendorCacheData& data)
+                           const std::string& vendor_version, const VendorCacheData& data,
+                           const ConfigDef* schema)
 {
     try {
         // Collected before anything is written: the dictionary sits ahead of the
-        // entries so a reader resolves it once and then indexes.
+        // entries so a reader resolves it once and then indexes. The writer's whole
+        // option schema goes in with the used keys (see collect_schema).
         CacheDictionary dict;
         for (const std::vector<CachedPreset>* entries : { &data.process_entries, &data.filament_entries, &data.machine_entries })
             for (const CachedPreset& e : *entries)
                 dict.collect(e.config_src);
+        dict.collect_schema(schema != nullptr ? *schema : print_config_def);
 
         std::ostringstream body(std::ios::binary);
         {
@@ -477,9 +556,11 @@ bool VendorCacheFile::save(const std::string& path, const std::string& vendor_na
     }
 }
 
-// static
-bool VendorCacheFile::load(const std::string& path, const std::string& expected_vendor_name,
-                           const Semver& expected_vendor_version, VendorCacheData& data)
+// Reads a cache through its vendor profiles under the checks load() documents, then
+// calls read_rest on the archive.
+template<class ReadRest>
+static bool read_cache_up_to_presets(const std::string& path, const std::string& expected_vendor_name,
+                                     const Semver& expected_vendor_version, VendorMap& vendors, ReadRest&& read_rest)
 {
     std::string blob;
     if (! read_cache_blob(path, blob))
@@ -494,18 +575,48 @@ bool VendorCacheFile::load(const std::string& path, const std::string& expected_
             return false;
         CacheDictionary dict;
         dict.load(ar);
-        ar(data.vendors);
-        load_entries(ar, data.process_entries, dict);
-        load_entries(ar, data.filament_entries, dict);
-        load_entries(ar, data.machine_entries, dict);
-        ar(data.parse_errors);
-        if (data.vendors.find(expected_vendor_name) == data.vendors.end())
+        if (! dict.covers(print_config_def)) {
+            // Written by a build that lacked options of this one: the vendor's values
+            // of those options are not in it. A miss, so the vendor is parsed from its
+            // JSONs (and cached afresh) where they are installed beside the cache.
+            BOOST_LOG_TRIVIAL(info) << "VendorCacheFile: vendor cache " << path
+                                    << " was written by a build without every option of this one; not served";
+            return false;
+        }
+        ar(vendors);
+        read_rest(ar, dict);
+        if (vendors.find(expected_vendor_name) == vendors.end())
             throw std::runtime_error("vendor cache does not carry its own vendor profile");
         return true;
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(warning) << "VendorCacheFile: rejecting vendor cache " << path << ": " << e.what();
         return false;
     }
+}
+
+// static
+bool VendorCacheFile::load(const std::string& path, const std::string& expected_vendor_name,
+                           const Semver& expected_vendor_version, VendorCacheData& data)
+{
+    return read_cache_up_to_presets(path, expected_vendor_name, expected_vendor_version, data.vendors,
+        [&data](cereal::BinaryInputArchive& ar, const CacheDictionary& dict) {
+            load_entries(ar, data.process_entries, dict);
+            load_entries(ar, data.filament_entries, dict);
+            load_entries(ar, data.machine_entries, dict);
+            ar(data.parse_errors);
+        });
+}
+
+// static
+bool VendorCacheFile::load_vendor_profile(const std::string& path, const std::string& expected_vendor_name,
+                                          const Semver& expected_vendor_version, VendorProfile& vendor)
+{
+    VendorMap vendors;
+    if (! read_cache_up_to_presets(path, expected_vendor_name, expected_vendor_version, vendors,
+                                   [](cereal::BinaryInputArchive&, const CacheDictionary&) {}))
+        return false;
+    vendor = std::move(vendors.find(expected_vendor_name)->second);
+    return true;
 }
 
 // static
@@ -541,15 +652,38 @@ Semver VendorCacheFile::usable_version(const std::string& path, const std::strin
         boost::iostreams::stream<boost::iostreams::array_source> body(blob.data(), blob.size());
         cereal::BinaryInputArchive ar(body);
         const auto ver = Semver::parse(read_cache_stamps(ar, expected_vendor_name));
-        return ver ? *ver : Semver::invalid();
+        if (! ver)
+            return Semver::invalid();
+        CacheDictionary dict;
+        dict.load(ar);
+        return dict.covers(print_config_def) ? *ver : Semver::invalid();
     } catch (const std::exception&) {
         return Semver::invalid();
     }
 }
 
 // static
+bool VendorCacheFile::lacks_options_of_this_build(const std::string& path, const std::string& expected_vendor_name)
+{
+    std::string blob;
+    if (! read_cache_blob(path, blob))
+        return false;
+    try {
+        boost::iostreams::stream<boost::iostreams::array_source> body(blob.data(), blob.size());
+        cereal::BinaryInputArchive ar(body);
+        if (read_cache_stamps(ar, expected_vendor_name).empty())
+            return false;
+        CacheDictionary dict;
+        dict.load(ar);
+        return ! dict.covers(print_config_def);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// static
 bool VendorCacheFile::carries_preset(const std::string& path, const std::string& vendor_name,
-                                     Preset::Type type, const std::string& preset_name)
+                                     Preset::Type type, const std::string& preset_name, bool renamed)
 {
     std::string blob;
     if (! read_cache_blob(path, blob))
@@ -561,9 +695,11 @@ bool VendorCacheFile::carries_preset(const std::string& path, const std::string&
             return false;
         CacheDictionary dict;
         dict.load(ar);
+        if (! dict.covers(print_config_def))
+            return false;   // not served, so it carries nothing this build can use
         VendorMap vendors;
         ar(vendors);
-        // Reused: every entry overwrites it, and only its name is ever looked at.
+        // Reused: every entry overwrites it, and only its names are ever looked at.
         CachedPreset entry;
         // Written in this order by save. The list that could carry the preset
         // is the last one worth reading.
@@ -572,7 +708,8 @@ bool VendorCacheFile::carries_preset(const std::string& path, const std::string&
             ar(cnt);
             for (uint32_t i = 0; i < cnt; ++ i) {
                 visit_entry(ar, entry, [&] { skip_config(ar, dict); });
-                if (kind == type && entry.name == preset_name)
+                if (kind == type && (renamed ? std::find(entry.renamed_from.begin(), entry.renamed_from.end(), preset_name) != entry.renamed_from.end() :
+                                               entry.name == preset_name))
                     return true;
             }
             if (kind == type)

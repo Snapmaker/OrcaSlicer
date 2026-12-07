@@ -1,21 +1,32 @@
 #include "test_helpers.hpp"
 
+#include <catch2/catch_test_macros.hpp>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Print.hpp"
-#include "libslic3r/Format/OBJ.hpp"
-#include "libslic3r/Format/STL.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <memory>
+#include "libslic3r/libslic3r.h"
+#include "libslic3r/Exception.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include <initializer_list>
+#include "libslic3r/Point.hpp"
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <set>
 #include <string>
 
 #include <boost/filesystem.hpp>
 #include <libslic3r/ModelArrange.hpp>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "test_utils.hpp"
-
-using namespace std;
 
 namespace Slic3r { namespace Test {
 
@@ -217,7 +228,10 @@ DynamicPrintConfig multifilament_config(unsigned int filaments, std::initializer
 	// These are read by filament id during export but absent from filament_option_keys(),
 	// so set_num_filaments leaves them size 1; size them too, else out-of-range access.
 	const auto &defaults = FullPrintConfig::defaults();
-	for (const char *key : { "filament_type", "filament_vendor", "filament_start_gcode" })
+	for (const char *key : { "filament_type", "filament_vendor", "filament_start_gcode", "filament_change_length", "filament_change_length_nc",
+	                         "filament_ramming_travel_time", "filament_ramming_travel_time_nc",
+	                         "filament_ramming_volumetric_speed", "filament_ramming_volumetric_speed_nc",
+	                         "nozzle_temperature", "nozzle_temperature_initial_layer" })
 		static_cast<ConfigOptionVectorBase *>(config.option(key, true))->resize(filaments, defaults.option(key));
 
 	// flush_volumes_matrix must be sized filaments*filaments or export rejects it.
@@ -228,8 +242,20 @@ DynamicPrintConfig multifilament_config(unsigned int filaments, std::initializer
 	return config;
 }
 
-void init_print(std::vector<TriangleMesh> &&meshes, Slic3r::Print &print, Slic3r::Model &model, const DynamicPrintConfig &config_in,
-                const std::vector<std::vector<ConfigBase::SetDeserializeItem>> *per_object_overrides, bool arrange)
+void size_flush_to_nozzles(DynamicPrintConfig &config)
+{
+	// One filaments x filaments flush block and one flush multiplier per nozzle, as the GUI
+	// sizes them when the nozzle count changes; a single block leaves each nozzle's slice short.
+	const size_t nozzles = config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
+	auto        &flush   = config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values;
+	const std::vector<double> block = flush;
+	for (size_t i = 1; i < nozzles; ++i)
+		flush.insert(flush.end(), block.begin(), block.end());
+	for (const char *key : { "flush_multiplier", "flush_multiplier_fast" })
+		config.option<ConfigOptionFloats>(key, true)->resize(nozzles);
+}
+
+DynamicPrintConfig init_print_config(const DynamicPrintConfig &config_in)
 {
 	DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.apply(config_in);
@@ -247,20 +273,32 @@ void init_print(std::vector<TriangleMesh> &&meshes, Slic3r::Print &print, Slic3r
         const auto *filament_diameters = config.option<ConfigOptionFloats>("filament_diameter");
         const size_t num_filaments = filament_diameters ? std::max<size_t>(filament_diameters->size(), 1) : 1;
         auto *self_index = config.option<ConfigOptionInts>("filament_self_index", true);
-        if (self_index->values.size() != num_filaments) {
-            self_index->values.resize(num_filaments);
-            for (size_t i = 0; i < num_filaments; ++ i)
-                self_index->values[i] = int(i + 1);
-        }
         auto *fil_variant = config.option<ConfigOptionStrings>("filament_extruder_variant", true);
-        if (fil_variant->values.size() != num_filaments)
-            fil_variant->values.assign(num_filaments, "Direct Drive Standard");
+        // Keeps declared multi-column filaments (filament_self_index {1,1,2,2} with filament_extruder_variant
+        // {Standard, High Flow, ...}); anything else gets one Standard column per filament.
+        bool declared_columns = fil_variant->values.size() > num_filaments && self_index->values.size() == fil_variant->values.size();
+        for (size_t i = 0; declared_columns && i < num_filaments; ++ i)
+            declared_columns = std::count(self_index->values.begin(), self_index->values.end(), int(i + 1)) > 0;
+        for (size_t i = 0; declared_columns && i < self_index->values.size(); ++ i)
+            declared_columns = self_index->values[i] >= 1 && size_t(self_index->values[i]) <= num_filaments;
+        if (!declared_columns) {
+            if (self_index->values.size() != num_filaments) {
+                self_index->values.resize(num_filaments);
+                for (size_t i = 0; i < num_filaments; ++ i)
+                    self_index->values[i] = int(i + 1);
+            }
+            if (fil_variant->values.size() != num_filaments)
+                fil_variant->values.assign(num_filaments, "Direct Drive Standard");
+        }
+        const size_t num_columns = fil_variant->values.size();
         // filament_extruder_variant now names one variant column per filament, and
         // update_values_to_printer_extruders_for_multiple_filaments() resolves filament i to column i.
         // Every per-variant filament key therefore has to carry that many columns: a column it cannot
         // reach is filled with 0 - a silent 0 C nozzle temperature for the second filament - and not
         // skipped as its log line claims. set_num_filaments() only sizes filament_option_keys(), so
         // size the remaining per-variant keys here, the way PresetBundle does for a real profile.
+        // With declared columns a key that holds one value per filament is spread over the columns
+        // of each filament; a key that already holds one value per column is left alone.
         const auto &variant_defaults = FullPrintConfig::defaults();
         for (const std::string &key : filament_options_with_variant) {
             auto *opt = config.option(key, false);
@@ -269,15 +307,29 @@ void init_print(std::vector<TriangleMesh> &&meshes, Slic3r::Print &print, Slic3r
             auto *vec = static_cast<ConfigOptionVectorBase *>(opt);
             if (vec->size() > 0 && vec->size() < num_filaments)
                 vec->resize(num_filaments, variant_defaults.option(key));
+            if (declared_columns && vec->size() == num_filaments) {
+                const std::unique_ptr<ConfigOption> per_filament(vec->clone());
+                vec->resize(num_columns, variant_defaults.option(key));
+                for (size_t column = 0; column < num_columns; ++ column)
+                    vec->set_at(per_filament.get(), column, size_t(self_index->values[column] - 1));
+            }
         }
     }
+    return config;
+}
+
+void init_print(std::vector<TriangleMesh> &&meshes, Slic3r::Print &print, Slic3r::Model &model, const DynamicPrintConfig &config_in,
+                const std::vector<std::vector<ConfigBase::SetDeserializeItem>> *per_object_overrides, bool arrange, size_t instances)
+{
+    DynamicPrintConfig config = init_print_config(config_in);
 
     size_t object_idx = 0;
     for (const TriangleMesh &t : meshes) {
 		ModelObject *object = model.add_object();
 		object->name += "object.stl";
 		object->add_volume(std::move(t));
-		object->add_instance();
+		for (size_t i = 0; i < instances; ++i)
+			object->add_instance();
 
 		if (per_object_overrides && object_idx < per_object_overrides->size() && !(*per_object_overrides)[object_idx].empty()) {
 			DynamicPrintConfig oc;
@@ -359,13 +411,13 @@ void init_and_process_print(std::initializer_list<TriangleMesh> meshes, Slic3r::
 	print.process();
 }
 
-std::string gcode(Print & print)
+std::string gcode(Print & print, GCodeProcessorResult* result)
 {
     ScopedTemporaryFile temp(".gcode");
     print.set_status_silent();
     print.process();
-    print.export_gcode(temp.string(), nullptr, nullptr);
-    std::ifstream t(temp.string());
+    print.export_gcode(temp.string(), result, nullptr);
+    std::ifstream t(temp.string(), std::ios::binary);
 	std::string str((std::istreambuf_iterator<char>(t)), std::istreambuf_iterator<char>());
 	return str;
 }
@@ -487,7 +539,10 @@ int role_passes(const std::string &gcode, const std::string &role)
     bool in_role = false;
     GCodeReader reader;
     reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        if (! line.extruding(self)) return;
+        // E-only unretraction moves have positive E but do not lay down material. Ignoring
+        // them keeps a role pass contiguous across travel/retraction bookkeeping.
+        if (! line.extruding(self) || (line.dist_XY(self) <= EPSILON && std::abs(line.dist_Z(self)) <= EPSILON))
+            return;
         const bool is_role = line.comment().find(role) != std::string_view::npos;
         if (is_role && ! in_role) ++passes;
         in_role = is_role;
@@ -515,6 +570,8 @@ std::vector<std::string> role_sequence(const std::string &gcode, const std::vect
 } } // namespace Slic3r::Test
 
 #include <catch2/catch_all.hpp>
+#include "libslic3r/Arrange.hpp"
+#include "libslic3r/Model.hpp"
 
 SCENARIO("init_print functionality", "[test_helpers]") {
 	GIVEN("A default config") {

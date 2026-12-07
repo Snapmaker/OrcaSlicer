@@ -1,14 +1,40 @@
+#include "MultiMaterialSegmentation.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "Config.hpp"
 #include "EdgeGrid.hpp"
+#include "Geometry/VoronoiOffset.hpp"
+#include "Geometry/Voronoi.hpp"
+#include "Flow.hpp"
+#include "ExPolygon.hpp"
 #include "Layer.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
+#include "Line.hpp"
+#include "Model.hpp"
 #include "Print.hpp"
 #include "Geometry/VoronoiVisualUtils.hpp"
 #include "Geometry/VoronoiUtils.hpp"
 #include "MutablePolygon.hpp"
-#include "format.hpp"
+#include "Utils.hpp"
+#include "PrintConfig.hpp"
+#include "TriangleMeshSlicer.hpp"
+#include "Surface.hpp"
+#include "libslic3r.h"
 
+#include <numeric>
+#include <cmath>
+#include <cstddef>
+#include <list>
+#include <cstdint>
+#include <cassert>
 #include <algorithm>
+#include <cstdlib>
+#include <boost/container_hash/hash.hpp>
+#include <math.h>
+#include <functional>
+#include <array>
+#include <limits>
 #include <utility>
 #include <unordered_set>
 
@@ -16,6 +42,11 @@
 #include <tbb/parallel_for.h>
 #include <mutex>
 #include <boost/thread/lock_guard.hpp>
+#include <vector>
+#include <queue>
+#include "SurfaceCollection.hpp"
+
+namespace Slic3r { enum class EnforcerBlockerType : int16_t; }
 
 //#define MM_SEGMENTATION_DEBUG_GRAPH
 //#define MM_SEGMENTATION_DEBUG_REGIONS
@@ -33,6 +64,7 @@
 
 namespace Slic3r {
 using boost::polygon::voronoi_diagram;
+using VD = Geometry::VoronoiDiagram;
 
 static inline Point mk_point(const Voronoi::VD::vertex_type *point) { return {coord_t(point->x()), coord_t(point->y())}; }
 
@@ -531,12 +563,27 @@ struct PaintedLineVisitor
 
     bool operator()(coord_t iy, coord_t ix)
     {
+        if (iy < 0 || ix < 0 ||
+            static_cast<size_t>(iy) >= grid.rows() ||
+            static_cast<size_t>(ix) >= grid.cols()) {
+                return false;
+        }
+
         // Called with a row and column of the grid cell, which is intersected by a line.
         auto         cell_data_range        = grid.cell_data_range(iy, ix);
+        const auto& contours = grid.contours();
         const Vec2d  v1                     = line_to_test.vector().cast<double>();
         const double v1_sqr_norm            = v1.squaredNorm();
         const double heuristic_thr_part     = line_to_test.length() + append_threshold;
         for (auto it_contour_and_segment = cell_data_range.first; it_contour_and_segment != cell_data_range.second; ++it_contour_and_segment) {
+            const size_t contour_idx = it_contour_and_segment->first;
+            const size_t segment_idx = it_contour_and_segment->second;
+
+            if (contour_idx >= contours.size())
+                continue;
+            if (segment_idx >= contours[contour_idx].num_segments())
+                continue;
+
             Line        grid_line         = grid.line(*it_contour_and_segment);
             const Vec2d v2                = grid_line.vector().cast<double>();
             double      heuristic_thr_sqr = Slic3r::sqr(heuristic_thr_part + grid_line.length());
@@ -637,6 +684,8 @@ static std::vector<std::pair<size_t, size_t>> get_segments(const ColoredLines &p
     return segments;
 }
 
+
+
 static std::vector<PaintedLine> filter_painted_lines(const Line &line_to_process, const size_t start_idx, const size_t end_idx, const std::vector<PaintedLine> &painted_lines)
 {
     const int                filter_eps_value = scale_(0.1f);
@@ -689,15 +738,29 @@ static std::vector<std::vector<PaintedLine>> post_process_painted_lines(const st
     if (painted_lines.empty())
         return {};
 
+    // The painted lines were appended by parallel workers, so their order is arbitrary. The sort must
+    // therefore be a total order: two projections of the same span from facets of different colours
+    // tie on every geometric key, and whichever sorts first wins the span in filter_painted_lines().
+    // The colour and the end points break such ties so the result does not depend on scheduling.
     auto comp = [&contours](const PaintedLine &first, const PaintedLine &second) {
-        Point first_start_p = contours[first.contour_idx].segment_start(first.line_idx);
-        return first.contour_idx < second.contour_idx ||
-               (first.contour_idx == second.contour_idx &&
-                (first.line_idx < second.line_idx ||
-                 (first.line_idx == second.line_idx &&
-                  ((first.projected_line.a - first_start_p).cast<double>().squaredNorm() < (second.projected_line.a - first_start_p).cast<double>().squaredNorm() ||
-                   ((first.projected_line.a - first_start_p).cast<double>().squaredNorm() == (second.projected_line.a - first_start_p).cast<double>().squaredNorm() &&
-                    (first.projected_line.b - first.projected_line.a).cast<double>().squaredNorm() < (second.projected_line.b - second.projected_line.a).cast<double>().squaredNorm())))));
+        if (first.contour_idx != second.contour_idx)
+            return first.contour_idx < second.contour_idx;
+        if (first.line_idx != second.line_idx)
+            return first.line_idx < second.line_idx;
+        const Point  start_p     = contours[first.contour_idx].segment_start(first.line_idx);
+        const double first_dist  = (first.projected_line.a - start_p).cast<double>().squaredNorm();
+        const double second_dist = (second.projected_line.a - start_p).cast<double>().squaredNorm();
+        if (first_dist != second_dist)
+            return first_dist < second_dist;
+        const double first_len  = (first.projected_line.b - first.projected_line.a).cast<double>().squaredNorm();
+        const double second_len = (second.projected_line.b - second.projected_line.a).cast<double>().squaredNorm();
+        if (first_len != second_len)
+            return first_len < second_len;
+        if (first.color != second.color)
+            return first.color < second.color;
+        if (first.projected_line.a != second.projected_line.a)
+            return first.projected_line.a < second.projected_line.a;
+        return first.projected_line.b < second.projected_line.b;
     };
     std::sort(painted_lines.begin(), painted_lines.end(), comp);
 
@@ -1142,27 +1205,64 @@ static void remove_multiple_edges_in_vertex(const VD::vertex_type &vertex) {
     }
 }
 
+// colour_multipliers: per painted colour, the layer height multiplier of the region printing it
+// (1 = every layer), indexed like the segmented regions; see the cut below.
 static void cut_segmented_layers(const std::vector<ExPolygons>        &input_expolygons,
                                  std::vector<std::vector<ExPolygons>> &segmented_regions,
                                  const float                           cut_width,
                                  const float                           interlocking_depth,
+                                 const std::vector<unsigned int>      &colour_multipliers,
                                  const std::function<void()>          &throw_on_cancel_callback)
 {
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers in parallel - begin";
-    const float interlocking_cut_width = interlocking_depth > 0.f ? std::max(cut_width - interlocking_depth, 0.f) : 0.f;
+    // The interlocking depth alternates with the cut width per row. ORCA: a colour printing runs
+    // of N rows alternates per run on the run ladder (PrintObject::apply_extruder_layer_heights),
+    // so a run keeps one cut and the interlock survives; other colours keep the row parity.
+    auto colour_cut_width = [cut_width, interlocking_depth, &colour_multipliers](size_t layer_idx, size_t extruder_idx) -> float {
+        if (interlocking_depth == 0.f)
+            return cut_width;
+        size_t parity_idx = layer_idx;
+        if (const unsigned int n = extruder_idx < colour_multipliers.size() ? colour_multipliers[extruder_idx] : 1u; n > 1)
+            parity_idx = layer_idx >= PrintObject::first_combined_layer_idx ? (layer_idx - PrintObject::first_combined_layer_idx) / n : 0;
+        return parity_idx % 2 == 0 ? interlocking_depth : cut_width;
+    };
     tbb::parallel_for(tbb::blocked_range<size_t>(0, segmented_regions.size()),
-    [&segmented_regions, &input_expolygons, &cut_width, &interlocking_depth, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    [&segmented_regions, &input_expolygons, &interlocking_depth, &colour_cut_width, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
-            const float  region_cut_width       = ((layer_idx % 2 == 0) && (interlocking_depth != 0.f)) ? interlocking_depth : cut_width;
             const size_t num_extruders_plus_one = segmented_regions[layer_idx].size();
-            if (region_cut_width > 0.f) {
-                std::vector<ExPolygons> segmented_regions_cuts(num_extruders_plus_one); // Indexed by extruder_id
-                for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx)
-                    if (const ExPolygons &ex_polygons = segmented_regions[layer_idx][extruder_idx]; !ex_polygons.empty())
-                        segmented_regions_cuts[extruder_idx] = diff_ex(ex_polygons, offset_ex(input_expolygons[layer_idx], -region_cut_width));
-                segmented_regions[layer_idx] = std::move(segmented_regions_cuts);
+            // The slice inset by the depth and by the cut width, each computed once per row.
+            ExPolygons inset_depth, inset_other;
+            bool       have_depth = false, have_other = false;
+            auto inset_by = [&](float width) -> const ExPolygons & {
+                if (width == interlocking_depth) {
+                    if (! have_depth) {
+                        inset_depth = offset_ex(input_expolygons[layer_idx], -width);
+                        have_depth  = true;
+                    }
+                    return inset_depth;
+                }
+                if (! have_other) {
+                    inset_other = offset_ex(input_expolygons[layer_idx], -width);
+                    have_other  = true;
+                }
+                return inset_other;
+            };
+            std::vector<ExPolygons> segmented_regions_cuts(num_extruders_plus_one); // Indexed by extruder_id
+            bool                    any_cut = false;
+            for (size_t extruder_idx = 0; extruder_idx < num_extruders_plus_one; ++extruder_idx) {
+                const ExPolygons &ex_polygons      = segmented_regions[layer_idx][extruder_idx];
+                const float       region_cut_width = colour_cut_width(layer_idx, extruder_idx);
+                if (region_cut_width <= 0.f) {
+                    segmented_regions_cuts[extruder_idx] = ex_polygons; // this colour keeps the row uncut
+                    continue;
+                }
+                any_cut = true;
+                if (! ex_polygons.empty())
+                    segmented_regions_cuts[extruder_idx] = diff_ex(ex_polygons, inset_by(region_cut_width));
             }
+            if (any_cut)
+                segmented_regions[layer_idx] = std::move(segmented_regions_cuts);
         }
     }); // end of parallel_for
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers in parallel - end";
@@ -1182,17 +1282,36 @@ double resolve_outer_wall_line_width(const PrintRegionConfig &region_config, con
 {
     // A filament id of 0 underflows, and get_at() then falls back to the first nozzle.
     const double               nozzle_diameter = print_config.nozzle_diameter.get_at(region_config.outer_wall_filament_id - 1);
-    ConfigOptionFloatOrPercent width           = region_config.outer_wall_line_width;
+    // Snapmaker Orca: the widths are columns per tool head, read at the column of the outer wall
+    // filament's head, whose nozzle resolves them.
+    const size_t               column          = Print::width_slot(print_config, region_config.outer_wall_filament_id);
+    ConfigOptionFloatOrPercent width           = Flow::width_at(region_config.outer_wall_line_width, column);
     if (width.value == 0)
-        width = object_config.line_width;
+        width = Flow::width_at(object_config.line_width, column);
     if (!width.percent && width.value <= 0.)
         return Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle_diameter));
     return width.get_abs_value(nozzle_diameter);
 }
 
+// ORCA: per painted colour, the layer height multiplier of the PrintRegions printing its painted
+// areas (PrintObjectRegions::painted_regions), not the filament's own preference, which such a
+// region may not follow. The deepest pitch wins; index 0 (the base colour) is always 1.
+static std::vector<unsigned int> painted_colour_layer_height_multipliers(const PrintObject &print_object, const size_t num_facets_states)
+{
+    std::vector<unsigned int> multipliers(num_facets_states, 1);
+    if (const PrintObjectRegions *regions = print_object.shared_regions(); regions != nullptr)
+        for (const PrintObjectRegions::LayerRangeRegions &layer_range : regions->layer_ranges)
+            for (const PrintObjectRegions::PaintedRegion &painted : layer_range.painted_regions)
+                if (painted.region != nullptr && painted.extruder_id > 0 && size_t(painted.extruder_id) < num_facets_states)
+                    multipliers[painted.extruder_id] = std::max(multipliers[painted.extruder_id], print_object.region_layer_height_multiplier(*painted.region));
+    return multipliers;
+}
+
 // Returns segmentation of top and bottom layers based on painting in segmentation gizmos.
 static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_layers(const PrintObject                                               &print_object,
                                                                                       const std::vector<ExPolygons>                                   &input_expolygons,
+                                                                                      const std::vector<std::vector<ExPolygons>>                      &segmented_regions,
+                                                                                      const float                                                      max_width,
                                                                                       const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
                                                                                       const size_t                                                     num_facets_states,
                                                                                       const std::function<void()>                                     &throw_on_cancel_callback)
@@ -1201,22 +1320,96 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
     const size_t num_layers    = input_expolygons.size();
     const ConstLayerPtrsAdaptor layers = print_object.layers();
 
-    // Maximum number of top / bottom layers accounts for maximum overlap of one thread group into a neighbor thread group.
+    // ORCA: per-extruder layer height. A painted colour whose region prints runs of N object
+    // layers needs its projected top / bottom shell at least 2N-1 layers deep: then, whatever the
+    // run phase, a whole run lies inside the shell and prints it. A thinner shell over another
+    // colour's core could never be printed as a run and would have to print layer by layer.
+    // N is the pitch of the region printing the colour's painted areas (see
+    // painted_colour_layer_height_multipliers), 1 for the base colour.
+    const std::vector<unsigned int> colour_multipliers = painted_colour_layer_height_multipliers(print_object, num_facets_states);
+    auto shell_depth_for_color = [&colour_multipliers](size_t color_idx, int shell_layers) {
+        if (color_idx == 0)
+            return shell_layers;
+        const unsigned int n = colour_multipliers[color_idx];
+        return n > 1 ? std::max(shell_layers, int(2 * n - 1)) : shell_layers;
+    };
+
+    // ORCA: the widest outer wall a colour prints (mm; 0 when no region prints its walls with it).
+    // A painted region cut to max_width narrower than that cannot carry the colour's outer wall
+    // at all (Print::validate() warns): the run-aware handling below is for widths that print.
+    auto colour_outer_wall_width = [&print_object](size_t color_idx) {
+        double width = 0.;
+        for (size_t i = 0; i < print_object.num_printing_regions(); ++ i)
+            if (const PrintRegionConfig &config = print_object.printing_region(i).config(); config.outer_wall_filament_id == int(color_idx))
+                width = std::max(width, resolve_outer_wall_line_width(config, print_object.config(), print_object.print()->config()));
+        return width;
+    };
+
+    // ORCA: the shell rows of a colour printing in runs are inset from the object's OUTER outline
+    // only (holes keep their rim: an inset from a hole's edge would leave a ring of the core's
+    // colour on the painted face around it, which no run could print), and a feature too thin for
+    // the full inset (a ring wall, a rim) backs the inset off instead of losing its shell.
+    auto inset_contours_only = [](const ExPolygons &expolys, float offset) {
+        ExPolygons out;
+        for (const ExPolygon &ex : expolys) {
+            ExPolygons shrunk = offset_ex(ExPolygon(ex.contour), offset);
+            if (! ex.holes.empty())
+                shrunk = diff_ex(shrunk, ex.holes);
+            append(out, std::move(shrunk));
+        }
+        return union_ex(out);
+    };
+    // ORCA: the inset keeps a run colour's shell off the outline where a wall of another colour
+    // stands on it. It must not apply along the colour's own sloped face: under a slope the
+    // shell runs right up to the face's crossing on every row, and that crossing IS the outline
+    // there (own_face: the colour's face strip on the shell row). Insetting from it would trim
+    // every row's strip to a sliver and leave the base colour on the visible slope.
+    auto pitch_shell_row = [&inset_contours_only](const ExPolygons &face, const ExPolygons &trimmed, float offset, float width, const Polygons &own_face) {
+        auto inset = [&](float off) {
+            ExPolygons out = inset_contours_only(trimmed, off);
+            if (! own_face.empty())
+                append(out, intersection_ex(offset_ex(union_ex(own_face), -off), trimmed));
+            return union_ex(out);
+        };
+        ExPolygons row = intersection_ex(face, inset(offset));
+        // The relaxation halves the inset until half a wall width; it also stops at the scaled
+        // epsilon, since a zero inset (no outer wall of this colour on the layer) would otherwise
+        // never leave zero and spin forever once the face has nothing under it.
+        for (float relaxed = offset * 0.5f; row.empty() && relaxed <= -0.5f * width && relaxed < -float(SCALED_EPSILON); relaxed *= 0.5f)
+            row = intersection_ex(face, inset(relaxed));
+        if (row.empty())
+            row = intersection_ex(face, trimmed);
+        return row;
+    };
+
     int max_top_layers = 0;
     int max_bottom_layers = 0;
-    int granularity = 1;
     for (size_t i = 0; i < print_object.num_printing_regions(); ++ i) {
         const PrintRegionConfig &config = print_object.printing_region(i).config();
-        max_top_layers    = std::max(max_top_layers, config.top_shell_layers.value);
-        max_bottom_layers = std::max(max_bottom_layers, config.bottom_shell_layers.value);
-        granularity       = std::max(granularity, std::max(config.top_shell_layers.value, config.bottom_shell_layers.value) - 1);
+        // Clamp to >= 1: 0 means "surface layer only"; negatives would wrap to SIZE_MAX.
+        int top_layers    = std::max(1, config.top_color_penetration_layers.value);
+        int bottom_layers = std::max(1, config.bottom_color_penetration_layers.value);
+        for (size_t color_idx = 1; color_idx < num_facets_states; ++ color_idx) {
+            top_layers    = shell_depth_for_color(color_idx, top_layers);
+            bottom_layers = shell_depth_for_color(color_idx, bottom_layers);
+        }
+        max_top_layers    = std::max(max_top_layers, top_layers);
+        max_bottom_layers = std::max(max_bottom_layers, bottom_layers);
     }
 
     // Project upwards pointing painted triangles over top surfaces,
     // project downards pointing painted triangles over bottom surfaces.
     std::vector<std::vector<Polygons>> top_raw(num_facets_states), bottom_raw(num_facets_states);
     std::vector<float> zs = zs_from_layers(layers);
-    Transform3d        object_trafo = print_object.trafo_centered();
+    Transform3d        object_trafo = print_object.trafo_sliced();
+    // ORCA: per row, the footprints of a run colour's painted up- and down-facing triangles
+    // (see the exposed-face strips below). A triangle is filed on every row its z range meets.
+    std::vector<std::vector<Polygons>> face_up(num_facets_states), face_down(num_facets_states);
+    std::vector<double>                row_top(num_layers), row_bottom(num_layers);
+    for (size_t i = 0; i < num_layers; ++ i) {
+        row_top[i]    = layers[i]->print_z;
+        row_bottom[i] = layers[i]->print_z - layers[i]->height;
+    }
 
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
     static int iRun = 0;
@@ -1234,6 +1427,33 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                         its_write_obj(painted, debug_out_path("mm-painted-patch-%d-%d.obj", iRun ++, extruder_idx).c_str());
                     }
 #endif // MM_SEGMENTATION_DEBUG_TOP_BOTTOM
+                    if (! painted.indices.empty() && extruder_idx > 0 && colour_multipliers[extruder_idx] > 1) {
+                        std::vector<Polygons> &up = face_up[extruder_idx], &down = face_down[extruder_idx];
+                        if (up.empty()) {
+                            up.assign(num_layers, Polygons());
+                            down.assign(num_layers, Polygons());
+                        }
+                        const Transform3f trafo = volume_trafo.cast<float>();
+                        for (const stl_triangle_vertex_indices &tri : painted.indices) {
+                            Vec3f v[3];
+                            for (int k = 0; k < 3; ++ k)
+                                v[k] = trafo * painted.vertices[tri(k)];
+                            const Vec3f n   = (v[1] - v[0]).cross(v[2] - v[0]);
+                            const float len = n.norm();
+                            if (len <= 0.f || std::abs(n.z()) < 0.05f * len)
+                                continue; // vertical or degenerate: no footprint
+                            const float zmin = std::min({ v[0].z(), v[1].z(), v[2].z() });
+                            const float zmax = std::max({ v[0].z(), v[1].z(), v[2].z() });
+                            Polygon poly;
+                            for (int k = 0; k < 3; ++ k)
+                                poly.points.emplace_back(scaled<coord_t>(v[k].x()), scaled<coord_t>(v[k].y()));
+                            if (n.z() < 0.f)
+                                std::reverse(poly.points.begin(), poly.points.end());
+                            std::vector<Polygons> &dst = n.z() > 0.f ? up : down;
+                            for (size_t r = size_t(std::lower_bound(row_top.begin(), row_top.end(), double(zmin)) - row_top.begin()); r < num_layers && row_bottom[r] <= double(zmax); ++ r)
+                                dst[r].emplace_back(poly);
+                        }
+                    }
                     if (! painted.indices.empty()) {
                         std::vector<Polygons> top, bottom;
                         if (!zs.empty() && is_volume_sinking(painted, volume_trafo)) {
@@ -1245,10 +1465,16 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                             slicing_params.trafo = volume_trafo;
                             Polygons bottom_slice = slice_mesh(painted, zs[0], slicing_params);
 
-                            top.erase(top.begin());
-                            bottom.erase(bottom.begin());
-
-                            bottom[0] = union_(bottom[0], bottom_slice);
+                            // Only the requested projections exist: with no top
+                            // penetration layers `top` is empty and erasing its begin() was
+                            // undefined (found by fuzzing: a sunk, painted object crashed here).
+                            if (! top.empty())
+                                top.erase(top.begin());
+                            if (! bottom.empty()) {
+                                bottom.erase(bottom.begin());
+                                if (! bottom.empty())
+                                    bottom[0] = union_(bottom[0], bottom_slice);
+                            }
                         } else
                             slice_mesh_slabs(painted, zs, volume_trafo, max_top_layers > 0 ? &top : nullptr, max_bottom_layers > 0 ? &bottom : nullptr, nullptr, throw_on_cancel_callback);
                         auto merge = [](std::vector<Polygons> &&src, std::vector<Polygons> &dst) {
@@ -1288,6 +1514,39 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
     filter_out_small_polygons(top_raw, Slic3r::sqr(scale_(0.1f)));
     filter_out_small_polygons(bottom_raw, Slic3r::sqr(scale_(0.1f)));
 
+    // ORCA: a colour printing in runs needs the shell under every painted face, sloped ones
+    // included: the run below a slope steps back from the surface and exposes the rows under
+    // it. The slab projection above only yields a sloped face's strips where the slab loops
+    // close (a slope bounded by walls of the same paint loses its strips outright). Add the
+    // exposed top (and bottom) of every row - the part of a slice not covered by the row above
+    // (below) - where a painted up- (down-) facing triangle of this colour lies over it: that
+    // is exactly the face's footprint on the row. (Taking the side region instead handed a
+    // colour every unpainted floor and ceiling its unbounded Voronoi cell happened to cover.)
+    for (size_t color_idx = 1; color_idx < num_facets_states; ++ color_idx) {
+        if (face_up[color_idx].empty() && face_down[color_idx].empty())
+            continue;
+        std::vector<Polygons> &top = top_raw[color_idx], &bottom = bottom_raw[color_idx];
+        if (max_top_layers > 0 && top.empty())
+            top.assign(num_layers, Polygons());
+        if (max_bottom_layers > 0 && bottom.empty())
+            bottom.assign(num_layers, Polygons());
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                throw_on_cancel_callback();
+                if (max_top_layers > 0 && ! face_up[color_idx].empty() && ! face_up[color_idx][layer_idx].empty()) {
+                    ExPolygons exposed = layer_idx + 1 < num_layers ? diff_ex(input_expolygons[layer_idx], input_expolygons[layer_idx + 1]) : input_expolygons[layer_idx];
+                    if (! exposed.empty())
+                        append(top[layer_idx], to_polygons(intersection_ex(exposed, face_up[color_idx][layer_idx])));
+                }
+                if (max_bottom_layers > 0 && ! face_down[color_idx].empty() && ! face_down[color_idx][layer_idx].empty()) {
+                    ExPolygons exposed = layer_idx > 0 ? diff_ex(input_expolygons[layer_idx], input_expolygons[layer_idx - 1]) : input_expolygons[layer_idx];
+                    if (! exposed.empty())
+                        append(bottom[layer_idx], to_polygons(intersection_ex(exposed, face_down[color_idx][layer_idx])));
+                }
+            }
+        });
+    }
+
 #ifdef MM_SEGMENTATION_DEBUG_TOP_BOTTOM
     {
         const char* colors[] = { "aqua", "black", "blue", "fuchsia", "gray", "green", "lime", "maroon", "navy", "olive", "purple", "red", "silver", "teal", "yellow" };
@@ -1312,10 +1571,15 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
     }
 #endif // MM_SEGMENTATION_DEBUG_TOP_BOTTOM
 
-    // When the upper surface of an object is occluded, it should no longer be considered the upper surface
+    // When the upper surface of an object is occluded, it should no longer be considered the upper surface.
+    // Every (colour, layer) pair is trimmed on its own, so they all run at once: the painted faces of a finely
+    // textured part project hundreds of thousands of triangles onto one layer, which used to be trimmed serially.
     {
-        for (size_t extruder_idx = 0; extruder_idx < num_facets_states; ++extruder_idx) {
-            for (size_t layer_idx = 0; layer_idx < layers.size(); ++layer_idx) {
+        const size_t occluded_pairs = num_facets_states * layers.size();
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, occluded_pairs), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t pair_idx = range.begin(); pair_idx < range.end(); ++pair_idx) {
+                const size_t extruder_idx = pair_idx / layers.size();
+                const size_t layer_idx    = pair_idx % layers.size();
                 if (!top_raw[extruder_idx].empty() && !top_raw[extruder_idx][layer_idx].empty() && layer_idx + 1 < layers.size()) {
                     top_raw[extruder_idx][layer_idx] = diff(top_raw[extruder_idx][layer_idx], input_expolygons[layer_idx + 1]);
                 }
@@ -1323,19 +1587,21 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                     bottom_raw[extruder_idx][layer_idx] = diff(bottom_raw[extruder_idx][layer_idx], input_expolygons[layer_idx - 1]);
                 }
             }
-        }
+        });
     }
 
     std::vector<std::vector<ExPolygons>> triangles_by_color_bottom(num_facets_states);
     std::vector<std::vector<ExPolygons>> triangles_by_color_top(num_facets_states);
-    triangles_by_color_bottom.assign(num_facets_states, std::vector<ExPolygons>(num_layers * 2));
-    triangles_by_color_top.assign(num_facets_states, std::vector<ExPolygons>(num_layers * 2));
+    triangles_by_color_bottom.assign(num_facets_states, std::vector<ExPolygons>(num_layers));
+    triangles_by_color_top.assign(num_facets_states, std::vector<ExPolygons>(num_layers));
 
-    // BBS: use shell_triangles_by_color_bottom & shell_triangles_by_color_top to save the top and bottom embedded layers's color information
-    std::vector<std::vector<ExPolygons>> shell_triangles_by_color_bottom(num_facets_states);
-    std::vector<std::vector<ExPolygons>> shell_triangles_by_color_top(num_facets_states);
-    shell_triangles_by_color_bottom.assign(num_facets_states, std::vector<ExPolygons>(num_layers * 2));
-    shell_triangles_by_color_top.assign(num_facets_states, std::vector<ExPolygons>(num_layers * 2));
+    // BBS: the painted top / bottom surfaces are also projected onto the shell layers below / above them.
+    // Each layer only writes the projections it produced, keyed by the layer they land on, so the
+    // parallel loop shares nothing; they are gathered per target layer afterwards, in source-layer
+    // order, which keeps the result independent of how the layers were scheduled.
+    using ShellProjections = std::vector<std::pair<size_t, ExPolygons>>;  // (target layer, projection)
+    std::vector<std::vector<ShellProjections>> shell_triangles_by_color_bottom(num_facets_states, std::vector<ShellProjections>(num_layers));
+    std::vector<std::vector<ShellProjections>> shell_triangles_by_color_top(num_facets_states, std::vector<ShellProjections>(num_layers));
 
     struct LayerColorStat {
         // Number of regions for a queried color.
@@ -1344,14 +1610,16 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
         float   extrusion_width         { 0.f };
         // Minimum radius of a region to be printable. Used to filter regions by morphological opening.
         float   small_region_threshold  { 0.f };
-        // Maximum number of top layers for a queried color.
-        int     top_shell_layers        { 0 };
-        // Maximum number of bottom layers for a queried color.
-        int     bottom_shell_layers     { 0 };
+        // Maximum number of top paint penetration layers for a queried color.
+        int     top_color_penetration_layers    { 0 };
+        // Maximum number of bottom paint penetration layers for a queried color.
+        int     bottom_color_penetration_layers { 0 };
         //BBS: spacing according to width and layer height
         float   extrusion_spacing{ 0.f };
+        // ORCA: per-extruder layer height: the colour's extruder prints runs of several layers.
+        bool    pitch_colour{ false };
     };
-    auto layer_color_stat = [&layers = std::as_const(layers), &print_object](const size_t layer_idx, const size_t color_idx) -> LayerColorStat {
+    auto layer_color_stat = [&layers = std::as_const(layers), &print_object, &shell_depth_for_color, &colour_multipliers](const size_t layer_idx, const size_t color_idx) -> LayerColorStat {
         LayerColorStat out;
         const Layer &layer = *layers[layer_idx];
         for (const LayerRegion *region : layer.regions())
@@ -1362,8 +1630,8 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                 //BBS: the extrusion line width is outer wall rather than inner wall
                 double outer_wall_line_width = resolve_outer_wall_line_width(config, print_object.config(), print_object.print()->config());
                 out.extrusion_width     = std::max<float>(out.extrusion_width, outer_wall_line_width);
-                out.top_shell_layers    = std::max<int>(out.top_shell_layers, config.top_shell_layers);
-                out.bottom_shell_layers = std::max<int>(out.bottom_shell_layers, config.bottom_shell_layers);
+                out.top_color_penetration_layers    = std::max<int>(out.top_color_penetration_layers, std::max(1, config.top_color_penetration_layers.value));
+                out.bottom_color_penetration_layers = std::max<int>(out.bottom_color_penetration_layers, std::max(1, config.bottom_color_penetration_layers.value));
                 out.small_region_threshold = config.gap_infill_speed.get_at(print_object.print()->get_extruder_id(config.outer_wall_filament_id - 1)) > 0 ?
                                              // Gap fill enabled. Enable a single line of 1/2 extrusion width.
                                              0.5f * outer_wall_line_width :
@@ -1373,101 +1641,263 @@ static inline std::vector<std::vector<ExPolygons>> segmentation_top_and_bottom_l
                 out.extrusion_spacing = Flow::rounded_rectangle_extrusion_spacing(float(outer_wall_line_width), float(layer.height));
                 ++ out.num_regions;
             }
-        assert(out.num_regions > 0);
+        // ORCA: a painted colour may have no region (see below); the base colour always has one.
+        assert(color_idx > 0 || out.num_regions > 0);
+        // ORCA: the run handling below insets from this colour's outer wall. A colour without one
+        // keeps the stock statistics; a zero inset would never end the relaxation in pitch_shell_row.
+        if (color_idx > 0 && (out.num_regions == 0 || out.extrusion_width <= 0.f)) {
+            out.extrusion_width   = scaled<float>(out.extrusion_width);
+            out.extrusion_spacing = scaled<float>(out.extrusion_spacing);
+            return out;
+        }
+        out.top_color_penetration_layers    = shell_depth_for_color(color_idx, out.top_color_penetration_layers);
+        out.bottom_color_penetration_layers = shell_depth_for_color(color_idx, out.bottom_color_penetration_layers);
+        out.pitch_colour        = color_idx > 0 && colour_multipliers[color_idx] > 1;
         out.extrusion_width = scaled<float>(out.extrusion_width);
         out.extrusion_spacing = scaled<float>(out.extrusion_spacing);
         return out;
     };
 
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers, granularity), [&granularity, &num_layers, &num_facets_states, &layer_color_stat, &top_raw, &triangles_by_color_top,
-                                                                               &throw_on_cancel_callback, &input_expolygons, &bottom_raw, &triangles_by_color_bottom,
-                                                                               &shell_triangles_by_color_top, &shell_triangles_by_color_bottom](const tbb::blocked_range<size_t> &range) {
-        size_t group_idx   = range.begin() / granularity;
-        size_t layer_idx_offset = (group_idx & 1) * num_layers;
+    // Projects a painted top or bottom face `ex` of layer `layer_idx` onto the shell layers below or above it (in
+    // `shell_layers`, nearest first), one more perimeter in on each, stopping at the first layer where nothing is left.
+    // Only the slices within the deepest offset of `ex` (three times that with the miter joins) decide the result, so the
+    // work is done per tile of `ex`'s ExPolygons on the slices cut to the tile's box grown by that much: the same result, but
+    // each Clipper call stays the size of a tile rather than of a layer cut through a fine relief, and the tiles run in
+    // parallel.
+    const auto project_to_shells = [&input_expolygons](const ExPolygons &ex, size_t layer_idx, const std::vector<size_t> &shell_layers,
+                                                       const LayerColorStat &stat, ShellProjections &dst) {
+        std::vector<float> offsets(shell_layers.size());
+        float              offset = 0.f;
+        for (size_t i = 0; i < shell_layers.size(); ++i) {
+            //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
+            offset -= (stat.extrusion_spacing + stat.extrusion_width);
+            offsets[i] = offset;
+        }
+        if (offsets.empty())
+            return;
+        const coord_t reach = coord_t(std::ceil(DefaultMiterLimit * std::abs(offsets.back()))) + 10 * SCALED_EPSILON;
+        const std::vector<ClipperUtils::ExPolygonsTile> tiles = ClipperUtils::tile_expolygons(ex, 16);
+        // [shell layer][tile]
+        std::vector<std::vector<ExPolygons>> shells(shell_layers.size(), std::vector<ExPolygons>(tiles.size()));
+        tbb::parallel_for(size_t(0), tiles.size(), [&](size_t tile_idx) {
+            const ClipperUtils::ExPolygonsTile &tile = tiles[tile_idx];
+            const BoundingBox                   bbox = tile.bbox.inflated(reach);
+            ExPolygons                          tile_ex;
+            tile_ex.reserve(tile.members.size());
+            for (size_t i : tile.members)
+                tile_ex.emplace_back(ex[i]);
+            Polygons layer_slices_trimmed = ClipperUtils::clip_clipper_polygons_with_subject_bbox(input_expolygons[layer_idx], bbox);
+            for (size_t i = 0; i < shell_layers.size() && ! layer_slices_trimmed.empty(); ++i) {
+                const ExPolygons trimmed = intersection_ex(layer_slices_trimmed, ClipperUtils::clip_clipper_polygons_with_subject_bbox(input_expolygons[shell_layers[i]], bbox));
+                shells[i][tile_idx]  = opening_ex(intersection_ex(tile_ex, offset_ex(trimmed, offsets[i])), stat.small_region_threshold);
+                layer_slices_trimmed = to_polygons(trimmed);
+            }
+        });
+        for (size_t i = 0; i < shell_layers.size(); ++i) {
+            ExPolygons shell;
+            for (ExPolygons &tile_shell : shells[i])
+                append(shell, std::move(tile_shell));
+            if (shell.empty())
+                break;
+            dst.emplace_back(shell_layers[i], std::move(shell));
+        }
+    };
+
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&num_layers, &num_facets_states, &layer_color_stat, &top_raw, &triangles_by_color_top,
+                                                                  &throw_on_cancel_callback, &input_expolygons, &bottom_raw, &triangles_by_color_bottom, &project_to_shells,
+                                                                  &pitch_shell_row, &shell_triangles_by_color_top, &shell_triangles_by_color_bottom](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
-            for (size_t color_idx = 0; color_idx < num_facets_states; ++color_idx) {
+            // Each colour writes only its own vectors, so the colours run in parallel: a painted top or bottom face
+            // projects onto a single layer, which otherwise did all of its colours on one thread.
+            tbb::parallel_for(size_t(0), size_t(num_facets_states), [&](size_t color_idx) {
                 throw_on_cancel_callback();
                 LayerColorStat stat = layer_color_stat(layer_idx, color_idx);
                 if (std::vector<Polygons> &top = top_raw[color_idx]; ! top.empty() && ! top[layer_idx].empty())
                     if (ExPolygons top_ex = union_ex(top[layer_idx]); ! top_ex.empty()) {
                         // Clean up thin projections. They are not printable anyways.
-                        top_ex = opening_ex(top_ex, stat.small_region_threshold);
+                        // ORCA: not for a colour printing in runs of layers: the narrow strip a
+                        // sloped painted surface leaves in each layer is unprintable alone, but the
+                        // strips of consecutive layers projected down add up to the shell under the
+                        // slope, which the runs need (see the merge below, which cleans up the union).
+                        if (! stat.pitch_colour)
+                            top_ex = opening_ex(top_ex, stat.small_region_threshold);
                         if (! top_ex.empty()) {
-                            append(triangles_by_color_top[color_idx][layer_idx + layer_idx_offset], top_ex);
-                            float offset = 0.f;
-                            ExPolygons layer_slices_trimmed = input_expolygons[layer_idx];
-                            for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_shell_layers), int(0)); --last_idx) {
-                                //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                                //offset -= stat.extrusion_width ;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
-                                layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
-                                ExPolygons last = opening_ex(intersection_ex(top_ex, offset_ex(layer_slices_trimmed, offset)), stat.small_region_threshold);
-                                if (last.empty())
-                                    break;
-                                append(shell_triangles_by_color_top[color_idx][last_idx + layer_idx_offset], std::move(last));
+                            append(triangles_by_color_top[color_idx][layer_idx], top_ex);
+                            if (stat.pitch_colour) {
+                                float offset = 0.f;
+                                // ORCA: for a colour printing in runs of layers the shell rows are
+                                // trimmed from the row below the face on: the face layer's own slice
+                                // may already hold the cavity above an inner-corner face (a pocket or
+                                // hold floor), which would inset every row from that cavity's wall and
+                                // leave a strip along it that no run can print.
+                                ExPolygons layer_slices_trimmed = input_expolygons[layer_idx > 0 ? layer_idx - 1 : layer_idx];
+                                // ORCA: this colour's own face strips between the shell row and the face row (see pitch_shell_row).
+                                Polygons own_face;
+                                for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx) {
+                                    if (size_t(last_idx) < top.size())
+                                        append(own_face, top[last_idx]);
+                                    // ORCA: a colour printing in runs of layers keeps the same inset on every
+                                    // shell row (vertical shell walls): the run below a painted face then
+                                    // prints the shell as one piece instead of stepping its growing outline
+                                    // layer by layer. Other colours keep the stock receding shell.
+                                    if (offset == 0.f)
+                                        offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                                    layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
+                                    ExPolygons last = pitch_shell_row(top_ex, layer_slices_trimmed, offset, float(stat.extrusion_width), own_face);
+                                    if (last.empty())
+                                        break;
+                                    shell_triangles_by_color_top[color_idx][layer_idx].emplace_back(size_t(last_idx), std::move(last));
+                                }
+                            } else {
+                                std::vector<size_t> shell_layers;
+                                for (int last_idx = int(layer_idx) - 1; last_idx > std::max(int(layer_idx - stat.top_color_penetration_layers), int(0)); --last_idx)
+                                    shell_layers.emplace_back(size_t(last_idx));
+                                project_to_shells(top_ex, layer_idx, shell_layers, stat, shell_triangles_by_color_top[color_idx][layer_idx]);
                             }
                         }
                     }
                 if (std::vector<Polygons> &bottom = bottom_raw[color_idx]; ! bottom.empty() && ! bottom[layer_idx].empty())
                     if (ExPolygons bottom_ex = union_ex(bottom[layer_idx]); ! bottom_ex.empty()) {
                         // Clean up thin projections. They are not printable anyways.
-                        bottom_ex = opening_ex(bottom_ex, stat.small_region_threshold);
+                        if (! stat.pitch_colour) // ORCA: see the top projection
+                            bottom_ex = opening_ex(bottom_ex, stat.small_region_threshold);
                         if (! bottom_ex.empty()) {
-                            append(triangles_by_color_bottom[color_idx][layer_idx + layer_idx_offset], bottom_ex);
-                            float offset = 0.f;
-                            ExPolygons layer_slices_trimmed = input_expolygons[layer_idx];
-                            for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_shell_layers, num_layers); ++last_idx) {
-                                //BBS: offset width should be 2*spacing to avoid too narrow area which has overlap of wall line
-                                //offset -= stat.extrusion_width;
-                                offset -= (stat.extrusion_spacing + stat.extrusion_width);
-                                layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
-                                ExPolygons last = opening_ex(intersection_ex(bottom_ex, offset_ex(layer_slices_trimmed, offset)), stat.small_region_threshold);
-                                if (last.empty())
-                                    break;
-                                append(shell_triangles_by_color_bottom[color_idx][last_idx + layer_idx_offset], std::move(last));
+                            append(triangles_by_color_bottom[color_idx][layer_idx], bottom_ex);
+                            if (stat.pitch_colour) {
+                                float offset = 0.f;
+                                ExPolygons layer_slices_trimmed = input_expolygons[layer_idx + 1 < num_layers ? layer_idx + 1 : layer_idx]; // ORCA: see the top shell loop
+                                Polygons own_face; // ORCA: see the top shell loop
+                                for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers); ++last_idx) {
+                                    if (last_idx < bottom.size())
+                                        append(own_face, bottom[last_idx]);
+                                    if (offset == 0.f) // ORCA: see the top shell loop
+                                        offset -= (stat.extrusion_spacing + stat.extrusion_width);
+                                    layer_slices_trimmed = intersection_ex(layer_slices_trimmed, input_expolygons[last_idx]);
+                                    ExPolygons last = pitch_shell_row(bottom_ex, layer_slices_trimmed, offset, float(stat.extrusion_width), own_face);
+                                    if (last.empty())
+                                        break;
+                                    shell_triangles_by_color_bottom[color_idx][layer_idx].emplace_back(last_idx, std::move(last));
+                                }
+                            } else {
+                                std::vector<size_t> shell_layers;
+                                for (size_t last_idx = layer_idx + 1; last_idx < std::min(layer_idx + stat.bottom_color_penetration_layers, num_layers); ++last_idx)
+                                    shell_layers.emplace_back(last_idx);
+                                project_to_shells(bottom_ex, layer_idx, shell_layers, stat, shell_triangles_by_color_bottom[color_idx][layer_idx]);
                             }
                         }
                     }
-            }
+            });
         }
     });
 
+    // Gather the shell projections per target layer, walking the source layers in order.
+    std::vector<std::vector<ExPolygons>> shell_top_by_layer(num_facets_states, std::vector<ExPolygons>(num_layers));
+    std::vector<std::vector<ExPolygons>> shell_bottom_by_layer(num_facets_states, std::vector<ExPolygons>(num_layers));
+    for (size_t color_idx = 0; color_idx < num_facets_states; ++color_idx)
+        for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx) {
+            for (auto &[target, projection] : shell_triangles_by_color_top[color_idx][layer_idx])
+                append(shell_top_by_layer[color_idx][target], std::move(projection));
+            for (auto &[target, projection] : shell_triangles_by_color_bottom[color_idx][layer_idx])
+                append(shell_bottom_by_layer[color_idx][target], std::move(projection));
+        }
+
+    // ORCA: a colour printing in runs of N layers commits the shape common to its N rows. With
+    // the side regions cut to a ribbon of max_width along the outline, that common shape under
+    // a sloped painted face is the ribbon minus the face's lateral advance over N-1 rows: less
+    // than an outer wall on any but the steepest slopes, so the run prints nothing there, and
+    // the ribbon is neither this colour's nor the base colour's (the strips of the face itself
+    // only add up to a band the run can print on flat slopes). Under the colour's own painted
+    // faces, give every row the ribbons of the rows a run top can lie on - up to N-1 rows above
+    // it under an upward face, below it under a downward one: a run's common shape then holds
+    // its top row's whole ribbon, and the depth the user asked for is what the run prints. The
+    // ribbons are colour-exact along the outline, so nothing spreads sideways into a wall of
+    // another colour; where they land on another colour's painted face the merge below keeps
+    // that face.
+    if (max_width > 0.f && ! segmented_regions.empty()) {
+        const float reach = scaled<float>(max_width);
+        for (size_t color_idx = 1; color_idx < num_facets_states; ++ color_idx) {
+            const unsigned int n = colour_multipliers[color_idx];
+            // Only for a ribbon the colour's outer wall fits in: narrower ones cannot print the
+            // colour whatever the rows hold, and the previous behaviour stays (see the merge).
+            if (n <= 1 || double(max_width) + EPSILON < colour_outer_wall_width(color_idx))
+                continue;
+            const std::vector<Polygons> &top = top_raw[color_idx], &bottom = bottom_raw[color_idx];
+            if (top.empty() && bottom.empty())
+                continue;
+            // A ribbon projected from another row must not take the painted side region of a colour
+            // of another pitch on this row: that colour would lose up to N-1 rows or its run's
+            // common shape. Colours of the same pitch share the run ladder and may overlap.
+            std::vector<size_t> other_pitch_colours;
+            for (size_t other = 1; other < num_facets_states; ++ other)
+                if (other != color_idx && colour_multipliers[other] != n)
+                    other_pitch_colours.emplace_back(other);
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+                for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+                    throw_on_cancel_callback();
+                    // The colour's cut side region of row t within max_width of its face crossing
+                    // there, on this row.
+                    auto ribbon_under = [&](const std::vector<Polygons> &faces, size_t t) -> ExPolygons {
+                        if (faces.empty() || faces[t].empty() || segmented_regions[t].size() <= color_idx || segmented_regions[t][color_idx].empty())
+                            return {};
+                        ExPolygons under = intersection_ex(intersection_ex(segmented_regions[t][color_idx], offset_ex(union_ex(faces[t]), reach)), input_expolygons[layer_idx]);
+                        for (size_t other : other_pitch_colours)
+                            if (! under.empty() && segmented_regions[layer_idx].size() > other && ! segmented_regions[layer_idx][other].empty())
+                                under = diff_ex(under, segmented_regions[layer_idx][other]);
+                        return under;
+                    };
+                    for (size_t t = layer_idx + 1; t < std::min(layer_idx + size_t(n), num_layers); ++ t)
+                        if (ExPolygons under = ribbon_under(top, t); ! under.empty())
+                            append(shell_top_by_layer[color_idx][layer_idx], std::move(under));
+                    for (size_t t = layer_idx + 1 > size_t(n) ? layer_idx + 1 - size_t(n) : 0; t < layer_idx; ++ t)
+                        if (ExPolygons under = ribbon_under(bottom, t); ! under.empty())
+                            append(shell_bottom_by_layer[color_idx][layer_idx], std::move(under));
+                }
+            });
+        }
+    }
+
     std::vector<std::vector<ExPolygons>> triangles_by_color_merged(num_facets_states);
     triangles_by_color_merged.assign(num_facets_states, std::vector<ExPolygons>(num_layers));
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&triangles_by_color_merged, &triangles_by_color_bottom, &triangles_by_color_top, &num_layers, &throw_on_cancel_callback,
-                                                                  &shell_triangles_by_color_top, &shell_triangles_by_color_bottom](const tbb::blocked_range<size_t> &range) {
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&triangles_by_color_merged, &triangles_by_color_bottom, &triangles_by_color_top, &throw_on_cancel_callback,
+                                                                  &shell_top_by_layer, &shell_bottom_by_layer, &layer_color_stat, max_width](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
             throw_on_cancel_callback();
-            ExPolygons painted_exploys;
-            for (size_t color_idx = 0; color_idx < triangles_by_color_merged.size(); ++color_idx) {
+            // The per-colour unions below are independent of each other, so they run in parallel (a painted top or
+            // bottom face puts all of its colours on one layer); whatever combines the colours stays in colour order.
+            const auto merge_colour_union = [&](size_t color_idx) {
                 auto &self = triangles_by_color_merged[color_idx][layer_idx];
                 append(self, std::move(triangles_by_color_bottom[color_idx][layer_idx]));
-                append(self, std::move(triangles_by_color_bottom[color_idx][layer_idx + num_layers]));
                 append(self, std::move(triangles_by_color_top[color_idx][layer_idx]));
-                append(self, std::move(triangles_by_color_top[color_idx][layer_idx + num_layers]));
                 self = union_ex(self);
+            };
+            tbb::parallel_for(size_t(0), triangles_by_color_merged.size(), merge_colour_union);
 
-                append(painted_exploys, self);
-            }
-
+            ExPolygons painted_exploys;
+            for (size_t color_idx = 0; color_idx < triangles_by_color_merged.size(); ++color_idx)
+                append(painted_exploys, triangles_by_color_merged[color_idx][layer_idx]);
             painted_exploys = union_ex(painted_exploys);
 
             //BBS: merge the top and bottom shell layers
-            for (size_t color_idx = 0; color_idx < triangles_by_color_merged.size(); ++color_idx) {
+            tbb::parallel_for(size_t(0), triangles_by_color_merged.size(), [&](size_t color_idx) {
                 auto &self = triangles_by_color_merged[color_idx][layer_idx];
 
-                auto top_area = diff_ex(union_ex(shell_triangles_by_color_top[color_idx][layer_idx],
-                                                 shell_triangles_by_color_top[color_idx][layer_idx + num_layers]),
-                                        painted_exploys);
-
-                auto bottom_area = diff_ex(union_ex(shell_triangles_by_color_bottom[color_idx][layer_idx],
-                                                    shell_triangles_by_color_bottom[color_idx][layer_idx + num_layers]),
-                                          painted_exploys);
+                auto top_area    = diff_ex(union_ex(shell_top_by_layer[color_idx][layer_idx]), painted_exploys);
+                auto bottom_area = diff_ex(union_ex(shell_bottom_by_layer[color_idx][layer_idx]), painted_exploys);
 
                 append(self, top_area);
                 append(self, bottom_area);
                 self = union_ex(self);
-            }
+                // ORCA: a colour printing in runs of layers had its projections kept raw (see
+                // above): clean up thin bits of the union here instead. Anything narrower than
+                // one outer wall of the colour goes: the classic perimeter generator emits nothing
+                // for such a region (only a small island gets a thinner wall), a run cannot commit
+                // it either (apply_extruder_layer_heights), and the base colour would neither
+                // print it - it would be a void. The base colour prints it instead.
+                if (! self.empty() && color_idx > 0)
+                    if (LayerColorStat stat = layer_color_stat(layer_idx, color_idx); stat.pitch_colour)
+                        self = opening_ex(self, max_width <= 0.f || scaled<float>(max_width) + float(SCALED_EPSILON) >= stat.extrusion_width ?
+                                                    0.5f * stat.extrusion_width : stat.small_region_threshold);
+            });
             // Trim one region by the other if some of the regions overlap.
             ExPolygons painted_regions;
             for (size_t color_idx = 1; color_idx < triangles_by_color_merged.size(); ++color_idx) {
@@ -1834,7 +2264,71 @@ static void remove_multiple_edges_in_vertices(MMU_Graph &graph, const std::vecto
     }
 }
 
-static std::vector<std::vector<ExPolygons>> merge_segmented_layers(const std::vector<std::vector<ExPolygons>> &segmented_regions,
+
+namespace {
+// Finds the islands (layer ExPolygons) a region piece overlaps. A top or bottom region is projected from the neighbouring
+// layers and may reach past the island it belongs to, or over several islands.
+class IslandLocator
+{
+public:
+    explicit IslandLocator(const ExPolygons &islands) : m_islands(islands)
+    {
+        m_bboxes.reserve(islands.size());
+        for (const ExPolygon &island : islands) {
+            m_bboxes.emplace_back(get_extents(island));
+            m_extent.merge(m_bboxes.back());
+        }
+        if (!m_extent.defined)
+            return;
+        const Point size = m_extent.size();
+        m_cell_w = std::max<coord_t>(1, size.x() / GRID + 1);
+        m_cell_h = std::max<coord_t>(1, size.y() / GRID + 1);
+        m_grid.assign(GRID * GRID, {});
+        for (size_t i = 0; i < m_bboxes.size(); ++i)
+            for_cells(m_bboxes[i], [&](int cell) { m_grid[cell].emplace_back(i); });
+    }
+
+    void find(const ExPolygon &piece, std::vector<size_t> &out) const
+    {
+        out.clear();
+        const BoundingBox bbox = get_extents(piece);
+        if (!m_extent.defined || !m_extent.overlap(bbox))
+            return;
+        for_cells(bbox, [&](int cell) {
+            for (size_t i : m_grid[cell])
+                if (m_bboxes[i].overlap(bbox))
+                    out.emplace_back(i);
+        });
+        sort_remove_duplicates(out);
+        if (out.size() > 1)
+            out.erase(std::remove_if(out.begin(), out.end(), [&](size_t i) {
+                const BoundingBox common(m_bboxes[i].min.cwiseMax(bbox.min), m_bboxes[i].max.cwiseMin(bbox.max));
+                return intersection(ClipperUtils::clip_clipper_polygons_with_subject_bbox(piece, common.inflated(SCALED_EPSILON)),
+                                    ClipperUtils::clip_clipper_polygons_with_subject_bbox(m_islands[i], common.inflated(SCALED_EPSILON))).empty();
+            }), out.end());
+    }
+
+private:
+    static constexpr int GRID = 64;
+    template<typename Fn> void for_cells(const BoundingBox &bb, Fn &&fn) const
+    {
+        const int x0 = std::clamp(int((bb.min.x() - m_extent.min.x()) / m_cell_w), 0, GRID - 1), x1 = std::clamp(int((bb.max.x() - m_extent.min.x()) / m_cell_w), 0, GRID - 1);
+        const int y0 = std::clamp(int((bb.min.y() - m_extent.min.y()) / m_cell_h), 0, GRID - 1), y1 = std::clamp(int((bb.max.y() - m_extent.min.y()) / m_cell_h), 0, GRID - 1);
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+                fn(y * GRID + x);
+    }
+
+    const ExPolygons                &m_islands;
+    std::vector<BoundingBox>         m_bboxes;
+    BoundingBox                      m_extent;
+    coord_t                          m_cell_w = 1, m_cell_h = 1;
+    std::vector<std::vector<size_t>> m_grid;
+};
+} // namespace
+
+static std::vector<std::vector<ExPolygons>> merge_segmented_layers(const std::vector<ExPolygons>              &input_expolygons,
+                                                                   const std::vector<std::vector<ExPolygons>> &segmented_regions,
                                                                    std::vector<std::vector<ExPolygons>>      &&top_and_bottom_layers,
                                                                    const size_t                                num_facets_states,
                                                                    const std::function<void()>                &throw_on_cancel_callback)
@@ -1845,32 +2339,91 @@ static std::vector<std::vector<ExPolygons>> merge_segmented_layers(const std::ve
     assert(!top_and_bottom_layers.size() || num_facets_states == top_and_bottom_layers.size());
 
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Merging segmented layers in parallel - Begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&segmented_regions, &top_and_bottom_layers, &segmented_regions_merged, &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    // Every region of a layer is merged together with the regions of the islands it overlaps, and the islands are further
+    // apart than the dimple removal below reaches, so this gives the same result as merging the layer at once. On a layer
+    // cut through a fine relief every region shares thousands of hole contours with every other, and Clipper, splitting
+    // and re-linking one huge polygon over and over, took anything up to half an hour for a layer; per island each operation
+    // stays the size of the island, and the islands run in parallel.
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             assert(segmented_regions[layer_idx].size() == num_facets_states);
+            throw_on_cancel_callback();
+            // Group the islands joined by a region overlapping several of them; the last group takes the regions lying
+            // outside every island.
+            const ExPolygons   &islands = input_expolygons[layer_idx];
+            const IslandLocator locator(islands);
+            std::vector<size_t> parent(islands.size() + 1);
+            std::iota(parent.begin(), parent.end(), 0);
+            const auto root = [&parent](size_t i) {
+                while (parent[i] != i)
+                    i = parent[i] = parent[parent[i]];
+                return i;
+            };
+            // Islands of every piece: side regions of colours 0.., then top/bottom regions of colours 0..
+            std::vector<const ExPolygon *> pieces;
+            for (size_t extruder_id = 0; extruder_id < num_facets_states; ++extruder_id)
+                for (const ExPolygon &piece : segmented_regions[layer_idx][extruder_id])
+                    pieces.emplace_back(&piece);
+            if (!top_and_bottom_layers.empty())
+                for (size_t color_idx = 0; color_idx < num_facets_states; ++color_idx)
+                    for (const ExPolygon &piece : top_and_bottom_layers[color_idx][layer_idx])
+                        pieces.emplace_back(&piece);
+            std::vector<std::vector<size_t>> overlapped(pieces.size());
+            tbb::parallel_for(size_t(0), pieces.size(), [&](size_t i) { locator.find(*pieces[i], overlapped[i]); });
+            std::vector<size_t> piece_island(pieces.size());
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                piece_island[i] = overlapped[i].empty() ? islands.size() : overlapped[i].front();
+                for (size_t island : overlapped[i])
+                    parent[root(island)] = root(piece_island[i]);
+            }
+            std::vector<size_t> bucket_of(parent.size(), size_t(-1));
+            size_t              num_buckets = 0;
+            for (size_t i = 0; i < parent.size(); ++i)
+                if (size_t &b = bucket_of[root(i)]; b == size_t(-1))
+                    b = num_buckets++;
+
+            // [bucket][colour]
+            std::vector<std::vector<ExPolygons>> sides(num_buckets, std::vector<ExPolygons>(num_facets_states));
+            std::vector<std::vector<ExPolygons>> tops(num_buckets, std::vector<ExPolygons>(num_facets_states));
+            size_t                               piece_idx = 0;
+            for (size_t extruder_id = 0; extruder_id < num_facets_states; ++extruder_id)
+                for (const ExPolygon &piece : segmented_regions[layer_idx][extruder_id])
+                    sides[bucket_of[root(piece_island[piece_idx++])]][extruder_id].emplace_back(piece);
+            if (!top_and_bottom_layers.empty())
+                for (size_t color_idx = 0; color_idx < num_facets_states; ++color_idx)
+                    for (const ExPolygon &piece : top_and_bottom_layers[color_idx][layer_idx])
+                        tops[bucket_of[root(piece_island[piece_idx++])]][color_idx].emplace_back(piece);
+
+            // Side regions minus the top/bottom regions of every colour.
+            std::vector<std::vector<ExPolygons>> merged(num_buckets, std::vector<ExPolygons>(num_facets_states));
+            tbb::parallel_for(size_t(0), num_buckets, [&](size_t bucket) {
+                Polygons tops_all;
+                for (const ExPolygons &t : tops[bucket])
+                    polygons_append(tops_all, t);
+                for (size_t extruder_id = 0; extruder_id < num_facets_states; ++extruder_id)
+                    if (!sides[bucket][extruder_id].empty())
+                        merged[bucket][extruder_id] = tops_all.empty() ? std::move(sides[bucket][extruder_id]) :
+                                                                         diff_ex_by_piece(sides[bucket][extruder_id], tops_all);
+            });
+
+            // Then this colour's top/bottom regions, with the dimples removed (#7235) when the layer has side regions left.
             for (size_t extruder_id = 0; extruder_id < num_facets_states; ++extruder_id) {
-                throw_on_cancel_callback();
-                if (!segmented_regions[layer_idx][extruder_id].empty()) {
-                    ExPolygons segmented_regions_trimmed = segmented_regions[layer_idx][extruder_id];
-                    if (!top_and_bottom_layers.empty()) {
-                        for (const std::vector<ExPolygons> &top_and_bottom_by_extruder : top_and_bottom_layers) {
-                            if (!top_and_bottom_by_extruder[layer_idx].empty() && !segmented_regions_trimmed.empty()) {
-                                segmented_regions_trimmed = diff_ex(segmented_regions_trimmed, top_and_bottom_by_extruder[layer_idx]);
-                            }
-                        }
-                    }
-
-                    segmented_regions_merged[layer_idx][extruder_id] = std::move(segmented_regions_trimmed);
+                if (top_and_bottom_layers.empty() || top_and_bottom_layers[extruder_id][layer_idx].empty()) {
+                    for (size_t bucket = 0; bucket < num_buckets; ++bucket)
+                        append(segmented_regions_merged[layer_idx][extruder_id], std::move(merged[bucket][extruder_id]));
+                    continue;
                 }
-
-                if (!top_and_bottom_layers.empty() && !top_and_bottom_layers[extruder_id][layer_idx].empty()) {
-                    bool was_top_and_bottom_empty = segmented_regions_merged[layer_idx][extruder_id].empty();
-                    append(segmented_regions_merged[layer_idx][extruder_id], top_and_bottom_layers[extruder_id][layer_idx]);
-
-                    // Remove dimples (#7235) appearing after merging side segmentation of the model with tops and bottoms painted layers.
-                    if (!was_top_and_bottom_empty)
-                        segmented_regions_merged[layer_idx][extruder_id] = offset2_ex(union_ex(segmented_regions_merged[layer_idx][extruder_id]), float(SCALED_EPSILON), -float(SCALED_EPSILON));
-                }
+                bool was_top_and_bottom_empty = true;
+                for (size_t bucket = 0; bucket < num_buckets && was_top_and_bottom_empty; ++bucket)
+                    was_top_and_bottom_empty = merged[bucket][extruder_id].empty();
+                tbb::parallel_for(size_t(0), num_buckets, [&](size_t bucket) {
+                    ExPolygons &region = merged[bucket][extruder_id];
+                    append(region, tops[bucket][extruder_id]);
+                    if (!was_top_and_bottom_empty && !region.empty())
+                        region = offset2_ex(union_ex(region), float(SCALED_EPSILON), -float(SCALED_EPSILON));
+                });
+                for (size_t bucket = 0; bucket < num_buckets; ++bucket)
+                    append(segmented_regions_merged[layer_idx][extruder_id], std::move(merged[bucket][extruder_id]));
             }
         }
     }); // end of parallel_for
@@ -1963,66 +2516,47 @@ static bool has_layer_only_one_color(const std::vector<ColoredLines> &colored_po
     return true;
 }
 
-std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
-                                                              const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
-                                                              const size_t                                                     num_facets_states,
-                                                              const float                                                      segmentation_max_width,
-                                                              const float                                                      segmentation_interlocking_depth,
-                                                              const bool                                                       segmentation_interlocking_beam,
-                                                              const IncludeTopAndBottomLayers                                  include_top_and_bottom_layers,
-                                                              const std::function<void()>                                     &throw_on_cancel_callback)
+// Merges the slices of a layer and removes the defects that break the Voronoi diagrams of the segmentation.
+static ExPolygons segmentation_input_expolygons(const ExPolygons &slices)
 {
-    const size_t                          num_layers    = print_object.layers().size();
-    std::vector<std::vector<ExPolygons>>  segmented_regions(num_layers);
-    segmented_regions.assign(num_layers, std::vector<ExPolygons>(num_facets_states));
+    ExPolygons ex_polygons;
+    for (const ExPolygon &expolygon : slices)
+        Slic3r::append(ex_polygons, offset_ex(expolygon, float(10 * SCALED_EPSILON)));
+    // All expolygons are expanded by SCALED_EPSILON, merged, and then shrunk again by SCALED_EPSILON
+    // to ensure that very close polygons will be merged.
+    ex_polygons = union_ex(ex_polygons);
+    // Remove all expolygons and holes with an area less than 0.1mm^2
+    remove_small_and_small_holes(ex_polygons, Slic3r::sqr(scale_(0.1f)));
+    // Occasionally, some input polygons contained self-intersections that caused problems with Voronoi diagrams
+    // and consequently with the extraction of colored segments by function extract_colored_segments.
+    // Calling simplify_polygons removes these self-intersections.
+    // Also, occasionally input polygons contained several points very close together (distance between points is 1 or so).
+    // Such close points sometimes caused that the Voronoi diagram has self-intersecting edges around these vertices.
+    // This consequently leads to issues with the extraction of colored segments by function extract_colored_segments.
+    // Calling expolygons_simplify fixed these issues.
+    return remove_duplicates(expolygons_simplify(offset_ex(ex_polygons, -10.f * float(SCALED_EPSILON)), 5 * SCALED_EPSILON), scaled<coord_t>(0.01), PI/6);
+}
+
+// Splits each layer by the state of the nearest painted part of its contour, after projecting the painted facets of painted_volumes onto the contours.
+static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(const PrintObject                                               &print_object,
+                                                                               const std::vector<ExPolygons>                                   &input_expolygons,
+                                                                               const std::vector<BoundingBox>                                  &layer_bboxes,
+                                                                               const std::vector<const ModelVolume *>                          &painted_volumes,
+                                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                                               const size_t                                                     num_facets_states,
+                                                                               const std::function<void()>                                     &throw_on_cancel_callback)
+{
+    const size_t                          num_layers = input_expolygons.size();
+    std::vector<std::vector<ExPolygons>>  segmented_regions(num_layers, std::vector<ExPolygons>(num_facets_states));
     std::vector<std::vector<PaintedLine>> painted_lines(num_layers);
     std::array<std::mutex, 64>            painted_lines_mutex;
     std::vector<EdgeGrid::Grid>           edge_grids(num_layers);
     const ConstLayerPtrsAdaptor           layers = print_object.layers();
-    std::vector<ExPolygons>               input_expolygons(num_layers);
-
-    throw_on_cancel_callback();
+    assert(layers.size() == num_layers);
 
 #ifdef MM_SEGMENTATION_DEBUG
     static int iRun = 0;
 #endif // MM_SEGMENTATION_DEBUG
-
-    // Merge all regions and remove small holes
-    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - Begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&layers, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
-        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
-            throw_on_cancel_callback();
-            ExPolygons ex_polygons;
-            for (LayerRegion *region : layers[layer_idx]->regions())
-                for (const Surface &surface : region->slices.surfaces)
-                    Slic3r::append(ex_polygons, offset_ex(surface.expolygon, float(10 * SCALED_EPSILON)));
-            // All expolygons are expanded by SCALED_EPSILON, merged, and then shrunk again by SCALED_EPSILON
-            // to ensure that very close polygons will be merged.
-            ex_polygons = union_ex(ex_polygons);
-            // Remove all expolygons and holes with an area less than 0.1mm^2
-            remove_small_and_small_holes(ex_polygons, Slic3r::sqr(scale_(0.1f)));
-            // Occasionally, some input polygons contained self-intersections that caused problems with Voronoi diagrams
-            // and consequently with the extraction of colored segments by function extract_colored_segments.
-            // Calling simplify_polygons removes these self-intersections.
-            // Also, occasionally input polygons contained several points very close together (distance between points is 1 or so).
-            // Such close points sometimes caused that the Voronoi diagram has self-intersecting edges around these vertices.
-            // This consequently leads to issues with the extraction of colored segments by function extract_colored_segments.
-            // Calling expolygons_simplify fixed these issues.
-            input_expolygons[layer_idx] = remove_duplicates(expolygons_simplify(offset_ex(ex_polygons, -10.f * float(SCALED_EPSILON)), 5 * SCALED_EPSILON), scaled<coord_t>(0.01), PI/6);
-
-#ifdef MM_SEGMENTATION_DEBUG_INPUT
-            export_processed_input_expolygons_to_svg(debug_out_path("mm-input-%d-%d.svg", layer_idx, iRun), layers[layer_idx]->regions(), input_expolygons[layer_idx]);
-#endif // MM_SEGMENTATION_DEBUG_INPUT
-        }
-    }); // end of parallel_for
-    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - End";
-
-    std::vector<BoundingBox> layer_bboxes(num_layers);
-    for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx) {
-        throw_on_cancel_callback();
-        layer_bboxes[layer_idx] = get_extents(layers[layer_idx]->regions());
-        layer_bboxes[layer_idx].merge(get_extents(input_expolygons[layer_idx]));
-    }
 
     for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx) {
         throw_on_cancel_callback();
@@ -2039,17 +2573,19 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
     }
 
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Projection of painted triangles - Begin";
-    for (const ModelVolume *mv : print_object.model_object()->volumes) {
+    // The layers were sliced in this frame (belt rotation, remap and Z lift included), and it already centers the object.
+    const Transform3d object_trafo = print_object.trafo_sliced();
+    for (const ModelVolume *mv : painted_volumes) {
         const ModelVolumeFacetsInfo facets_info = extract_facets_info(*mv);
-        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &print_object, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
             for (size_t extruder_idx = range.begin(); extruder_idx < range.end(); ++extruder_idx) {
                 throw_on_cancel_callback();
                 const indexed_triangle_set custom_facets = facets_info.facets_annotation.get_facets(*mv, EnforcerBlockerType(extruder_idx));
-                if (!mv->is_model_part() || custom_facets.indices.empty())
+                if (custom_facets.indices.empty())
                     continue;
 
-                const Transform3f tr = print_object.trafo().cast<float>() * mv->get_matrix().cast<float>();
-                tbb::parallel_for(tbb::blocked_range<size_t>(0, custom_facets.indices.size()), [&tr, &custom_facets, &print_object, &layers, &edge_grids, &input_expolygons, &painted_lines, &painted_lines_mutex, &extruder_idx](const tbb::blocked_range<size_t> &range) {
+                const Transform3f tr = (object_trafo * mv->get_matrix()).cast<float>();
+                tbb::parallel_for(tbb::blocked_range<size_t>(0, custom_facets.indices.size()), [&tr, &custom_facets, &layers, &edge_grids, &input_expolygons, &painted_lines, &painted_lines_mutex, &extruder_idx](const tbb::blocked_range<size_t> &range) {
                     for (size_t facet_idx = range.begin(); facet_idx < range.end(); ++facet_idx) {
                         float min_z = std::numeric_limits<float>::max();
                         float max_z = std::numeric_limits<float>::lowest();
@@ -2102,7 +2638,6 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
 
                             Line line_to_test(Point(scale_(line_start_f.x()), scale_(line_start_f.y())),
                                               Point(scale_(line_end_f.x()), scale_(line_end_f.y())));
-                            line_to_test.translate(-print_object.center_offset());
 
                             // BoundingBoxes for EdgeGrids are computed from printable regions. It is possible that the painted line (line_to_test) could
                             // be outside EdgeGrid's BoundingBox, for example, when the negative volume is used on the painted area (GH #7618).
@@ -2157,16 +2692,56 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
 
                 assert(!color_poly.empty());
                 assert(!color_poly.front().empty());
-                if (has_layer_only_one_color(color_poly)) {
-                    // If the whole layer is painted using the same color, it is not needed to construct a Voronoi diagram for the segmentation of this layer.
-                    segmented_regions[layer_idx][size_t(color_poly.front().front().color)] = input_expolygons[layer_idx];
-                } else {
-                    MMU_Graph graph = build_graph(layer_idx, color_poly);
-                    remove_multiple_edges_in_vertices(graph, color_poly);
-                    graph.remove_nodes_with_one_arc();
-                    segmented_regions[layer_idx] = extract_colored_segments(graph, num_facets_states);
-                    //segmented_regions[layer_idx] = extract_colored_segments(color_poly, num_extruders, layer_idx);
+                // Each island (an ExPolygon with its holes) is segmented on its own. Any point of an island is closer to
+                // that island's contours than to any other island's - the way out crosses its own boundary first - so its
+                // Voronoi cells, and with them its colour regions, depend on nothing else. A layer cut through a fine relief
+                // has thousands of islands, and one Voronoi diagram over all of them degenerated into overlapping regions
+                // that every boolean afterwards had to untangle. Per island the diagrams stay small and the islands run in
+                // parallel; an island in a single colour needs no diagram at all.
+                const ExPolygons                      &islands = input_expolygons[layer_idx];
+                std::vector<std::pair<size_t, size_t>> island_contours(islands.size()); // [first, last) into color_poly
+                {
+                    // The same order EdgeGrid::Grid::create() lists the contours in, and so colorize_contours().
+                    size_t idx = 0;
+                    for (size_t island_idx = 0; island_idx < islands.size(); ++island_idx) {
+                        const size_t first = idx;
+                        if (!islands[island_idx].contour.empty())
+                            ++idx;
+                        for (const Polygon &hole : islands[island_idx].holes)
+                            if (!hole.empty())
+                                ++idx;
+                        island_contours[island_idx] = {first, idx};
+                    }
+                    assert(idx == color_poly.size());
                 }
+                std::vector<std::vector<ExPolygons>> island_regions(islands.size());
+                tbb::parallel_for(size_t(0), islands.size(), [&](size_t island_idx) {
+                    const auto [first, last] = island_contours[island_idx];
+                    if (first == last)
+                        return;
+                    const std::vector<ColoredLines> island_poly(color_poly.begin() + first, color_poly.begin() + last);
+                    std::vector<ExPolygons>        &regions = island_regions[island_idx];
+                    if (has_layer_only_one_color(island_poly)) {
+                        regions.assign(num_facets_states, ExPolygons());
+                        regions[size_t(island_poly.front().front().color)].emplace_back(islands[island_idx]);
+                    } else {
+                        MMU_Graph graph = build_graph(layer_idx, island_poly);
+                        remove_multiple_edges_in_vertices(graph, island_poly);
+                        graph.remove_nodes_with_one_arc();
+                        regions = extract_colored_segments(graph, num_facets_states);
+                        // The faces of one colour tile it without overlapping; merged here, where an island is small,
+                        // every later boolean gets a few regions instead of thousands of faces sharing their edges. An
+                        // island with many holes keeps its faces: merged, each colour would be one region with thousands
+                        // of holes, and subtracting from that is far slower than from the faces one at a time.
+                        if (island_poly.size() <= 64)
+                            for (ExPolygons &faces : regions)
+                                if (faces.size() > 1)
+                                    faces = union_ex(faces);
+                    }
+                });
+                for (std::vector<ExPolygons> &regions : island_regions)
+                    for (size_t color_idx = 0; color_idx < regions.size(); ++color_idx)
+                        append(segmented_regions[layer_idx][color_idx], std::move(regions[color_idx]));
 
 #ifdef MM_SEGMENTATION_DEBUG_REGIONS
                 export_regions_to_svg(debug_out_path("3-mm-regions-sides-%d-%d.svg", layer_idx, iRun), segmented_regions[layer_idx], input_expolygons[layer_idx]);
@@ -2175,21 +2750,85 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
         }
     }); // end of parallel_for
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - layers segmentation in parallel - end";
+
+#ifdef MM_SEGMENTATION_DEBUG
+    ++iRun;
+#endif // MM_SEGMENTATION_DEBUG
+
+    return segmented_regions;
+}
+
+std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
+                                                              const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                              const size_t                                                     num_facets_states,
+                                                              const float                                                      segmentation_max_width,
+                                                              const float                                                      segmentation_interlocking_depth,
+                                                              const bool                                                       segmentation_interlocking_beam,
+                                                              const IncludeTopAndBottomLayers                                  include_top_and_bottom_layers,
+                                                              const std::function<void()>                                     &throw_on_cancel_callback)
+{
+    const size_t                          num_layers    = print_object.layers().size();
+    const ConstLayerPtrsAdaptor           layers = print_object.layers();
+    std::vector<ExPolygons>               input_expolygons(num_layers);
+
+    throw_on_cancel_callback();
+
+#ifdef MM_SEGMENTATION_DEBUG
+    static int iRun = 0;
+#endif // MM_SEGMENTATION_DEBUG
+
+    // Merge all regions and remove small holes
+    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - Begin";
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&layers, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+            throw_on_cancel_callback();
+            ExPolygons slices;
+            for (LayerRegion *region : layers[layer_idx]->regions())
+                for (const Surface &surface : region->slices.surfaces)
+                    slices.push_back(surface.expolygon);
+            input_expolygons[layer_idx] = segmentation_input_expolygons(slices);
+
+#ifdef MM_SEGMENTATION_DEBUG_INPUT
+            export_processed_input_expolygons_to_svg(debug_out_path("mm-input-%d-%d.svg", layer_idx, iRun), layers[layer_idx]->regions(), input_expolygons[layer_idx]);
+#endif // MM_SEGMENTATION_DEBUG_INPUT
+        }
+    }); // end of parallel_for
+    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - End";
+
+    std::vector<BoundingBox> layer_bboxes(num_layers);
+    for (size_t layer_idx = 0; layer_idx < num_layers; ++layer_idx) {
+        throw_on_cancel_callback();
+        layer_bboxes[layer_idx] = get_extents(layers[layer_idx]->regions());
+        layer_bboxes[layer_idx].merge(get_extents(input_expolygons[layer_idx]));
+    }
+
+    std::vector<const ModelVolume *> model_parts;
+    for (const ModelVolume *mv : print_object.model_object()->volumes)
+        if (mv->is_model_part())
+            model_parts.push_back(mv);
+    std::vector<std::vector<ExPolygons>> segmented_regions = segment_layers_by_painted_contours(print_object, input_expolygons, layer_bboxes, model_parts,
+                                                                                               extract_facets_info, num_facets_states, throw_on_cancel_callback);
     throw_on_cancel_callback();
 
     if ((segmentation_max_width > 0.f || segmentation_interlocking_depth > 0.f) && !segmentation_interlocking_beam) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(segmentation_max_width)), float(scale_(segmentation_interlocking_depth)), throw_on_cancel_callback);
+        // ORCA: a colour printing in runs alternates the interlocking depth per run (see cut_segmented_layers).
+        const std::vector<unsigned int> colour_multipliers = segmentation_interlocking_depth > 0.f ?
+            painted_colour_layer_height_multipliers(print_object, num_facets_states) :
+            std::vector<unsigned int>(num_facets_states, 1u);
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(segmentation_max_width)), float(scale_(segmentation_interlocking_depth)), colour_multipliers, throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
     // The first index is extruder number (includes default extruder), and the second one is layer number
     std::vector<std::vector<ExPolygons>> top_and_bottom_layers;
     if (include_top_and_bottom_layers == IncludeTopAndBottomLayers::Yes) {
-        top_and_bottom_layers = segmentation_top_and_bottom_layers(print_object, input_expolygons, extract_facets_info, num_facets_states, throw_on_cancel_callback);
+        top_and_bottom_layers = segmentation_top_and_bottom_layers(print_object, input_expolygons, segmented_regions,
+                                                                   segmentation_max_width > 0.f && ! segmentation_interlocking_beam ? segmentation_max_width : 0.f,
+                                                                   extract_facets_info, num_facets_states, throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
-    std::vector<std::vector<ExPolygons>> segmented_regions_merged = merge_segmented_layers(segmented_regions, std::move(top_and_bottom_layers), num_facets_states, throw_on_cancel_callback);
+    std::vector<std::vector<ExPolygons>> segmented_regions_merged = merge_segmented_layers(input_expolygons, segmented_regions, std::move(top_and_bottom_layers), num_facets_states, throw_on_cancel_callback);
     throw_on_cancel_callback();
 
 #ifdef MM_SEGMENTATION_DEBUG_REGIONS
@@ -2206,7 +2845,8 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
 
 // Returns multi-material segmentation based on painting in multi-material segmentation gizmo
 std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback) {
-    const size_t num_physical_filaments = print_object.print()->config().filament_colour.size();
+    // apply_mm_segmentation() reads one entry per filament_diameter, and filament_colour can be shorter.
+    const size_t num_physical_filaments = print_object.print()->config().filament_diameter.size();
     const size_t num_total_filaments    = print_object.print()->mixed_filament_manager().total_filaments(num_physical_filaments);
     const size_t num_facets_states      = num_total_filaments + 1;
     const float  max_width          = float(print_object.config().mmu_segmented_region_max_width.value);
@@ -2261,6 +2901,108 @@ std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const P
     }
 
     return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_external_perimeter_width, 0.f, false, IncludeTopAndBottomLayers::No, throw_on_cancel_callback);
+}
+
+// Projects the painted top / bottom surfaces of a painted modifier down / up through its slices.
+// A depth of 0 reaches as deep as the top / bottom shells. The color penetration layers apply to color painting only.
+static std::vector<ExPolygons> painted_modifier_top_and_bottom(const PrintObject             &print_object,
+                                                               const ModelVolume             &painted_modifier,
+                                                               const std::vector<ExPolygons> &input_expolygons,
+                                                               const std::function<void()>   &throw_on_cancel_callback)
+{
+    const size_t            num_layers = input_expolygons.size();
+    std::vector<ExPolygons> out(num_layers);
+    const indexed_triangle_set painted = painted_modifier.painted_modifier_facets.get_facets_strict(painted_modifier, EnforcerBlockerType::ENFORCER);
+    if (painted.indices.empty())
+        return out;
+
+    const float depth = painted_modifier.painted_modifier_depth;
+    int max_top_layers = 0, max_bottom_layers = 0;
+    for (size_t i = 0; i < print_object.num_printing_regions(); ++ i) {
+        const PrintRegionConfig &config = print_object.printing_region(i).config();
+        max_top_layers    = std::max(max_top_layers, config.top_shell_layers.value);
+        max_bottom_layers = std::max(max_bottom_layers, config.bottom_shell_layers.value);
+    }
+
+    const std::vector<float> zs = zs_from_layers(print_object.layers());
+    std::vector<Polygons>    top_raw, bottom_raw;
+    slice_mesh_slabs(painted, zs, print_object.trafo_sliced() * painted_modifier.get_matrix(), &top_raw, &bottom_raw, nullptr, throw_on_cancel_callback);
+
+    // Projections of each source layer, keyed by the layer they land on, gathered after the parallel loop.
+    std::vector<std::vector<std::pair<size_t, ExPolygons>>> projections(num_layers);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+            throw_on_cancel_callback();
+            auto project = [&](Polygons &raw, const Polygons &occluding, bool down) {
+                remove_small(raw, Slic3r::sqr(scale_(0.1f)));
+                // A surface covered by the next layer in its direction is not a top / bottom surface.
+                ExPolygons surface = diff_ex(raw, occluding);
+                if (surface.empty())
+                    return;
+                ExPolygons column = input_expolygons[layer_idx];
+                for (int target = int(layer_idx), step = 0; target >= 0 && target < int(num_layers); target += down ? -1 : 1, ++ step) {
+                    if (depth > 0.f ? std::abs(zs[target] - zs[layer_idx]) >= depth : step > 0 && step >= (down ? max_top_layers : max_bottom_layers))
+                        break;
+                    column = intersection_ex(column, input_expolygons[target]);
+                    ExPolygons projection = intersection_ex(surface, column);
+                    if (projection.empty())
+                        break;
+                    projections[layer_idx].emplace_back(size_t(target), std::move(projection));
+                }
+            };
+            if (! top_raw.empty() && ! top_raw[layer_idx].empty())
+                project(top_raw[layer_idx], layer_idx + 1 < num_layers ? to_polygons(input_expolygons[layer_idx + 1]) : Polygons(), true);
+            if (! bottom_raw.empty() && ! bottom_raw[layer_idx].empty())
+                project(bottom_raw[layer_idx], layer_idx > 0 ? to_polygons(input_expolygons[layer_idx - 1]) : Polygons(), false);
+        }
+    });
+
+    for (std::vector<std::pair<size_t, ExPolygons>> &layer_projections : projections)
+        for (auto &[target, projection] : layer_projections)
+            append(out[target], std::move(projection));
+    return out;
+}
+
+std::vector<ExPolygons> painted_modifier_segmentation(const PrintObject             &print_object,
+                                                      const ModelVolume             &painted_modifier,
+                                                      const std::vector<ExPolygons> &slices,
+                                                      const std::function<void()>   &throw_on_cancel_callback)
+{
+    assert(painted_modifier.is_painted_modifier());
+    const size_t num_layers = slices.size();
+    assert(num_layers == print_object.layers().size());
+    if (painted_modifier.painted_modifier_facets.empty())
+        return std::vector<ExPolygons>(num_layers);
+
+    std::vector<ExPolygons> input_expolygons(num_layers);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+            throw_on_cancel_callback();
+            input_expolygons[layer_idx] = segmentation_input_expolygons(slices[layer_idx]);
+        }
+    });
+    std::vector<BoundingBox> layer_bboxes(num_layers);
+    for (size_t layer_idx = 0; layer_idx < num_layers; ++ layer_idx) {
+        layer_bboxes[layer_idx] = get_extents(slices[layer_idx]);
+        layer_bboxes[layer_idx].merge(get_extents(input_expolygons[layer_idx]));
+    }
+
+    const auto extract_facets_info = [](const ModelVolume &mv) -> ModelVolumeFacetsInfo {
+        return {mv.painted_modifier_facets, true, false};
+    };
+    std::vector<std::vector<ExPolygons>> segmented = segment_layers_by_painted_contours(print_object, input_expolygons, layer_bboxes, {&painted_modifier},
+                                                                                       extract_facets_info, 2, throw_on_cancel_callback);
+    if (painted_modifier.painted_modifier_depth > 0.f)
+        cut_segmented_layers(input_expolygons, segmented, float(scale_(painted_modifier.painted_modifier_depth)), 0.f, {}, throw_on_cancel_callback);
+
+    std::vector<ExPolygons> out = painted_modifier_top_and_bottom(print_object, painted_modifier, input_expolygons, throw_on_cancel_callback);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
+            append(out[layer_idx], std::move(segmented[layer_idx][1]));
+            out[layer_idx] = union_ex(out[layer_idx]);
+        }
+    });
+    return out;
 }
 
 } // namespace Slic3r

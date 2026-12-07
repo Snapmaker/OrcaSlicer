@@ -1,22 +1,34 @@
 #include "GUI_ObjectSettings.hpp"
 #include "GUI_ObjectList.hpp"
-#include "GUI_Factories.hpp"
 #include "Tab.hpp"
 #include "MainFrame.hpp"
 
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
-#include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Model.hpp"
 
 #include <boost/algorithm/string.hpp>
 
-#include "I18N.hpp"
 #include "ConfigManipulation.hpp"
 
+#include <memory>
+#include <cstddef>
+#include <wx/dataview.h>
+#include <map>
+#include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include <cassert>
+#include "slic3r/GUI/GUI_ObjectLayers.hpp"
+#include "libslic3r/Config.hpp"
+#include <string>
 #include <wx/wupdlock.h>
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
+
+namespace Slic3r { class ObjectBase; }
 
 namespace Slic3r
 {
@@ -370,7 +382,7 @@ void ObjectSettings::update_config_values(ModelConfig* config, const std::string
     };
 
 #if !NEW_OBJECT_SETTING
-    auto toggle_field = [this](const t_config_option_key & opt_key, bool toggle, int opt_index)
+    auto toggle_field = [this](const t_config_option_key & opt_key, bool toggle, int opt_index, const wxString&)
     {
         Field* field = nullptr;
         for (auto og : m_og_settings) {
@@ -382,14 +394,15 @@ void ObjectSettings::update_config_values(ModelConfig* config, const std::string
             field->toggle(toggle);
     };
 #else
-    auto toggle_field = [this](const t_config_option_key & opt_key, bool toggle, int opt_index)
+    auto toggle_field = [this](const t_config_option_key & opt_key, bool toggle, int opt_index, const wxString& reason)
     {
-        m_tab_active->toggle_option(opt_key, toggle, opt_index);
+        m_tab_active->toggle_option(opt_key, toggle, opt_index, reason);
     };
 #endif
 
     //BBS: change local config to DynamicPrintConfig
-    ConfigManipulation config_manipulation(load_config, toggle_field, nullptr, nullptr, &(config->get()));
+    ConfigManipulation config_manipulation(load_config, toggle_field, nullptr, nullptr,
+                                           &(config->get()));
 
     config_manipulation.set_is_BBL_Printer(wxGetApp().preset_bundle->is_bbl_vendor());
 
@@ -404,8 +417,9 @@ void ObjectSettings::update_config_values(ModelConfig* config, const std::string
 
     main_config.apply(config->get(), true);
 
-    if (printer_technology == ptFFF && changed_opt_key == "layer_height")
+    if (printer_technology == ptFFF && changed_opt_key == "layer_height") {
         config_manipulation.check_layer_height(&main_config);
+    }
 
     printer_technology == ptFFF  ?  config_manipulation.update_print_fff_config(&main_config) :
                                     config_manipulation.update_print_sla_config(&main_config) ;

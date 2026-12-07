@@ -1,9 +1,21 @@
 #include "ModelArrange.hpp"
 
+#include <cstddef>
+#include <algorithm>
+#include <iterator>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Geometry/ConvexHull.hpp>
 #include <libslic3r/Print.hpp>
-#include "MTUtils.hpp"
+#include "Arrange.hpp"
+#include <utility>
+#include "Config.hpp"
+#include <set>
+#include <string>
+#include "Point.hpp"
+#include "PrintConfig.hpp"
+#include "BoundingBox.hpp"
+#include "ExPolygon.hpp"
+#include "Polygon.hpp"
 
 namespace Slic3r {
 
@@ -168,8 +180,11 @@ ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const Slic3r::
     // We set it to 5mm because that's how much a normal support will grow by default.
     // normal support 5mm, other support 22mm, no support 0mm
     auto supp_type_ptr = obj->get_config_value<ConfigOptionBool>(config, "enable_support");
-    auto support_type_ptr = obj->get_config_value<ConfigOptionEnum<SupportType>>(config, "support_type");
-    auto support_type = support_type_ptr->value;
+    // Read the enum through the base option + virtual getInt(): DynamicConfig stores
+    // enums as ConfigOptionEnumGeneric, so a typed downcast would be UB.
+    const ConfigOption* support_type_ptr = obj->config.has("support_type") ?
+        obj->config.option("support_type") : config.option("support_type");
+    auto support_type = static_cast<SupportType>(support_type_ptr->getInt());
     auto enable_support = supp_type_ptr->getBool();
     int support_int = support_type_ptr->getInt();
 
@@ -180,8 +195,11 @@ ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const Slic3r::
         ap.has_tree_support = true;
     }
 
-    auto size = obj->instance_convex_hull_bounding_box(instance).size();
-    ap.height = size.z();
+    const BoundingBoxf3 bbox = obj->instance_convex_hull_bounding_box(instance);
+    ap.height = bbox.size().z();
+    ap.z_min = bbox.min.z();
+    ap.z_max = bbox.max.z();
+    ap.has_z_range = bbox.defined;
     ap.name = obj->name;
     return ap;
 }

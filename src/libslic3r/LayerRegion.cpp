@@ -1,27 +1,50 @@
+#include "Flow.hpp"
+#include "Config.hpp"
+#include "ExPolygon.hpp"
+#include "ExtrusionEntity.hpp"
+#include "Exception.hpp"
 #include "Layer.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
-#include "Exception.hpp"
 #include "Geometry.hpp"
+#include "Line.hpp"
 #include "PerimeterGenerator.hpp"
 #include "Point.hpp"
+#include "Polygon.hpp"
+#include "Polyline.hpp"
 #include "Print.hpp"
+#include "GCode/ToolOrdering.hpp"
+#include "PrintConfig.hpp"
 #include "Surface.hpp"
 #include "BoundingBox.hpp"
 #include "SVG.hpp"
 #include "Algorithm/RegionExpansion.hpp"
+#include "libslic3r.h"
+#include "Utils.hpp"
 
-#include <algorithm>
 #include <cmath>
+#include <array>
+#include <cstddef>
+#include <initializer_list>
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <iterator>
+#include <stdexcept>
+#include <math.h>
+#include <cassert>
 #include <string>
 #include <map>
 
 #include <boost/log/trivial.hpp>
 #include <boost/algorithm/clamp.hpp>
+#include <utility>
+#include <vector>
+#include "ExtrusionEntityCollection.hpp"
+#include "MultiMaterialSegmentation.hpp"
+#include "SurfaceCollection.hpp"
 
 namespace Slic3r {
-
-namespace {
 
 unsigned int effective_layer_filament_id(const Layer &layer, unsigned int filament_id)
 {
@@ -82,17 +105,15 @@ unsigned int effective_infill_filament_id(const Layer &layer, const PrintRegionC
                                        object);
 }
 
-} // namespace
-
 unsigned int LayerRegion::extruder(FlowRole role) const
 {
     const PrintRegionConfig &config = this->region().config();
     unsigned int             filament_id = 0;
     if (role == frInfill)
         filament_id = config.sparse_infill_filament_id.value;
-    else if (role == frSolidInfill && std::abs(config.sparse_infill_density.value - 100.) < EPSILON)
-        filament_id = config.sparse_infill_filament_id.value;
     else
+        // Internal solid infill resolves to the internal solid filament at every density,
+        // including the 100% dense interior (PrintRegion::extruder()).
         filament_id = this->region().extruder(role);
 
     return (role == frInfill || role == frSolidInfill) ?
@@ -110,22 +131,34 @@ Flow LayerRegion::flow(FlowRole role, double layer_height) const
     return this->flow(role, layer_height, m_layer->id() == 0);
 }
 
-Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_layer_width) const
+// filament_id: 1-based filament actually printing this flow when it differs from the role's default mapping (e.g. top/bottom surface fills, external bridges), 0 to resolve from the role.
+Flow LayerRegion::flow(FlowRole role, double layer_height, unsigned int filament_id) const
+{
+    return this->flow(role, layer_height, m_layer->id() == 0, filament_id);
+}
+
+Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_layer_width, unsigned int filament_id) const
 {
     const PrintConfig          &print_config = m_layer->object()->print()->config();
+    // The filament that actually prints (filament_id, when given), which may differ from the role's
+    // default filament mapping.
+    const unsigned int filament = filament_id > 0 ? filament_id : this->extruder(role);
+    // Snapmaker Orca: line widths are per-extruder columns, read at Print::width_slot(filament).
+    const size_t column = m_layer->object()->print()->width_slot(filament);
     ConfigOptionFloatOrPercent config_width;
-    if (use_initial_layer_width && print_config.initial_layer_line_width.value > 0) {
-        config_width = print_config.initial_layer_line_width;
+    const ConfigOptionFloatOrPercent initial_layer_width = Flow::width_at(print_config.initial_layer_line_width, column);
+    if (use_initial_layer_width && initial_layer_width.value > 0) {
+        config_width = initial_layer_width;
     } else if (role == frExternalPerimeter) {
-        config_width = m_region->config().outer_wall_line_width;
+        config_width = Flow::width_at(m_region->config().outer_wall_line_width, column);
     } else if (role == frPerimeter) {
-        config_width = m_region->config().inner_wall_line_width;
+        config_width = Flow::width_at(m_region->config().inner_wall_line_width, column);
     } else if (role == frInfill) {
-        config_width = m_region->config().sparse_infill_line_width;
+        config_width = Flow::width_at(m_region->config().sparse_infill_line_width, column);
     } else if (role == frSolidInfill) {
-        config_width = m_region->config().internal_solid_infill_line_width;
+        config_width = Flow::width_at(m_region->config().internal_solid_infill_line_width, column);
     } else if (role == frTopSolidInfill) {
-        config_width = m_region->config().top_surface_line_width;
+        config_width = Flow::width_at(m_region->config().top_surface_line_width, column);
     } else {
         BOOST_LOG_TRIVIAL(error) << "Unknown role in LayerRegion::flow: " << int(role);
         assert(false);
@@ -133,24 +166,32 @@ Flow LayerRegion::flow(FlowRole role, double layer_height, bool use_initial_laye
     }
 
     if (config_width.value == 0)
-        config_width = m_layer->object()->config().line_width;
+        config_width = Flow::width_at(m_layer->object()->config().line_width, column);
 
-    const auto nozzle_diameter = float(print_config.nozzle_diameter.get_at(this->extruder(role) - 1));
+    // Width resolves against the nozzle of the filament that actually prints (filament_id, when given),
+    // which may differ from the role's default filament mapping.
+    const auto nozzle_diameter = float(nozzle_diameter_for_filament(print_config, filament, m_layer->object()->print()->is_BBL_printer()));
     return Flow::new_from_config_width(role, config_width, nozzle_diameter, float(layer_height));
 }
 
-Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const
+Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge, unsigned int filament_id, double layer_height) const
 {
     const PrintRegion       &region         = this->region();
     const PrintRegionConfig &region_config  = region.config();
     const PrintObject       &print_object   = *this->layer()->object();
     Flow bridge_flow;
+    // The nozzle resolves against the filament that actually prints (filament_id, when given), which may
+    // differ from the role's default filament mapping.
     // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will fall back to zero'th element, so everything is all right.
-    auto nozzle_diameter = float(print_object.print()->config().nozzle_diameter.get_at(this->extruder(role) - 1));
-    const ConfigOptionFloatOrPercent& bridge_width_opt = region_config.bridge_line_width;
+    const unsigned int filament = filament_id > 0 ? filament_id : this->extruder(role);
+    auto nozzle_diameter = float(nozzle_diameter_for_filament(print_object.print()->config(), filament, print_object.print()->is_BBL_printer()));
+    // Snapmaker Orca: the bridge line width is a column per tool head (Print::width_slot).
+    const size_t column = print_object.print()->width_slot(filament);
+    const ConfigOptionFloatOrPercent  bridge_width_opt  = Flow::width_at(region_config.bridge_line_width, column);
     const double                      bridge_width      = bridge_width_opt.get_abs_value(nozzle_diameter);
     const bool                        has_bridge_width  = bridge_width > 0.;
     const double                      bridge_flow_ratio = region_config.bridge_flow;
+
 
     if (thick_bridge) {
         // The old Slic3r way (different from all other slicers): Use rounded extrusions.
@@ -161,7 +202,8 @@ Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const
         bridge_flow = Flow::bridging_flow(thread_diameter, nozzle_diameter);
     } else {
         // The same way as other slicers: Use normal extrusions. Apply bridge_flow while maintaining the original spacing.
-        Flow base_flow = this->flow(role);
+        // Combined layer groups stamp their full thickness on the surface; the base flow must be resolved at that height.
+        Flow base_flow = this->flow(role, layer_height > 0. ? layer_height : m_layer->height, filament_id);
         if (has_bridge_width)
             base_flow = Flow(float(bridge_width), base_flow.height(), nozzle_diameter);
         bridge_flow = base_flow.with_flow_ratio(bridge_flow_ratio);
@@ -183,10 +225,33 @@ void LayerRegion::slices_to_fill_surfaces_clipped()
         by_surface[size_t(surface.surface_type)].emplace_back(&surface);
     // Trim surfaces by the fill_boundaries.
     this->fill_surfaces.surfaces.clear();
+    const Polygons fill_boundaries = to_polygons(this->fill_expolygons);
     for (size_t surface_type = 0; surface_type < size_t(stCount); ++ surface_type) {
         const SurfacesPtr &this_surfaces = by_surface[surface_type];
         if (! this_surfaces.empty())
-            this->fill_surfaces.append(intersection_ex(this_surfaces, this->fill_expolygons), SurfaceType(surface_type));
+            this->fill_surfaces.append(intersection_ex_by_piece(to_expolygons(this_surfaces), fill_boundaries), SurfaceType(surface_type));
+    }
+}
+
+// ORCA: split wall layer heights - drop one wall class from freshly generated perimeters.
+// Classification matches the G-code dispatch (perimeter_entity_uses_outer_wall_filament()), so
+// the class printing at a cadence is exactly the class dispatched to its wall filament.
+static void remove_wall_class(ExtrusionEntityCollection &collection, bool outer_class)
+{
+    ExtrusionEntitiesPtr &entities = collection.entities;
+    for (size_t i = 0; i < entities.size(); ) {
+        if (auto *sub = dynamic_cast<ExtrusionEntityCollection*>(entities[i])) {
+            remove_wall_class(*sub, outer_class);
+            if (! sub->entities.empty()) {
+                ++ i;
+                continue;
+            }
+        } else if (perimeter_entity_uses_outer_wall_filament(*entities[i]) != outer_class) {
+            ++ i;
+            continue;
+        }
+        delete entities[i];
+        entities.erase(entities.begin() + i);
     }
 }
 
@@ -200,8 +265,11 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     const PrintObjectConfig& object_config = this->layer()->object()->config();
     PrintRegionConfig        perimeter_config = region_config;
     perimeter_config.outer_wall_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.outer_wall_filament_id.value))));
+    perimeter_config.inner_wall_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.inner_wall_filament_id.value))));
     perimeter_config.sparse_infill_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.sparse_infill_filament_id.value))));
     perimeter_config.internal_solid_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.internal_solid_filament_id.value))));
+    perimeter_config.top_surface_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.top_surface_filament_id.value))));
+    perimeter_config.bottom_surface_filament_id.value = int(effective_layer_filament_id(*this->layer(), unsigned(std::max(0, region_config.bottom_surface_filament_id.value))));
     // This needs to be in sync with PrintObject::_slice() slicing_mode_normal_below_layer!
     bool spiral_mode = print_config.spiral_mode &&
         //FIXME account for raft layers.
@@ -215,49 +283,104 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         model_rotation_rad = std::atan2((double)m(1, 0), (double)m(0, 0));
     }
 
-    PerimeterGenerator g(
-        // input:
-        &slices,
-        &compatible_regions,
-        this->layer()->height,
-        this->layer()->slice_z,
-        this->flow(frPerimeter),
-        &perimeter_config,
-        &this->layer()->object()->config(),
-        &print_config,
-        spiral_mode,
-        model_rotation_rad,
-        
-        // output:
-        &this->perimeters,
-        &this->thin_fills,
-        fill_surfaces,
-        //BBS
-        fill_no_overlap
-    );
-    
-    if (this->layer()->lower_layer != nullptr)
-        // Cummulative sum of polygons over all the regions.
-        g.lower_slices = &this->layer()->lower_layer->lslices;
-    if (this->layer()->upper_layer != NULL)
-        g.upper_slices = &this->layer()->upper_layer->lslices;
+    // ORCA: on the top layer of a combined group all perimeters extrude with the whole group's
+    // height. On layers of a walls-only run (wall_combined_count()) the walls are generated with
+    // the run height on every run layer - so the fill boundaries line up with the walls printed
+    // once at the run top - and the wall extrusions of the layers below the top are dropped below.
+    // Shared by the main pass and the coarse-wall pass of split wall layer heights below.
+    const int region_id = this->region().print_object_region_id();
+    auto generate_perimeters = [&](double height, const Layer *lower_layer, ExtrusionEntityCollection *perimeters,
+                                   ExtrusionEntityCollection *thin_fills, SurfaceCollection *surfaces, ExPolygons *no_overlap) {
+        PerimeterGenerator g(
+            // input:
+            &slices,
+            &compatible_regions,
+            height,
+            this->layer()->slice_z,
+            this->flow(frPerimeter, height),
+            &perimeter_config,
+            &this->layer()->object()->config(),
+            &print_config,
+            spiral_mode,
+            model_rotation_rad,
 
-    int region_id = this->region().print_object_region_id();
-    if (this->layer()->upper_layer != NULL)
-        g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
+            // output:
+            perimeters,
+            thin_fills,
+            surfaces,
+            //BBS
+            no_overlap
+        );
 
-    g.layer_id              = (int)this->layer()->id();
-    g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
-    g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
-    g.solid_infill_flow     = this->flow(frSolidInfill);
+        if (this->layer()->upper_layer != NULL) {
+            g.upper_slices             = &this->layer()->upper_layer->lslices;
+            g.upper_slices_same_region = &this->layer()->upper_layer->get_region(region_id)->slices;
+        }
 
-    if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
-        g.process_arachne();
-    else
-        g.process_classic();
+        g.layer_id              = (int)this->layer()->id();
+        g.ext_perimeter_flow    = this->flow(frExternalPerimeter, height);
+        g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges, 0, height);
+        // Overhangs of outer walls and extra overhang perimeters dispatch to the outer wall filament (GCode::process_layer() splits mixed perimeters); resolve their width against its nozzle.
+        // The filament id comes from the resolved perimeter_config (mixed-filament aware), not the raw region config.
+        g.ext_overhang_flow     = this->bridging_flow(frPerimeter, object_config.thick_bridges,
+                                                      (unsigned int)std::max(0, perimeter_config.outer_wall_filament_id.value), height);
+        g.solid_infill_flow     = this->flow(frSolidInfill, height);
+        g.sparse_infill_flow    = this->flow(frInfill, height);
+        // Gap fill dispatches to the outer wall filament (LayerTools::extruder()); resolve its width against its nozzle.
+        g.gap_fill_flow         = this->flow(frSolidInfill, height, (unsigned int)std::max(0, perimeter_config.outer_wall_filament_id.value));
+
+        // Cumulative sum of polygons over all the regions, less what the lower layer could not print.
+        // ORCA: the overhang reference is the layer below the whole combined group or wall run
+        // (wall_combined_lower_layer() == lower_layer for regular regions). Declared after g so it
+        // outlives the process_*() calls below.
+        ExPolygons lower_slices;
+        if (lower_layer != nullptr) {
+            lower_slices   = g.printable_slices(lower_layer->lslices);
+            g.lower_slices = &lower_slices;
+        }
+
+        if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
+            g.process_arachne();
+        else
+            g.process_classic();
+    };
+    generate_perimeters(this->wall_combined_height(), this->wall_combined_lower_layer(),
+                        &this->perimeters, &this->thin_fills, fill_surfaces, fill_no_overlap);
+
+    // ORCA: walls-only pitch. The run layers below the top only generated their perimeters to
+    // carve fill boundaries consistent with the run; the walls themselves (and their thin fills /
+    // gap fills, which print with the walls) extrude once at the run top.
+    if (this->wall_combined_count() == 0) {
+        this->perimeters.clear();
+        this->thin_fills.clear();
+    }
+
+    // ORCA: split wall layer heights. Inside a coarse run the pass above laid out both wall
+    // classes at the fine cadence; the coarse class prints on its own runs instead: drop its
+    // loops here and, on the run top, regenerate them once at the full coarse height with the
+    // layer below the run as overhang reference (their space stays reserved - the fine pass
+    // placed the remaining loops around them). Thin / gap fills and the fill boundaries stay
+    // with the fine pass; the coarse pass's copies are scratch. Outside a committed coarse run
+    // the coarse class simply follows the fine cadence.
+    if (this->wall_split_height() > 0. && ! this->perimeters.empty()) {
+        unsigned int fine = 0, coarse = 0;
+        bool         coarse_is_outer = false;
+        if (this->layer()->object()->wall_split_pitches(this->region(), fine, coarse, coarse_is_outer)) {
+            remove_wall_class(this->perimeters, coarse_is_outer);
+            if (this->wall_split_count() > 1) {
+                ExtrusionEntityCollection coarse_perimeters, scratch_thin_fills;
+                SurfaceCollection         scratch_surfaces;
+                ExPolygons                scratch_no_overlap;
+                generate_perimeters(this->wall_split_height(), this->wall_split_lower_layer(),
+                                    &coarse_perimeters, &scratch_thin_fills, &scratch_surfaces, &scratch_no_overlap);
+                remove_wall_class(coarse_perimeters, ! coarse_is_outer);
+                this->perimeters.append(std::move(coarse_perimeters.entities));
+            }
+        }
+    }
 }
 
-#if 1
+#if 0
 
 // Extract surfaces of given type from surfaces, extract fill (layer) thickness of one of the surfaces.
 static ExPolygons fill_surfaces_extract_expolygons(Surfaces &surfaces, std::initializer_list<SurfaceType> surface_types, double &thickness)
@@ -315,7 +438,6 @@ std::vector<Bridge> get_grouped_bridges(
     {
         result.reserve(bridge_expansions.size());
         uint32_t group_id = 0;
-        using std::move_iterator;
         for (ExPolygon& expolygon : bridge_expolygons)
             result.push_back({ std::move(expolygon), group_id ++, bridge_expansions.end() });
     }
@@ -378,7 +500,8 @@ std::vector<Bridge> get_grouped_bridges(
 void detect_bridge_directions(
     const Algorithm::WaveSeeds& bridge_anchors,
     std::vector<Bridge>& bridges,
-    const std::vector<ExpansionZone>& expansion_zones
+    const std::vector<ExpansionZone>& expansion_zones,
+    const Polygons& other_regions_anchors
 ) {
     if (expansion_zones.empty()) {
         throw std::runtime_error("At least one expansion zone must exist!");
@@ -386,7 +509,8 @@ void detect_bridge_directions(
     auto it_bridge_anchor = bridge_anchors.begin();
     for (uint32_t bridge_id = 0; bridge_id < uint32_t(bridges.size()); ++ bridge_id) {
         Bridge &bridge = bridges[bridge_id];
-        Polygons anchor_areas;
+        Polygons anchor_areas = ClipperUtils::clip_clipper_polygons_with_subject_bbox(
+            other_regions_anchors, get_extents(bridge.expolygon).inflated(SCALED_EPSILON * 2));
         int32_t last_anchor_id = -1;
         for (; it_bridge_anchor != bridge_anchors.end() && it_bridge_anchor->src == bridge_id; ++ it_bridge_anchor) {
             if (last_anchor_id != int(it_bridge_anchor->boundary)) {
@@ -514,10 +638,10 @@ ExpansionResult expand_expolygons(
 Surfaces expand_bridges_detect_orientations(
     Surfaces &surfaces,
     std::vector<ExpansionZone>& expansion_zones,
-    const float closing_radius
+    const float closing_radius,
+    const Polygons& other_regions_anchors
 )
 {
-    using namespace Slic3r::Algorithm;
 
     double thickness;
     ExPolygons bridge_expolygons = fill_surfaces_extract_expolygons(surfaces, {stBottomBridge}, thickness);
@@ -537,7 +661,7 @@ Surfaces expand_bridges_detect_orientations(
     bridge_expolygons.clear();
 
     std::sort(expansion_result.anchors.begin(), expansion_result.anchors.end(), Algorithm::lower_by_src_and_boundary);
-    detect_bridge_directions(expansion_result.anchors, bridges, expansion_zones);
+    detect_bridge_directions(expansion_result.anchors, bridges, expansion_zones, other_regions_anchors);
 
     // Merge the groups with the same group id, produce surfaces by merging source overhangs with their newly expanded anchors.
     std::sort(expansion_result.expansions.begin(), expansion_result.expansions.end(), [](auto &l, auto &r) {
@@ -662,9 +786,16 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
             align_offset_rad = std::atan2((double)m(1, 0), (double)m(0, 0));
         }
 
+        // Orca: The supported parts of the other regions anchor a bridge as well, as one segmented into a region of its own.
+        Polygons other_regions_anchors;
+        if (lower_layer != nullptr && this->fill_surfaces.has(stBottomBridge))
+            for (const LayerRegion *other : this->layer()->regions())
+                if (other != this)
+                    polygons_append(other_regions_anchors, intersection(other->slices.surfaces, lower_layer->lslices));
+
         bridges.surfaces = (custom_angle_deg > 0.0 && !relative_angle) ?
             expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, custom_angle_rad + align_offset_rad) :
-            expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius);
+            expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius, other_regions_anchors);
         if (custom_angle_deg > 0.0 && relative_angle) {
             for (Surface &bridge_surface : bridges.surfaces) {
                 if (bridge_surface.bridge_angle >= 0)
@@ -739,17 +870,46 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 }
 #else
 
-//#define EXTERNAL_SURFACES_OFFSET_PARAMETERS ClipperLib::jtMiter, 3.
-//#define EXTERNAL_SURFACES_OFFSET_PARAMETERS ClipperLib::jtMiter, 1.5
-#define EXTERNAL_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+//#define EXTERNAL_SURFACES_OFFSET_PARAMETERS jtMiter, 3.
+//#define EXTERNAL_SURFACES_OFFSET_PARAMETERS jtMiter, 1.5
+#define EXTERNAL_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
-void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Polygons *lower_layer_covered)
+void LayerRegion::process_external_surfaces(const Layer* lower_layer, const Polygons* lower_layer_covered)
 {
-    const bool      has_infill = this->region().config().sparse_infill_density.value > 0.;
+    const double infill_density = this->region().config().sparse_infill_density.value;
+    coord_t max_margin = 0;
+    coord_t default_margin = 0;
+    if (int wall_loops = this->region().config().wall_loops; wall_loops > 0) {
+        const Flow  external_perimeter_flow = this->flow(frExternalPerimeter);
+        const Flow  perimeter_flow = this->flow(frPerimeter);
+        const float shell_width = 0.5f * external_perimeter_flow.scaled_width() + external_perimeter_flow.scaled_spacing() +
+            perimeter_flow.scaled_spacing() * (wall_loops - 1);
+        max_margin = coord_t(shell_width * sqrt(2.));
+        default_margin = max_margin;
+        if (fabs(infill_density - 100.) < EPSILON) {
+            // A fully solid region has no sparse infill to anchor the external surfaces into. Keep the
+            // smaller legacy default here to avoid reclassifying large internal-solid areas as top surfaces.
+            default_margin = (external_perimeter_flow.scaled_width() + perimeter_flow.scaled_spacing()) / 2 +
+                perimeter_flow.scaled_spacing() * (wall_loops - 1);
+        }
+    }
+    else {
+        max_margin = default_margin = SCALED_EPSILON;
+    }
+    const bool has_infill = infill_density > 0.;
     //BBS
     auto nozzle_diameter = this->region().nozzle_dmr_avg(this->layer()->object()->print()->config());
-    const float margin = float(scale_(EXTERNAL_INFILL_MARGIN));
-    const float bridge_margin = std::min(float(scale_(BRIDGE_INFILL_MARGIN)), float(scale_(nozzle_diameter * BRIDGE_INFILL_MARGIN / 0.4)));
+    coord_t margin = float(scale_(this->region().config().external_infill_margin.get_abs_value(unscaled(max_margin))));
+    coord_t bridge_margin = std::min(float(scale_(BRIDGE_INFILL_MARGIN)), float(scale_(nozzle_diameter * BRIDGE_INFILL_MARGIN / 0.4)));
+    // if no infill, reduce the margin for everything to only the perimeter
+    if (!has_infill) {
+        margin = std::min(margin, max_margin);
+        bridge_margin = std::min(bridge_margin, max_margin);
+    }
+    coord_t infill_margin = margin;
+    if (margin < SCALED_EPSILON) {
+        margin = default_margin;
+    }
 
     // BBS
     const PrintObjectConfig& object_config = this->layer()->object()->config();
@@ -783,7 +943,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
         double max_grid_area = -1;
         if (this->layer()->lower_layer != nullptr)
             max_grid_area = this->layer()->lower_layer->get_sparse_infill_max_void_area();
-        for (const Surface &surface : this->fill_surfaces.surfaces) {
+        for (const Surface& surface : this->fill_surfaces.surfaces) {
             if (surface.is_top()) {
                 // Collect the top surfaces, inflate them and trim them by the bottom surfaces.
                 // This gives the priority to bottom surfaces.
@@ -791,30 +951,38 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                     surfaces_append(top, offset_ex(surface.expolygon, margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS), surface);
                 else
                     //BBS: Don't need to expand too much in this situation. Expand 3mm to eliminate hole and 1mm for contour
-                    surfaces_append(top, intersection_ex(offset(surface.expolygon.contour, margin / 3.0, EXTERNAL_SURFACES_OFFSET_PARAMETERS),
-                                                         offset_ex(surface.expolygon, margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS)), surface);
-            } else if (surface.surface_type == stBottom || (surface.surface_type == stBottomBridge && lower_layer == nullptr)) {
+                    surfaces_append(top, intersection_ex(offset(surface.expolygon.contour, margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS),
+                        offset_ex(surface.expolygon, margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS)), surface);
+            }
+            else if (surface.surface_type == stBottom || (surface.surface_type == stBottomBridge && lower_layer == nullptr)) {
                 // Grown by 3mm.
                 surfaces_append(bottom, offset_ex(surface.expolygon, margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS), surface);
-            } else if (surface.surface_type == stBottomBridge) {
-                if (! surface.empty())
+            }
+            else if (surface.surface_type == stBottomBridge) {
+                if (!surface.empty())
                     bridges.emplace_back(surface);
             }
             if (surface.is_internal()) {
-            	assert(surface.surface_type == stInternal || surface.surface_type == stInternalSolid);
-            	if (! has_infill && lower_layer != nullptr)
-            		polygons_append(voids, surface.expolygon);
-            	internal.emplace_back(std::move(surface));
+                assert(surface.surface_type == stInternal || surface.surface_type == stInternalSolid);
+                //             	if (! has_infill && lower_layer != nullptr)
+                //             		polygons_append(voids, surface.expolygon);
+                if (surface.surface_type == stInternalSolid)
+                    surfaces_append(internal,
+                        intersection_ex(offset(surface.expolygon.contour, infill_margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS),
+                            offset_ex(surface.expolygon, infill_margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS)),
+                        surface);
+                else
+                    internal.emplace_back(std::move(surface));
             }
         }
-        if (! has_infill && lower_layer != nullptr && ! voids.empty()) {
-        	// Remove voids from fill_boundaries, that are not supported by the layer below.
+        if (!has_infill && lower_layer != nullptr && !voids.empty()) {
+            // Remove voids from fill_boundaries, that are not supported by the layer below.
             if (lower_layer_covered == nullptr) {
-            	lower_layer_covered = &lower_layer_covered_tmp;
-            	lower_layer_covered_tmp = to_polygons(lower_layer->lslices);
+                lower_layer_covered = &lower_layer_covered_tmp;
+                lower_layer_covered_tmp = to_polygons(lower_layer->lslices);
             }
-            if (! lower_layer_covered->empty())
-            	voids = diff(voids, *lower_layer_covered);
+            if (!lower_layer_covered->empty())
+                voids = diff(voids, *lower_layer_covered);
             fill_boundaries = diff(fill_boundaries, voids);
         }
     }
@@ -822,14 +990,15 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 #if 0
     {
         static int iRun = 0;
-        bridges.export_to_svg(debug_out_path("bridges-before-grouping-%d.svg", iRun ++), true);
+        bridges.export_to_svg(debug_out_path("bridges-before-grouping-%d.svg", iRun++), true);
     }
 #endif
 
     if (bridges.empty())
     {
         fill_boundaries = union_safety_offset(fill_boundaries);
-    } else
+    }
+    else
     {
         // 1) Calculate the inflated bridge regions, each constrained to its island.
         ExPolygons               fill_boundaries_ex = union_safety_offset_ex(fill_boundaries);
@@ -839,26 +1008,26 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
         {
             static int iRun = 0;
-            SVG svg(debug_out_path("3_process_external_surfaces-fill_regions-%d.svg", iRun ++).c_str(), get_extents(fill_boundaries_ex));
+            SVG svg(debug_out_path("3_process_external_surfaces-fill_regions-%d.svg", iRun++).c_str(), get_extents(fill_boundaries_ex));
             svg.draw(fill_boundaries_ex);
-            svg.draw_outline(fill_boundaries_ex, "black", "blue", scale_(0.05)); 
+            svg.draw_outline(fill_boundaries_ex, "black", "blue", scale_(0.05));
             svg.Close();
         }
 
-//        export_region_fill_surfaces_to_svg_debug("3_process_external_surfaces-initial");
+        //        export_region_fill_surfaces_to_svg_debug("3_process_external_surfaces-initial");
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
- 
+
         {
             // Bridge expolygons, grown, to be tested for intersection with other bridge regions.
             std::vector<BoundingBox> fill_boundaries_ex_bboxes = get_extents_vector(fill_boundaries_ex);
             bridges_grown.reserve(bridges.size());
             bridge_bboxes.reserve(bridges.size());
-            for (size_t i = 0; i < bridges.size(); ++ i) {
+            for (size_t i = 0; i < bridges.size(); ++i) {
                 // Find the island of this bridge.
                 const Point pt = bridges[i].expolygon.contour.points.front();
                 int idx_island = -1;
-                for (int j = 0; j < int(fill_boundaries_ex.size()); ++ j)
-                    if (fill_boundaries_ex_bboxes[j].contains(pt) && 
+                for (int j = 0; j < int(fill_boundaries_ex.size()); ++j)
+                    if (fill_boundaries_ex_bboxes[j].contains(pt) &&
                         fill_boundaries_ex[j].contains(pt)) {
                         idx_island = j;
                         break;
@@ -868,8 +1037,9 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                 //Polygons polys = offset(bridges[i].expolygon, bridge_margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS);
                 Polygons polys = offset2({ bridges[i].expolygon }, -scale_(nozzle_diameter * 0.1), bridge_margin, EXTERNAL_SURFACES_OFFSET_PARAMETERS);
                 if (idx_island == -1) {
-				    BOOST_LOG_TRIVIAL(trace) << "Bridge did not fall into the source region!";
-                } else {
+                    BOOST_LOG_TRIVIAL(trace) << "Bridge did not fall into the source region!";
+                }
+                else {
                     // Found an island, to which this bridge region belongs. Trim it,
                     polys = intersection(polys, fill_boundaries_ex[idx_island]);
                 }
@@ -880,14 +1050,14 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 
         // 2) Group the bridge surfaces by overlaps.
         std::vector<size_t> bridge_group(bridges.size(), (size_t)-1);
-        size_t n_groups = 0; 
-        for (size_t i = 0; i < bridges.size(); ++ i) {
+        size_t n_groups = 0;
+        for (size_t i = 0; i < bridges.size(); ++i) {
             // A grup id for this bridge.
-            size_t group_id = (bridge_group[i] == size_t(-1)) ? (n_groups ++) : bridge_group[i];
+            size_t group_id = (bridge_group[i] == size_t(-1)) ? (n_groups++) : bridge_group[i];
             bridge_group[i] = group_id;
             // For all possibly overlaping bridges:
-            for (size_t j = i + 1; j < bridges.size(); ++ j) {
-                if (! bridge_bboxes[i].overlap(bridge_bboxes[j]))
+            for (size_t j = i + 1; j < bridges.size(); ++j) {
+                if (!bridge_bboxes[i].overlap(bridge_bboxes[j]))
                     continue;
                 if (intersection(bridges_grown[i], bridges_grown[j]).empty())
                     continue;
@@ -895,7 +1065,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                 if (bridge_group[j] != size_t(-1)) {
                     // The j'th bridge has been merged with some other bridge before.
                     size_t group_id_new = bridge_group[j];
-                    for (size_t k = 0; k < j; ++ k)
+                    for (size_t k = 0; k < j; ++k)
                         if (bridge_group[k] == group_id)
                             bridge_group[k] = group_id_new;
                     group_id = group_id_new;
@@ -906,13 +1076,13 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
 
         // 3) Merge the groups with the same group id, detect bridges.
         {
-			BOOST_LOG_TRIVIAL(trace) << "Processing external surface, detecting bridges. layer" << this->layer()->print_z << ", bridge groups: " << n_groups;
-            for (size_t group_id = 0; group_id < n_groups; ++ group_id) {
+            BOOST_LOG_TRIVIAL(trace) << "Processing external surface, detecting bridges. layer" << this->layer()->print_z << ", bridge groups: " << n_groups;
+            for (size_t group_id = 0; group_id < n_groups; ++group_id) {
                 size_t n_bridges_merged = 0;
                 size_t idx_last = (size_t)-1;
-                for (size_t i = 0; i < bridges.size(); ++ i) {
+                for (size_t i = 0; i < bridges.size(); ++i) {
                     if (bridge_group[i] == group_id) {
-                        ++ n_bridges_merged;
+                        ++n_bridges_merged;
                         idx_last = i;
                     }
                 }
@@ -922,7 +1092,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                 // Collect the initial ungrown regions and the grown polygons.
                 ExPolygons  initial;
                 Polygons    grown;
-                for (size_t i = 0; i < bridges.size(); ++ i) {
+                for (size_t i = 0; i < bridges.size(); ++i) {
                     if (bridge_group[i] != group_id)
                         continue;
                     initial.push_back(std::move(bridges[i].expolygon));
@@ -962,49 +1132,49 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                 double custom_angle = Geometry::deg2rad(this->region().config().bridge_angle.value);
                 if(custom_angle > 0)
                         bridges[idx_last].bridge_angle = custom_angle;
-				else if (bd.detect_angle(custom_angle)) {
+                else if (bd.detect_angle(custom_angle)) {
                     bridges[idx_last].bridge_angle = bd.angle;
                     if (this->layer()->object()->has_support()) {
 //                        polygons_append(this->bridged, bd.coverage());
                         append(this->unsupported_bridge_edges, bd.unsupported_edges());
                     }
-				} else if (custom_angle > 0) {
-					// Bridge was not detected (likely it is only supported at one side). Still it is a surface filled in
-					// using a bridging flow, therefore it makes sense to respect the custom bridging direction.
-					bridges[idx_last].bridge_angle = custom_angle;
-				}
+                } else if (custom_angle > 0) {
+                    // Bridge was not detected (likely it is only supported at one side). Still it is a surface filled in
+                    // using a bridging flow, therefore it makes sense to respect the custom bridging direction.
+                    bridges[idx_last].bridge_angle = custom_angle;
+                }
                 */
                 // without safety offset, artifacts are generated (GH #2494)
                 surfaces_append(bottom, union_safety_offset_ex(grown), bridges[idx_last]);
             }
 
             fill_boundaries = to_polygons(fill_boundaries_ex);
-			BOOST_LOG_TRIVIAL(trace) << "Processing external surface, detecting bridges - done";
-		}
+            BOOST_LOG_TRIVIAL(trace) << "Processing external surface, detecting bridges - done";
+        }
 
-    #if 0
+#if 0
         {
             static int iRun = 0;
-            bridges.export_to_svg(debug_out_path("bridges-after-grouping-%d.svg", iRun ++), true);
+            bridges.export_to_svg(debug_out_path("bridges-after-grouping-%d.svg", iRun++), true);
         }
-    #endif
+#endif
     }
 
     Surfaces new_surfaces;
     {
-        // Merge top and bottom in a single collection.
-        surfaces_append(top, std::move(bottom));
         // Intersect the grown surfaces with the actual fill boundaries.
         Polygons bottom_polygons = to_polygons(bottom);
-        for (size_t i = 0; i < top.size(); ++ i) {
-            Surface &s1 = top[i];
+        // Merge top and bottom in a single collection.
+        surfaces_append(top, std::move(bottom));
+        for (size_t i = 0; i < top.size(); ++i) {
+            Surface& s1 = top[i];
             if (s1.empty())
                 continue;
             Polygons polys;
             polygons_append(polys, to_polygons(std::move(s1)));
-            for (size_t j = i + 1; j < top.size(); ++ j) {
-                Surface &s2 = top[j];
-                if (! s2.empty() && surfaces_could_merge(s1, s2)) {
+            for (size_t j = i + 1; j < top.size(); ++j) {
+                Surface& s2 = top[j];
+                if (!s2.empty() && surfaces_could_merge(s1, s2)) {
                     polygons_append(polys, to_polygons(std::move(s2)));
                     s2.clear();
                 }
@@ -1019,33 +1189,37 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                 s1);
         }
     }
-    
+
     // Subtract the new top surfaces from the other non-top surfaces and re-add them.
     Polygons new_polygons = to_polygons(new_surfaces);
-    for (size_t i = 0; i < internal.size(); ++ i) {
-        Surface &s1 = internal[i];
+    auto     it = std::find_if(internal.begin(), internal.end(), [](const Surface& s) { return s.surface_type == stInternalSolid; });
+    if (it != internal.end() && it != internal.begin())
+        std::swap(*internal.begin(), *it);
+    for (size_t i = 0; i < internal.size(); ++i) {
+        Surface& s1 = internal[i];
         if (s1.empty())
             continue;
         Polygons polys;
         polygons_append(polys, to_polygons(std::move(s1)));
-        for (size_t j = i + 1; j < internal.size(); ++ j) {
-            Surface &s2 = internal[j];
-            if (! s2.empty() && surfaces_could_merge(s1, s2)) {
+        for (size_t j = i + 1; j < internal.size(); ++j) {
+            Surface& s2 = internal[j];
+            if (!s2.empty() && surfaces_could_merge(s1, s2)) {
                 polygons_append(polys, to_polygons(std::move(s2)));
                 s2.clear();
             }
         }
         ExPolygons new_expolys = diff_ex(polys, new_polygons);
         polygons_append(new_polygons, to_polygons(new_expolys));
-        surfaces_append(new_surfaces, std::move(new_expolys), s1);
+        surfaces_append(new_surfaces, intersection_ex(new_expolys, fill_boundaries), s1);
     }
-    
+
     this->fill_surfaces.surfaces = std::move(new_surfaces);
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     export_region_fill_surfaces_to_svg_debug("3_process_external_surfaces-final");
 #endif /* SLIC3R_DEBUG_SLICE_PROCESSING */
 }
+
 #endif
 
 void LayerRegion::prepare_fill_surfaces()
@@ -1075,10 +1249,13 @@ void LayerRegion::prepare_fill_surfaces()
                 surface.surface_type = stInternal;
     }
 
-    if (!spiral_mode && fabs(this->region().config().sparse_infill_density.value - 100.) < EPSILON) {
+    if (!spiral_mode && this->region().config().sparse_infill_density.value > 0) {
+        // Turn too small internal regions into solid regions according to the user setting
+        // scaling an area requires two calls!
+        double min_area = scale_(scale_(this->region().config().minimum_sparse_infill_area.value));
         // Turn all internal sparse infill into solid infill, if sparse_infill_density is 100%
-        for (Surface &surface : this->fill_surfaces.surfaces)
-            if (surface.surface_type == stInternal)
+        for (Surface& surface : this->fill_surfaces.surfaces)
+            if (surface.surface_type == stInternal && (fabs(this->region().config().sparse_infill_density.value - 100.) < EPSILON || surface.area() <= min_area))
                 surface.surface_type = stInternalSolid;
     }
 
@@ -1186,17 +1363,14 @@ void LayerRegion::simplify_entity_collection(ExtrusionEntityCollection* entity_c
 
 void LayerRegion::simplify_path(ExtrusionPath* path)
 {
-    const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
+    const auto &print_config = this->layer()->object()->print()->config();
+    const ArcFittingMode arc_fitting = print_config.enable_arc_fitting.value;
+    const bool is_sparse_infill = path->role() == erInternalInfill;
     const auto scaled_resolution = scaled<double>(print_config.resolution.value);
 
-    if (enable_arc_fitting &&
-        !spiral_mode) {
-        if (path->role() == erInternalInfill)
-            path->simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
-        else
-            path->simplify_by_fitting_arc(scaled_resolution);
+    if (!print_config.spiral_mode &&
+        (arc_fitting == ArcFittingMode::Enabled || (arc_fitting == ArcFittingMode::SparseInfill && is_sparse_infill))) {
+        path->simplify_by_fitting_arc(is_sparse_infill ? SCALED_SPARSE_INFILL_RESOLUTION : scaled_resolution);
     } else {
         path->simplify(scaled_resolution);
     }
@@ -1204,42 +1378,14 @@ void LayerRegion::simplify_path(ExtrusionPath* path)
 
 void LayerRegion::simplify_multi_path(ExtrusionMultiPath* multipath)
 {
-    const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
-    const auto scaled_resolution = scaled<double>(print_config.resolution.value);
-
-    for (size_t i = 0; i < multipath->paths.size(); ++i) {
-        if (enable_arc_fitting &&
-            !spiral_mode) {
-            if (multipath->paths[i].role() == erInternalInfill)
-                multipath->paths[i].simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
-            else
-                multipath->paths[i].simplify_by_fitting_arc(scaled_resolution);
-        } else {
-            multipath->paths[i].simplify(scaled_resolution);
-        }
-    }
+    for (ExtrusionPath &path : multipath->paths)
+        this->simplify_path(&path);
 }
 
 void LayerRegion::simplify_loop(ExtrusionLoop* loop)
 {
-    const auto print_config = this->layer()->object()->print()->config();
-    const bool spiral_mode = print_config.spiral_mode;
-    const bool enable_arc_fitting = print_config.enable_arc_fitting;
-    const auto scaled_resolution = scaled<double>(print_config.resolution.value);
-
-    for (size_t i = 0; i < loop->paths.size(); ++i) {
-        if (enable_arc_fitting &&
-            !spiral_mode) {
-            if (loop->paths[i].role() == erInternalInfill)
-                loop->paths[i].simplify_by_fitting_arc(SCALED_SPARSE_INFILL_RESOLUTION);
-            else
-                loop->paths[i].simplify_by_fitting_arc(scaled_resolution);
-        } else {
-            loop->paths[i].simplify(scaled_resolution);
-        }
-    }
+    for (ExtrusionPath &path : loop->paths)
+        this->simplify_path(&path);
 }
 
 }

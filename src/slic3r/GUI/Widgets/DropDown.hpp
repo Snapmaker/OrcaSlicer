@@ -2,10 +2,22 @@
 #define slic3r_GUI_DropDown_hpp_
 
 #include <boost/date_time/posix_time/posix_time.hpp>
+#include <wx/event.h>
+#include <vector>
+#include <cstddef>
+#include <utility>
+#include <wx/gdicmn.h>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <boost/date_time/posix_time/ptime.hpp>
+#include <wx/dc.h>
 #include <wx/stattext.h>
+#include <wx/string.h>
 #include "../wxExtensions.hpp"
 #include "StateHandler.hpp"
 #include "PopupWindow.hpp"
+
+class wxDC;
+class wxWindow;
 
 #define DD_NO_CHECK_ICON    0x0001
 #define DD_NO_TEXT          0x0002
@@ -16,6 +28,7 @@
 #define DD_ITEM_STYLE_DIMMED      0x0004 // gray text, but still selectable
 
 wxDECLARE_EVENT(EVT_DISMISS, wxCommandEvent);
+wxDECLARE_EVENT(EVT_DROPDOWN_ITEM_ACTION, wxCommandEvent);
 
 class DropDown : public PopupWindow
 {
@@ -26,6 +39,7 @@ public:
         wxString text_static_tips;// display static tips for TextInput.eg.PrinterInfoBox
         wxBitmap icon;
         wxBitmap icon_textctrl;// display icon for TextInput.eg.PrinterInfoBox
+        wxBitmap action_icon;
         void *   data{nullptr};
         wxString group_key{};
         wxString group_label{};
@@ -54,6 +68,7 @@ private:
 
     wxSize textSize;
     wxSize iconSize;
+    int    actionIconWidth = 0;
     wxSize rowSize{100, 30};  // Initialize with default values
 
     StateHandler state_handler;
@@ -65,6 +80,7 @@ private:
     ScalableBitmap arrow_bitmap;
 
     bool pressedDown = false;
+    bool key_highlight = false; // the hover row was set by MoveHighlight and is drawn without the mouse over it
     boost::posix_time::ptime dismissTime;
     wxPoint                  offset; // x not used
     wxPoint                  dragStart;
@@ -85,6 +101,14 @@ public:
 
     wxString GetValue() const;
     void     SetValue(const wxString &value);
+
+    // For automation, which reads and picks rows without a pointer. The items, shared with a group's
+    // sublist, which shows those of one group.
+    const std::vector<Item> &GetItems() const { return items; }
+    bool IsSubList() const { return mainDropDown != nullptr; }
+    // What a click on item `n` does: the item is picked (wxEVT_COMBOBOX) and the list closes. False for
+    // no item or one that can't be picked: disabled, or a separator.
+    bool ClickItem(int n);
 
 public:
     void SetCornerRadius(double radius);
@@ -108,9 +132,23 @@ public:
 
     void Popup(wxWindow *focus = nullptr) override;
 
+    // Snapmaker Orca: keyboard navigation of an open list. Moves the highlight by `step` rows,
+    // skipping split and disabled items, wrapping at the ends; the selection stays until
+    // CommitHighlighted or a click.
+    void MoveHighlight(int step);
+    // The item under the highlight, -1 for none.
+    int  HighlightedItem();
+    // Sends the highlighted item as the selection the way a click does (a disabled or split item
+    // sends nothing) and dismisses the list.
+    void CommitHighlighted();
+    // Dismisses the list without a selection, like a click outside (sends EVT_DISMISS).
+    // Public entry to the protected DismissAndNotify for callers other than ComboBox.
+    void Cancel();
+
 protected:
     void Dismiss() override;
 
+    bool ProcessLeftDown(wxMouseEvent& event) override;
     void OnDismiss() override;
 
     bool ShouldDismissOnTopWindowDeactivate() override;
@@ -124,10 +162,12 @@ private:
     int hoverIndex();
 
     int selectedItem();
+    std::pair<int, int> actionColumn() const;
 
     friend class ComboBox;
     void messureSize();
     void autoPosition();
+    bool PointInAnchorGap(const wxPoint& screen_point) const;
 
     // some useful events
     void mouseDown(wxMouseEvent& event);
@@ -137,6 +177,7 @@ private:
     void mouseWheelMoved(wxMouseEvent &event);
 
     void sendDropDownEvent();
+    void sendDropDownActionEvent(int index);
 
 
     DECLARE_EVENT_TABLE()

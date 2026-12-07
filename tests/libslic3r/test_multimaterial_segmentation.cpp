@@ -3,10 +3,16 @@
 // MultiMaterialSegmentation.hpp declares boost::polygon traits for ColoredLine, so its
 // geometry/boost dependencies must be included first.
 #include <boost/polygon/polygon.hpp>
-#include "libslic3r/Line.hpp"
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <vector>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Config.hpp"
 
 using namespace Slic3r;
 
@@ -45,10 +51,10 @@ TEST_CASE("Multi-material segmentation resolves the outer-wall line width", "[Mu
         print_config.nozzle_diameter.values = c.nozzle_diameters;
 
         PrintObjectConfig object_config;
-        object_config.line_width = ConfigOptionFloatOrPercent(c.line_value, c.line_percent);
+        object_config.line_width = ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(c.line_value, c.line_percent)};
 
         PrintRegionConfig region_config;
-        region_config.outer_wall_line_width        = ConfigOptionFloatOrPercent(c.outer_value, c.outer_percent);
+        region_config.outer_wall_line_width        = ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(c.outer_value, c.outer_percent)};
         region_config.outer_wall_filament_id.value = c.outer_wall_filament_id;
 
         REQUIRE_THAT(resolve_outer_wall_line_width(region_config, object_config, print_config),

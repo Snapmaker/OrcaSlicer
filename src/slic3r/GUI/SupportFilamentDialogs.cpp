@@ -23,7 +23,6 @@ namespace Slic3r { namespace GUI {
 namespace {
 
 constexpr int GUIDE_DIALOG_WIDTH       = 580;
-constexpr int GUIDE_CONTENT_WIDTH      = 539;
 constexpr int GUIDE_TEXT_WIDTH         = 513;
 constexpr int GUIDE_IMAGE_HEIGHT       = 206;
 constexpr int GUIDE_IMAGE_HEIGHT_ZH_CN = 212;
@@ -136,7 +135,7 @@ wxPanel* CreateTableRow(wxWindow* parent, const wxString& first, const wxString&
 SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<Item> items)
     : DPIDialog(static_cast<wxWindow*>(wxGetApp().mainframe),
                 wxID_ANY,
-                mode == Mode::ApplyRecommendation ? _L("Suggestion") : _L("Restore defaults"),
+                _L("Recommendation"),
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
@@ -153,8 +152,9 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     auto* message =
         new wxStaticText(this, wxID_ANY,
                          recommendation ?
-                             _L("When a support material is used as the support interface, we recommend the following settings:") :
-                             _L("You are no longer using support material. Restore these settings to the preset defaults?"),
+                             _L("When using support filament as the support interface, the following settings are recommended:") :
+                             _L("If the support filament is not used for the support interface, do you want to stop using the "
+                                "support filament? After stopping, the following settings will be restored to the default values."),
                          wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
     message->SetFont(Label::Body_13);
     message->SetForegroundColour(wxColour(38, 46, 48));
@@ -175,16 +175,15 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     main_sizer->Add(table_panel, 0, wxLEFT | wxRIGHT, FromDIP(20));
     main_sizer->AddSpacer(FromDIP(recommendation ? 10 : 9));
 
-    if (recommendation) {
-        auto* confirm_message = new wxStaticText(this, wxID_ANY,
-                                                 _L("Are you sure you want to change to the recommended values?"),
-                                                 wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
-        confirm_message->SetFont(Label::Body_13);
-        confirm_message->SetForegroundColour(wxColour(38, 46, 48));
-        confirm_message->Wrap(FromDIP(TABLE_WIDTH));
-        main_sizer->Add(confirm_message, 0, wxLEFT | wxRIGHT, FromDIP(20));
-        main_sizer->AddSpacer(FromDIP(14));
-    }
+    auto* confirm_message = new wxStaticText(this, wxID_ANY,
+                                             recommendation ? _L("Do you want to change the settings above to the recommended values?") :
+                                                              _L("Do you want to restore the settings above to the default values?"),
+                                             wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
+    confirm_message->SetFont(Label::Body_13);
+    confirm_message->SetForegroundColour(wxColour(38, 46, 48));
+    confirm_message->Wrap(FromDIP(TABLE_WIDTH));
+    main_sizer->Add(confirm_message, 0, wxLEFT | wxRIGHT, FromDIP(20));
+    main_sizer->AddSpacer(FromDIP(14));
 
     auto* button_sizer = new wxBoxSizer(wxHORIZONTAL);
     button_sizer->AddStretchSpacer();
@@ -225,7 +224,7 @@ void SupportParameterDiffDialog::on_dpi_changed(const wxRect& suggested_rect) { 
 SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_url)
     : DPIDialog(static_cast<wxWindow*>(wxGetApp().mainframe),
                 wxID_ANY,
-                _L("Support Material Usage Guide"),
+                _L("Support Filament User Guide"),
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
@@ -238,21 +237,13 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
     auto* content = new wxBoxSizer(wxVERTICAL);
     root->Add(content, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
 
-    auto* subtitle = new wxStaticText(this, wxID_ANY, _L("Support Material Usage Guide"), wxDefaultPosition,
-                                      wxSize(FromDIP(GUIDE_CONTENT_WIDTH), -1));
-    subtitle->SetFont(guide_body_font());
-    subtitle->SetForegroundColour(wxGetApp().dark_mode() ? wxColour("#A1A1AA") : wxColour("#71717A"));
-    content->Add(subtitle, 0, wxBOTTOM, FromDIP(12));
-
-    content->Add(CreateBulletRow(this,
-                                 _L("Using support material for the first time? "
-                                    "We strongly recommend reading the official guide first to avoid unexpected print results.")),
+    content->Add(CreateBulletRow(this, _L("If you are using support filament for the first time, "
+                                          "we strongly recommend reading the official guide first to avoid poor print results.")),
                  0, wxLEFT, FromDIP(12));
     content->AddSpacer(FromDIP(10));
-    content->Add(CreateBulletRow(this,
-                                 _L("If you want to use this material for support printing, you can go to the process parameters and "
-                                    "change the \"Support/Raft Interface\" parameter to the corresponding material number. "
-                                    "We will recommend suitable support settings for you.")),
+    content->Add(CreateBulletRow(this, _L("To use this support filament, go to the Process settings and change "
+                                          "\u201cSupport/raft interface\u201d to the corresponding filament, "
+                                          "and the appropriate support parameters will be recommended for you automatically.")),
                  0, wxLEFT, FromDIP(12));
     content->AddSpacer(FromDIP(12));
 
@@ -288,7 +279,7 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
     m_got_it_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
     footer->Add(m_got_it_button, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(12));
 
-    m_guide_button = new Button(this, _L("View User Guide"));
+    m_guide_button = new Button(this, _L("View Guide"));
     m_guide_button->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
     m_guide_button->SetMinSize(FromDIP(wxSize(is_zh_cn_language() ? 120 : 130, 32)));
     m_guide_button->Bind(wxEVT_BUTTON, [guide_url](wxCommandEvent&) { wxGetApp().open_browser_with_warning_dialog(from_u8(guide_url)); });
@@ -313,7 +304,6 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
         set_dialog_dark_appearance(GetHandle());
 #endif
         set_static_text_colour(this, *wxWHITE);
-        subtitle->SetForegroundColour(wxColour("#A1A1AA"));
     }
 }
 

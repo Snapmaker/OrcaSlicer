@@ -3314,7 +3314,8 @@ void PartPlate::render(const Transform3d& view_matrix, const Transform3d& projec
         printbedShader->set_uniform("projection_matrix", projection_matrix);
         printbedShader->set_uniform("svg_source", 0);
 
-        if (stage != SceneRenderStage::Decoration && !bottom && m_selected && !force_background_color) {
+        // Keep the logo after the grid in both the legacy and AO paths.
+        if (stage != SceneRenderStage::Surface && !bottom && m_selected && !force_background_color) {
             if (m_partplate_list)
                 render_logo(bottom, m_partplate_list->render_cali_logo && render_cali);
             else

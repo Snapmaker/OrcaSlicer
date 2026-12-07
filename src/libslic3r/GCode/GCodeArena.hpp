@@ -17,8 +17,8 @@ class GCodeString;
 class GCodeArena : public std::enable_shared_from_this<GCodeArena>
 {
 public:
-    static constexpr size_t PAGE_SIZE      = size_t(512) * 1024;
-    static constexpr size_t MAX_FREE_BYTES = size_t(4) * 1024 * 1024;
+    static constexpr size_t ARENA_PAGE_SIZE = size_t(512) * 1024;
+    static constexpr size_t MAX_FREE_BYTES  = size_t(4) * 1024 * 1024;
 
     struct Statistics
     {
@@ -46,7 +46,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         return {m_allocated_pages.load(std::memory_order_relaxed), m_reused_pages.load(std::memory_order_relaxed),
-                m_live_pages.load(std::memory_order_relaxed), m_free_count, m_free_count * PAGE_SIZE};
+                m_live_pages.load(std::memory_order_relaxed), m_free_count, m_free_count * ARENA_PAGE_SIZE};
     }
 
 private:
@@ -62,7 +62,7 @@ private:
         std::shared_ptr<GCodeArena> owner;
     };
 
-    static constexpr size_t           MAX_FREE_PAGES = MAX_FREE_BYTES / PAGE_SIZE;
+    static constexpr size_t           MAX_FREE_PAGES = MAX_FREE_BYTES / ARENA_PAGE_SIZE;
     mutable std::mutex                m_mutex;
     std::array<Page*, MAX_FREE_PAGES> m_free{};
     size_t                            m_free_count = 0;
@@ -74,7 +74,7 @@ private:
     {
         auto  owner = shared_from_this();
         Page* page  = nullptr;
-        if (capacity == PAGE_SIZE) {
+        if (capacity == ARENA_PAGE_SIZE) {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_free_count != 0)
                 page = m_free[--m_free_count];
@@ -107,7 +107,7 @@ private:
     void recycle(Page* page) noexcept
     {
         m_live_pages.fetch_sub(1, std::memory_order_relaxed);
-        if (page->capacity == PAGE_SIZE) {
+        if (page->capacity == ARENA_PAGE_SIZE) {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_free_count < MAX_FREE_PAGES) {
                 m_free[m_free_count++] = page;

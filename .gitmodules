@@ -1,4 +1,4 @@
 [submodule "submodules/Profiles"]
 	path = submodules/Profiles
-	url = https://github.com/Snapmaker/snapmaker-profiles.git
-	branch = main
+	url = https://github.com/LixNix-Swap-Org/snapmaker-profiles.git
+	branch = orca-2.5-per-extruder-layer-height

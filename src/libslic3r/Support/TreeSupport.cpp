@@ -2403,7 +2403,7 @@ void TreeSupport::draw_circles()
     const PrintObjectConfig &config = m_object->config();
     const Print* print = m_object->print();
     bool has_brim = print->has_brim();
-    int bottom_gap_layers = round(m_slicing_params.gap_object_support / m_slicing_params.layer_height);
+    const coordf_t bottom_gap = m_slicing_params.gap_object_support;
     const coordf_t branch_radius = config.tree_support_branch_diameter.value / 2;
     const coordf_t branch_radius_scaled = scale_(branch_radius);
     bool on_buildplate_only = m_object_config->support_on_build_plate_only.value;
@@ -2746,35 +2746,45 @@ void TreeSupport::draw_circles()
                     for (auto &area : base_areas) { area.simplify(scale_(line_width / 2), &base_areas_simplified); }
                     base_areas = std::move(base_areas_simplified);
                 }
-                //Subtract support floors. We can only compute floor_areas here instead of with roof_areas,
-                // or we'll get much wider floor than necessary.
-                if (bottom_interface_layers + bottom_gap_layers > 0)
-                {
-                    if (layer_nr >= bottom_interface_layers + bottom_gap_layers)
-                    {
-                        // find the lowest interface layer
-                        // TODO the gap may not be exact when "independent support layer height" is enabled
-                        size_t layer_nr_next = layer_nr - bottom_interface_layers;
-                        size_t obj_layer_nr_next = m_ts_data->layer_heights[layer_nr_next].obj_layer_nr;
-                        for (size_t i = 0; i <= bottom_gap_layers && i <= obj_layer_nr_next; i++)
-                        {
-                            const Layer *below_layer      = m_object->get_layer(obj_layer_nr_next - i);
-                            ExPolygons bottom_interface = intersection_ex(base_areas, below_layer->lslices);
-                            floor_areas.insert(floor_areas.end(), bottom_interface.begin(), bottom_interface.end());
+                if (!on_buildplate_only && !base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
+                    const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
+                    coordf_t interface_start_z = support_bottom_z;
+                    size_t remaining_layers = bottom_interface_layers;
+                    for (size_t previous = layer_nr; previous > 0 && remaining_layers > 1;) {
+                        const LayerHeightData &layer = m_ts_data->layer_heights[--previous];
+                        if (layer.height > EPSILON) {
+                            interface_start_z = layer.print_z - layer.height;
+                            --remaining_layers;
                         }
                     }
-                    if (floor_areas.empty() == false) {
-                        //floor_areas = std::move(diff_ex(floor_areas, avoid_region_interface));
-                        //floor_areas = std::move(offset2_ex(floor_areas, contact_dist_scaled, -contact_dist_scaled));
-                        base_areas = std::move(diff_ex(base_areas, offset_ex(floor_areas, 10)));
+
+                    // Classify each footprint against the highest model surface beneath it.
+                    // A gap contains no support extrusion, while an interface replaces the base.
+                    ExPolygons classified;
+                    ExPolygons gap_areas;
+                    for (size_t model_layer_nr = obj_layer_nr + 1; model_layer_nr > 0;) {
+                        const Layer *model_layer = m_object->get_layer(--model_layer_nr);
+                        if (model_layer->print_z > ts_layer->print_z + EPSILON)
+                            continue;
+                        const coordf_t contact_z = model_layer->print_z + bottom_gap;
+                        if (contact_z <= interface_start_z - EPSILON)
+                            break;
+
+                        ExPolygons footprint = intersection_ex(base_areas, model_layer->lslices);
+                        if (!classified.empty())
+                            footprint = diff_ex(footprint, classified);
+                        if (footprint.empty())
+                            continue;
+                        append(classified, footprint);
+                        if (contact_z > support_bottom_z + EPSILON)
+                            append(gap_areas, std::move(footprint));
+                        else if (bottom_interface_layers > 0)
+                            append(floor_areas, std::move(footprint));
                     }
-                }
-                if (bottom_gap_layers > 0 && m_ts_data->layer_heights[layer_nr].obj_layer_nr > bottom_gap_layers) {
-                    const Layer* below_layer = m_object->get_layer(m_ts_data->layer_heights[layer_nr].obj_layer_nr - bottom_gap_layers);
-                    ExPolygons bottom_gap_area = intersection_ex(floor_areas, below_layer->lslices);
-                    if (!bottom_gap_area.empty()) {
-                        floor_areas = std::move(diff_ex(floor_areas, bottom_gap_area));
-                    }
+                    append(gap_areas, floor_areas);
+                    if (!gap_areas.empty())
+                        base_areas = diff_ex(base_areas, union_ex(gap_areas));
+                    floor_areas = union_ex(floor_areas);
                 }
                 auto &area_groups = ts_layer->area_groups;
                 for (auto& expoly : ts_layer->base_areas) {

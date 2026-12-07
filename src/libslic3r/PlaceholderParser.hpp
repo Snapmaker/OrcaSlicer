@@ -62,6 +62,13 @@ public:
     std::string process(const std::string &templ, unsigned int current_extruder_id = 0, const DynamicConfig *config_override = nullptr, ContextData *context = nullptr) const
         { return this->process(templ, current_extruder_id, config_override, nullptr /* config_outputs */, context); }
 
+        // A NUL ends the script or the individual string value that contains it.
+        std::string process_gcode(const std::string&   templ,
+                                  unsigned int         current_extruder_id,
+                                  const DynamicConfig* config_override,
+                                  DynamicConfig*       config_outputs,
+                                  ContextData*         context) const;
+
     // Evaluate a boolean expression using the full expressive power of the PlaceholderParser boolean expression syntax.
     // Throws Slic3r::PlaceholderParserError on syntax or runtime error.
     static bool evaluate_boolean_expression(const std::string &templ, const DynamicConfig &config, const DynamicConfig *config_override = nullptr);

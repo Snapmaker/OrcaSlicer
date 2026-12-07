@@ -4,6 +4,8 @@ add_executable(slicer_perf_test
     main.cpp
     Workflow.cpp
     Workflow.hpp
+    PlateMembership.cpp
+    PlateMembership.hpp
     U1Config.cpp
     U1Config.hpp
     NanosvgRasterizer.cpp
@@ -44,3 +46,16 @@ endif ()
 
 add_dependencies(slicer_perf_test sync_snapmaker_profiles)
 encoding_check(slicer_perf_test)
+
+if (BUILD_TESTS)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if (Python3_Interpreter_FOUND)
+        if (NOT TARGET tests)
+            add_custom_target(tests)
+        endif ()
+        add_dependencies(tests slicer_perf_test)
+        add_test(NAME slicer_perf_test_plate_membership
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plate_membership.py"
+                    "$<TARGET_FILE:slicer_perf_test>" "${SLIC3R_RESOURCES_DIR}")
+    endif ()
+endif ()

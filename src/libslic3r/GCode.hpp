@@ -375,6 +375,7 @@ private:
         void write_format(const char* format, ...);
 
     private:
+        void            write_block(std::string_view text, GCodeReader::GCodeLine& scratch);
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
     };
@@ -383,14 +384,15 @@ private:
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object);
     static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
 
-    GCodeString generate_skirt(const Print &print,
-        const ExtrusionEntityCollection &skirt,
-        const Point& offset,
-        const float skirt_start_angle,
-        const LayerTools &layer_tools,
-        const Layer& layer,
-        unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+    void generate_skirt(GCodeString&                     gcode,
+                        const Print&                     print,
+                        const ExtrusionEntityCollection& skirt,
+                        const Point&                     offset,
+                        const float                      skirt_start_angle,
+                        const LayerTools&                layer_tools,
+                        const Layer&                     layer,
+                        unsigned int                     extruder_id,
+                        std::vector<coordf_t>&           skirt_done);
 
     LayerResult process_layer(
         const Print                     &print,

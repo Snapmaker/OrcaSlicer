@@ -1,4 +1,5 @@
 #include "Workflow.hpp"
+#include "PlateMembership.hpp"
 #include "U1Config.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
@@ -106,7 +107,11 @@ struct PlateLayout
     }
 };
 
-Json rebase_plates(Slic3r::Model& model, const Slic3r::PlateDataPtrs& plates, const PlateLayout& before, const PlateLayout& after)
+Json rebase_plates(Slic3r::Model&               model,
+                   const Slic3r::PlateDataPtrs& plates,
+                   const PlateInstanceIds&      ids,
+                   const PlateLayout&           before,
+                   const PlateLayout&           after)
 {
     using namespace Slic3r;
     std::map<int, std::vector<std::pair<ModelObject*, ModelInstance*>>> instances;
@@ -129,8 +134,7 @@ Json rebase_plates(Slic3r::Model& model, const Slic3r::PlateDataPtrs& plates, co
         const Vec2d bed_shift = after.minimum - before.minimum;
         const Vec3d delta     = after.origin(index) - before.origin(index) + Vec3d(bed_shift.x(), bed_shift.y(), 0.);
         offsets.push_back({{"plate_id", index + 1}, {"translation", {delta.x(), delta.y(), delta.z()}}});
-        for (const auto& pair : plate->obj_inst_map) {
-            const int  id    = pair.second.second;
+        for (const int id : ids[index]) {
             const auto found = instances.find(id);
             if (!assigned.insert(id).second || found == instances.end() || found->second.size() != 1)
                 throw std::runtime_error("Cannot uniquely resolve plate instance membership before U1 conversion");
@@ -234,6 +238,7 @@ Json run_workflow(const WorkflowOptions& options)
                 }
             report["plate_metadata_fallback"] = "Plain 3MF: one logical plate, all original instances, stable sequential loaded IDs";
         }
+        const auto  instance_ids        = resolve_plate_instances(options.input, model, metadata.plates, is_bbl);
         const auto* original_bed_option = project_config.option<ConfigOptionPoints>("printable_area");
         if (!original_bed_option)
             throw std::runtime_error("Missing original printable_area");
@@ -257,7 +262,7 @@ Json run_workflow(const WorkflowOptions& options)
         // Same integer dimensions, float square-root rounding, and 20% gap as PartPlate/CLI.
         const PlateLayout layout(bed, metadata.plates.size());
         if (conversion.converted)
-            report["printer"]["plate_rebase"] = rebase_plates(model, metadata.plates, original_layout, layout);
+            report["printer"]["plate_rebase"] = rebase_plates(model, metadata.plates, instance_ids, original_layout, layout);
         for (auto* object : model.objects)
             for (auto* instance : object->instances)
                 instance->use_loaded_id_for_label = true;
@@ -281,8 +286,8 @@ Json run_workflow(const WorkflowOptions& options)
                 BuildVolume build_volume(global_shape, project_config.opt_float("printable_height"));
                 model.update_print_volume_state(build_volume);
                 std::set<int> expected_ids, actual_ids;
-                for (const auto& pair : plate->obj_inst_map)
-                    if (!expected_ids.insert(pair.second.second).second)
+                for (const int id : instance_ids[index])
+                    if (!expected_ids.insert(id).second)
                         throw std::runtime_error("Duplicate instance membership in plate metadata");
                 std::map<int, size_t> assigned_matches;
                 size_t                assigned_printable = 0;
@@ -311,7 +316,7 @@ Json run_workflow(const WorkflowOptions& options)
                     if (!expected_ids.count(id))
                         throw std::runtime_error("BuildVolume selected an instance assigned to another plate");
                 row["loaded_instance_ids"] = actual_ids;
-                if (plate->obj_inst_map.empty()) {
+                if (expected_ids.empty()) {
                     if (!actual_ids.empty())
                         throw std::runtime_error("Metadata-empty plate contains printable geometry");
                     row["status"] = "empty";

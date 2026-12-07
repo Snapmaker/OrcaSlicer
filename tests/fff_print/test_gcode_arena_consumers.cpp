@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/nowide/cstdio.hpp>
+#include <boost/nowide/fstream.hpp>
 
 #include "test_data.hpp"
 
@@ -10,8 +11,44 @@
 #include "libslic3r/GCode/FanMover.hpp"
 #include "libslic3r/GCode/PressureEqualizer.hpp"
 #include "libslic3r/GCode/SpiralVase.hpp"
+#include "libslic3r/Utils.hpp"
 
 using namespace Slic3r;
+
+TEST_CASE("Per-object skirts share the layer's arena pages", "[Skirt][GCodeArenaConsumers]")
+{
+    auto config = Test::default_print_config();
+    config.set_deserialize_strict({{"skirt_type", "perobject"},
+                                   {"skirt_loops", 1},
+                                   {"skirt_distance", 2},
+                                   {"brim_type", "no_brim"},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"layer_height", 0.2}});
+    Model model;
+    auto* object = model.add_object();
+    object->add_volume(make_cube(2, 2, 0.2));
+    constexpr int copies = 36;
+    for (int i = 0; i < copies; ++i)
+        object->add_instance()->set_offset(Vec3d(10 + 12 * (i % 6), 10 + 12 * (i / 6), 0));
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+
+    namespace fs    = boost::filesystem;
+    const auto path = (fs::temp_directory_path() / fs::unique_path("skirts-%%%%-%%%%.gcode")).string();
+    ScopeGuard cleanup([&] { boost::nowide::remove(path.c_str()); });
+    GCode      generator;
+    generator.do_export(&print, path.c_str());
+    boost::nowide::ifstream file(path);
+    int                     skirts = 0;
+    for (std::string line; std::getline(file, line);)
+        if (line == ";TYPE:Skirt")
+            ++skirts;
+    REQUIRE(skirts == copies);
+    // This tiny layer used to retain at least one 512 KiB page per instance.
+    REQUIRE(generator.gcode_arena()->statistics().allocated_pages < copies);
+}
 
 static FullPrintConfig arena_config()
 {

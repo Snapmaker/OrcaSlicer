@@ -2363,9 +2363,9 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             if (support_preset != nullptr && classify_support_filament(m_preset_bundle->filaments.get_config_for_preset(*support_preset)) ==
                                                  SupportFilamentKind::SupportPla) {
                 MessageDialog dialog(wxGetApp().plater(),
-                                     _L("Support for PLA is brittle and may break when it is used as the "
-                                        "support base.\nUse it as the support base anyway?"),
-                                     "",
+                                     _L("The Sup.PLA filament breaks easily when printing the support base, "
+                                        "so using it is not recommended. Do you want to continue using it?"),
+                                     _L("Recommendation"),
                                      wxYES | wxNO);
                 if (dialog.ShowModal() != wxID_YES) {
                     DynamicPrintConfig new_conf = *m_config;

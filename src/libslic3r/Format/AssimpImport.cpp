@@ -20,11 +20,13 @@
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ios>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -44,6 +46,8 @@ void clear_textured_mesh(TexturedMesh& out)
     out.material_ids.clear();
     out.material_texture_map.clear();
     out.material_colors.clear();
+    out.precomputed_face_colors.clear();
+    out.precomputed_vertex_colors.clear();
 }
 
 void set_error_message(std::string* error_message, const std::string& message)
@@ -294,6 +298,57 @@ void collect_materials(const aiScene& scene, const boost::filesystem::path& base
     }
 }
 
+// True when at least one face's material maps to a texture that carries data.
+// Materials no face references (Assimp's glTF importer can emit a default
+// material) must not route an otherwise solid-colour scene through this check.
+bool has_face_used_texture(const TexturedMesh& mesh)
+{
+    for (size_t fi = 0; fi < mesh.indices.size(); ++fi) {
+        const int mat_idx = (fi < mesh.material_ids.size()) ? mesh.material_ids[fi] : -1;
+        if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= mesh.material_texture_map.size())
+            continue;
+        const int tex_idx = mesh.material_texture_map[mat_idx];
+        if (tex_idx >= 0 && static_cast<size_t>(tex_idx) < mesh.textures.size()
+            && !mesh.textures[tex_idx].data.empty())
+            return true;
+    }
+    return false;
+}
+
+// Solid-material scenes (glTF/FBX baseColorFactor / diffuse colour, no bitmap)
+// otherwise reach has_importable_texture() with neither textures nor precomputed
+// face colours, so every region falls back to the default filament. Bake the
+// per-face material colours the same way Model::read_from_file() does for
+// MTL-only OBJs, and the texture import dialog can cluster and map them.
+// A single flat colour stays on the plain geometry path: there is nothing to
+// simplify or map, and untextured GLBs commonly declare one default material.
+void bake_solid_material_face_colors(TexturedMesh& mesh)
+{
+    if (!mesh.precomputed_face_colors.empty() || mesh.indices.empty())
+        return;
+    if (has_face_used_texture(mesh))
+        return;
+
+    // Count the distinct colours of the materials the faces actually use. The
+    // conversion must match sample_original_face_colors() below.
+    std::set<std::array<std::size_t, 3>> used_colors;
+    for (size_t fi = 0; fi < mesh.indices.size() && used_colors.size() < 2; ++fi) {
+        const int mat_idx = (fi < mesh.material_ids.size()) ? mesh.material_ids[fi] : -1;
+        if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= mesh.material_colors.size())
+            continue;
+        const auto& c = mesh.material_colors[mat_idx];
+        used_colors.insert({
+            static_cast<std::size_t>(std::clamp(c[0] * 255.f, 0.f, 255.f)),
+            static_cast<std::size_t>(std::clamp(c[1] * 255.f, 0.f, 255.f)),
+            static_cast<std::size_t>(std::clamp(c[2] * 255.f, 0.f, 255.f))
+        });
+    }
+    if (used_colors.size() < 2)
+        return;
+
+    sample_original_face_colors(mesh, mesh.precomputed_face_colors);
+}
+
 std::string scene_failure_summary(const std::string& path, const char* assimp_error)
 {
     std::ostringstream ss;
@@ -353,6 +408,7 @@ bool load_assimp_textured_model(const std::string& path, TexturedMesh& out, std:
     }
 
     collect_materials(*scene, boost::filesystem::path(path).parent_path(), out);
+    bake_solid_material_face_colors(out);
 
     BOOST_LOG_TRIVIAL(info) << "AssimpImport: loaded " << out.vertices.size()
                             << " vertices, " << out.indices.size()

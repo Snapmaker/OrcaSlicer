@@ -3,11 +3,27 @@
 #include "libslic3r/Point.hpp"
 #include "TriMesh.hpp"
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 #include <functional>
 
 namespace Slic3r { namespace tex2color {
+
+// Map a texture coordinate into [0,1) for tiled UVs, but keep the far edge at
+// 1.0: wrapping it to 0 samples the opposite side of the texture (a solid
+// swatch appended below a bitmap used to sample the bitmap's first row).
+// Barycentric interpolation of an edge UV can overshoot 1.0 by a float ulp, so
+// treat the [1, 1 + eps] band as the edge as well; only real tiling
+// coordinates (> 1 + eps) wrap.
+inline float wrap_uv_edge(float coord) {
+    constexpr float kUvEdgeEpsilon = 1e-5f;
+    if (coord >= 1.0f && coord <= 1.0f + kUvEdgeEpsilon)
+        return 1.0f;
+    if (coord < 0.0f || coord > 1.0f)
+        return coord - std::floor(coord);
+    return coord;
+}
 
 namespace color_utils {
 struct ClusterParameters;

@@ -32,6 +32,7 @@ add_executable(${_TEST_NAME}_tests
 	test_triangle_selector.cpp
 	test_local_z_order_optimizer.cpp
     test_local_z_plan.cpp
+	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
 	test_multipoint_length.cpp
@@ -63,6 +64,7 @@ add_executable(${_TEST_NAME}_tests
 	test_line_split.cpp
 	test_svg.cpp
 	test_split_painting.cpp
+    test_assimp_texture_import.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

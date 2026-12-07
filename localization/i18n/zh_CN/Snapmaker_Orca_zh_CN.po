@@ -6714,6 +6714,12 @@ msgstr "开发者模式"
 msgid "Skip AMS blacklist check"
 msgstr "跳过AMS黑名单检查"
 
+msgid "(Experimental) Keep painted feature after mesh change"
+msgstr "（实验性）网格更改后保留绘制"
+
+msgid "Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifact."
+msgstr "在切割、从磁盘重新加载、简化或修复模型等网格操作后，尝试保留绘制的颜色、接缝、支撑和绒毛表面。\n此功能仍处于实验阶段，处理可能较慢，也可能出现绘制异常。"
+
 msgid "Home page and daily tips"
 msgstr "首页和每日小贴士"
 
@@ -16077,6 +16083,10 @@ msgid "The project supports up to %d filament. Extra filaments will be discarded
 msgid_plural "The project supports up to %d filaments. Extra filaments will be discarded."
 msgstr[0] "项目最多支持 %d 卷耗材，多余的将被丢弃。"
 
+#, c-format, boost-format
+msgid "The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."
+msgstr "项目最多支持%d卷物理耗材丝或最多支持%d种混色，多余的将被舍弃。"
+
 msgid "Texture Import Warning"
 msgstr "纹理导入警告"
 
@@ -16145,29 +16155,17 @@ msgstr "细分完成"
 msgid "Subdivision failed"
 msgstr "细分失败"
 
-#, c-format
-msgid "Local subdivision stopped at level %d of %d: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."
-msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域无法细分（存在非流形边或退化几何）。"
+msgid "Subdivision failed: the selected region contains non-manifold edges or degenerate geometry."
+msgstr "细分失败：所选区域存在非流形边或退化几何。"
 
-#, c-format
-msgid "Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry; reached level %d of %d). No changes were applied."
-msgstr "细分失败：所选区域无法细分（存在非流形边或退化几何；到达第 %d 级，共 %d 级）。未应用任何更改。"
+msgid "Subdivision failed: the selected region could not be subdivided (non-manifold edges or degenerate geometry)."
+msgstr "细分失败：所选区域无法细分（存在非流形边或退化几何）。"
 
-#, c-format
-msgid "Local subdivision stopped at level %d of %d: the selected region contains non-manifold edges."
-msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在非流形边。"
+msgid "Subdivision failed: the selected region contains non-manifold edges."
+msgstr "细分失败：所选区域存在非流形边。"
 
-#, c-format
-msgid "Local subdivision stopped at level %d of %d: the selected region contains degenerate geometry."
-msgstr "局部细分停留在第 %d 级（共 %d 级）：所选区域存在退化几何。"
-
-#, c-format
-msgid "Subdivision failed: the selected region contains non-manifold edges (reached level %d of %d). No changes were applied."
-msgstr "细分失败：所选区域存在非流形边（到达第 %d 级，共 %d 级）。未应用任何更改。"
-
-#, c-format
-msgid "Subdivision failed: the selected region contains degenerate geometry (reached level %d of %d). No changes were applied."
-msgstr "细分失败：所选区域存在退化几何（到达第 %d 级，共 %d 级）。未应用任何更改。"
+msgid "Subdivision failed: the selected region contains degenerate geometry."
+msgstr "细分失败：所选区域存在退化几何。"
 
 msgid "The selected region has no faces that can be subdivided."
 msgstr "所选区域没有可细分的面。"
@@ -16227,6 +16225,10 @@ msgid "Ambient occlusion"
 msgstr "环境光遮蔽"
 
 #: src/slic3r/GUI/Preferences.cpp
+msgid "Off"
+msgstr "关闭"
+
+#: src/slic3r/GUI/Preferences.cpp
 msgid "Ambient occlusion unavailable"
 msgstr "环境光遮蔽不可用"
 
@@ -16239,8 +16241,8 @@ msgid "Ambient occlusion requires OpenGL 3.1 or later."
 msgstr "环境光遮蔽需要 OpenGL 3.1 或更高版本。"
 
 #: src/slic3r/GUI/Preferences.cpp
-msgid "Adds contact shading in the Prepare and Assemble views. Auto uses Medium quality. Strength is fixed at 50%. Clipping and specialized editing modes use the original rendering."
-msgstr "在准备和装配视图中添加接触阴影。自动模式采用中等画质，强度固定为 50%。裁剪和特殊编辑模式保持原有渲染。"
+msgid "Adds contact shading in the Prepare and Assemble views. Strength is fixed at 50%. Clipping and specialized editing modes use the original rendering."
+msgstr "在准备和装配视图中添加接触阴影。强度固定为 50%。裁剪和特殊编辑模式保持原有渲染。"
 
 msgid "Split top interface speeds"
 msgstr "支撑顶部接触面速度细分"

@@ -92,10 +92,6 @@ static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_BASIC_TYPE = "PLA Basic";
 static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_SHORT_TYPE = "PLA";
 static constexpr const char* DEFAULT_VIRTUAL_FILAMENT_NAME       = "Bambu PLA Basic";
 
-// "What is CMYW mixing?" opens this page in the default browser. Placeholder
-// until the official wiki page is published — swap the URL here only.
-static constexpr const char* CMYW_WIKI_URL = "https://github.com/SoftFever/OrcaSlicer/wiki";
-
 static bool is_dark() { return Slic3r::GUI::wxGetApp().dark_mode(); }
 
 static wxColour texture_import_gray9000()
@@ -526,17 +522,41 @@ static wxString rgb_to_hex(const std::array<std::size_t, 3>& c)
 // guard in the dialog would block every reopen after the first dismiss.
 // Destroying from OnDismiss (deferred) keeps the guard meaningful — same
 // pattern as FilamentSelectPopup::schedule_destroy().
+// Dismiss() does not invoke OnDismiss() on every wx port: the GTK generic
+// implementation only hides and pops the handlers, so only the notify path
+// (outside click / focus loss) ever destroys the popup there. Every explicit
+// close must therefore go through close_popup(), which schedules the deferred
+// destroy itself — a bare Dismiss() would leave the popup alive with the
+// dialog's guard set and the dropdown permanently unopenable (Linux/GTK).
 class MixModePopup : public wxPopupTransientWindow
 {
 public:
     using wxPopupTransientWindow::wxPopupTransientWindow;
 
+    void close_popup()
+    {
+        if (m_destroy_scheduled)
+            return;
+        Dismiss();
+        schedule_destroy();
+    }
+
 private:
     void OnDismiss() override
     {
         wxPopupTransientWindow::OnDismiss();
+        schedule_destroy();
+    }
+
+    void schedule_destroy()
+    {
+        if (m_destroy_scheduled)
+            return;
+        m_destroy_scheduled = true;
         CallAfter([this]() { Destroy(); });
     }
+
+    bool m_destroy_scheduled = false;
 };
 
 static wxString filament_name_to_wx_string(const std::string& name)
@@ -789,10 +809,8 @@ public:
         add_label->SetCursor(wxCursor(add_enabled ? wxCURSOR_HAND : wxCURSOR_ARROW));
         if (!add_enabled)
             add_label->SetToolTip(wxString::Format(
-                _L_PLURAL("The project supports up to %d filament. Extra filaments will be discarded.",
-                          "The project supports up to %d filaments. Extra filaments will be discarded.",
-                          (int)MAXIMUM_EXTRUDER_NUMBER),
-                (int)MAXIMUM_EXTRUDER_NUMBER));
+                _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+                static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
         add_label->Bind(wxEVT_PAINT, [add_enabled, btn_bg_on, btn_bg_off, btn_fg_on, btn_fg_off](wxPaintEvent& e) {
             auto* p = static_cast<wxPanel*>(e.GetEventObject());
             wxAutoBufferedPaintDC dc(p);
@@ -2837,7 +2855,7 @@ private:
         });
         m_family_trigger->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
             if (m_family_popup) {
-                m_family_popup->Dismiss();
+                m_family_popup->close_popup();
                 return;
             }
             show_family_popup();
@@ -3106,7 +3124,7 @@ private:
                 }
             });
             row->Bind(wxEVT_LEFT_DOWN, [this, i, popup](wxMouseEvent&) {
-                popup->Dismiss();
+                popup->close_popup();
                 select_family(i);
             });
             list_sizer->Add(row, 0, wxEXPAND);
@@ -3250,7 +3268,7 @@ private:
     int m_content_margin = 0;
     int m_content_width = 0;
     wxPanel*             m_family_trigger = nullptr;
-    wxPopupTransientWindow* m_family_popup = nullptr;
+    MixModePopup*        m_family_popup = nullptr;
     // Hover row index for the open family dropdown; -1 = none.
     int m_family_hover_row = -1;
     wxPanel* m_preview_panel = nullptr;
@@ -4595,9 +4613,9 @@ void TextureImportDialog::build_mapping_panel(wxWindow* parent, wxSizer* sizer)
         });
         m_mix_mode_trigger->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) {
             if (m_mix_mode_popup) {
-                // Open already: dismiss (OnDismiss self-destroys and clears
-                // the guard via the wxEVT_DESTROY bind).
-                m_mix_mode_popup->Dismiss();
+                // Open already: close (self-destroys and clears the guard
+                // via the wxEVT_DESTROY bind).
+                m_mix_mode_popup->close_popup();
                 return;
             }
             show_mix_mode_popup();
@@ -4605,19 +4623,6 @@ void TextureImportDialog::build_mapping_panel(wxWindow* parent, wxSizer* sizer)
         header_sizer->Add(m_mix_mode_trigger, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
 
         header_sizer->AddStretchSpacer();
-
-        auto* wiki_link = new wxStaticText(m_mapping_panel, wxID_ANY, _L("What is CMYW mixing?"));
-        {
-            wxFont lf = wiki_link->GetFont();
-            lf.SetPointSize(texture_font_pt(9)); // 12px at default MSW DPI
-            wiki_link->SetFont(lf);
-        }
-        wiki_link->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#00A48E")));
-        wiki_link->SetCursor(wxCursor(wxCURSOR_HAND));
-        wiki_link->Bind(wxEVT_LEFT_DOWN, [](wxMouseEvent&) {
-            wxLaunchDefaultBrowser(CMYW_WIKI_URL);
-        });
-        header_sizer->Add(wiki_link, 0, wxALIGN_CENTER_VERTICAL);
 
         // Figma: the header row (28px content) carries 16px vertical padding
         // and a further 12px gap to the list card.
@@ -4698,10 +4703,8 @@ void TextureImportDialog::build_bottom_buttons(wxSizer* sizer)
 
     m_drop_warning_label = new wxStaticText(bar, wxID_ANY,
         wxString::Format(
-            _L_PLURAL("The project supports up to %d filament. Extra filaments will be discarded.",
-                      "The project supports up to %d filaments. Extra filaments will be discarded.",
-                      (int)max_filament_count()),
-            (int)max_filament_count()));
+            _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+            static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
     m_drop_warning_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#FF6F00")));
     m_drop_warning_label->SetFont(texture_import_section_title_font(bar));
     m_drop_warning_label->Hide();
@@ -4968,6 +4971,7 @@ void TextureImportDialog::start_computation(bool auto_color, bool initial)
     m_cancel_flag = false;
     m_current_computation_initial = initial;
     m_current_computation_auto_color = auto_color;
+    m_current_computation_repair_decision = m_mesh_repair_decision;
     if (initial) {
         m_initial_computation_pending = true;
         m_initial_computation_cancelled = false;
@@ -5133,16 +5137,24 @@ void TextureImportDialog::on_computation_complete(wxCommandEvent&)
         std::lock_guard<std::mutex> lock(m_result_mutex);
         m_painted = std::move(m_pending_result);
         // The "before simplification" count is the number of distinct unclustered
-        // per-face samples from this computation; when the repair stage rebuilt
-        // the mesh, it is counted on the repaired state so it matches the preview.
-        if (m_pending_mesh_repaired && !m_pending_repaired_face_colors.empty())
+        // per-face samples from this computation; when the user explicitly asked
+        // for a repair and the mesh was rebuilt, it is counted on the repaired
+        // state so it matches the repaired preview.
+        //
+        // The Original pane only switches to the repaired preview when the user
+        // explicitly chose "Repair and import" and the repair succeeded. A repair
+        // forced internally for halfedge compatibility (ImportWithoutRepair) must
+        // not replace the original texture: the pane stays the true input model
+        // and only the result pane uses the repaired geometry.
+        const bool repaired_preview =
+            m_pending_mesh_repaired &&
+            m_current_computation_repair_decision ==
+                Slic3r::TexturePaintingSettings::MeshRepairDecision::RepairAndImport;
+        if (repaired_preview && !m_pending_repaired_face_colors.empty())
             m_original_color_count = unique_face_color_count(m_pending_repaired_face_colors);
         else if (!m_pending_sampled_face_colors.empty())
             m_original_color_count = unique_face_color_count(m_pending_sampled_face_colors);
-        // When the repair stage rebuilt the mesh, preview the repaired mesh with
-        // its resampled colors in the Original pane; the raw texture render is
-        // indexed by the original faces and no longer matches.
-        if (m_pending_mesh_repaired && !m_pending_repaired_vertices.empty()) {
+        if (repaired_preview && !m_pending_repaired_vertices.empty()) {
             m_preview_canvas->set_mesh_data(m_pending_repaired_vertices, m_pending_repaired_indices);
             m_preview_canvas->set_original_face_colors(m_pending_repaired_face_colors);
             m_preview_canvas->set_texture_render_data({}, {}, {}, {}, {});
@@ -5435,10 +5447,24 @@ bool TextureImportDialog::can_add_virtual_filament() const
 }
 
 /// A pending mixed recipe needs room in the mixed quota (256) and the
-/// project total - mirrors the mixed manager's registered-count limit.
+/// project total. The quota mirrors the confirm side exactly: the manager
+/// counts every not-deleted recipe (this fork lists only enabled rows in
+/// the dialog, so a project with disabled recipes would fill the quota
+/// invisibly), plus the dialog's pending NewMixed entries. Counting only
+/// the visible enabled rows let the preview accept a recipe the
+/// confirm-time creation refused, so the preview no longer matched the
+/// imported result (2026-12 review).
 bool TextureImportDialog::can_add_virtual_mixed_filament() const
 {
-    return m_filament_entries.size() - physical_filament_entry_count() < MAXIMUM_MIXED_FILAMENT_NUMBER &&
+    size_t pending_mixed = 0;
+    for (const auto& entry : m_filament_entries)
+        if (entry.kind == TextureFilamentKind::NewMixed)
+            ++pending_mixed;
+    size_t registered = 0;
+    PresetBundle* pb = wxGetApp().preset_bundle;
+    if (pb != nullptr)
+        registered = pb->mixed_filaments.registered_count();
+    return registered + pending_mixed < MAXIMUM_MIXED_FILAMENT_NUMBER &&
            m_filament_entries.size() < MAXIMUM_FILAMENT_NUMBER;
 }
 
@@ -5955,7 +5981,7 @@ void TextureImportDialog::show_mix_mode_popup()
         row->Bind(wxEVT_LEFT_DOWN, [this, i, popup, disabled](wxMouseEvent&) {
             if (disabled)
                 return;
-            popup->Dismiss();
+            popup->close_popup();
             select_mix_mode(i);
         });
         // Hover fill is computed from the mouse position at paint time, so

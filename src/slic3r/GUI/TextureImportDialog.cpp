@@ -164,6 +164,37 @@ static int texture_font_pt(int msw_pt)
 #endif
 }
 
+// Filament numbers reach three digits (up to 320 entries) while the numbered
+// swatches stay 20px squares. Shrink the digits' point size until the text
+// fits the swatch instead of overflowing its background plate — the same
+// small-font fallback MixedFilamentBadge applies to sub-20px plates. The fit
+// is measured per paint with GetTextExtent, so per-platform font metrics are
+// covered, and the DC font is restored so surrounding text keeps its size.
+static void texture_draw_swatch_number(wxDC& dc, const wxWindow* p, const wxString& num,
+                                        int x, int y, int w, int h, int base_pt)
+{
+    const wxFont keep = dc.GetFont();
+    int          pt   = base_pt;
+    wxFont       f    = p->GetFont();
+    f.SetPointSize(texture_font_pt(pt));
+    dc.SetFont(f);
+    wxSize tsz = dc.GetTextExtent(num);
+    while (tsz.x > w - p->FromDIP(2) && pt > 6) {
+        --pt;
+        f.SetPointSize(texture_font_pt(pt));
+        dc.SetFont(f);
+        tsz = dc.GetTextExtent(num);
+    }
+    dc.DrawText(num, x + (w - tsz.x) / 2, y + (h - tsz.y) / 2);
+    // Restore only a valid font: on DCs that never had SetFont called (the
+    // popup/plain target rows), GetFont returns an invalid font and feeding
+    // it back to SetFont is undefined per port (GTK warns/ignores, MSW and
+    // OSX differ). The rows that DO rely on the loop font always set it
+    // before entering, so their keep is valid.
+    if (keep.IsOk())
+        dc.SetFont(keep);
+}
+
 static wxFont texture_import_section_title_font(wxWindow* win)
 {
     wxFont font = win ? win->GetFont() : wxSystemSettings::GetFont(wxSYS_DEFAULT_GUI_FONT);
@@ -809,7 +840,7 @@ public:
         add_label->SetCursor(wxCursor(add_enabled ? wxCURSOR_HAND : wxCURSOR_ARROW));
         if (!add_enabled)
             add_label->SetToolTip(wxString::Format(
-                _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+                _L("A single project can contain up to %d spools of filament or %d mixed-color filaments."),
                 static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
         add_label->Bind(wxEVT_PAINT, [add_enabled, btn_bg_on, btn_bg_off, btn_fg_on, btn_fg_off](wxPaintEvent& e) {
             auto* p = static_cast<wxPanel*>(e.GetEventObject());
@@ -1028,13 +1059,9 @@ private:
             draw_filament_swatch_border(dc, paint_clr, sq_x, sq_y, sq, sq, sq_r);
 
             {
-                wxFont nf = p->GetFont();
-                nf.SetPointSize(texture_font_pt(9));
-                dc.SetFont(nf);
                 dc.SetTextForeground(paint_clr.GetLuminance() < 0.6 ? *wxWHITE : texture_import_gray9000());
-                wxString ns = wxString::Format("%d", display_number((int)idx));
-                wxSize tsz = dc.GetTextExtent(ns);
-                dc.DrawText(ns, sq_x + (sq - tsz.x) / 2, sq_y + (sq - tsz.y) / 2);
+                texture_draw_swatch_number(dc, p, wxString::Format("%d", display_number((int)idx)),
+                                           sq_x, sq_y, sq, sq, 9);
             }
 
             // Material name
@@ -1131,9 +1158,8 @@ private:
                 draw_filament_swatch_border(dc, comp_clr, x, y, sw, sw, sw_r);
 
                 wxString num = wxString::Format("%d", display_number(comp_dialog_idx));
-                wxSize nsz = dc.GetTextExtent(num);
                 dc.SetTextForeground(comp_clr.GetLuminance() < 0.6 ? *wxWHITE : texture_import_gray9000());
-                dc.DrawText(num, x + (sw - nsz.x) / 2, y + (sw - nsz.y) / 2);
+                texture_draw_swatch_number(dc, p, num, x, y, sw, sw, 9);
                 x += sw + p->FromDIP(4);
 
                 dc.SetTextForeground(name_fg);
@@ -4703,7 +4729,7 @@ void TextureImportDialog::build_bottom_buttons(wxSizer* sizer)
 
     m_drop_warning_label = new wxStaticText(bar, wxID_ANY,
         wxString::Format(
-            _L("The project supports at most %d physical filaments or %d mixed recipes. Extra ones will be discarded."),
+            _L("A single project can contain up to %d spools of filament or %d mixed-color filaments."),
             static_cast<int>(MAXIMUM_PHYSICAL_FILAMENT_NUMBER), static_cast<int>(MAXIMUM_MIXED_FILAMENT_NUMBER)));
     m_drop_warning_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#FF6F00")));
     m_drop_warning_label->SetFont(texture_import_section_title_font(bar));
@@ -6133,6 +6159,12 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
 
     std::vector<int> base_idx;
     std::vector<std::string> palette_hex;
+    // Material ids pushed 1:1 with palette_hex: reuse paths resolve a base
+    // WITHOUT consuming capacity, so a skipped (over-limit) base can be
+    // followed by a reused one - palette_hex is NOT prefix-aligned with
+    // base_colors, and the stamping below must not index base_colors by
+    // palette position.
+    std::vector<std::string> palette_material_ids;
     base_idx.reserve(base_colors.size());
     palette_hex.reserve(base_colors.size());
     for (const CymwBaseColor& base : base_colors) {
@@ -6189,6 +6221,15 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
         if (idx < 0) {
             idx = add_virtual_filament(parse_color_string(norm), norm, base_preset);
             if (idx < 0) {
+                if (!can_add_virtual_filament()) {
+                    // Physical quota full: the over-limit base is discarded —
+                    // never the mode switch. Recipes are computed from the
+                    // remaining palette; its material ids are tracked in
+                    // palette_material_ids (skips are not a suffix: later
+                    // bases can still resolve via the capacity-free reuse
+                    // paths above).
+                    continue;
+                }
                 abort_apply();
                 return;
             }
@@ -6197,6 +6238,7 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
         base_idx.push_back(idx);
         palette_hex.push_back(texture_normalize_color_hex(
             m_filament_entries[idx].color_hex.empty() ? m_filament_color_strs[idx] : m_filament_entries[idx].color_hex));
+        palette_material_ids.push_back(base.material_id);
     }
 
     // Recipes of mixed filaments that survived the compaction (a previous
@@ -6232,9 +6274,9 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
     // Stamp the selected slots' calibrated identity: the context resolves
     // materials by matching the project's colours, which cannot name the
     // virtual base filaments, so assign the base material ids explicitly.
-    context.physical_material_ids.assign(palette_hex.size(), "");
-    for (size_t k = 0; k < palette_hex.size() && k < base_colors.size(); ++k)
-        context.physical_material_ids[k] = base_colors[k].material_id;
+    // palette_material_ids carries the id of whatever base actually landed
+    // in each palette slot (reused or created), skipping over-limit bases.
+    context.physical_material_ids = palette_material_ids;
     std::map<std::string, int> recipe_mixed_idx;
     for (auto& match : m_current_matches) {
         const wxColour target((unsigned char)match.cluster_color[0],
@@ -6355,6 +6397,21 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
                 pc.Red(), pc.Green(), pc.Blue()).ToStdString();
             const int mixed_idx = add_virtual_mixed_filament(mixed_hex, components, ratios);
             if (mixed_idx < 0) {
+                if (!can_add_virtual_mixed_filament()) {
+                    // Mixed quota full: the over-limit recipe is discarded and
+                    // this colour falls back to the closest PHYSICAL filament —
+                    // the same semantics the direct-mapping path applies when
+                    // its own capacity is hit. The mode switch itself is never
+                    // blocked by the quota (2026-12 spec).
+                    const int fallback_idx = find_closest_filament_index(match.cluster_color, /*physical_only=*/true);
+                    if (fallback_idx >= 0 && fallback_idx < (int)m_filament_colors_rgba.size()) {
+                        match.filament_index = fallback_idx;
+                        match.filament_color = m_filament_colors_rgba[fallback_idx];
+                        match.delta_e = Slic3r::compute_delta_e(
+                            match.cluster_color, m_filament_colors_rgba[fallback_idx]);
+                    }
+                    continue;
+                }
                 abort_apply();
                 return;
             }
@@ -6394,9 +6451,15 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
         if (!found) {
             const int added = add_virtual_filament(parse_color_string(norm), norm, base_preset);
             if (added < 0) {
-                // The four CMYW base materials are part of the selected mix
-                // mode's required configuration. Do not leave a partially
-                // configured CMYW result when the project filament cap is hit.
+                if (!can_add_virtual_filament()) {
+                    // Over-limit base: discarded instead of blocking the mode
+                    // switch. Compaction already kept every base the recipes
+                    // reference, so this only gives up the optional
+                    // "full four-colour base set" completeness.
+                    continue;
+                }
+                // Internal failure of the add helper (not capacity): still a
+                // partially configured CMYW result - refuse it.
                 abort_apply();
                 return;
             }
@@ -7562,13 +7625,9 @@ void TextureImportDialog::rebuild_mapping_rows()
             dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#D1D5DC")), 1));
             dc.DrawRectangle(0, sy, swatch, swatch);
             {
-                wxFont nf = p->GetFont();
-                nf.SetPointSize(texture_font_pt(10));
-                dc.SetFont(nf);
                 dc.SetTextForeground(fil_clr.GetLuminance() < 0.6 ? *wxWHITE : texture_import_gray9000());
-                const wxString ns = wxString::Format("%d", display_number(fil_idx));
-                const wxSize nsz = dc.GetTextExtent(ns);
-                dc.DrawText(ns, (swatch - nsz.x) / 2, sy + (swatch - nsz.y) / 2);
+                texture_draw_swatch_number(dc, p, wxString::Format("%d", display_number(fil_idx)),
+                                           0, sy, swatch, swatch, 10);
             }
 
             // Chip (square corners per Figma SVG)
@@ -7610,9 +7669,8 @@ void TextureImportDialog::rebuild_mapping_rows()
                     dc.SetBrush(wxBrush(comp_clr));
                     dc.DrawRectangle(x, csy, swatch, swatch);
                     dc.SetTextForeground(comp_clr.GetLuminance() < 0.6 ? *wxWHITE : texture_import_gray9000());
-                    const wxString cnum = wxString::Format("%d", display_number(comp_idx));
-                    const wxSize cnz = dc.GetTextExtent(cnum);
-                    dc.DrawText(cnum, x + (swatch - cnz.x) / 2, csy + (swatch - cnz.y) / 2);
+                    texture_draw_swatch_number(dc, p, wxString::Format("%d", display_number(comp_idx)),
+                                               x, csy, swatch, swatch, 10);
                     x += swatch + p->FromDIP(4);
 
                     dc.SetTextForeground(name_fg);

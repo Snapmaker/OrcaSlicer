@@ -881,11 +881,15 @@ void SkeletalTrapezoidation::filterTransitionMids()
         coord_t ab_size = ab.cast<int64_t>().norm();
 
         bool going_up = true;
-        std::list<TransitionMidRef> to_be_dissolved_back = dissolveNearbyTransitions(&edge, transitions.back(), ab_size - transitions.back().pos, transition_filter_dist, going_up);
+        EdgeSet visited;
+        std::list<TransitionMidRef> to_be_dissolved_back = dissolveNearbyTransitions(&edge, transitions.back(), ab_size - transitions.back().pos, transition_filter_dist, going_up, visited);
         bool should_dissolve_back = !to_be_dissolved_back.empty();
+        const coord_t origin_lower_bead_count = transitions.back().lower_bead_count;
         for (TransitionMidRef& ref : to_be_dissolved_back)
         {
-            dissolveBeadCountRegion(&edge, transitions.back().lower_bead_count + 1, transitions.back().lower_bead_count);
+            if (ref.edge == &edge)
+                continue; // The origin transition of [edge] itself is dissolved by pop_back() below.
+            dissolveBeadCountRegion(&edge, origin_lower_bead_count + 1, origin_lower_bead_count);
             ref.edge->data.getTransitions()->erase(ref.transition_it);
         }
 
@@ -895,7 +899,7 @@ void SkeletalTrapezoidation::filterTransitionMids()
             should_dissolve_back |= filterEndOfCentralTransition(&edge, ab_size - transitions.back().pos, upper_transition_half_length, trans_bead_count);
         }
         
-        if (should_dissolve_back)
+        if (should_dissolve_back && !transitions.empty())
         {
             transitions.pop_back();
         }
@@ -905,11 +909,15 @@ void SkeletalTrapezoidation::filterTransitionMids()
         }
 
         going_up = false;
-        std::list<TransitionMidRef> to_be_dissolved_front = dissolveNearbyTransitions(edge.twin, transitions.front(), transitions.front().pos, transition_filter_dist, going_up);
+        visited.clear();
+        std::list<TransitionMidRef> to_be_dissolved_front = dissolveNearbyTransitions(edge.twin, transitions.front(), transitions.front().pos, transition_filter_dist, going_up, visited);
         bool should_dissolve_front = !to_be_dissolved_front.empty();
+        const coord_t front_lower_bead_count = transitions.front().lower_bead_count;
         for (TransitionMidRef& ref : to_be_dissolved_front)
         {
-            dissolveBeadCountRegion(edge.twin, transitions.front().lower_bead_count, transitions.front().lower_bead_count + 1);
+            if (ref.edge == &edge)
+                continue; // The origin transition of [edge] itself is dissolved by pop_front() below.
+            dissolveBeadCountRegion(edge.twin, front_lower_bead_count, front_lower_bead_count + 1);
             ref.edge->data.getTransitions()->erase(ref.transition_it);
         }
 
@@ -919,7 +927,7 @@ void SkeletalTrapezoidation::filterTransitionMids()
             should_dissolve_front |= filterEndOfCentralTransition(edge.twin, transitions.front().pos, lower_transition_half_length, trans_bead_count + 1);
         }
         
-        if (should_dissolve_front)
+        if (should_dissolve_front && !transitions.empty())
         {
             transitions.pop_front();
         }
@@ -930,16 +938,26 @@ void SkeletalTrapezoidation::filterTransitionMids()
     }
 }
 
-std::list<SkeletalTrapezoidation::TransitionMidRef> SkeletalTrapezoidation::dissolveNearbyTransitions(edge_t* edge_to_start, TransitionMiddle& origin_transition, coord_t traveled_dist, coord_t max_dist, bool going_up)
+std::list<SkeletalTrapezoidation::TransitionMidRef> SkeletalTrapezoidation::dissolveNearbyTransitions(edge_t* edge_to_start, TransitionMiddle& origin_transition, coord_t traveled_dist, coord_t max_dist, bool going_up, EdgeSet& visited)
 {
     std::list<TransitionMidRef> to_be_dissolved;
     if (traveled_dist > max_dist)
         return to_be_dissolved;
 
+    // The skeleton graph may contain cycles and multi-path junctions. Mark the start edge pair as visited
+    // so that a walk around a cycle cannot collect the origin transition a second time, and mark every
+    // processed half-edge pair so that the same transitions cannot be collected through two different paths.
+    visited.emplace(edge_to_start);
+    visited.emplace(edge_to_start->twin);
+
     bool should_dissolve = true;
     for (edge_t* edge = edge_to_start->next; edge && edge != edge_to_start->twin; edge = edge->twin->next){
         if (!edge->data.isCentral())
             continue;
+
+        if (!visited.emplace(edge).second)
+            continue; // Already processed through another path: collecting its transitions again would erase the same list nodes twice.
+        visited.emplace(edge->twin);
 
         Point a = edge->from->p;
         Point b = edge->to->p;
@@ -973,7 +991,7 @@ std::list<SkeletalTrapezoidation::TransitionMidRef> SkeletalTrapezoidation::diss
             }
         }
         if (should_dissolve && !seen_transition_on_this_edge) {
-            std::list<SkeletalTrapezoidation::TransitionMidRef> to_be_dissolved_here = dissolveNearbyTransitions(edge, origin_transition, traveled_dist + ab_size, max_dist, going_up);
+            std::list<SkeletalTrapezoidation::TransitionMidRef> to_be_dissolved_here = dissolveNearbyTransitions(edge, origin_transition, traveled_dist + ab_size, max_dist, going_up, visited);
             if (to_be_dissolved_here.empty()) { // The region is too long to be dissolved in this direction, so it cannot be dissolved in any direction.
                 to_be_dissolved.clear();
                 return to_be_dissolved;

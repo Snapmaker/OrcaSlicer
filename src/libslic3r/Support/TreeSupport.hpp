@@ -388,14 +388,17 @@ inline size_t tree_support_effective_wall_count(SupportMaterialStyle style, int 
  * owner polygon over the other group's area, so two support roles get printed on top
  * of each other at the same print_z -- observed as support interface fill crossing
  * support transition strips. Holes overlapping the solid area of another group at
- * this layer are therefore kept; all other sub-2mm holes are erased as before.
+ * this layer or a bottom clearance region are kept. Other sub-2mm holes are erased.
  *
  * \param expoly          group polygon whose small holes are filtered.
  * \param all_group_areas polygons of every area group at this layer, this one included;
  *                        it is excluded by identity, not by area. Entries must be
  *                        non-null; the caller filters empty area slots.
+ * \param bottom_clearance_areas areas that must stay free of support above the model.
  */
-inline void erase_small_area_group_holes(ExPolygon &expoly, const std::vector<const ExPolygon*> &all_group_areas)
+inline void erase_small_area_group_holes(ExPolygon&                           expoly,
+                                         const std::vector<const ExPolygon*>& all_group_areas,
+                                         const ExPolygons&                    bottom_clearance_areas)
 {
     // 2mm box filter inherited from Bambu Studio (TreeSupport area_groups hole cleanup).
     const double small_hole_edge = scale_(2.);
@@ -428,8 +431,14 @@ inline void erase_small_area_group_holes(ExPolygon &expoly, const std::vector<co
             Polygon hole_outer = *hole_it;
             // Holes are stored clockwise; clipper subjects must be counter-clockwise.
             hole_outer.make_counter_clockwise();
-            const ExPolygons overlap    = intersection_ex({ExPolygon(std::move(hole_outer))}, other_solids);
-            double         overlap_area = 0.;
+            ExPolygons hole_area;
+            hole_area.emplace_back(std::move(hole_outer));
+            if (!bottom_clearance_areas.empty() && !intersection_ex(hole_area, bottom_clearance_areas).empty()) {
+                ++hole_it;
+                continue;
+            }
+            const ExPolygons overlap      = intersection_ex(hole_area, other_solids);
+            double           overlap_area = 0.;
             for (const ExPolygon &island : overlap)
                 overlap_area += island.area();
             if (overlap_area > degenerate_overlap_area) {

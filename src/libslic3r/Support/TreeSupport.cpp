@@ -2746,6 +2746,7 @@ void TreeSupport::draw_circles()
                     for (auto &area : base_areas) { area.simplify(scale_(line_width / 2), &base_areas_simplified); }
                     base_areas = std::move(base_areas_simplified);
                 }
+                ExPolygons bottom_clearance_areas;
                 if (!on_buildplate_only && !base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
                     const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
                     coordf_t       contact_z_cutoff = bottom_interface_layers == 0 ? support_bottom_z :
@@ -2762,7 +2763,6 @@ void TreeSupport::draw_circles()
                     // Classify each footprint against the highest model surface beneath it.
                     // A gap contains no support extrusion, while an interface replaces the base.
                     ExPolygons classified;
-                    ExPolygons gap_areas;
                     for (size_t model_layer_nr = obj_layer_nr + 1; model_layer_nr > 0;) {
                         const Layer *model_layer = m_object->get_layer(--model_layer_nr);
                         if (model_layer->print_z > ts_layer->print_z + EPSILON)
@@ -2778,13 +2778,14 @@ void TreeSupport::draw_circles()
                             continue;
                         append(classified, footprint);
                         if (contact_z > support_bottom_z + EPSILON)
-                            append(gap_areas, std::move(footprint));
+                            append(bottom_clearance_areas, std::move(footprint));
                         else if (bottom_interface_layers > 0)
                             append(floor_areas, std::move(footprint));
                     }
-                    append(gap_areas, floor_areas);
-                    if (!gap_areas.empty())
-                        base_areas = diff_ex(base_areas, union_ex(gap_areas));
+                    ExPolygons excluded_base_areas = bottom_clearance_areas;
+                    append(excluded_base_areas, floor_areas);
+                    if (!excluded_base_areas.empty())
+                        base_areas = diff_ex(base_areas, union_ex(excluded_base_areas));
                     floor_areas = union_ex(floor_areas);
                 }
                 auto &area_groups = ts_layer->area_groups;
@@ -2821,7 +2822,7 @@ void TreeSupport::draw_circles()
                     if (area_group.area == nullptr)
                         continue;
                     auto& expoly = area_group.area;
-                    erase_small_area_group_holes(*expoly, area_group_polys);
+                    erase_small_area_group_holes(*expoly, area_group_polys, bottom_clearance_areas);
 
                     if (layer_nr < brim_skirt_layers)
                         ts_layer->lslices.emplace_back(*expoly);

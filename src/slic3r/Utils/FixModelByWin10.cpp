@@ -282,12 +282,12 @@ void fix_model_by_win10_sdk(const std::string &path_src, const std::string &path
 		Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IBufferFactory> bufferFactory;
 		hr = winrt_get_activation_factory(L"Windows.Storage.Streams.Buffer", bufferFactory.GetAddressOf());
 
-		// Open the destination file.
-		FILE *fout = boost::nowide::fopen(path_dst.c_str(), "wb");
-
 		Microsoft::WRL::ComPtr<ABI::Windows::Storage::Streams::IBuffer> buffer;
 		byte														   *buffer_ptr;
-		bufferFactory->Create(65536 * 2048, buffer.GetAddressOf());
+		// Create() leaves the buffer empty on failure (for example with E_OUTOFMEMORY), so the result has to be verified before the buffer is used.
+		hr = bufferFactory->Create(65536 * 2048, buffer.GetAddressOf());
+		if (FAILED(hr))
+			throw Slic3r::RuntimeError(saving_failed_str);
 		{
 			Microsoft::WRL::ComPtr<Windows::Storage::Streams::IBufferByteAccess> bufferByteAccess;
 			buffer.As(&bufferByteAccess);
@@ -296,9 +296,13 @@ void fix_model_by_win10_sdk(const std::string &path_src, const std::string &path
 		uint32_t length;
 		hr = buffer->get_Length(&length);
 
+		// Open the destination file.
+		FILE *fout = boost::nowide::fopen(path_dst.c_str(), "wb");
+
 		Microsoft::WRL::ComPtr<ABI::Windows::Foundation::IAsyncOperationWithProgress<ABI::Windows::Storage::Streams::IBuffer*, UINT32>> asyncRead;
 		for (;;) {
-			hr = inputStream->ReadAsync(buffer.Get(), 65536 * 2048, ABI::Windows::Storage::Streams::InputStreamOptions_ReadAhead, asyncRead.GetAddressOf());
+			// The previous read operation has to be released before it is overwritten. With GetAddressOf() it would leak, and with it the buffer.
+			hr = inputStream->ReadAsync(buffer.Get(), 65536 * 2048, ABI::Windows::Storage::Streams::InputStreamOptions_ReadAhead, asyncRead.ReleaseAndGetAddressOf());
 			status = winrt_async_await(asyncRead, throw_on_cancel);
 			if (status != AsyncStatus::Completed)
 				throw Slic3r::RuntimeError(saving_failed_str);

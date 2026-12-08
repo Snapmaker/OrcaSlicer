@@ -9438,12 +9438,20 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
         ConfigOptionInts*    cmo = preset_bundle->project_config.option<ConfigOptionInts>("filament_colour_mode");
 
         std::string slot0_matched_preset{};
+        // Slots whose machine filament matched no compatible system preset keep their
+        // previous preset; collect them so the user is told instead of seeing "synced".
+        std::vector<std::string> unmatched_slots;
         for (size_t i = 0; i < effective_size; ++i) {
             Preset* matched = resolve_filament_preset(preset_bundle, syncedData[i].m_name, syncedData[i].m_type);
             if (matched) {
                 preset_bundle->set_filament_preset(i, matched->name);
                 if (i == 0)
                     slot0_matched_preset = matched->name;
+            } else if (!syncedData[i].m_name.empty()) {
+                const std::string kept = i < preset_bundle->filament_presets.size() ? preset_bundle->filament_presets[i] : std::string();
+                BOOST_LOG_TRIVIAL(warning) << "Sync filament: slot " << (i + 1) << " \"" << syncedData[i].m_name << "\" (type \""
+                                           << syncedData[i].m_type << "\") matched no compatible system preset, kept \"" << kept << "\"";
+                unmatched_slots.push_back(std::to_string(i + 1) + ": " + syncedData[i].m_name);
             }
 
             if (co && i < co->values.size()) {
@@ -9509,10 +9517,22 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
             auto_calc_flushing_volumes(i);
         }
 
-        wxGetApp().plater()->get_notification_manager()->push_notification(
-            NotificationType::CustomNotification,
-            NotificationManager::NotificationLevel::RegularNotificationLevel,
-            _u8L("Filament types and colors have been successfully synced from the printer."));
+        if (unmatched_slots.empty()) {
+            wxGetApp().plater()->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification,
+                NotificationManager::NotificationLevel::RegularNotificationLevel,
+                _u8L("Filament types and colors have been successfully synced from the printer."));
+        } else {
+            std::string slots;
+            for (const std::string& s : unmatched_slots)
+                slots += "\n" + s;
+            wxGetApp().plater()->get_notification_manager()->push_notification(
+                NotificationType::CustomNotification,
+                NotificationManager::NotificationLevel::WarningNotificationLevel,
+                _u8L("Colors were synced, but no filament preset compatible with the selected printer matched these slots, "
+                     "so they kept their previous preset. If the printer preset is a user copy, check that it inherits from a "
+                     "system printer:") + slots);
+        }
     }
 }
 

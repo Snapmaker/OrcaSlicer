@@ -20,6 +20,14 @@ SCENARIO("Reading an STL file", "[stl]") {
             }
         }
     }
+	GIVEN("in binary format, with zero normals and round coordinates so that no facet byte is above 127") {
+		// The byte test alone reads such a file as ASCII, so it must be recognized by its size instead.
+		Slic3r::Model model;
+		THEN("load should succeed") {
+			REQUIRE(Slic3r::load_stl(stl_path("binary/15mmbox-zero-normals.stl").c_str(), &model));
+			REQUIRE(is_approx(model.objects.front()->volumes.front()->mesh().size(), Vec3d(15, 15, 15)));
+		}
+	}
 	GIVEN("in ASCII format") {
 		WHEN("line endings LF") {
 			Slic3r::Model model;

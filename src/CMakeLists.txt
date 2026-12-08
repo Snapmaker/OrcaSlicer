@@ -26,6 +26,19 @@ if(NOT _u1c_sync_result STREQUAL "0")
 endif()
 unset(_u1c_sync_result)
 
+set(_u1c_resources "${SLIC3R_RESOURCES_DIR}/u1c")
+set(_u1c_rule_files
+    "${_u1c_kernel}/rules/u1_craft_migration.yaml"
+    "${_u1c_kernel}/rules/orca_override_fields.json")
+file(MAKE_DIRECTORY "${_u1c_resources}/rules")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_u1c_rule_files} "${_u1c_resources}/rules"
+    RESULT_VARIABLE _u1c_rules_sync_result)
+if(NOT _u1c_rules_sync_result STREQUAL "0")
+    message(FATAL_ERROR "Failed to sync U1 conversion rules into resources/u1c (${_u1c_rules_sync_result})")
+endif()
+unset(_u1c_rules_sync_result)
+
 # The GUI imports projects through the U1C kernel submodule.
 if(SLIC3R_GUI)
     set(U1C_MONOLITH ON CACHE BOOL "" FORCE)
@@ -46,18 +59,16 @@ if(SLIC3R_GUI)
     unset(_u1c_deploy_dir)
     add_subdirectory(projectcore/3mf_engine EXCLUDE_FROM_ALL)
 
-    set(_u1c_resources "${SLIC3R_RESOURCES_DIR}/u1c")
-
     add_custom_target(sync_u1c_entry_assets
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_u1c_resources}/rules"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${_u1c_kernel}/rules/u1_craft_migration.yaml"
-            "${_u1c_kernel}/rules/orca_override_fields.json"
+            ${_u1c_rule_files}
             "${_u1c_resources}/rules"
         DEPENDS 3mf_engine
         COMMENT "Syncing U1 conversion rules into resources/u1c"
         VERBATIM)
 endif()
+unset(_u1c_rule_files)
 
 add_subdirectory(libslic3r)
 target_sources(libslic3r PRIVATE

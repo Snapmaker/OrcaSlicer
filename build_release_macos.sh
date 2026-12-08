@@ -370,7 +370,8 @@ function build_universal() {
     done
     echo "Creating universal lib3mf_engine.dylib..."
     lipo -create "$kernel_x86_64" "$kernel_arm64" -output "$kernel_output"
-    lipo -verify_arch arm64 x86_64 "$kernel_output"
+    lipo "$kernel_output" -verify_arch arm64 x86_64
+    lipo -info "$kernel_output"
     codesign --force --sign - "$kernel_output"
 
     # Create universal crashpad_handler if both architectures have it

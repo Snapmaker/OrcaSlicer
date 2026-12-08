@@ -145,6 +145,9 @@ FINAL_APP="$STAGING_DIR/$APP_NAME_EX.app"
 find "$FINAL_APP" -name '.DS_Store' -delete
 rm -f "$FINAL_APP/Contents/PkgInfo" 2>/dev/null || true
 
+# Repair Sparkle.framework if CMake expanded its symlinks (codesign ambiguous bundle).
+refresh_sparkle_framework_if_needed "$FINAL_APP" "$PROJECT_DIR"
+
 echo "Clearing extended attributes..."
 xattr -cr "$FINAL_APP" 2>/dev/null || {
     find "$FINAL_APP" -type f -exec sh -c 'xattr -c "$1" 2>/dev/null || true' _ {} \;

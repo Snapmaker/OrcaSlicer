@@ -3,6 +3,34 @@
 # Signs a .framework from the inside out (XPC -> Updater.app -> Autoupdate -> framework).
 # Requires codesign_item() to be defined by the caller.
 
+# cmake -E copy_directory dereferences framework symlinks (Versions/Current, Headers,
+# Resources, Updater.app, ...). That makes codesign report:
+#   bundle format is ambiguous (could be app or framework)
+# Refresh from the vendored official framework with ditto before signing.
+refresh_sparkle_framework_if_needed() {
+    local app_bundle="$1"
+    local project_dir="${2:-}"
+    local dst="$app_bundle/Contents/Frameworks/Sparkle.framework"
+    local src=""
+
+    if [ -n "$project_dir" ] && [ -d "$project_dir/deps/Sparkle/Sparkle.framework" ]; then
+        src="$project_dir/deps/Sparkle/Sparkle.framework"
+    fi
+    if [ -z "$src" ]; then
+        return 0
+    fi
+
+    # Repair whenever Current/Resources/Updater.app were expanded into real directories.
+    if [ -d "$dst" ] && [ -L "$dst/Versions/Current" ] && [ -L "$dst/Resources" ] && [ -L "$dst/Updater.app" ]; then
+        return 0
+    fi
+
+    echo "Refreshing Sparkle.framework with symlink-preserving ditto..."
+    mkdir -p "$app_bundle/Contents/Frameworks"
+    rm -rf "$dst"
+    /usr/bin/ditto "$src" "$dst"
+}
+
 sign_framework_bundle() {
     local framework="$1"
     if [ ! -d "$framework" ]; then

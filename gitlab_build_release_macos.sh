@@ -549,19 +549,15 @@ function build_slicer() {
             echo "Warning: libsentry.dylib not found at ${LIBSENTRY}"
         fi
 
-        # Ensure official prebuilt Sparkle.framework is present (CMake POST_BUILD embeds it;
-        # this is a safety copy for packaging trees that may have been rearranged).
+        # Always refresh official Sparkle.framework with ditto. cmake -E copy_directory
+        # expands framework symlinks and breaks codesign ("bundle format is ambiguous").
         SPARKLE_SRC="${ORCA_ROOT}/deps/Sparkle/Sparkle.framework"
         SPARKLE_DST="${APP_FRAMEWORKS_DIR}/Sparkle.framework"
         if [ -d "${SPARKLE_SRC}" ]; then
-            if [ ! -d "${SPARKLE_DST}" ]; then
-                echo "Copying official Sparkle.framework into app Frameworks..."
-                mkdir -p "${APP_FRAMEWORKS_DIR}"
-                rm -rf "${SPARKLE_DST}"
-                cp -R "${SPARKLE_SRC}" "${SPARKLE_DST}"
-            else
-                echo "Sparkle.framework already present in app Frameworks"
-            fi
+            echo "Refreshing official Sparkle.framework into app Frameworks (ditto)..."
+            mkdir -p "${APP_FRAMEWORKS_DIR}"
+            rm -rf "${SPARKLE_DST}"
+            /usr/bin/ditto "${SPARKLE_SRC}" "${SPARKLE_DST}"
         else
             echo "Warning: official Sparkle.framework not found at ${SPARKLE_SRC}"
         fi

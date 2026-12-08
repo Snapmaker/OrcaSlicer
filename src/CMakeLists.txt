@@ -733,11 +733,14 @@ else ()
             COMMENT "Symlinking the resources directory into the build tree"
             VERBATIM)
         # Embed official prebuilt Sparkle.framework into Contents/Frameworks (do not build from source).
+        # Use ditto (not cmake -E copy_directory): copy_directory dereferences symlinks and turns
+        # Versions/Current + Headers/Resources/Updater.app into real dirs, which makes codesign fail
+        # with "bundle format is ambiguous (could be app or framework)".
         if (EXISTS "${CMAKE_SOURCE_DIR}/deps/Sparkle/Sparkle.framework")
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks"
                 COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/Sparkle.framework"
-                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                COMMAND /usr/bin/ditto
                         "${CMAKE_SOURCE_DIR}/deps/Sparkle/Sparkle.framework"
                         "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/Sparkle.framework"
                 COMMENT "Embedding official Sparkle.framework into the app bundle"

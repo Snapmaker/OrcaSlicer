@@ -160,6 +160,9 @@ find "$FINAL_APP" -name '.DS_Store' -delete
 # Remove redundant PkgInfo
 rm -f "$FINAL_APP/Contents/PkgInfo" 2>/dev/null || true
 
+# Repair Sparkle.framework if CMake expanded its symlinks (codesign ambiguous bundle).
+refresh_sparkle_framework_if_needed "$FINAL_APP" "$PROJECT_DIR"
+
 # Strip extended attributes (including com.apple.quarantine) to avoid Gatekeeper issues
 echo "Clearing extended attributes..."
 xattr -cr "$FINAL_APP" 2>/dev/null || {

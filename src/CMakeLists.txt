@@ -732,6 +732,19 @@ else ()
             COMMAND ${CMAKE_COMMAND} -E create_symlink "${SLIC3R_RESOURCES_DIR}" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Resources"
             COMMENT "Symlinking the resources directory into the build tree"
             VERBATIM)
+        # The CLI helper app is staged with resources but belongs in Contents/Helpers.
+        # Copy it into the build bundle so the app is runnable from the build tree.
+        if (EXISTS "${SLIC3R_RESOURCES_DIR}/SnapmakerControl.app")
+            add_custom_command(TARGET Snapmaker_Orca POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers"
+                COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${SLIC3R_RESOURCES_DIR}/SnapmakerControl.app" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
+                COMMAND /usr/bin/xattr -cr "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
+                COMMENT "Copying the CLI helper app into Contents/Helpers"
+                VERBATIM)
+        else()
+            message(STATUS "SnapmakerControl.app not found in resources; skipping Contents/Helpers staging")
+        endif()
         if(APPLE AND TARGET 3mf_engine)
             # Sign the deployed kernel before Xcode signs the enclosing application bundle.
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD

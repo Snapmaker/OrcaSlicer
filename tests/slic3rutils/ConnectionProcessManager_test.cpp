@@ -2,13 +2,30 @@
 
 #include "slic3r/Utils/ConnectionProcessManager.hpp"
 
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
 using namespace Slic3r::Gateway;
+
+namespace {
+
+void write_lock_card(const boost::filesystem::path& path, const std::string& content)
+{
+    std::ofstream stream{path.string(), std::ios::binary | std::ios::trunc};
+    stream << content;
+}
+
+boost::filesystem::path temporary_lock_path()
+{
+    return boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("snapmaker_control_test_%%%%.lock");
+}
+
+} // namespace
 
 TEST_CASE("ConnectionProcessManager builds the Orca launch arguments", "[gateway][process]")
 {
@@ -98,6 +115,121 @@ TEST_CASE("ConnectionProcessManager selects the platform-specific CLI executable
 #endif
 
     REQUIRE(ConnectionProcessManager::cli_executable_name() == expected);
+}
+
+TEST_CASE("ConnectionProcessManager selects the macOS app bundle name", "[gateway][process]")
+{
+#if defined(__APPLE__)
+    REQUIRE(ConnectionProcessManager::cli_bundle_name() == "SnapmakerControl.app");
+#else
+    REQUIRE(ConnectionProcessManager::cli_bundle_name().empty());
+#endif
+}
+
+TEST_CASE("ConnectionProcessManager selects the macOS app executable name", "[gateway][process]")
+{
+#if defined(__APPLE__)
+    REQUIRE(ConnectionProcessManager::cli_bundle_executable_name() == "SnapmakerControl");
+#else
+    REQUIRE(ConnectionProcessManager::cli_bundle_executable_name().empty());
+#endif
+}
+
+TEST_CASE("ConnectionProcessManager reads a serving lock card", "[gateway][process][lock]")
+{
+    const boost::filesystem::path lock_path = temporary_lock_path();
+    write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":"serving","locale":"zh-CN"})");
+
+    const auto card = ConnectionProcessManager::read_lock_card(lock_path);
+    REQUIRE(card.has_value());
+    REQUIRE(card->pid == 1234);
+    REQUIRE(card->port == 30996);
+    REQUIRE(card->mode == "orca");
+    REQUIRE(card->state == "serving");
+    REQUIRE(card->locale == "zh-CN");
+
+    boost::filesystem::remove(lock_path);
+}
+
+TEST_CASE("ConnectionProcessManager reads a starting lock card", "[gateway][process][lock]")
+{
+    const boost::filesystem::path lock_path = temporary_lock_path();
+    write_lock_card(lock_path, R"({"pid":1234,"port":0,"mode":"orca","state":"starting"})");
+
+    const auto card = ConnectionProcessManager::read_lock_card(lock_path);
+    REQUIRE(card.has_value());
+    REQUIRE(card->pid == 1234);
+    REQUIRE(card->port == 0);
+    REQUIRE(card->mode == "orca");
+    REQUIRE(card->state == "starting");
+    REQUIRE(card->locale.empty());
+
+    boost::filesystem::remove(lock_path);
+}
+
+TEST_CASE("ConnectionProcessManager rejects malformed lock cards", "[gateway][process][lock]")
+{
+    const boost::filesystem::path lock_path = temporary_lock_path();
+
+    SECTION("missing pid")
+    {
+        write_lock_card(lock_path, R"({"port":30996,"mode":"orca","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
+    SECTION("port out of range")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":70000,"mode":"orca","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
+    SECTION("malformed json")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,)");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
+    SECTION("empty file")
+    {
+        write_lock_card(lock_path, "");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
+
+    boost::filesystem::remove(lock_path);
+}
+
+TEST_CASE("ConnectionProcessManager owner_pid_from_lock requires a serving orca card", "[gateway][process][lock]")
+{
+    const boost::filesystem::path lock_path = temporary_lock_path();
+
+    SECTION("serving orca card")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":"serving"})");
+        const auto pid = ConnectionProcessManager::owner_pid_from_lock(lock_path, 30996);
+        REQUIRE(pid.has_value());
+        REQUIRE(*pid == 1234);
+    }
+    SECTION("legacy orca card without state")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca"})");
+        const auto pid = ConnectionProcessManager::owner_pid_from_lock(lock_path, 30996);
+        REQUIRE(pid.has_value());
+        REQUIRE(*pid == 1234);
+    }
+    SECTION("starting card")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":"starting"})");
+        REQUIRE_FALSE(ConnectionProcessManager::owner_pid_from_lock(lock_path, 30996).has_value());
+    }
+    SECTION("port mismatch")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::owner_pid_from_lock(lock_path, 30997).has_value());
+    }
+    SECTION("standalone mode")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"standalone","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::owner_pid_from_lock(lock_path, 30996).has_value());
+    }
+
+    boost::filesystem::remove(lock_path);
 }
 
 TEST_CASE("ConnectionProcessManager parses one PORT frame after noise", "[gateway][process]")

@@ -520,6 +520,17 @@ if (APPLE)
 #    add_definitions(-DBOOST_THREAD_DONT_USE_CHRONO -DBOOST_NO_CXX11_RVALUE_REFERENCES -DBOOST_THREAD_USES_MOVE)
     # -liconv: boost links to libiconv by default
     target_link_libraries(Snapmaker_Orca "-liconv -framework IOKit" "-framework CoreFoundation" "-framework AVFoundation" "-framework AVKit" "-framework CoreMedia" "-framework VideoToolbox" -lc++)
+    # Official prebuilt Sparkle (universal). libslic3r_gui is STATIC so link here.
+    set(_sparkle_root "${CMAKE_SOURCE_DIR}/deps/Sparkle")
+    set(_sparkle_fw "${_sparkle_root}/Sparkle.framework")
+    if (EXISTS "${_sparkle_fw}")
+        target_link_libraries(Snapmaker_Orca "-F${_sparkle_root}" "-framework Sparkle")
+        # @rpath install name inside Sparkle.framework
+        set_property(TARGET Snapmaker_Orca APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
+        set_property(TARGET Snapmaker_Orca APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
+    else ()
+        message(FATAL_ERROR "Official Sparkle.framework missing: ${_sparkle_fw}")
+    endif ()
 
 elseif (MSVC)
     # Manifest is provided through Snapmaker_Orca.rc, don't generate your own.
@@ -704,6 +715,7 @@ else ()
         set_target_properties(Snapmaker_Orca PROPERTIES
             MACOSX_BUNDLE TRUE
             MACOSX_BUNDLE_BUNDLE_NAME "Snapmaker Orca"
+            MACOSX_BUNDLE_BUNDLE_VERSION ${Snapmaker_VERSION}
             MACOSX_BUNDLE_SHORT_VERSION_STRING ${Snapmaker_VERSION}
             MACOSX_BUNDLE_COPYRIGHT "Copyright © 2024-2026 Snapmaker. All rights reserved."
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/cmake/modules/MacOSXBundleInfo.plist.in")
@@ -720,6 +732,17 @@ else ()
             COMMAND ${CMAKE_COMMAND} -E create_symlink "${SLIC3R_RESOURCES_DIR}" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Resources"
             COMMENT "Symlinking the resources directory into the build tree"
             VERBATIM)
+        # Embed official prebuilt Sparkle.framework into Contents/Frameworks (do not build from source).
+        if (EXISTS "${CMAKE_SOURCE_DIR}/deps/Sparkle/Sparkle.framework")
+            add_custom_command(TARGET Snapmaker_Orca POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks"
+                COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/Sparkle.framework"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                        "${CMAKE_SOURCE_DIR}/deps/Sparkle/Sparkle.framework"
+                        "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Frameworks/Sparkle.framework"
+                COMMENT "Embedding official Sparkle.framework into the app bundle"
+                VERBATIM)
+        endif ()
         if(APPLE AND TARGET 3mf_engine)
             # Sign the deployed kernel before Xcode signs the enclosing application bundle.
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD

@@ -1,0 +1,560 @@
+---
+triple:          'x86_64-apple-darwin'
+binary-path:     '/Users/runner/work/Sparkle/Sparkle/build/Build/Products/Release/Autoupdate'
+relocations:
+  - { offset: 0x353, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive initWithPatchFileForReading:]', symObjAddr: 0xBD, symBinAddr: 0x100023950, symSize: 0x82 }
+  - { offset: 0x3CA, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive dealloc]', symObjAddr: 0x13F, symBinAddr: 0x100000FA0, symSize: 0x3E }
+  - { offset: 0x40D, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive close]', symObjAddr: 0x17D, symBinAddr: 0x100000FDE, symSize: 0x26 }
+  - { offset: 0x45B, size: 0x8, addend: 0x0, symName: '+[SPUXarDeltaArchive maySupportSafeExtraction]', symObjAddr: 0x1A3, symBinAddr: 0x100001004, symSize: 0xB }
+  - { offset: 0x48B, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive readHeader]', symObjAddr: 0x1AE, symBinAddr: 0x10000100F, symSize: 0x415 }
+  - { offset: 0x86F, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive writeHeader:]', symObjAddr: 0x5C3, symBinAddr: 0x100001424, symSize: 0x4CA }
+  - { offset: 0xC57, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive addItem:]', symObjAddr: 0xA8D, symBinAddr: 0x1000018EE, symSize: 0x577 }
+  - { offset: 0x1128, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive finishEncodingItems]', symObjAddr: 0x1004, symBinAddr: 0x100001E65, symSize: 0x6 }
+  - { offset: 0x1155, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive enumerateItems:]', symObjAddr: 0x100A, symBinAddr: 0x100001E6B, symSize: 0x267 }
+  - { offset: 0x14DE, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive extractItem:]', symObjAddr: 0x1271, symBinAddr: 0x1000020D2, symSize: 0x1EC }
+  - { offset: 0x163B, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive extractItem:].cold.2', symObjAddr: 0x14BD, symBinAddr: 0x1000239F5, symSize: 0x23 }
+  - { offset: 0x1652, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive extractItem:].cold.1', symObjAddr: 0x149A, symBinAddr: 0x1000239D2, symSize: 0x23 }
+  - { offset: 0x1669, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive error]', symObjAddr: 0x145D, symBinAddr: 0x1000022BE, symSize: 0xA }
+  - { offset: 0x169B, size: 0x8, addend: 0x0, symName: '-[SPUXarDeltaArchive .cxx_destruct]', symObjAddr: 0x1467, symBinAddr: 0x1000022C8, symSize: 0x33 }
+  - { offset: 0x18EC, size: 0x8, addend: 0x0, symName: '+[SPUSparkleDeltaArchive maySupportSafeExtraction]', symObjAddr: 0x0, symBinAddr: 0x1000022FC, symSize: 0xB }
+  - { offset: 0x1FC4, size: 0x8, addend: 0x0, symName: '+[SPUSparkleDeltaArchive maySupportSafeExtraction]', symObjAddr: 0x0, symBinAddr: 0x1000022FC, symSize: 0xB }
+  - { offset: 0x1FF4, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive initWithPatchFileForReading:]', symObjAddr: 0xC5, symBinAddr: 0x100023A19, symSize: 0x7D }
+  - { offset: 0x206B, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive dealloc]', symObjAddr: 0x142, symBinAddr: 0x10000230A, symSize: 0x3E }
+  - { offset: 0x20AE, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive close]', symObjAddr: 0x180, symBinAddr: 0x100002348, symSize: 0x85 }
+  - { offset: 0x21A3, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive createBuffers]', symObjAddr: 0x205, symBinAddr: 0x100023A99, symSize: 0x1CA }
+  - { offset: 0x228B, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive _readBuffer:length:]', symObjAddr: 0x3CF, symBinAddr: 0x100023C63, symSize: 0x61F }
+  - { offset: 0x2593, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive readHeader]', symObjAddr: 0x9EE, symBinAddr: 0x1000023CE, symSize: 0xB5B }
+  - { offset: 0x2B15, size: 0x8, addend: 0x0, symName: _compressionAlgorithmForMode, symObjAddr: 0x1549, symBinAddr: 0x100002F29, symSize: 0x5B }
+  - { offset: 0x2BB5, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive readHeader].cold.1', symObjAddr: 0x6187, symBinAddr: 0x10002529B, symSize: 0x62 }
+  - { offset: 0x2C08, size: 0x8, addend: 0x0, symName: _compressionAlgorithmForMode.cold.1, symObjAddr: 0x61E9, symBinAddr: 0x1000252FD, symSize: 0x23 }
+  - { offset: 0x2C1F, size: 0x8, addend: 0x0, symName: _compressionAlgorithmForMode.cold.2, symObjAddr: 0x620C, symBinAddr: 0x100025320, symSize: 0x23 }
+  - { offset: 0x2C36, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive _readRelativeFilePaths]', symObjAddr: 0x15A4, symBinAddr: 0x100024284, symSize: 0x373 }
+  - { offset: 0x2E7F, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive enumerateItems:]', symObjAddr: 0x1917, symBinAddr: 0x1000245F7, symSize: 0x7B5 }
+  - { offset: 0x32F7, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive extractItem:]', symObjAddr: 0x20CC, symBinAddr: 0x100002F84, symSize: 0xBF3 }
+  - { offset: 0x39B7, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive extractItem:].cold.2', symObjAddr: 0x6252, symBinAddr: 0x100025366, symSize: 0x23 }
+  - { offset: 0x39CE, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive extractItem:].cold.1', symObjAddr: 0x622F, symBinAddr: 0x100025343, symSize: 0x23 }
+  - { offset: 0x39E5, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive _writeBuffer:length:]', symObjAddr: 0x2CBF, symBinAddr: 0x100024DAF, symSize: 0x4E9 }
+  - { offset: 0x3C2B, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive writeHeader:]', symObjAddr: 0x31A8, symBinAddr: 0x100003B78, symSize: 0x7B3 }
+  - { offset: 0x405F, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive writeHeader:].cold.1', symObjAddr: 0x6275, symBinAddr: 0x100025389, symSize: 0x53 }
+  - { offset: 0x40A5, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive addItem:]', symObjAddr: 0x395B, symBinAddr: 0x10000432B, symSize: 0x16 }
+  - { offset: 0x40F7, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems]', symObjAddr: 0x3971, symBinAddr: 0x100004341, symSize: 0x27D9 }
+  - { offset: 0x5544, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive error]', symObjAddr: 0x614A, symBinAddr: 0x100006B1A, symSize: 0xA }
+  - { offset: 0x555F, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.1', symObjAddr: 0x62C8, symBinAddr: 0x1000253DC, symSize: 0x23 }
+  - { offset: 0x57C6, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.4', symObjAddr: 0x6331, symBinAddr: 0x100025445, symSize: 0x23 }
+  - { offset: 0x57DD, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.2', symObjAddr: 0x62EB, symBinAddr: 0x1000253FF, symSize: 0x23 }
+  - { offset: 0x57F4, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.6', symObjAddr: 0x6377, symBinAddr: 0x10002548B, symSize: 0x23 }
+  - { offset: 0x580B, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.5', symObjAddr: 0x6354, symBinAddr: 0x100025468, symSize: 0x23 }
+  - { offset: 0x5822, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.7', symObjAddr: 0x639A, symBinAddr: 0x1000254AE, symSize: 0x23 }
+  - { offset: 0x5839, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive finishEncodingItems].cold.3', symObjAddr: 0x630E, symBinAddr: 0x100025422, symSize: 0x23 }
+  - { offset: 0x5850, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive error]', symObjAddr: 0x614A, symBinAddr: 0x100006B1A, symSize: 0xA }
+  - { offset: 0x5882, size: 0x8, addend: 0x0, symName: '-[SPUSparkleDeltaArchive .cxx_destruct]', symObjAddr: 0x6154, symBinAddr: 0x100006B24, symSize: 0x33 }
+  - { offset: 0x5C5F, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState initWithMajorUpgrade:criticalUpdate:informationalUpdate:minimumUpdateVersionIsOK:minimumOperatingSystemVersionIsOK:maximumOperatingSystemVersionIsOK:arm64HardwareRequirementIsOK:]', symObjAddr: 0x0, symBinAddr: 0x1000254D1, symSize: 0x7C }
+  - { offset: 0x5EA7, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState initWithMajorUpgrade:criticalUpdate:informationalUpdate:minimumUpdateVersionIsOK:minimumOperatingSystemVersionIsOK:maximumOperatingSystemVersionIsOK:arm64HardwareRequirementIsOK:]', symObjAddr: 0x0, symBinAddr: 0x1000254D1, symSize: 0x7C }
+  - { offset: 0x5F07, size: 0x8, addend: 0x0, symName: '+[SPUAppcastItemState supportsSecureCoding]', symObjAddr: 0x7C, symBinAddr: 0x100006B57, symSize: 0xB }
+  - { offset: 0x5F37, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState encodeWithCoder:]', symObjAddr: 0x87, symBinAddr: 0x100006B62, symSize: 0xD8 }
+  - { offset: 0x60A4, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState initWithCoder:]', symObjAddr: 0x15F, symBinAddr: 0x10002554D, symSize: 0x11B }
+  - { offset: 0x6271, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState majorUpgrade]', symObjAddr: 0x27A, symBinAddr: 0x100025668, symSize: 0x15 }
+  - { offset: 0x6295, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState criticalUpdate]', symObjAddr: 0x28F, symBinAddr: 0x10002567D, symSize: 0x15 }
+  - { offset: 0x62B9, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState informationalUpdate]', symObjAddr: 0x2A4, symBinAddr: 0x100025692, symSize: 0x15 }
+  - { offset: 0x62DD, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState minimumUpdateVersionIsOK]', symObjAddr: 0x2B9, symBinAddr: 0x1000256A7, symSize: 0x15 }
+  - { offset: 0x6301, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState minimumOperatingSystemVersionIsOK]', symObjAddr: 0x2CE, symBinAddr: 0x1000256BC, symSize: 0x15 }
+  - { offset: 0x6325, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState maximumOperatingSystemVersionIsOK]', symObjAddr: 0x2E3, symBinAddr: 0x1000256D1, symSize: 0x15 }
+  - { offset: 0x6349, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemState arm64HardwareRequirementIsOK]', symObjAddr: 0x2F8, symBinAddr: 0x1000256E6, symSize: 0x15 }
+  - { offset: 0x63BC, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver initWithHostVersion:applicationVersionComparator:standardVersionComparator:]', symObjAddr: 0x0, symBinAddr: 0x100006C3A, symSize: 0xD7 }
+  - { offset: 0x6616, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver initWithHostVersion:applicationVersionComparator:standardVersionComparator:]', symObjAddr: 0x0, symBinAddr: 0x100006C3A, symSize: 0xD7 }
+  - { offset: 0x673B, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isMinimumUpdateVersionOK:]', symObjAddr: 0xD7, symBinAddr: 0x1000256FB, symSize: 0x92 }
+  - { offset: 0x6801, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isMinimumOperatingSystemVersionOK:]', symObjAddr: 0x169, symBinAddr: 0x10002578D, symSize: 0x9F }
+  - { offset: 0x68A6, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isMaximumOperatingSystemVersionOK:]', symObjAddr: 0x208, symBinAddr: 0x10002582C, symSize: 0x9F }
+  - { offset: 0x694B, size: 0x8, addend: 0x0, symName: '+[SPUAppcastItemStateResolver isMinimumAutoupdateVersionOK:hostVersion:versionComparator:]', symObjAddr: 0x2A7, symBinAddr: 0x100006D11, symSize: 0x94 }
+  - { offset: 0x6A45, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isMinimumAutoupdateVersionOK:]', symObjAddr: 0x33B, symBinAddr: 0x1000258CB, symSize: 0x56 }
+  - { offset: 0x6AA9, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isCriticalUpdateWithCriticalUpdateDictionary:]', symObjAddr: 0x391, symBinAddr: 0x100006DA5, symSize: 0xA5 }
+  - { offset: 0x6B1C, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isInformationalUpdateWithInformationalUpdateVersions:]', symObjAddr: 0x436, symBinAddr: 0x100006E4A, symSize: 0x26B }
+  - { offset: 0x6C80, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver isArm64HardwareRequirementOK:minimumSystemVersion:]', symObjAddr: 0x6A1, symBinAddr: 0x100025921, symSize: 0x108 }
+  - { offset: 0x6E3B, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver resolveStateWithInformationalUpdateVersions:minimumUpdateVersion:minimumOperatingSystemVersion:maximumOperatingSystemVersion:minimumAutoupdateVersion:criticalUpdateDictionary:hardwareRequirements:]', symObjAddr: 0x7A9, symBinAddr: 0x100025A29, symSize: 0x154 }
+  - { offset: 0x70CD, size: 0x8, addend: 0x0, symName: '-[SPUAppcastItemStateResolver .cxx_destruct]', symObjAddr: 0x8FD, symBinAddr: 0x1000070B5, symSize: 0x33 }
+  - { offset: 0x71B5, size: 0x8, addend: 0x0, symName: '+[SUOperatingSystem systemVersionString]', symObjAddr: 0x0, symBinAddr: 0x1000070E8, symSize: 0x9E }
+  - { offset: 0x71F3, size: 0x8, addend: 0x0, symName: '+[SUOperatingSystem systemVersionString]', symObjAddr: 0x0, symBinAddr: 0x1000070E8, symSize: 0x9E }
+  - { offset: 0x72F3, size: 0x8, addend: 0x0, symName: '-[AgentConnection initWithHostBundleIdentifier:delegate:]', symObjAddr: 0x0, symBinAddr: 0x100025B7D, symSize: 0xFD }
+  - { offset: 0x782D, size: 0x8, addend: 0x0, symName: '-[AgentConnection initWithHostBundleIdentifier:delegate:]', symObjAddr: 0x0, symBinAddr: 0x100025B7D, symSize: 0xFD }
+  - { offset: 0x7919, size: 0x8, addend: 0x0, symName: '-[AgentConnection startListener]', symObjAddr: 0xFD, symBinAddr: 0x100025C7A, symSize: 0x1D }
+  - { offset: 0x794A, size: 0x8, addend: 0x0, symName: '-[AgentConnection invalidate]', symObjAddr: 0x11A, symBinAddr: 0x100025C97, symSize: 0x63 }
+  - { offset: 0x799F, size: 0x8, addend: 0x0, symName: '-[AgentConnection listener:shouldAcceptNewConnection:]', symObjAddr: 0x17D, symBinAddr: 0x100007186, symSize: 0x2F1 }
+  - { offset: 0x7C03, size: 0x8, addend: 0x0, symName: '___54-[AgentConnection listener:shouldAcceptNewConnection:]_block_invoke', symObjAddr: 0x46E, symBinAddr: 0x100007477, symSize: 0x62 }
+  - { offset: 0x7C7C, size: 0x8, addend: 0x0, symName: '___54-[AgentConnection listener:shouldAcceptNewConnection:]_block_invoke_2', symObjAddr: 0x4D0, symBinAddr: 0x1000074D9, symSize: 0x37 }
+  - { offset: 0x7CE7, size: 0x8, addend: 0x0, symName: '___54-[AgentConnection listener:shouldAcceptNewConnection:]_block_invoke.43', symObjAddr: 0x527, symBinAddr: 0x100007510, symSize: 0x62 }
+  - { offset: 0x7D33, size: 0x8, addend: 0x0, symName: '___54-[AgentConnection listener:shouldAcceptNewConnection:]_block_invoke_2.44', symObjAddr: 0x589, symBinAddr: 0x100007572, symSize: 0x4D }
+  - { offset: 0x7DB0, size: 0x8, addend: 0x0, symName: '-[AgentConnection connectionDidInitiateWithReply:]', symObjAddr: 0x5D6, symBinAddr: 0x1000075BF, symSize: 0x74 }
+  - { offset: 0x7E3A, size: 0x8, addend: 0x0, symName: '___50-[AgentConnection connectionDidInitiateWithReply:]_block_invoke', symObjAddr: 0x64A, symBinAddr: 0x100007633, symSize: 0x3D }
+  - { offset: 0x7E8C, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s, symObjAddr: 0x696, symBinAddr: 0x100007670, symSize: 0xF }
+  - { offset: 0x7EB4, size: 0x8, addend: 0x0, symName: '-[AgentConnection connectionWillInvalidateWithError:]', symObjAddr: 0x6A5, symBinAddr: 0x10000767F, symSize: 0x8D }
+  - { offset: 0x7F49, size: 0x8, addend: 0x0, symName: '___53-[AgentConnection connectionWillInvalidateWithError:]_block_invoke', symObjAddr: 0x732, symBinAddr: 0x10000770C, symSize: 0x2A }
+  - { offset: 0x7FB1, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40s, symObjAddr: 0x781, symBinAddr: 0x100007736, symSize: 0x25 }
+  - { offset: 0x7FE4, size: 0x8, addend: 0x0, symName: '-[AgentConnection agent]', symObjAddr: 0x7A6, symBinAddr: 0x100025CFA, symSize: 0x13 }
+  - { offset: 0x8008, size: 0x8, addend: 0x0, symName: '-[AgentConnection connected]', symObjAddr: 0x7B9, symBinAddr: 0x100025D0D, symSize: 0x15 }
+  - { offset: 0x802C, size: 0x8, addend: 0x0, symName: '-[AgentConnection invalidationError]', symObjAddr: 0x7CE, symBinAddr: 0x100025D22, symSize: 0x13 }
+  - { offset: 0x8050, size: 0x8, addend: 0x0, symName: '-[AgentConnection .cxx_destruct]', symObjAddr: 0x813, symBinAddr: 0x10000775B, symSize: 0x47 }
+  - { offset: 0x8336, size: 0x8, addend: 0x0, symName: '-[AppInstaller initWithHostBundleIdentifier:homeDirectory:userName:]', symObjAddr: 0x0, symBinAddr: 0x100025D38, symSize: 0x19A }
+  - { offset: 0x9344, size: 0x8, addend: 0x0, symName: '-[AppInstaller initWithHostBundleIdentifier:homeDirectory:userName:]', symObjAddr: 0x0, symBinAddr: 0x100025D38, symSize: 0x19A }
+  - { offset: 0x94D4, size: 0x8, addend: 0x0, symName: '-[AppInstaller listener:shouldAcceptNewConnection:]', symObjAddr: 0x19A, symBinAddr: 0x1000077A2, symSize: 0x36C }
+  - { offset: 0x9811, size: 0x8, addend: 0x0, symName: '___51-[AppInstaller listener:shouldAcceptNewConnection:]_block_invoke', symObjAddr: 0x506, symBinAddr: 0x100007B0E, symSize: 0x62 }
+  - { offset: 0x985D, size: 0x8, addend: 0x0, symName: '___51-[AppInstaller listener:shouldAcceptNewConnection:]_block_invoke_2', symObjAddr: 0x568, symBinAddr: 0x100007B70, symSize: 0x6E }
+  - { offset: 0x9938, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32w, symObjAddr: 0x5D6, symBinAddr: 0x100007BDE, symSize: 0x12 }
+  - { offset: 0x995E, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32w, symObjAddr: 0x5E8, symBinAddr: 0x100007BF0, symSize: 0xE }
+  - { offset: 0x997B, size: 0x8, addend: 0x0, symName: '___51-[AppInstaller listener:shouldAcceptNewConnection:]_block_invoke.29', symObjAddr: 0x5F6, symBinAddr: 0x100007BFE, symSize: 0x62 }
+  - { offset: 0x99C7, size: 0x8, addend: 0x0, symName: '___51-[AppInstaller listener:shouldAcceptNewConnection:]_block_invoke_2.30', symObjAddr: 0x658, symBinAddr: 0x100007C60, symSize: 0x128 }
+  - { offset: 0x9A76, size: 0x8, addend: 0x0, symName: '-[AppInstaller cleanupAndExitWithStatus:error:]', symObjAddr: 0x780, symBinAddr: 0x100007D88, symSize: 0x111 }
+  - { offset: 0x9A8C, size: 0x8, addend: 0x0, symName: '-[AppInstaller cleanupAndExitWithStatus:error:]', symObjAddr: 0x780, symBinAddr: 0x100007D88, symSize: 0x111 }
+  - { offset: 0x9C35, size: 0x8, addend: 0x0, symName: '-[AppInstaller clearUpdateDirectory]', symObjAddr: 0x1663, symBinAddr: 0x100026667, symSize: 0xCD }
+  - { offset: 0x9CF8, size: 0x8, addend: 0x0, symName: '___51-[AppInstaller listener:shouldAcceptNewConnection:]_block_invoke_3', symObjAddr: 0x891, symBinAddr: 0x100007E99, symSize: 0x4D }
+  - { offset: 0x9D64, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40s, symObjAddr: 0x8DE, symBinAddr: 0x100007EE6, symSize: 0x25 }
+  - { offset: 0x9DA0, size: 0x8, addend: 0x0, symName: '-[AppInstaller start]', symObjAddr: 0x928, symBinAddr: 0x100025ED4, symSize: 0x83 }
+  - { offset: 0x9E3B, size: 0x8, addend: 0x0, symName: '___21-[AppInstaller start]_block_invoke', symObjAddr: 0x9AB, symBinAddr: 0x100007F0B, symSize: 0x119 }
+  - { offset: 0x9EA6, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s, symObjAddr: 0xAC4, symBinAddr: 0x100008024, symSize: 0xF }
+  - { offset: 0x9ED5, size: 0x8, addend: 0x0, symName: '-[AppInstaller extractAndInstallUpdate]', symObjAddr: 0xAE2, symBinAddr: 0x100025F5A, symSize: 0x5DA }
+  - { offset: 0xA252, size: 0x8, addend: 0x0, symName: '-[AppInstaller unarchiverDidFailWithError:]', symObjAddr: 0x10BC, symBinAddr: 0x100026534, symSize: 0x132 }
+  - { offset: 0xA396, size: 0x8, addend: 0x0, symName: '___39-[AppInstaller extractAndInstallUpdate]_block_invoke', symObjAddr: 0x11EE, symBinAddr: 0x100008036, symSize: 0x2DE }
+  - { offset: 0xA54A, size: 0x8, addend: 0x0, symName: '-[AppInstaller retrieveProcessIdentifierAndStartInstallation]', symObjAddr: 0x14CC, symBinAddr: 0x100008314, symSize: 0x12C }
+  - { offset: 0xA560, size: 0x8, addend: 0x0, symName: '-[AppInstaller retrieveProcessIdentifierAndStartInstallation]', symObjAddr: 0x14CC, symBinAddr: 0x100008314, symSize: 0x12C }
+  - { offset: 0xA5F8, size: 0x8, addend: 0x0, symName: '___39-[AppInstaller extractAndInstallUpdate]_block_invoke.88', symObjAddr: 0x15F8, symBinAddr: 0x100008440, symSize: 0x6B }
+  - { offset: 0xA6A9, size: 0x8, addend: 0x0, symName: '-[AppInstaller agentConnectionDidInitiate]', symObjAddr: 0x1730, symBinAddr: 0x1000084AC, symSize: 0x1C }
+  - { offset: 0xA6E5, size: 0x8, addend: 0x0, symName: '-[AppInstaller agentConnectionDidInvalidate]', symObjAddr: 0x174C, symBinAddr: 0x1000084C8, symSize: 0x13B }
+  - { offset: 0xA7A2, size: 0x8, addend: 0x0, symName: '___61-[AppInstaller retrieveProcessIdentifierAndStartInstallation]_block_invoke', symObjAddr: 0x1887, symBinAddr: 0x100008603, symSize: 0x56 }
+  - { offset: 0xA815, size: 0x8, addend: 0x0, symName: '___61-[AppInstaller retrieveProcessIdentifierAndStartInstallation]_block_invoke_2', symObjAddr: 0x18DD, symBinAddr: 0x100008659, symSize: 0xA1 }
+  - { offset: 0xA8AB, size: 0x8, addend: 0x0, symName: '-[AppInstaller startInstallation]', symObjAddr: 0x1AD8, symBinAddr: 0x100026734, symSize: 0xD6 }
+  - { offset: 0xA965, size: 0x8, addend: 0x0, symName: '___61-[AppInstaller retrieveProcessIdentifierAndStartInstallation]_block_invoke_3', symObjAddr: 0x197E, symBinAddr: 0x1000086FA, symSize: 0x4F }
+  - { offset: 0xA9B8, size: 0x8, addend: 0x0, symName: '___61-[AppInstaller retrieveProcessIdentifierAndStartInstallation]_block_invoke_4', symObjAddr: 0x19CD, symBinAddr: 0x100008749, symSize: 0x24 }
+  - { offset: 0xAA04, size: 0x8, addend: 0x0, symName: '-[AppInstaller finishInstallationAfterHostTermination]', symObjAddr: 0x19F1, symBinAddr: 0x10000876D, symSize: 0xE7 }
+  - { offset: 0xAAB5, size: 0x8, addend: 0x0, symName: '-[AppInstaller finishInstallationAfterHostTermination].cold.2', symObjAddr: 0x3ADE, symBinAddr: 0x10002688A, symSize: 0x73 }
+  - { offset: 0xAAEA, size: 0x8, addend: 0x0, symName: '-[AppInstaller finishInstallationAfterHostTermination].cold.3', symObjAddr: 0x3B51, symBinAddr: 0x1000268FD, symSize: 0x5B }
+  - { offset: 0xAB1F, size: 0x8, addend: 0x0, symName: '-[AppInstaller finishInstallationAfterHostTermination].cold.1', symObjAddr: 0x3ABB, symBinAddr: 0x100026867, symSize: 0x23 }
+  - { offset: 0xAB8B, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40r, symObjAddr: 0x1BAE, symBinAddr: 0x100008856, symSize: 0x30 }
+  - { offset: 0xABBC, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40r, symObjAddr: 0x1BDE, symBinAddr: 0x100008886, symSize: 0x27 }
+  - { offset: 0xABE4, size: 0x8, addend: 0x0, symName: '___61-[AppInstaller retrieveProcessIdentifierAndStartInstallation]_block_invoke.114', symObjAddr: 0x1C05, symBinAddr: 0x1000088AD, symSize: 0xDB }
+  - { offset: 0xAC62, size: 0x8, addend: 0x0, symName: '-[AppInstaller handleMessageWithIdentifier:data:]', symObjAddr: 0x1CE0, symBinAddr: 0x100008988, symSize: 0x28C }
+  - { offset: 0xAE86, size: 0x8, addend: 0x0, symName: '___49-[AppInstaller handleMessageWithIdentifier:data:]_block_invoke', symObjAddr: 0x1F6C, symBinAddr: 0x100008C14, symSize: 0x10A9 }
+  - { offset: 0xB7B0, size: 0x8, addend: 0x0, symName: '___49-[AppInstaller handleMessageWithIdentifier:data:]_block_invoke_2', symObjAddr: 0x3015, symBinAddr: 0x100009CBD, symSize: 0x72 }
+  - { offset: 0xB823, size: 0x8, addend: 0x0, symName: '___49-[AppInstaller handleMessageWithIdentifier:data:]_block_invoke_3', symObjAddr: 0x3087, symBinAddr: 0x100009D2F, symSize: 0x6E }
+  - { offset: 0xB883, size: 0x8, addend: 0x0, symName: '-[AppInstaller performStage2Installation]', symObjAddr: 0x30F5, symBinAddr: 0x10002680D, symSize: 0x57 }
+  - { offset: 0xB8BD, size: 0x8, addend: 0x0, symName: '___49-[AppInstaller handleMessageWithIdentifier:data:]_block_invoke_4', symObjAddr: 0x314C, symBinAddr: 0x100009DA0, symSize: 0x3D }
+  - { offset: 0xB912, size: 0x8, addend: 0x0, symName: '___49-[AppInstaller handleMessageWithIdentifier:data:]_block_invoke.211', symObjAddr: 0x3189, symBinAddr: 0x100009DDD, symSize: 0x11 }
+  - { offset: 0xB954, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke', symObjAddr: 0x319A, symBinAddr: 0x100009DEE, symSize: 0x1C7 }
+  - { offset: 0xB969, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke', symObjAddr: 0x319A, symBinAddr: 0x100009DEE, symSize: 0x1C7 }
+  - { offset: 0xBAD7, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke_2', symObjAddr: 0x3361, symBinAddr: 0x100009FB5, symSize: 0xBD }
+  - { offset: 0xBB3F, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke_3', symObjAddr: 0x341E, symBinAddr: 0x10000A072, symSize: 0xBD }
+  - { offset: 0xBB55, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke_3', symObjAddr: 0x341E, symBinAddr: 0x10000A072, symSize: 0xBD }
+  - { offset: 0xBBBD, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke_4', symObjAddr: 0x34DB, symBinAddr: 0x10000A12F, symSize: 0xD3 }
+  - { offset: 0xBBD3, size: 0x8, addend: 0x0, symName: '___33-[AppInstaller startInstallation]_block_invoke_4', symObjAddr: 0x34DB, symBinAddr: 0x10000A12F, symSize: 0xD3 }
+  - { offset: 0xBCCF, size: 0x8, addend: 0x0, symName: '___41-[AppInstaller performStage2Installation]_block_invoke', symObjAddr: 0x35AE, symBinAddr: 0x10000A202, symSize: 0xA2 }
+  - { offset: 0xBD8D, size: 0x8, addend: 0x0, symName: '___54-[AppInstaller finishInstallationAfterHostTermination]_block_invoke', symObjAddr: 0x3650, symBinAddr: 0x10000A2A4, symSize: 0x62 }
+  - { offset: 0xBDF2, size: 0x8, addend: 0x0, symName: '___54-[AppInstaller finishInstallationAfterHostTermination]_block_invoke_2', symObjAddr: 0x36B2, symBinAddr: 0x10000A306, symSize: 0x169 }
+  - { offset: 0xBEFB, size: 0x8, addend: 0x0, symName: '___54-[AppInstaller finishInstallationAfterHostTermination]_block_invoke_3', symObjAddr: 0x381B, symBinAddr: 0x10000A46F, symSize: 0xBD }
+  - { offset: 0xBF63, size: 0x8, addend: 0x0, symName: '___54-[AppInstaller finishInstallationAfterHostTermination]_block_invoke_4', symObjAddr: 0x38D8, symBinAddr: 0x10000A52C, symSize: 0xF4 }
+  - { offset: 0xBF79, size: 0x8, addend: 0x0, symName: '___54-[AppInstaller finishInstallationAfterHostTermination]_block_invoke_4', symObjAddr: 0x38D8, symBinAddr: 0x10000A52C, symSize: 0xF4 }
+  - { offset: 0xC044, size: 0x8, addend: 0x0, symName: '-[AppInstaller .cxx_destruct]', symObjAddr: 0x39CC, symBinAddr: 0x10000A620, symSize: 0xEF }
+  - { offset: 0xC059, size: 0x8, addend: 0x0, symName: '-[AppInstaller .cxx_destruct]', symObjAddr: 0x39CC, symBinAddr: 0x10000A620, symSize: 0xEF }
+  - { offset: 0xCD57, size: 0x8, addend: 0x0, symName: _main, symObjAddr: 0x0, symBinAddr: 0x10000A70F, symSize: 0x1D8 }
+  - { offset: 0xCD78, size: 0x8, addend: 0x0, symName: _main, symObjAddr: 0x0, symBinAddr: 0x10000A70F, symSize: 0x1D8 }
+  - { offset: 0xD0B8, size: 0x8, addend: 0x0, symName: ___main_block_invoke, symObjAddr: 0x1D8, symBinAddr: 0x100026958, symSize: 0xC }
+  - { offset: 0xD20C, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo initWithAppcastItem:systemDomain:]', symObjAddr: 0x0, symBinAddr: 0x10000A8E7, symSize: 0x77 }
+  - { offset: 0xD919, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo initWithAppcastItem:systemDomain:]', symObjAddr: 0x0, symBinAddr: 0x10000A8E7, symSize: 0x77 }
+  - { offset: 0xD9AD, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo initWithAppcastItem:]', symObjAddr: 0x77, symBinAddr: 0x100026964, symSize: 0x20 }
+  - { offset: 0xD9F3, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo initWithCoder:]', symObjAddr: 0x97, symBinAddr: 0x10000A95E, symSize: 0xC0 }
+  - { offset: 0xDADD, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo encodeWithCoder:]', symObjAddr: 0x157, symBinAddr: 0x10000AA1E, symSize: 0x8A }
+  - { offset: 0xDB8D, size: 0x8, addend: 0x0, symName: '+[SPUInstallationInfo supportsSecureCoding]', symObjAddr: 0x1E1, symBinAddr: 0x10000AAA8, symSize: 0xB }
+  - { offset: 0xDBBD, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInfo .cxx_destruct]', symObjAddr: 0x223, symBinAddr: 0x10000AAB3, symSize: 0x10 }
+  - { offset: 0xDC3C, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData initWithRelaunchPath:hostBundlePath:updateURLBookmarkData:installationType:signatures:decryptionPassword:expectedVersion:expectedContentLength:]', symObjAddr: 0x0, symBinAddr: 0x10000AAC3, symSize: 0x1E2 }
+  - { offset: 0xDFD1, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData initWithRelaunchPath:hostBundlePath:updateURLBookmarkData:installationType:signatures:decryptionPassword:expectedVersion:expectedContentLength:]', symObjAddr: 0x0, symBinAddr: 0x10000AAC3, symSize: 0x1E2 }
+  - { offset: 0xE270, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData initWithRelaunchPath:hostBundlePath:updateURLBookmarkData:installationType:signatures:decryptionPassword:expectedVersion:expectedContentLength:].cold.1', symObjAddr: 0x66D, symBinAddr: 0x1000269F6, symSize: 0x21 }
+  - { offset: 0xE287, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData initWithCoder:]', symObjAddr: 0x1E2, symBinAddr: 0x10000ACA5, symSize: 0x299 }
+  - { offset: 0xE492, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData encodeWithCoder:]', symObjAddr: 0x47B, symBinAddr: 0x10000AF3E, symSize: 0xF0 }
+  - { offset: 0xE5A9, size: 0x8, addend: 0x0, symName: '+[SPUInstallationInputData supportsSecureCoding]', symObjAddr: 0x56B, symBinAddr: 0x10000B02E, symSize: 0xB }
+  - { offset: 0xE5D9, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData relaunchPath]', symObjAddr: 0x576, symBinAddr: 0x100026984, symSize: 0x13 }
+  - { offset: 0xE5FD, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData hostBundlePath]', symObjAddr: 0x589, symBinAddr: 0x100026997, symSize: 0x13 }
+  - { offset: 0xE621, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData updateURLBookmarkData]', symObjAddr: 0x59C, symBinAddr: 0x1000269AA, symSize: 0x13 }
+  - { offset: 0xE645, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData signatures]', symObjAddr: 0x5AF, symBinAddr: 0x1000269BD, symSize: 0x13 }
+  - { offset: 0xE669, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData expectedVersion]', symObjAddr: 0x5E8, symBinAddr: 0x1000269D0, symSize: 0x13 }
+  - { offset: 0xE68D, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData expectedContentLength]', symObjAddr: 0x5FB, symBinAddr: 0x1000269E3, symSize: 0x13 }
+  - { offset: 0xE6B1, size: 0x8, addend: 0x0, symName: '-[SPUInstallationInputData .cxx_destruct]', symObjAddr: 0x60E, symBinAddr: 0x10000B039, symSize: 0x5F }
+  - { offset: 0xE742, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory _cachePathForCacheDirectory:bundleIdentifier:]', symObjAddr: 0x0, symBinAddr: 0x10000B098, symSize: 0x250 }
+  - { offset: 0xE7F1, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory _cachePathForCacheDirectory:bundleIdentifier:]', symObjAddr: 0x0, symBinAddr: 0x10000B098, symSize: 0x250 }
+  - { offset: 0xE9CE, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory _cachePathForCacheDirectory:bundleIdentifier:].cold.1', symObjAddr: 0x956, symBinAddr: 0x100026A17, symSize: 0x21 }
+  - { offset: 0xE9E5, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory cachePathForBundleIdentifier:]', symObjAddr: 0x250, symBinAddr: 0x10000B2E8, symSize: 0xCF }
+  - { offset: 0xEA9D, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory removeOldItemsInDirectory:]', symObjAddr: 0x31F, symBinAddr: 0x10000B3B7, symSize: 0x482 }
+  - { offset: 0xEAA7, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory cachePathForBundleIdentifier:].cold.1', symObjAddr: 0x977, symBinAddr: 0x100026A38, symSize: 0x21 }
+  - { offset: 0xEABF, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory removeOldItemsInDirectory:]', symObjAddr: 0x31F, symBinAddr: 0x10000B3B7, symSize: 0x482 }
+  - { offset: 0xEDAF, size: 0x8, addend: 0x0, symName: '+[SPULocalCacheDirectory createUniqueDirectoryInDirectory:]', symObjAddr: 0x7A1, symBinAddr: 0x10000B839, symSize: 0x1B5 }
+  - { offset: 0xF4DE, size: 0x8, addend: 0x0, symName: _SPUInstallerServiceNameForBundleIdentifier, symObjAddr: 0x6C, symBinAddr: 0x10000B9F0, symSize: 0x14 }
+  - { offset: 0xF51D, size: 0x8, addend: 0x0, symName: _SPUServiceNameWithTag, symObjAddr: 0x80, symBinAddr: 0x10000BA04, symSize: 0x8E }
+  - { offset: 0xF5F2, size: 0x8, addend: 0x0, symName: _SPUProgressAgentServiceNameForBundleIdentifier, symObjAddr: 0x122, symBinAddr: 0x10000BA92, symSize: 0x14 }
+  - { offset: 0xF6C4, size: 0x8, addend: 0x0, symName: _SPUArchiveRootObjectSecurely, symObjAddr: 0x0, symBinAddr: 0x10000BAA6, symSize: 0x80 }
+  - { offset: 0xF75C, size: 0x8, addend: 0x0, symName: _SPUArchiveRootObjectSecurely, symObjAddr: 0x0, symBinAddr: 0x10000BAA6, symSize: 0x80 }
+  - { offset: 0xF80A, size: 0x8, addend: 0x0, symName: _SPUUnarchiveRootObjectSecurely, symObjAddr: 0x80, symBinAddr: 0x10000BB26, symSize: 0x7E }
+  - { offset: 0xFA1B, size: 0x8, addend: 0x0, symName: '+[SUAppcastItem supportsSecureCoding]', symObjAddr: 0x0, symBinAddr: 0x10000BBA4, symSize: 0xB }
+  - { offset: 0xFA86, size: 0x8, addend: 0x0, symName: '+[SUAppcastItem emptyAppcastItem]', symObjAddr: 0x121D, symBinAddr: 0x10000CDC1, symSize: 0x35 }
+  - { offset: 0xFAB2, size: 0x8, addend: 0x0, symName: _emptyAppcastItem.emptyAppcastItem, symObjAddr: 0x13FB8, symBinAddr: 0x10004C288, symSize: 0x0 }
+  - { offset: 0xFAC9, size: 0x8, addend: 0x0, symName: _emptyAppcastItem.onceToken, symObjAddr: 0x13FC0, symBinAddr: 0x10004C290, symSize: 0x0 }
+  - { offset: 0x10550, size: 0x8, addend: 0x0, symName: '+[SUAppcastItem supportsSecureCoding]', symObjAddr: 0x0, symBinAddr: 0x10000BBA4, symSize: 0xB }
+  - { offset: 0x10580, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithCoder:]', symObjAddr: 0xB, symBinAddr: 0x10000BBAF, symSize: 0xBB7 }
+  - { offset: 0x10CAE, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem encodeWithCoder:]', symObjAddr: 0xBC2, symBinAddr: 0x10000C766, symSize: 0x401 }
+  - { offset: 0x10F21, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem isDeltaUpdate]', symObjAddr: 0xFC3, symBinAddr: 0x10000CB67, symSize: 0x7D }
+  - { offset: 0x10F99, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem isCriticalUpdate]', symObjAddr: 0x1040, symBinAddr: 0x10000CBE4, symSize: 0x1C }
+  - { offset: 0x10FCE, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem isMajorUpgrade]', symObjAddr: 0x105C, symBinAddr: 0x10000CC00, symSize: 0x17 }
+  - { offset: 0x11003, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem minimumOperatingSystemVersionIsOK]', symObjAddr: 0x1073, symBinAddr: 0x10000CC17, symSize: 0x1A }
+  - { offset: 0x11038, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem maximumOperatingSystemVersionIsOK]', symObjAddr: 0x108D, symBinAddr: 0x10000CC31, symSize: 0x1A }
+  - { offset: 0x1106D, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem minimumUpdateVersionIsOK]', symObjAddr: 0x10A7, symBinAddr: 0x10000CC4B, symSize: 0x1A }
+  - { offset: 0x110A2, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem arm64HardwareRequirementIsOK]', symObjAddr: 0x10C1, symBinAddr: 0x10000CC65, symSize: 0x1A }
+  - { offset: 0x110D7, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem isMacOsUpdate]', symObjAddr: 0x10DB, symBinAddr: 0x10000CC7F, symSize: 0x35 }
+  - { offset: 0x11117, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem date]', symObjAddr: 0x1110, symBinAddr: 0x10000CCB4, symSize: 0xD3 }
+  - { offset: 0x111EE, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem isInformationOnlyUpdate]', symObjAddr: 0x11E3, symBinAddr: 0x10000CD87, symSize: 0x3A }
+  - { offset: 0x112BF, size: 0x8, addend: 0x0, symName: '+[SUAppcastItem emptyAppcastItem].cold.1', symObjAddr: 0x3BC7, symBinAddr: 0x100026A59, symSize: 0x18 }
+  - { offset: 0x112EE, size: 0x8, addend: 0x0, symName: '___33+[SUAppcastItem emptyAppcastItem]_block_invoke', symObjAddr: 0x1252, symBinAddr: 0x10000CDF6, symSize: 0x25 }
+  - { offset: 0x11321, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithDictionary:relativeToURL:stateResolver:signingValidationStatus:failureReason:]', symObjAddr: 0x12B0, symBinAddr: 0x10000CE1B, symSize: 0x21 }
+  - { offset: 0x113D2, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithDictionary:]', symObjAddr: 0x12D1, symBinAddr: 0x10000CE3C, symSize: 0x2A }
+  - { offset: 0x11440, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithDictionary:failureReason:]', symObjAddr: 0x12FB, symBinAddr: 0x10000CE66, symSize: 0x25 }
+  - { offset: 0x114BE, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithDictionary:relativeToURL:failureReason:]', symObjAddr: 0x1320, symBinAddr: 0x10000CE8B, symSize: 0x23 }
+  - { offset: 0x11597, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem initWithDictionary:relativeToURL:stateResolver:resolvedState:signingValidationStatus:failureReason:]', symObjAddr: 0x1343, symBinAddr: 0x10000CEAE, symSize: 0x24AE }
+  - { offset: 0x12D23, size: 0x8, addend: 0x0, symName: _SPUSanitizeUntrustedVersionString, symObjAddr: 0x37F1, symBinAddr: 0x10000F35C, symSize: 0x10B }
+  - { offset: 0x12F05, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem dateString]', symObjAddr: 0x38FC, symBinAddr: 0x10000F467, symSize: 0xA }
+  - { offset: 0x12F37, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem deltaUpdates]', symObjAddr: 0x3906, symBinAddr: 0x10000F471, symSize: 0xA }
+  - { offset: 0x12F69, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem displayVersionString]', symObjAddr: 0x3910, symBinAddr: 0x10000F47B, symSize: 0xA }
+  - { offset: 0x12F9B, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem signatures]', symObjAddr: 0x391A, symBinAddr: 0x10000F485, symSize: 0xA }
+  - { offset: 0x12FCD, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem releaseNotesSignatures]', symObjAddr: 0x3924, symBinAddr: 0x10000F48F, symSize: 0xA }
+  - { offset: 0x12FFF, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem releaseNotesContentLength]', symObjAddr: 0x392E, symBinAddr: 0x10000F499, symSize: 0xA }
+  - { offset: 0x13031, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem fileURL]', symObjAddr: 0x3938, symBinAddr: 0x10000F4A3, symSize: 0xA }
+  - { offset: 0x13063, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem contentLength]', symObjAddr: 0x3942, symBinAddr: 0x10000F4AD, symSize: 0xA }
+  - { offset: 0x13095, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem infoURL]', symObjAddr: 0x394C, symBinAddr: 0x10000F4B7, symSize: 0xA }
+  - { offset: 0x130C7, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem itemDescription]', symObjAddr: 0x3956, symBinAddr: 0x10000F4C1, symSize: 0xA }
+  - { offset: 0x130F9, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem itemDescriptionFormat]', symObjAddr: 0x3960, symBinAddr: 0x10000F4CB, symSize: 0xA }
+  - { offset: 0x1312B, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem maximumSystemVersion]', symObjAddr: 0x396A, symBinAddr: 0x10000F4D5, symSize: 0xA }
+  - { offset: 0x1315D, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem minimumSystemVersion]', symObjAddr: 0x3974, symBinAddr: 0x10000F4DF, symSize: 0xD }
+  - { offset: 0x1318F, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem hardwareRequirements]', symObjAddr: 0x3981, symBinAddr: 0x10000F4EC, symSize: 0xD }
+  - { offset: 0x131C1, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem releaseNotesURL]', symObjAddr: 0x398E, symBinAddr: 0x10000F4F9, symSize: 0xD }
+  - { offset: 0x131F3, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem fullReleaseNotesURL]', symObjAddr: 0x399B, symBinAddr: 0x10000F506, symSize: 0xD }
+  - { offset: 0x13225, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem title]', symObjAddr: 0x39A8, symBinAddr: 0x10000F513, symSize: 0xD }
+  - { offset: 0x13257, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem versionString]', symObjAddr: 0x39B5, symBinAddr: 0x10000F520, symSize: 0xD }
+  - { offset: 0x13289, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem osString]', symObjAddr: 0x39C2, symBinAddr: 0x10000F52D, symSize: 0xD }
+  - { offset: 0x132BB, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem propertiesDictionary]', symObjAddr: 0x39CF, symBinAddr: 0x10000F53A, symSize: 0xD }
+  - { offset: 0x132ED, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem installationType]', symObjAddr: 0x39DC, symBinAddr: 0x10000F547, symSize: 0xD }
+  - { offset: 0x1331F, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem minimumAutoupdateVersion]', symObjAddr: 0x39E9, symBinAddr: 0x10000F554, symSize: 0xD }
+  - { offset: 0x13351, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem ignoreSkippedUpgradesBelowVersion]', symObjAddr: 0x39F6, symBinAddr: 0x10000F561, symSize: 0xD }
+  - { offset: 0x13383, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem minimumUpdateVersion]', symObjAddr: 0x3A03, symBinAddr: 0x10000F56E, symSize: 0xD }
+  - { offset: 0x133B5, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem phasedRolloutInterval]', symObjAddr: 0x3A10, symBinAddr: 0x10000F57B, symSize: 0xD }
+  - { offset: 0x133E7, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem channel]', symObjAddr: 0x3A1D, symBinAddr: 0x10000F588, symSize: 0xD }
+  - { offset: 0x13419, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem deltaFromSparkleExecutableSize]', symObjAddr: 0x3A2A, symBinAddr: 0x10000F595, symSize: 0xD }
+  - { offset: 0x1344B, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem deltaFromSparkleLocales]', symObjAddr: 0x3A37, symBinAddr: 0x10000F5A2, symSize: 0xD }
+  - { offset: 0x1347D, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem signingValidationStatus]', symObjAddr: 0x3A44, symBinAddr: 0x10000F5AF, symSize: 0xD }
+  - { offset: 0x134AF, size: 0x8, addend: 0x0, symName: '-[SUAppcastItem .cxx_destruct]', symObjAddr: 0x3A51, symBinAddr: 0x10000F5BC, symSize: 0x176 }
+  - { offset: 0x13B3E, size: 0x8, addend: 0x0, symName: _applyBinaryDelta, symObjAddr: 0x0, symBinAddr: 0x10000F732, symSize: 0x1ADE }
+  - { offset: 0x13DF9, size: 0x8, addend: 0x0, symName: _applyBinaryDelta, symObjAddr: 0x0, symBinAddr: 0x10000F732, symSize: 0x1ADE }
+  - { offset: 0x14F63, size: 0x8, addend: 0x0, symName: ___applyBinaryDelta_block_invoke, symObjAddr: 0x1ADE, symBinAddr: 0x100011210, symSize: 0x18FC }
+  - { offset: 0x15CE1, size: 0x8, addend: 0x0, symName: _applyBinaryDeltaToFile, symObjAddr: 0x33DA, symBinAddr: 0x100012B0C, symSize: 0x11B }
+  - { offset: 0x15E6C, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40s48s56s, symObjAddr: 0x34F5, symBinAddr: 0x100012C27, symSize: 0x33 }
+  - { offset: 0x15EBE, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40s48s56s, symObjAddr: 0x3528, symBinAddr: 0x100012C5A, symSize: 0x33 }
+  - { offset: 0x16549, size: 0x8, addend: 0x0, symName: _SPUDeltaArchiveReadPatchAndHeader, symObjAddr: 0x0, symBinAddr: 0x100012C8D, symSize: 0x1C8 }
+  - { offset: 0x16563, size: 0x8, addend: 0x0, symName: _SPUDeltaCompressionModeDefault, symObjAddr: 0x585, symBinAddr: 0x10004C0D0, symSize: 0x0 }
+  - { offset: 0x16B7C, size: 0x8, addend: 0x0, symName: _SPUDeltaArchiveReadPatchAndHeader, symObjAddr: 0x0, symBinAddr: 0x100012C8D, symSize: 0x1C8 }
+  - { offset: 0x16D28, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem initWithRelativeFilePath:commands:mode:]', symObjAddr: 0x1C8, symBinAddr: 0x100026A71, symSize: 0x98 }
+  - { offset: 0x16DBD, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem setItemFilePath:]', symObjAddr: 0x286, symBinAddr: 0x100026B09, symSize: 0x32 }
+  - { offset: 0x16E07, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem setClonedRelativePath:]', symObjAddr: 0x2CB, symBinAddr: 0x100026B3B, symSize: 0x32 }
+  - { offset: 0x16E51, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem commands]', symObjAddr: 0x342, symBinAddr: 0x100026B6D, symSize: 0x15 }
+  - { offset: 0x16E75, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem setXarContext:]', symObjAddr: 0x36A, symBinAddr: 0x100026B82, symSize: 0xF }
+  - { offset: 0x16EA5, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem mode]', symObjAddr: 0x379, symBinAddr: 0x100026B91, symSize: 0x16 }
+  - { offset: 0x16EC9, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem setMode:]', symObjAddr: 0x38F, symBinAddr: 0x100026BA7, symSize: 0xF }
+  - { offset: 0x16EF9, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem setCodedDataLength:]', symObjAddr: 0x3B1, symBinAddr: 0x100026BB6, symSize: 0xF }
+  - { offset: 0x16F29, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveItem .cxx_destruct]', symObjAddr: 0x3C0, symBinAddr: 0x100012E55, symSize: 0x3E }
+  - { offset: 0x16F59, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader initWithCompression:compressionLevel:fileSystemCompression:majorVersion:minorVersion:beforeTreeHash:afterTreeHash:bundleCreationDate:]', symObjAddr: 0x3FE, symBinAddr: 0x100026BC5, symSize: 0xDA }
+  - { offset: 0x1702E, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader beforeTreeHash]', symObjAddr: 0x4D8, symBinAddr: 0x100012E93, symSize: 0x11 }
+  - { offset: 0x17052, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader afterTreeHash]', symObjAddr: 0x4E9, symBinAddr: 0x100012EA4, symSize: 0x11 }
+  - { offset: 0x17076, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader compression]', symObjAddr: 0x4FA, symBinAddr: 0x100026C9F, symSize: 0x15 }
+  - { offset: 0x1709A, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader compressionLevel]', symObjAddr: 0x50F, symBinAddr: 0x100026CB4, symSize: 0x15 }
+  - { offset: 0x170BE, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader fileSystemCompression]', symObjAddr: 0x524, symBinAddr: 0x100026CC9, symSize: 0x12 }
+  - { offset: 0x170E2, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader majorVersion]', symObjAddr: 0x536, symBinAddr: 0x100026CDB, symSize: 0x16 }
+  - { offset: 0x17106, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader minorVersion]', symObjAddr: 0x54C, symBinAddr: 0x100026CF1, symSize: 0x16 }
+  - { offset: 0x1712A, size: 0x8, addend: 0x0, symName: '-[SPUDeltaArchiveHeader .cxx_destruct]', symObjAddr: 0x575, symBinAddr: 0x100012EB5, symSize: 0x10 }
+  - { offset: 0x172EE, size: 0x8, addend: 0x0, symName: _SUBinaryDeltaMajorVersionLatest, symObjAddr: 0x12C2, symBinAddr: 0x10004C0D2, symSize: 0x0 }
+  - { offset: 0x17304, size: 0x8, addend: 0x0, symName: _SUBinaryDeltaMajorVersionFirst, symObjAddr: 0x12C4, symBinAddr: 0x10004C0D4, symSize: 0x0 }
+  - { offset: 0x1731A, size: 0x8, addend: 0x0, symName: _SUBinaryDeltaMajorVersionFirstSupported, symObjAddr: 0x12C6, symBinAddr: 0x10004C0D6, symSize: 0x0 }
+  - { offset: 0x17431, size: 0x8, addend: 0x0, symName: _compareFiles, symObjAddr: 0x15F, symBinAddr: 0x100012EC5, symSize: 0x22 }
+  - { offset: 0x174B3, size: 0x8, addend: 0x0, symName: _pathRelativeToDirectory, symObjAddr: 0x181, symBinAddr: 0x100012EE7, symSize: 0xA4 }
+  - { offset: 0x17591, size: 0x8, addend: 0x0, symName: _stringWithFileSystemRepresentation, symObjAddr: 0x225, symBinAddr: 0x100012F8B, symSize: 0x71 }
+  - { offset: 0x17608, size: 0x8, addend: 0x0, symName: _latestMinorVersionForMajorVersion, symObjAddr: 0x296, symBinAddr: 0x100012FFC, symSize: 0x27 }
+  - { offset: 0x17630, size: 0x8, addend: 0x0, symName: _temporaryFilename, symObjAddr: 0x2BD, symBinAddr: 0x100013023, symSize: 0x174 }
+  - { offset: 0x1780D, size: 0x8, addend: 0x0, symName: _getRawHashOfTreeWithVersion, symObjAddr: 0x431, symBinAddr: 0x100013197, symSize: 0xF }
+  - { offset: 0x17865, size: 0x8, addend: 0x0, symName: _getRawHashOfTreeAndFileTablesWithVersion, symObjAddr: 0x440, symBinAddr: 0x1000131A6, symSize: 0x949 }
+  - { offset: 0x18A43, size: 0x8, addend: 0x0, symName: _sha1HashOfBuffer, symObjAddr: 0x1226, symBinAddr: 0x100013F07, symSize: 0x58 }
+  - { offset: 0x18AE6, size: 0x8, addend: 0x0, symName: _sha1HashOfBuffer.cold.1, symObjAddr: 0x127E, symBinAddr: 0x100026D07, symSize: 0x23 }
+  - { offset: 0x18B9F, size: 0x8, addend: 0x0, symName: _getRawHashFromDisplayHash, symObjAddr: 0xD89, symBinAddr: 0x100013AEF, symSize: 0x78 }
+  - { offset: 0x18C85, size: 0x8, addend: 0x0, symName: _displayHashFromRawHash, symObjAddr: 0xE01, symBinAddr: 0x100013B67, symSize: 0xAC }
+  - { offset: 0x18D1E, size: 0x8, addend: 0x0, symName: _fileExists, symObjAddr: 0xF32, symBinAddr: 0x100013C13, symSize: 0x46 }
+  - { offset: 0x18D9C, size: 0x8, addend: 0x0, symName: _removeTree, symObjAddr: 0xF78, symBinAddr: 0x100013C59, symSize: 0x7D }
+  - { offset: 0x18E35, size: 0x8, addend: 0x0, symName: _copyTree, symObjAddr: 0xFF5, symBinAddr: 0x100013CD6, symSize: 0xC0 }
+  - { offset: 0x18F27, size: 0x8, addend: 0x0, symName: _modifyPermissions, symObjAddr: 0x10B5, symBinAddr: 0x100013D96, symSize: 0x171 }
+  - { offset: 0x19095, size: 0x8, addend: 0x0, symName: _sha1HashOfBuffer.cold.1, symObjAddr: 0x127E, symBinAddr: 0x100026D07, symSize: 0x23 }
+  - { offset: 0x19843, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation main]', symObjAddr: 0x1FC, symBinAddr: 0x100013F5F, symSize: 0x112 }
+  - { offset: 0x19994, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation relativePath]', symObjAddr: 0x30E, symBinAddr: 0x100014071, symSize: 0x11 }
+  - { offset: 0x199C6, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation clonedRelativePath]', symObjAddr: 0x31F, symBinAddr: 0x100014082, symSize: 0x11 }
+  - { offset: 0x199F8, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation resultPath]', symObjAddr: 0x330, symBinAddr: 0x100014093, symSize: 0x11 }
+  - { offset: 0x19A2A, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation oldPermissions]', symObjAddr: 0x341, symBinAddr: 0x1000140A4, symSize: 0x11 }
+  - { offset: 0x19A5C, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation permissions]', symObjAddr: 0x352, symBinAddr: 0x1000140B5, symSize: 0x11 }
+  - { offset: 0x19A8E, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation fromPath]', symObjAddr: 0x363, symBinAddr: 0x1000140C6, symSize: 0x11 }
+  - { offset: 0x19AC0, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation changingPermissions]', symObjAddr: 0x374, symBinAddr: 0x1000140D7, symSize: 0x11 }
+  - { offset: 0x19AF2, size: 0x8, addend: 0x0, symName: '-[CreateBinaryDeltaOperation .cxx_destruct]', symObjAddr: 0x385, symBinAddr: 0x1000140E8, symSize: 0x86 }
+  - { offset: 0x19B6F, size: 0x8, addend: 0x0, symName: '+[SUBinaryDeltaUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001416E, symSize: 0x76 }
+  - { offset: 0x19C77, size: 0x8, addend: 0x0, symName: '+[SUBinaryDeltaUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001416E, symSize: 0x76 }
+  - { offset: 0x19D05, size: 0x8, addend: 0x0, symName: '+[SUBinaryDeltaUnarchiver mustValidateBeforeExtraction]', symObjAddr: 0x76, symBinAddr: 0x1000141E4, symSize: 0xB }
+  - { offset: 0x19D35, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver initWithArchivePath:extractionDirectory:updateHostBundlePath:]', symObjAddr: 0x81, symBinAddr: 0x100026D2A, symSize: 0xF6 }
+  - { offset: 0x19E4C, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver needsVerifyBeforeExtractionKey]', symObjAddr: 0x177, symBinAddr: 0x1000141EF, symSize: 0x8 }
+  - { offset: 0x19E7C, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]', symObjAddr: 0x17F, symBinAddr: 0x1000141F7, symSize: 0xCC }
+  - { offset: 0x1A070, size: 0x8, addend: 0x0, symName: '___85-[SUBinaryDeltaUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]_block_invoke', symObjAddr: 0x24B, symBinAddr: 0x1000142C3, symSize: 0x63 }
+  - { offset: 0x1A104, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40b48b, symObjAddr: 0x2AE, symBinAddr: 0x100014326, symSize: 0x42 }
+  - { offset: 0x1A135, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40s48s, symObjAddr: 0x2F0, symBinAddr: 0x100014368, symSize: 0x2C }
+  - { offset: 0x1A173, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver extractDeltaWithNotifier:]', symObjAddr: 0x31C, symBinAddr: 0x100014394, symSize: 0x14E }
+  - { offset: 0x1A487, size: 0x8, addend: 0x0, symName: '___52-[SUBinaryDeltaUnarchiver extractDeltaWithNotifier:]_block_invoke', symObjAddr: 0x46A, symBinAddr: 0x1000144E2, symSize: 0xE }
+  - { offset: 0x1A4CC, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver description]', symObjAddr: 0x496, symBinAddr: 0x1000144F0, symSize: 0x3A }
+  - { offset: 0x1A50B, size: 0x8, addend: 0x0, symName: '-[SUBinaryDeltaUnarchiver .cxx_destruct]', symObjAddr: 0x4D0, symBinAddr: 0x10001452A, symSize: 0x33 }
+  - { offset: 0x1A6EE, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureIsValidAtBundleURL:andMatchesSignatureAtBundleURL:error:]', symObjAddr: 0x0, symBinAddr: 0x10001455D, symSize: 0x714 }
+  - { offset: 0x1A6FB, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureInfoForCode:]', symObjAddr: 0xC64, symBinAddr: 0x1000151C1, symSize: 0x344 }
+  - { offset: 0x1AB3A, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureIsValidAtBundleURL:andMatchesSignatureAtBundleURL:error:]', symObjAddr: 0x0, symBinAddr: 0x10001455D, symSize: 0x714 }
+  - { offset: 0x1B0D7, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier logSigningInfoForCode:label:]', symObjAddr: 0x714, symBinAddr: 0x100014C71, symSize: 0x6B }
+  - { offset: 0x1B17A, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureIsValidAtBundleURL:error:]', symObjAddr: 0x77F, symBinAddr: 0x100014CDC, symSize: 0x4D }
+  - { offset: 0x1B207, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureIsValidAtBundleURL:checkNestedCode:error:]', symObjAddr: 0x7CC, symBinAddr: 0x100014D29, symSize: 0x498 }
+  - { offset: 0x1B551, size: 0x8, addend: 0x0, symName: _valueOrNSNull, symObjAddr: 0xFA8, symBinAddr: 0x100015505, symSize: 0x57 }
+  - { offset: 0x1B5BC, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier bundleAtURLIsCodeSigned:]', symObjAddr: 0xFFF, symBinAddr: 0x10001555C, symSize: 0x9A }
+  - { offset: 0x1B69C, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier teamIdentifierAtURL:]', symObjAddr: 0x1099, symBinAddr: 0x1000155F6, symSize: 0x94 }
+  - { offset: 0x1B780, size: 0x8, addend: 0x0, symName: _SUTeamIdentifierFromCode, symObjAddr: 0x112D, symBinAddr: 0x10001568A, symSize: 0x82 }
+  - { offset: 0x1B82C, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier teamIdentifierFromMainExecutable]', symObjAddr: 0x11AF, symBinAddr: 0x10001570C, symSize: 0x65 }
+  - { offset: 0x1B8FA, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier codeSignatureIsValidAtDownloadURL:andMatchesDeveloperIDTeamFromOldBundleURL:error:]', symObjAddr: 0x1214, symBinAddr: 0x100015771, symSize: 0x8D6 }
+  - { offset: 0x1BEA1, size: 0x8, addend: 0x0, symName: '+[SUCodeSigningVerifier validateConnection:error:]', symObjAddr: 0x1AEA, symBinAddr: 0x100016047, symSize: 0x617 }
+  - { offset: 0x1C8D6, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeValueMacOS, symObjAddr: 0xFD0, symBinAddr: 0x100040418, symSize: 0x0 }
+  - { offset: 0x1C8EC, size: 0x8, addend: 0x0, symName: _SUPublicDSAKeyKey, symObjAddr: 0x1048, symBinAddr: 0x100040420, symSize: 0x0 }
+  - { offset: 0x1C902, size: 0x8, addend: 0x0, symName: _SUPublicDSAKeyFileKey, symObjAddr: 0x1050, symBinAddr: 0x100040428, symSize: 0x0 }
+  - { offset: 0x1C918, size: 0x8, addend: 0x0, symName: _SUPublicEDKeyKey, symObjAddr: 0x1058, symBinAddr: 0x100040430, symSize: 0x0 }
+  - { offset: 0x1C92E, size: 0x8, addend: 0x0, symName: _SUVerifyUpdateBeforeExtractionKey, symObjAddr: 0x1068, symBinAddr: 0x100040438, symSize: 0x0 }
+  - { offset: 0x1C944, size: 0x8, addend: 0x0, symName: _SUDefaultsDomainKey, symObjAddr: 0x10E0, symBinAddr: 0x100040440, symSize: 0x0 }
+  - { offset: 0x1C95A, size: 0x8, addend: 0x0, symName: _SUSparkleErrorDomain, symObjAddr: 0x10E8, symBinAddr: 0x100040448, symSize: 0x0 }
+  - { offset: 0x1C970, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeDeltaFrom, symObjAddr: 0x1108, symBinAddr: 0x100040450, symSize: 0x0 }
+  - { offset: 0x1C986, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeDeltaFromSparkleExecutableSize, symObjAddr: 0x1110, symBinAddr: 0x100040458, symSize: 0x0 }
+  - { offset: 0x1C99C, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeDeltaFromSparkleLocales, symObjAddr: 0x1118, symBinAddr: 0x100040460, symSize: 0x0 }
+  - { offset: 0x1C9B2, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeDSASignature, symObjAddr: 0x1120, symBinAddr: 0x100040468, symSize: 0x0 }
+  - { offset: 0x1C9C8, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeEDSignature, symObjAddr: 0x1128, symBinAddr: 0x100040470, symSize: 0x0 }
+  - { offset: 0x1C9DE, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeShortVersionString, symObjAddr: 0x1130, symBinAddr: 0x100040478, symSize: 0x0 }
+  - { offset: 0x1C9F4, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeVersion, symObjAddr: 0x1138, symBinAddr: 0x100040480, symSize: 0x0 }
+  - { offset: 0x1CA0A, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeOsType, symObjAddr: 0x1140, symBinAddr: 0x100040488, symSize: 0x0 }
+  - { offset: 0x1CA20, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeInstallationType, symObjAddr: 0x1148, symBinAddr: 0x100040490, symSize: 0x0 }
+  - { offset: 0x1CA36, size: 0x8, addend: 0x0, symName: _SUAppcastAttributeLength, symObjAddr: 0x1158, symBinAddr: 0x100040498, symSize: 0x0 }
+  - { offset: 0x1CA4C, size: 0x8, addend: 0x0, symName: _SUAppcastElementVersion, symObjAddr: 0x1160, symBinAddr: 0x1000404A0, symSize: 0x0 }
+  - { offset: 0x1CA62, size: 0x8, addend: 0x0, symName: _SUAppcastElementShortVersionString, symObjAddr: 0x1168, symBinAddr: 0x1000404A8, symSize: 0x0 }
+  - { offset: 0x1CA78, size: 0x8, addend: 0x0, symName: _SUAppcastElementCriticalUpdate, symObjAddr: 0x1170, symBinAddr: 0x1000404B0, symSize: 0x0 }
+  - { offset: 0x1CA8E, size: 0x8, addend: 0x0, symName: _SUAppcastElementDeltas, symObjAddr: 0x1178, symBinAddr: 0x1000404B8, symSize: 0x0 }
+  - { offset: 0x1CAA4, size: 0x8, addend: 0x0, symName: _SUAppcastElementMinimumAutoupdateVersion, symObjAddr: 0x1180, symBinAddr: 0x1000404C0, symSize: 0x0 }
+  - { offset: 0x1CABA, size: 0x8, addend: 0x0, symName: _SUAppcastElementMinimumSystemVersion, symObjAddr: 0x1188, symBinAddr: 0x1000404C8, symSize: 0x0 }
+  - { offset: 0x1CAD0, size: 0x8, addend: 0x0, symName: _SUAppcastElementMaximumSystemVersion, symObjAddr: 0x1190, symBinAddr: 0x1000404D0, symSize: 0x0 }
+  - { offset: 0x1CAE6, size: 0x8, addend: 0x0, symName: _SUAppcastElementMinimumUpdateVersion, symObjAddr: 0x1198, symBinAddr: 0x1000404D8, symSize: 0x0 }
+  - { offset: 0x1CAFC, size: 0x8, addend: 0x0, symName: _SUAppcastElementHardwareRequirements, symObjAddr: 0x11A0, symBinAddr: 0x1000404E0, symSize: 0x0 }
+  - { offset: 0x1CB12, size: 0x8, addend: 0x0, symName: _SUAppcastElementHardwareRequirementARM64, symObjAddr: 0x11A8, symBinAddr: 0x1000404E8, symSize: 0x0 }
+  - { offset: 0x1CB28, size: 0x8, addend: 0x0, symName: _SUAppcastElementReleaseNotesLink, symObjAddr: 0x11B0, symBinAddr: 0x1000404F0, symSize: 0x0 }
+  - { offset: 0x1CB3E, size: 0x8, addend: 0x0, symName: _SUAppcastElementFullReleaseNotesLink, symObjAddr: 0x11B8, symBinAddr: 0x1000404F8, symSize: 0x0 }
+  - { offset: 0x1CB54, size: 0x8, addend: 0x0, symName: _SUAppcastElementTags, symObjAddr: 0x11C0, symBinAddr: 0x100040500, symSize: 0x0 }
+  - { offset: 0x1CB6A, size: 0x8, addend: 0x0, symName: _SUAppcastElementPhasedRolloutInterval, symObjAddr: 0x11C8, symBinAddr: 0x100040508, symSize: 0x0 }
+  - { offset: 0x1CB80, size: 0x8, addend: 0x0, symName: _SUAppcastElementInformationalUpdate, symObjAddr: 0x11D0, symBinAddr: 0x100040510, symSize: 0x0 }
+  - { offset: 0x1CB96, size: 0x8, addend: 0x0, symName: _SUAppcastElementChannel, symObjAddr: 0x11D8, symBinAddr: 0x100040518, symSize: 0x0 }
+  - { offset: 0x1CBAC, size: 0x8, addend: 0x0, symName: _SUAppcastElementIgnoreSkippedUpgradesBelowVersion, symObjAddr: 0x11E8, symBinAddr: 0x100040520, symSize: 0x0 }
+  - { offset: 0x1CBC2, size: 0x8, addend: 0x0, symName: _SURSSAttributeURL, symObjAddr: 0x11F0, symBinAddr: 0x100040528, symSize: 0x0 }
+  - { offset: 0x1CBD8, size: 0x8, addend: 0x0, symName: _SURSSAttributeLength, symObjAddr: 0x11F8, symBinAddr: 0x100040530, symSize: 0x0 }
+  - { offset: 0x1CBEE, size: 0x8, addend: 0x0, symName: _SURSSElementDescription, symObjAddr: 0x1200, symBinAddr: 0x100040538, symSize: 0x0 }
+  - { offset: 0x1CC04, size: 0x8, addend: 0x0, symName: _SURSSElementEnclosure, symObjAddr: 0x1208, symBinAddr: 0x100040540, symSize: 0x0 }
+  - { offset: 0x1CC1A, size: 0x8, addend: 0x0, symName: _SURSSElementLink, symObjAddr: 0x1210, symBinAddr: 0x100040548, symSize: 0x0 }
+  - { offset: 0x1CC30, size: 0x8, addend: 0x0, symName: _SURSSElementPubDate, symObjAddr: 0x1218, symBinAddr: 0x100040550, symSize: 0x0 }
+  - { offset: 0x1CC46, size: 0x8, addend: 0x0, symName: _SURSSElementTitle, symObjAddr: 0x1220, symBinAddr: 0x100040558, symSize: 0x0 }
+  - { offset: 0x1CC76, size: 0x8, addend: 0x0, symName: '-[SPUVerifierInformation initWithExpectedVersion:expectedContentLength:]', symObjAddr: 0x0, symBinAddr: 0x100026E20, symSize: 0x88 }
+  - { offset: 0x1CE6B, size: 0x8, addend: 0x0, symName: '-[SPUVerifierInformation initWithExpectedVersion:expectedContentLength:]', symObjAddr: 0x0, symBinAddr: 0x100026E20, symSize: 0x88 }
+  - { offset: 0x1CEF1, size: 0x8, addend: 0x0, symName: '-[SPUVerifierInformation setActualVersion:]', symObjAddr: 0xC1, symBinAddr: 0x100026EA8, symSize: 0x1E }
+  - { offset: 0x1CF21, size: 0x8, addend: 0x0, symName: '-[SPUVerifierInformation setActualContentLength:]', symObjAddr: 0xF2, symBinAddr: 0x100026EC6, symSize: 0xF }
+  - { offset: 0x1CF51, size: 0x8, addend: 0x0, symName: '-[SPUVerifierInformation .cxx_destruct]', symObjAddr: 0x101, symBinAddr: 0x10001665E, symSize: 0x28 }
+  - { offset: 0x1CFB6, size: 0x8, addend: 0x0, symName: '+[SUDiskImageUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x100016686, symSize: 0x76 }
+  - { offset: 0x1D1D4, size: 0x8, addend: 0x0, symName: '+[SUDiskImageUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x100016686, symSize: 0x76 }
+  - { offset: 0x1D262, size: 0x8, addend: 0x0, symName: '+[SUDiskImageUnarchiver mustValidateBeforeExtraction]', symObjAddr: 0x76, symBinAddr: 0x1000166FC, symSize: 0x8 }
+  - { offset: 0x1D292, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver initWithArchivePath:extractionDirectory:decryptionPassword:]', symObjAddr: 0x7E, symBinAddr: 0x100026ED5, symSize: 0xF6 }
+  - { offset: 0x1D3A9, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver needsVerifyBeforeExtractionKey]', symObjAddr: 0x174, symBinAddr: 0x100016704, symSize: 0x8 }
+  - { offset: 0x1D3D9, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]', symObjAddr: 0x17C, symBinAddr: 0x10001670C, symSize: 0xD7 }
+  - { offset: 0x1D5C3, size: 0x8, addend: 0x0, symName: '___83-[SUDiskImageUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]_block_invoke', symObjAddr: 0x253, symBinAddr: 0x1000167E3, symSize: 0x46 }
+  - { offset: 0x1D661, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver extractDMGWithNotifier:waitForCleanup:]', symObjAddr: 0x299, symBinAddr: 0x100026FCB, symSize: 0x142E }
+  - { offset: 0x1E544, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver fileManager:shouldCopyItemAtURL:toURL:]', symObjAddr: 0x1735, symBinAddr: 0x100016829, symSize: 0x23 }
+  - { offset: 0x1E599, size: 0x8, addend: 0x0, symName: '___63-[SUDiskImageUnarchiver extractDMGWithNotifier:waitForCleanup:]_block_invoke', symObjAddr: 0x1758, symBinAddr: 0x10001684C, symSize: 0x53 }
+  - { offset: 0x1E608, size: 0x8, addend: 0x0, symName: '___63-[SUDiskImageUnarchiver extractDMGWithNotifier:waitForCleanup:]_block_invoke.78', symObjAddr: 0x17C9, symBinAddr: 0x10001689F, symSize: 0x2B }
+  - { offset: 0x1E689, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver description]', symObjAddr: 0x183E, symBinAddr: 0x1000168CA, symSize: 0x3A }
+  - { offset: 0x1E6C9, size: 0x8, addend: 0x0, symName: '-[SUDiskImageUnarchiver .cxx_destruct]', symObjAddr: 0x1878, symBinAddr: 0x100016904, symSize: 0x3E }
+  - { offset: 0x1EEEB, size: 0x8, addend: 0x0, symName: '+[SUSignatureVerifier validatePath:withSignatures:withPublicKeys:verifierInformation:error:]', symObjAddr: 0x0, symBinAddr: 0x100016942, symSize: 0xB6 }
+  - { offset: 0x1F549, size: 0x8, addend: 0x0, symName: '+[SUSignatureVerifier validatePath:withSignatures:withPublicKeys:verifierInformation:error:]', symObjAddr: 0x0, symBinAddr: 0x100016942, symSize: 0xB6 }
+  - { offset: 0x1F6B3, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier initWithPublicKeys:]', symObjAddr: 0x325, symBinAddr: 0x100028668, symSize: 0x76 }
+  - { offset: 0x1F72A, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyFileAtPath:signatures:verifierInformation:error:]', symObjAddr: 0xB6, symBinAddr: 0x1000283F9, symSize: 0x26F }
+  - { offset: 0x1F97C, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyData:signatures:fileKind:fromPath:verifierInformation:error:]', symObjAddr: 0x4E4, symBinAddr: 0x1000169F8, symSize: 0xBB8 }
+  - { offset: 0x1FF74, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier dsaSecKeyRef]', symObjAddr: 0x39B, symBinAddr: 0x1000286DE, symSize: 0x149 }
+  - { offset: 0x2026B, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyData:signatures:fileKind:fromPath:verifierInformation:error:].cold.4', symObjAddr: 0x1D92, symBinAddr: 0x100028A06, symSize: 0x10D }
+  - { offset: 0x202BE, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyDSASignatureOfStream:dsaSignature:error:]', symObjAddr: 0x10C7, symBinAddr: 0x1000175B0, symSize: 0x98B }
+  - { offset: 0x20752, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyData:signatures:fileKind:fromPath:verifierInformation:error:].cold.3', symObjAddr: 0x1C85, symBinAddr: 0x1000288F9, symSize: 0x10D }
+  - { offset: 0x207A5, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyData:signatures:fileKind:fromPath:verifierInformation:error:].cold.2', symObjAddr: 0x1BD6, symBinAddr: 0x10002884A, symSize: 0xAF }
+  - { offset: 0x207EA, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyData:signatures:fileKind:fromPath:verifierInformation:error:].cold.1', symObjAddr: 0x1BB3, symBinAddr: 0x100028827, symSize: 0x23 }
+  - { offset: 0x20801, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyDSASignatureOfStream:dsaSignature:error:].cold.2', symObjAddr: 0x1F5A, symBinAddr: 0x100028BCE, symSize: 0xDF }
+  - { offset: 0x208D8, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier verifyDSASignatureOfStream:dsaSignature:error:].cold.1', symObjAddr: 0x1E9F, symBinAddr: 0x100028B13, symSize: 0xBB }
+  - { offset: 0x20918, size: 0x8, addend: 0x0, symName: '___69-[SUSignatureVerifier verifyDSASignatureOfStream:dsaSignature:error:]_block_invoke', symObjAddr: 0x1A52, symBinAddr: 0x100017F3B, symSize: 0x8E }
+  - { offset: 0x209F5, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32r40r48r56r64r, symObjAddr: 0x1AE0, symBinAddr: 0x100017FC9, symSize: 0x6E }
+  - { offset: 0x20A1B, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32r40r48r56r64r, symObjAddr: 0x1B4E, symBinAddr: 0x100018037, symSize: 0x55 }
+  - { offset: 0x20A38, size: 0x8, addend: 0x0, symName: '-[SUSignatureVerifier .cxx_destruct]', symObjAddr: 0x1BA3, symBinAddr: 0x10001808C, symSize: 0x10 }
+  - { offset: 0x20E6E, size: 0x8, addend: 0x0, symName: '-[SUFileManager init]', symObjAddr: 0x0, symBinAddr: 0x10001809C, symSize: 0x56 }
+  - { offset: 0x216C6, size: 0x8, addend: 0x0, symName: '-[SUFileManager releaseItemFromQuarantineAtRootURL:error:]', symObjAddr: 0x2FC, symBinAddr: 0x100028F53, symSize: 0x61A }
+  - { offset: 0x21A01, size: 0x8, addend: 0x0, symName: _SUAppleQuarantineIdentifier, symObjAddr: 0x4E70, symBinAddr: 0x10004C1A0, symSize: 0x0 }
+  - { offset: 0x21A1D, size: 0x8, addend: 0x0, symName: '-[SUFileManager init]', symObjAddr: 0x0, symBinAddr: 0x10001809C, symSize: 0x56 }
+  - { offset: 0x21A5C, size: 0x8, addend: 0x0, symName: '-[SUFileManager _itemExistsAtURL:]', symObjAddr: 0x56, symBinAddr: 0x100028CAD, symSize: 0x7C }
+  - { offset: 0x21AD3, size: 0x8, addend: 0x0, symName: '-[SUFileManager _itemExistsAtURL:isDirectory:]', symObjAddr: 0xD2, symBinAddr: 0x100028D29, symSize: 0xF2 }
+  - { offset: 0x21B9E, size: 0x8, addend: 0x0, symName: '-[SUFileManager _getXAttr:fromFile:options:]', symObjAddr: 0x1C4, symBinAddr: 0x100028E1B, symSize: 0xA0 }
+  - { offset: 0x21CB2, size: 0x8, addend: 0x0, symName: '-[SUFileManager _removeXAttr:fromFile:options:]', symObjAddr: 0x264, symBinAddr: 0x100028EBB, symSize: 0x98 }
+  - { offset: 0x21D77, size: 0x8, addend: 0x0, symName: '-[SUFileManager copyItemAtURL:toURL:error:]', symObjAddr: 0x916, symBinAddr: 0x10002956D, symSize: 0x28 }
+  - { offset: 0x21DF9, size: 0x8, addend: 0x0, symName: '-[SUFileManager itemAtURL:isOnSameVolumeItemAsURL:]', symObjAddr: 0x980, symBinAddr: 0x100029595, symSize: 0x108 }
+  - { offset: 0x21FD2, size: 0x8, addend: 0x0, symName: '-[SUFileManager moveItemAtURL:toURL:error:]', symObjAddr: 0xA88, symBinAddr: 0x10002969D, symSize: 0x45E }
+  - { offset: 0x222A1, size: 0x8, addend: 0x0, symName: '-[SUFileManager removeItemAtURL:error:]', symObjAddr: 0xEE6, symBinAddr: 0x100029AFB, symSize: 0x1F4 }
+  - { offset: 0x223E5, size: 0x8, addend: 0x0, symName: '-[SUFileManager resolveSymlinksInURL:isDirectory:error:]', symObjAddr: 0x10DA, symBinAddr: 0x100029CEF, symSize: 0x30D }
+  - { offset: 0x22595, size: 0x8, addend: 0x0, symName: '-[SUFileManager renameItemAtResolvedSymlinkURL:toResolvedSymlinkURL:error:]', symObjAddr: 0x13E7, symBinAddr: 0x100029FFC, symSize: 0xB6C }
+  - { offset: 0x22B90, size: 0x8, addend: 0x0, symName: _renameFile, symObjAddr: 0x1F53, symBinAddr: 0x1000180F2, symSize: 0x4FD }
+  - { offset: 0x22E88, size: 0x8, addend: 0x0, symName: '-[SUFileManager swapItemAtURL:withItemAtURL:error:]', symObjAddr: 0x2450, symBinAddr: 0x10002AB68, symSize: 0x20 }
+  - { offset: 0x22EF0, size: 0x8, addend: 0x0, symName: '-[SUFileManager changeOwnerAndGroupOfItemAtURL:ownerID:groupID:error:]', symObjAddr: 0x2470, symBinAddr: 0x10002AB88, symSize: 0x484 }
+  - { offset: 0x23140, size: 0x8, addend: 0x0, symName: '-[SUFileManager changeOwnerAndGroupOfItemAtRootURL:toMatchURL:error:]', symObjAddr: 0x28F4, symBinAddr: 0x10002B00C, symSize: 0xC2C }
+  - { offset: 0x23709, size: 0x8, addend: 0x0, symName: '-[SUFileManager _updateItemAtURL:withAccessTime:error:]', symObjAddr: 0x3520, symBinAddr: 0x10002BC38, symSize: 0x636 }
+  - { offset: 0x23C31, size: 0x8, addend: 0x0, symName: '-[SUFileManager updateAccessTimeOfItemAtRootURL:error:]', symObjAddr: 0x3B56, symBinAddr: 0x10002C26E, symSize: 0x537 }
+  - { offset: 0x23F46, size: 0x8, addend: 0x0, symName: '-[SUFileManager updateModificationAndAccessTimeOfItemAtURL:error:]', symObjAddr: 0x408D, symBinAddr: 0x10002C7A5, symSize: 0x5B6 }
+  - { offset: 0x241F0, size: 0x8, addend: 0x0, symName: '-[SUFileManager makeTemporaryDirectoryAppropriateForDirectoryURL:error:]', symObjAddr: 0x49DC, symBinAddr: 0x10002CD5B, symSize: 0x4B }
+  - { offset: 0x24241, size: 0x8, addend: 0x0, symName: '-[SUFileManager .cxx_destruct]', symObjAddr: 0x4A27, symBinAddr: 0x1000185EF, symSize: 0x10 }
+  - { offset: 0x2431E, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller initWithPackagePath:homeDirectory:userName:]', symObjAddr: 0x0, symBinAddr: 0x10002CDA6, symSize: 0xF6 }
+  - { offset: 0x24464, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller initWithPackagePath:homeDirectory:userName:]', symObjAddr: 0x0, symBinAddr: 0x10002CDA6, symSize: 0xF6 }
+  - { offset: 0x2457B, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller performInitialInstallation:]', symObjAddr: 0xF6, symBinAddr: 0x1000185FF, symSize: 0xB }
+  - { offset: 0x245B6, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller performFinalInstallationProgressBlock:error:]', symObjAddr: 0x101, symBinAddr: 0x10001860A, symSize: 0x3C3 }
+  - { offset: 0x247FE, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller performCleanup]', symObjAddr: 0x4C4, symBinAddr: 0x1000189CD, symSize: 0x6 }
+  - { offset: 0x2482A, size: 0x8, addend: 0x0, symName: '-[SUGuidedPackageInstaller .cxx_destruct]', symObjAddr: 0x4CA, symBinAddr: 0x1000189D3, symSize: 0x33 }
+  - { offset: 0x24E52, size: 0x8, addend: 0x0, symName: _SULogError, symObjAddr: 0x0, symBinAddr: 0x100018A06, symSize: 0xA1 }
+  - { offset: 0x24E8C, size: 0x8, addend: 0x0, symName: _SULogError, symObjAddr: 0x0, symBinAddr: 0x100018A06, symSize: 0xA1 }
+  - { offset: 0x24F05, size: 0x8, addend: 0x0, symName: _SULogErrors, symObjAddr: 0xA1, symBinAddr: 0x100018AA7, symSize: 0x352 }
+  - { offset: 0x252D0, size: 0x8, addend: 0x0, symName: '-[SUHost initWithBundle:]', symObjAddr: 0x0, symBinAddr: 0x10002CE9C, symSize: 0x237 }
+  - { offset: 0x25316, size: 0x8, addend: 0x0, symName: _SUHostObservableContext, symObjAddr: 0x28D8, symBinAddr: 0x10004C218, symSize: 0x0 }
+  - { offset: 0x25EDC, size: 0x8, addend: 0x0, symName: '-[SUHost initWithBundle:]', symObjAddr: 0x0, symBinAddr: 0x10002CE9C, symSize: 0x237 }
+  - { offset: 0x26082, size: 0x8, addend: 0x0, symName: '-[SUHost objectForInfoDictionaryKey:ofClass:]', symObjAddr: 0x1201, symBinAddr: 0x10002D806, symSize: 0x94 }
+  - { offset: 0x2610F, size: 0x8, addend: 0x0, symName: '-[SUHost dealloc]', symObjAddr: 0x237, symBinAddr: 0x100018DF9, symSize: 0x162 }
+  - { offset: 0x261BA, size: 0x8, addend: 0x0, symName: '-[SUHost observeValueForKeyPath:ofObject:change:context:]', symObjAddr: 0x570, symBinAddr: 0x100018F5B, symSize: 0xD0 }
+  - { offset: 0x262B9, size: 0x8, addend: 0x0, symName: '-[SUHost description]', symObjAddr: 0x640, symBinAddr: 0x10001902B, symSize: 0x74 }
+  - { offset: 0x26317, size: 0x8, addend: 0x0, symName: '-[SUHost bundlePath]', symObjAddr: 0x6B4, symBinAddr: 0x10002D0D3, symSize: 0x32 }
+  - { offset: 0x2635D, size: 0x8, addend: 0x0, symName: '-[SUHost name]', symObjAddr: 0x6E6, symBinAddr: 0x10002D105, symSize: 0x1E2 }
+  - { offset: 0x264FB, size: 0x8, addend: 0x0, symName: '-[SUHost _version]', symObjAddr: 0x91C, symBinAddr: 0x10002D2E7, symSize: 0x81 }
+  - { offset: 0x2658F, size: 0x8, addend: 0x0, symName: '-[SUHost version]', symObjAddr: 0x9D3, symBinAddr: 0x10002D368, symSize: 0x9A }
+  - { offset: 0x26649, size: 0x8, addend: 0x0, symName: '-[SUHost publicEDKey]', symObjAddr: 0xBF5, symBinAddr: 0x10002D402, symSize: 0x4E }
+  - { offset: 0x2667C, size: 0x8, addend: 0x0, symName: '-[SUHost publicDSAKey]', symObjAddr: 0xC43, symBinAddr: 0x10002D450, symSize: 0x147 }
+  - { offset: 0x2679F, size: 0x8, addend: 0x0, symName: '-[SUHost publicDSAKeyFileKey]', symObjAddr: 0xEBC, symBinAddr: 0x10002D6AC, symSize: 0x4E }
+  - { offset: 0x267D2, size: 0x8, addend: 0x0, symName: '-[SUHost hasUpdateSecurityPolicy]', symObjAddr: 0xD8A, symBinAddr: 0x10002D597, symSize: 0x51 }
+  - { offset: 0x2681F, size: 0x8, addend: 0x0, symName: '-[SUHost boolForInfoDictionaryKey:]', symObjAddr: 0xDF8, symBinAddr: 0x10002D5E8, symSize: 0x44 }
+  - { offset: 0x2687F, size: 0x8, addend: 0x0, symName: '-[SUHost boolNumberForInfoDictionaryKey:]', symObjAddr: 0x1295, symBinAddr: 0x10002D89A, symSize: 0x12F }
+  - { offset: 0x26948, size: 0x8, addend: 0x0, symName: '-[SUHost publicKeys]', symObjAddr: 0xE3C, symBinAddr: 0x10002D62C, symSize: 0x80 }
+  - { offset: 0x269AC, size: 0x8, addend: 0x0, symName: '-[SUHost objectForInfoDictionaryKey:ofClasses:]', symObjAddr: 0xF0A, symBinAddr: 0x10002D6FA, symSize: 0x10C }
+  - { offset: 0x26B15, size: 0x8, addend: 0x0, symName: _validateObject, symObjAddr: 0x1016, symBinAddr: 0x10001909F, symSize: 0x1EB }
+  - { offset: 0x26CBF, size: 0x8, addend: 0x0, symName: _convertObjectToBoolNumber, symObjAddr: 0x13C4, symBinAddr: 0x10001928A, symSize: 0x12B }
+  - { offset: 0x26DE2, size: 0x8, addend: 0x0, symName: '-[SUHost .cxx_destruct]', symObjAddr: 0x1E3C, symBinAddr: 0x1000193B5, symSize: 0x49 }
+  - { offset: 0x26EE9, size: 0x8, addend: 0x0, symName: '+[SUInstaller installSourcePathInUpdateFolder:forHost:isPackage:isGuided:]', symObjAddr: 0x0, symBinAddr: 0x1000193FE, symSize: 0x826 }
+  - { offset: 0x26F54, size: 0x8, addend: 0x0, symName: '+[SUInstaller installSourcePathInUpdateFolder:forHost:isPackage:isGuided:]', symObjAddr: 0x0, symBinAddr: 0x1000193FE, symSize: 0x826 }
+  - { offset: 0x276D7, size: 0x8, addend: 0x0, symName: '+[SUInstaller installSourcePathInUpdateFolder:forHost:isPackage:isGuided:].cold.1', symObjAddr: 0x1643, symBinAddr: 0x10002D9C9, symSize: 0x79 }
+  - { offset: 0x27709, size: 0x8, addend: 0x0, symName: '+[SUInstaller installSourcePathInUpdateFolder:forHost:isPackage:isGuided:].cold.2', symObjAddr: 0x16BC, symBinAddr: 0x10002DA42, symSize: 0x79 }
+  - { offset: 0x2773B, size: 0x8, addend: 0x0, symName: '+[SUInstaller installerForHost:expectedInstallationType:updateDirectory:connectionCodeSigningValidationSkipped:homeDirectory:userName:error:]', symObjAddr: 0x826, symBinAddr: 0x100019C24, symSize: 0xE1D }
+  - { offset: 0x28527, size: 0x8, addend: 0x0, symName: '-[SUSignatures initWithEd:dsa:]', symObjAddr: 0x0, symBinAddr: 0x10002DABB, symSize: 0x12A }
+  - { offset: 0x288C2, size: 0x8, addend: 0x0, symName: '-[SUSignatures initWithEd:dsa:]', symObjAddr: 0x0, symBinAddr: 0x10002DABB, symSize: 0x12A }
+  - { offset: 0x289F1, size: 0x8, addend: 0x0, symName: _decode, symObjAddr: 0x12A, symBinAddr: 0x10001AA41, symSize: 0xE0 }
+  - { offset: 0x28B02, size: 0x8, addend: 0x0, symName: '-[SUSignatures ed25519Signature]', symObjAddr: 0x20A, symBinAddr: 0x10002DBE5, symSize: 0x1D }
+  - { offset: 0x28B86, size: 0x8, addend: 0x0, symName: '-[SUSignatures initWithCoder:]', symObjAddr: 0x227, symBinAddr: 0x10001AB21, symSize: 0x1AD }
+  - { offset: 0x28DA1, size: 0x8, addend: 0x0, symName: '-[SUSignatures encodeWithCoder:]', symObjAddr: 0x3D4, symBinAddr: 0x10001ACCE, symSize: 0xDC }
+  - { offset: 0x28EA8, size: 0x8, addend: 0x0, symName: '+[SUSignatures supportsSecureCoding]', symObjAddr: 0x4B0, symBinAddr: 0x10001ADAA, symSize: 0xB }
+  - { offset: 0x28ED8, size: 0x8, addend: 0x0, symName: '-[SUSignatures dsaSignature]', symObjAddr: 0x4BB, symBinAddr: 0x10002DC02, symSize: 0x13 }
+  - { offset: 0x28EFC, size: 0x8, addend: 0x0, symName: '-[SUSignatures dsaSignatureStatus]', symObjAddr: 0x4CE, symBinAddr: 0x10002DC15, symSize: 0x15 }
+  - { offset: 0x28F20, size: 0x8, addend: 0x0, symName: '-[SUSignatures ed25519SignatureStatus]', symObjAddr: 0x4E3, symBinAddr: 0x10002DC2A, symSize: 0x15 }
+  - { offset: 0x28F44, size: 0x8, addend: 0x0, symName: '-[SUSignatures .cxx_destruct]', symObjAddr: 0x4F8, symBinAddr: 0x10001ADB5, symSize: 0x10 }
+  - { offset: 0x28F74, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys initWithEd:dsa:]', symObjAddr: 0x508, symBinAddr: 0x10002DC3F, symSize: 0x11C }
+  - { offset: 0x29098, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys dsaPubKeyStatus]', symObjAddr: 0x624, symBinAddr: 0x10002DD5B, symSize: 0x1C }
+  - { offset: 0x290B7, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys ed25519PubKey]', symObjAddr: 0x640, symBinAddr: 0x10002DD77, symSize: 0x1D }
+  - { offset: 0x290F5, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys hasAnyKeys]', symObjAddr: 0x65D, symBinAddr: 0x10002DD94, symSize: 0x22 }
+  - { offset: 0x29135, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys ed25519PubKeyStatus]', symObjAddr: 0x692, symBinAddr: 0x10002DDB6, symSize: 0x15 }
+  - { offset: 0x29159, size: 0x8, addend: 0x0, symName: '-[SUPublicKeys .cxx_destruct]', symObjAddr: 0x6A7, symBinAddr: 0x10001ADC5, symSize: 0x10 }
+  - { offset: 0x291C3, size: 0x8, addend: 0x0, symName: '+[SUFlatPackageUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001ADD5, symSize: 0xBF }
+  - { offset: 0x292D2, size: 0x8, addend: 0x0, symName: '+[SUFlatPackageUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001ADD5, symSize: 0xBF }
+  - { offset: 0x29381, size: 0x8, addend: 0x0, symName: '+[SUFlatPackageUnarchiver mustValidateBeforeExtraction]', symObjAddr: 0xBF, symBinAddr: 0x10001AE94, symSize: 0xB }
+  - { offset: 0x293B1, size: 0x8, addend: 0x0, symName: '-[SUFlatPackageUnarchiver initWithFlatPackagePath:extractionDirectory:expectingInstallationType:]', symObjAddr: 0xCA, symBinAddr: 0x10002DDCB, symSize: 0xF6 }
+  - { offset: 0x294C8, size: 0x8, addend: 0x0, symName: '-[SUFlatPackageUnarchiver needsVerifyBeforeExtractionKey]', symObjAddr: 0x1C0, symBinAddr: 0x10001AE9F, symSize: 0x8 }
+  - { offset: 0x294F8, size: 0x8, addend: 0x0, symName: '-[SUFlatPackageUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]', symObjAddr: 0x1C8, symBinAddr: 0x10001AEA7, symSize: 0x4A3 }
+  - { offset: 0x297A2, size: 0x8, addend: 0x0, symName: '-[SUFlatPackageUnarchiver description]', symObjAddr: 0x66B, symBinAddr: 0x10001B34A, symSize: 0x3A }
+  - { offset: 0x297E1, size: 0x8, addend: 0x0, symName: '-[SUFlatPackageUnarchiver .cxx_destruct]', symObjAddr: 0x6A5, symBinAddr: 0x10001B384, symSize: 0x33 }
+  - { offset: 0x29A39, size: 0x8, addend: 0x0, symName: _SULog, symObjAddr: 0x0, symBinAddr: 0x10001B3B7, symSize: 0x18A }
+  - { offset: 0x29A47, size: 0x8, addend: 0x0, symName: _SULog, symObjAddr: 0x0, symBinAddr: 0x10001B3B7, symSize: 0x18A }
+  - { offset: 0x29A69, size: 0x8, addend: 0x0, symName: _SULog.onceToken, symObjAddr: 0x1E50, symBinAddr: 0x10004C298, symSize: 0x0 }
+  - { offset: 0x29A7F, size: 0x8, addend: 0x0, symName: _SULog.logger, symObjAddr: 0x1E58, symBinAddr: 0x10004C2A0, symSize: 0x0 }
+  - { offset: 0x29E59, size: 0x8, addend: 0x0, symName: _SULog.cold.2, symObjAddr: 0x1CE, symBinAddr: 0x10002DED9, symSize: 0x5A }
+  - { offset: 0x29EB4, size: 0x8, addend: 0x0, symName: _SULog.cold.1, symObjAddr: 0x1B6, symBinAddr: 0x10002DEC1, symSize: 0x18 }
+  - { offset: 0x29EE1, size: 0x8, addend: 0x0, symName: ___SULog_block_invoke, symObjAddr: 0x18A, symBinAddr: 0x10001B541, symSize: 0x2C }
+  - { offset: 0x2A092, size: 0x8, addend: 0x0, symName: '+[SUPipedUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001B56D, symSize: 0x63 }
+  - { offset: 0x2A4AB, size: 0x8, addend: 0x0, symName: '+[SUPipedUnarchiver canUnarchivePath:]', symObjAddr: 0x0, symBinAddr: 0x10001B56D, symSize: 0x63 }
+  - { offset: 0x2A529, size: 0x8, addend: 0x0, symName: _argumentsConformingToTypeOfPath, symObjAddr: 0x63, symBinAddr: 0x10001B5D0, symSize: 0x3FE }
+  - { offset: 0x2A75E, size: 0x8, addend: 0x0, symName: '+[SUPipedUnarchiver mustValidateBeforeExtraction]', symObjAddr: 0x461, symBinAddr: 0x10001B9CE, symSize: 0x8 }
+  - { offset: 0x2A78E, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver initWithArchivePath:extractionDirectory:]', symObjAddr: 0x469, symBinAddr: 0x10002DF33, symSize: 0xC4 }
+  - { offset: 0x2A855, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver needsVerifyBeforeExtractionKey]', symObjAddr: 0x52D, symBinAddr: 0x10001B9D6, symSize: 0x4C }
+  - { offset: 0x2A8AD, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]', symObjAddr: 0x579, symBinAddr: 0x10001BA22, symSize: 0x169 }
+  - { offset: 0x2AA73, size: 0x8, addend: 0x0, symName: '___79-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]_block_invoke', symObjAddr: 0x6E2, symBinAddr: 0x10001BB8B, symSize: 0x458 }
+  - { offset: 0x2AB4E, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:].cold.2', symObjAddr: 0x172C, symBinAddr: 0x10002EAF0, symSize: 0x21 }
+  - { offset: 0x2AB65, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:].cold.1', symObjAddr: 0x170B, symBinAddr: 0x10002EACF, symSize: 0x21 }
+  - { offset: 0x2AB7C, size: 0x8, addend: 0x0, symName: '___79-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]_block_invoke', symObjAddr: 0x6E2, symBinAddr: 0x10001BB8B, symSize: 0x458 }
+  - { offset: 0x2AF7E, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver extractArchivePipingData:command:arguments:notifier:error:]', symObjAddr: 0xB3A, symBinAddr: 0x10002DFF7, symSize: 0xAD8 }
+  - { offset: 0x2AF88, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver extractArchivePipingData:command:arguments:notifier:error:]', symObjAddr: 0xB3A, symBinAddr: 0x10002DFF7, symSize: 0xAD8 }
+  - { offset: 0x2B7A6, size: 0x8, addend: 0x0, symName: '___79-[SUPipedUnarchiver unarchiveWithCompletionBlock:progressBlock:waitForCleanup:]_block_invoke.cold.1', symObjAddr: 0x174D, symBinAddr: 0x10002EB11, symSize: 0x23 }
+  - { offset: 0x2B7BD, size: 0x8, addend: 0x0, symName: ___copy_helper_block_e8_32s40s48s56b64b, symObjAddr: 0x1612, symBinAddr: 0x10001BFE3, symSize: 0x5D }
+  - { offset: 0x2B804, size: 0x8, addend: 0x0, symName: ___destroy_helper_block_e8_32s40s48s56s64s, symObjAddr: 0x166F, symBinAddr: 0x10001C040, symSize: 0x3A }
+  - { offset: 0x2B858, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver description]', symObjAddr: 0x16A9, symBinAddr: 0x10001C07A, symSize: 0x3A }
+  - { offset: 0x2B898, size: 0x8, addend: 0x0, symName: '-[SUPipedUnarchiver .cxx_destruct]', symObjAddr: 0x16E3, symBinAddr: 0x10001C0B4, symSize: 0x28 }
+  - { offset: 0x2BE28, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller initWithHost:bundlePath:installationPath:]', symObjAddr: 0x0, symBinAddr: 0x10002EB34, symSize: 0xEF }
+  - { offset: 0x2C6D8, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller initWithHost:bundlePath:installationPath:]', symObjAddr: 0x0, symBinAddr: 0x10002EB34, symSize: 0xEF }
+  - { offset: 0x2C7EF, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller _performInitialInstallationWithFileManager:oldBundleURL:newBundleURL:performGatekeeperScan:progressBlock:]', symObjAddr: 0xEF, symBinAddr: 0x10002EC23, symSize: 0x556 }
+  - { offset: 0x2CD2A, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller startInstallationToURL:fromUpdateAtURL:withHost:progressBlock:error:]', symObjAddr: 0x645, symBinAddr: 0x10002F179, symSize: 0xF46 }
+  - { offset: 0x2D523, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller performInitialInstallation:]', symObjAddr: 0x158B, symBinAddr: 0x10001C0DC, symSize: 0x537 }
+  - { offset: 0x2D8AC, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller performFinalInstallationProgressBlock:error:]', symObjAddr: 0x1AC2, symBinAddr: 0x1000300BF, symSize: 0xB8 }
+  - { offset: 0x2D988, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller performCleanup]', symObjAddr: 0x1B7A, symBinAddr: 0x10001C613, symSize: 0x4C }
+  - { offset: 0x2D9D4, size: 0x8, addend: 0x0, symName: '-[SUPlainInstaller .cxx_destruct]', symObjAddr: 0x1BC6, symBinAddr: 0x10001C65F, symSize: 0x49 }
+  - { offset: 0x2DB9B, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator init]', symObjAddr: 0x0, symBinAddr: 0x10001C6A8, symSize: 0x2F }
+  - { offset: 0x2DBA8, size: 0x8, addend: 0x0, symName: '+[SUStandardVersionComparator defaultComparator]', symObjAddr: 0x2F, symBinAddr: 0x10001C6D7, symSize: 0x35 }
+  - { offset: 0x2DBD2, size: 0x8, addend: 0x0, symName: _defaultComparator.defaultComparator, symObjAddr: 0x53E8, symBinAddr: 0x10004C2A8, symSize: 0x0 }
+  - { offset: 0x2DBE8, size: 0x8, addend: 0x0, symName: _defaultComparator.onceToken, symObjAddr: 0x53F0, symBinAddr: 0x10004C2B0, symSize: 0x0 }
+  - { offset: 0x2DE80, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator init]', symObjAddr: 0x0, symBinAddr: 0x10001C6A8, symSize: 0x2F }
+  - { offset: 0x2DF4C, size: 0x8, addend: 0x0, symName: '+[SUStandardVersionComparator defaultComparator].cold.1', symObjAddr: 0xAFA, symBinAddr: 0x100030A95, symSize: 0x18 }
+  - { offset: 0x2DF79, size: 0x8, addend: 0x0, symName: '___48+[SUStandardVersionComparator defaultComparator]_block_invoke', symObjAddr: 0x64, symBinAddr: 0x10001C70C, symSize: 0x25 }
+  - { offset: 0x2DFAA, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator typeOfCharacter:]', symObjAddr: 0x89, symBinAddr: 0x100030177, symSize: 0x18A }
+  - { offset: 0x2E112, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator splitVersionString:]', symObjAddr: 0x27B, symBinAddr: 0x100030301, symSize: 0x253 }
+  - { offset: 0x2E356, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator countOfNumberAndPeriodStartingParts:]', symObjAddr: 0x4CE, symBinAddr: 0x100030554, symSize: 0x171 }
+  - { offset: 0x2E45E, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator addNumberAndPeriodPartsToParts:toNumberAndPeriodPartsCount:fromParts:fromNumberAndPeriodPartsCount:]', symObjAddr: 0x63F, symBinAddr: 0x10001C731, symSize: 0xEB }
+  - { offset: 0x2E571, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator balanceVersionPartsA:partsB:]', symObjAddr: 0x72A, symBinAddr: 0x1000306C5, symSize: 0x8E }
+  - { offset: 0x2E57B, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator addNumberAndPeriodPartsToParts:toNumberAndPeriodPartsCount:fromParts:fromNumberAndPeriodPartsCount:].cold.1', symObjAddr: 0xB12, symBinAddr: 0x100030AAD, symSize: 0x23 }
+  - { offset: 0x2E592, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator balanceVersionPartsA:partsB:]', symObjAddr: 0x72A, symBinAddr: 0x1000306C5, symSize: 0x8E }
+  - { offset: 0x2E6A7, size: 0x8, addend: 0x0, symName: '-[SUStandardVersionComparator compareVersion:toVersion:]', symObjAddr: 0x7B8, symBinAddr: 0x100030753, symSize: 0x342 }
+  - { offset: 0x2EBC4, size: 0x8, addend: 0x0, symName: '+[SUUnarchiver unarchiverForPath:extractionDirectory:updatingHostBundlePath:decryptionPassword:expectingInstallationType:]', symObjAddr: 0x0, symBinAddr: 0x10001C81C, symSize: 0x1AB }
+  - { offset: 0x2EC09, size: 0x8, addend: 0x0, symName: '+[SUUnarchiver unarchiverForPath:extractionDirectory:updatingHostBundlePath:decryptionPassword:expectingInstallationType:]', symObjAddr: 0x0, symBinAddr: 0x10001C81C, symSize: 0x1AB }
+  - { offset: 0x2ED77, size: 0x8, addend: 0x0, symName: '+[SUUnarchiver unarchiverForPath:extractionDirectory:updatingHostBundlePath:decryptionPassword:expectingInstallationType:].cold.1', symObjAddr: 0x1AB, symBinAddr: 0x100030AD0, symSize: 0x21 }
+  - { offset: 0x2ED81, size: 0x8, addend: 0x0, symName: '+[SUUnarchiver unarchiverForPath:extractionDirectory:updatingHostBundlePath:decryptionPassword:expectingInstallationType:].cold.1', symObjAddr: 0x1AB, symBinAddr: 0x100030AD0, symSize: 0x21 }
+  - { offset: 0x2EE17, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier initWithCompletionBlock:progressBlock:]', symObjAddr: 0x0, symBinAddr: 0x10001C9C7, symSize: 0x91 }
+  - { offset: 0x2F119, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier initWithCompletionBlock:progressBlock:]', symObjAddr: 0x0, symBinAddr: 0x10001C9C7, symSize: 0x91 }
+  - { offset: 0x2F1CD, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier initWithCompletionBlock:progressBlock:].cold.2', symObjAddr: 0x361, symBinAddr: 0x100030CEA, symSize: 0x5D }
+  - { offset: 0x2F210, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier initWithCompletionBlock:progressBlock:].cold.1', symObjAddr: 0x340, symBinAddr: 0x100030CC9, symSize: 0x21 }
+  - { offset: 0x2F227, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier notifySuccess]', symObjAddr: 0x91, symBinAddr: 0x100030AF1, symSize: 0x50 }
+  - { offset: 0x2F2EF, size: 0x8, addend: 0x0, symName: '___37-[SUUnarchiverNotifier notifySuccess]_block_invoke', symObjAddr: 0xE1, symBinAddr: 0x10001CA58, symSize: 0x15 }
+  - { offset: 0x2F33C, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier notifyFailureWithError:]', symObjAddr: 0x114, symBinAddr: 0x100030B41, symSize: 0x12C }
+  - { offset: 0x2F437, size: 0x8, addend: 0x0, symName: '___47-[SUUnarchiverNotifier notifyFailureWithError:]_block_invoke', symObjAddr: 0x240, symBinAddr: 0x10001CA6D, symSize: 0x17 }
+  - { offset: 0x2F48D, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier notifyProgress:]', symObjAddr: 0x2A1, symBinAddr: 0x100030C6D, symSize: 0x5C }
+  - { offset: 0x2F4D6, size: 0x8, addend: 0x0, symName: '___39-[SUUnarchiverNotifier notifyProgress:]_block_invoke', symObjAddr: 0x2FD, symBinAddr: 0x10001CA84, symSize: 0x1B }
+  - { offset: 0x2F52C, size: 0x8, addend: 0x0, symName: '-[SUUnarchiverNotifier .cxx_destruct]', symObjAddr: 0x318, symBinAddr: 0x10001CA9F, symSize: 0x28 }
+  - { offset: 0x2F715, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator initWithDownloadPath:signatures:host:verifierInformation:]', symObjAddr: 0x0, symBinAddr: 0x100030D47, symSize: 0xF9 }
+  - { offset: 0x300CA, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator initWithDownloadPath:signatures:host:verifierInformation:]', symObjAddr: 0x0, symBinAddr: 0x100030D47, symSize: 0xF9 }
+  - { offset: 0x30235, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator validateHostHasPublicKeys:]', symObjAddr: 0xF9, symBinAddr: 0x100030E40, symSize: 0x123 }
+  - { offset: 0x302B3, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator validateDownloadPathWithFallbackOnCodeSigning:error:]', symObjAddr: 0x21C, symBinAddr: 0x100030F63, symSize: 0x369 }
+  - { offset: 0x305BC, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator validateWithUpdateDirectory:error:]', symObjAddr: 0x585, symBinAddr: 0x1000312CC, symSize: 0x730 }
+  - { offset: 0x30A95, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator getHostIsCodeSigned:updateIsCodeSigned:hostHasAnyDSAKey:updateHasAnyDSAKey:migratesDSAKeys:hostPublicKeys:updatePublicKeys:hostBundleURL:updateBundleURL:]', symObjAddr: 0x168C, symBinAddr: 0x1000323D3, symSize: 0x14E }
+  - { offset: 0x30C33, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator passesBasicUpdatePolicyWithHostIsCodeSigned:updateIsCodeSigned:hostHasAnyDSAKey:updateHasAnyDSAKey:error:]', symObjAddr: 0x17DA, symBinAddr: 0x100032521, symSize: 0x1A4 }
+  - { offset: 0x30CDC, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator validateUpdateForHost:downloadedToPath:newBundleURL:signatures:error:]', symObjAddr: 0xCB5, symBinAddr: 0x1000319FC, symSize: 0x9D7 }
+  - { offset: 0x3128F, size: 0x8, addend: 0x0, symName: '-[SUUpdateValidator .cxx_destruct]', symObjAddr: 0x197E, symBinAddr: 0x10001CAC7, symSize: 0x3E }
+...

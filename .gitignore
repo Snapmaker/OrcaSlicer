@@ -68,3 +68,6 @@ CLAUDE.md
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Sparkle EdDSA private seed — never commit
+docs/sparkle/secrets/

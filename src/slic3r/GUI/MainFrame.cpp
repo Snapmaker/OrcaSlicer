@@ -44,6 +44,9 @@
 #include "WebViewDialog.hpp"
 #include "../Utils/Process.hpp"
 #include "../Utils/GatewayService.hpp"
+#ifdef __APPLE__
+#include "../Utils/SparkleUpdater.hpp"
+#endif
 #include "format.hpp"
 // BBS
 #include "PartPlate.hpp"
@@ -2515,7 +2518,12 @@ static wxMenu* generate_help_menu()
     append_menu_item(
         helpMenu, wxID_ANY, _L("Check for Update"), _L("Check for Update"),
         [](wxCommandEvent&) {
+#ifdef __APPLE__
+            // macOS: Sparkle only (R1). Win/Linux keep the existing HTTP updater for now.
+            Slic3r::GUI::sparkle_check_for_updates(/*user_initiated=*/true);
+#else
             wxGetApp().request_version_from_config(true, UPDATE_BUSER);
+#endif
         }, "", nullptr, []() {
             return true;
         });

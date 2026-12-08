@@ -1,0 +1,13 @@
+<!-- Paste into MacOSXBundleInfo.plist.in during Sparkle integration -->
+<key>SUFeedURL</key>
+<string>https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/appcast.xml</string>
+<key>SUPublicEDKey</key>
+<string>taWwL7dB1fnzkdYO0dc9b/+BMn+X7CsEuul8dOakz9Q=</string>
+<key>SUEnableAutomaticChecks</key>
+<true/>
+<key>SUScheduledCheckInterval</key>
+<integer>86400</integer>
+<!-- Optional hardening later:
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUShowReleaseNotes</key><true/>
+-->

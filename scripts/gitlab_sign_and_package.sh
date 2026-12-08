@@ -131,6 +131,10 @@ codesign_item() {
     fi
 }
 
+# Inside-out framework signing (official Sparkle.framework XPC/Updater/Autoupdate).
+# shellcheck source=macos_sign_framework_bundle.sh
+source "$SCRIPT_DIR/macos_sign_framework_bundle.sh"
+
 # ============================================
 # Locate the app
 # ============================================
@@ -378,11 +382,10 @@ codesign --remove-signature "$FINAL_APP" 2>/dev/null || true
 # 2.2 Sign frameworks and dylibs with the runtime option
 echo "2.2 Signing frameworks and dylibs (runtime)..."
 if [ -d "$APP_FRAMEWORKS_DIR" ]; then
-    # Sign all .framework bundles
+    # Sign all .framework bundles (Sparkle nested components first)
     for framework in "$APP_FRAMEWORKS_DIR"/*.framework; do
         if [ -d "$framework" ]; then
-            echo "  - Signing: $(basename "$framework")"
-            codesign_item "$framework"
+            sign_framework_bundle "$framework"
         fi
     done
 

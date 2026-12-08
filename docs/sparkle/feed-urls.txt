@@ -1,0 +1,11 @@
+EN:
+  repo:  docs/sparkle/en/appcast.xml
+  host:  https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/appcast.xml
+  zip:   https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/Snapmaker_Orca_2.6.6_arm64.zip
+
+CN:
+  repo:  docs/sparkle/cn/appcast.xml
+  host:  https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/appcast.xml
+  zip:   https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/Snapmaker_Orca_2.6.6_arm64.zip
+
+See UPGRADE_PACKAGE_RUNBOOK.md for the full release process archive.

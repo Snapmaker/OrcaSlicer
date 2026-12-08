@@ -139,6 +139,9 @@
 #include "WebDownPluginDlg.hpp"
 #include "WebGuideDialog.hpp"
 #include "ReleaseNote.hpp"
+#ifdef __APPLE__
+#include "slic3r/Utils/SparkleUpdater.hpp"
+#endif
 #include "PrivacyUpdateDialog.hpp"
 #include "ModelMall.hpp"
 #include "HintNotification.hpp"
@@ -1204,7 +1207,13 @@ void GUI_App::post_init()
             std::string network_ver = Slic3r::NetworkAgent::get_version();
             bool        sys_preset  = app_config->get("sync_system_preset") == "true";
             this->preset_updater->sync(http_url, language, network_ver, sys_preset ? preset_bundle : nullptr);
+#ifdef __APPLE__
+            // macOS software updates go through official Sparkle only (R1: no HTTP fallback).
+            Slic3r::GUI::sparkle_updater_init();
+            Slic3r::GUI::sparkle_check_for_updates(/*user_initiated=*/false);
+#else
             this->request_version_from_config(false, false);
+#endif
 
         });
     }

@@ -675,6 +675,8 @@ if (APPLE)
     list(APPEND SLIC3R_GUI_SOURCES
             Utils/MacUninstallWatcher.cpp
             Utils/MacUninstallWatcher.hpp
+            Utils/SparkleUpdater.mm
+            Utils/SparkleUpdater.hpp
             Utils/RetinaHelperImpl.mm
             Utils/MacDarkMode.mm
             GUI/RemovableDriveManagerMM.mm
@@ -687,6 +689,11 @@ if (APPLE)
             GUI/wxMediaCtrl2.h
         )
     FIND_LIBRARY(DISKARBITRATION_LIBRARY DiskArbitration)
+    set(SPARKLE_ROOT "${CMAKE_SOURCE_DIR}/deps/Sparkle" CACHE PATH "Official prebuilt Sparkle root")
+    set(SPARKLE_FRAMEWORK "${SPARKLE_ROOT}/Sparkle.framework")
+    if (NOT EXISTS "${SPARKLE_FRAMEWORK}")
+        message(FATAL_ERROR "Official Sparkle.framework not found at ${SPARKLE_FRAMEWORK}. See deps/Sparkle/README.md")
+    endif ()
 else ()
     list(APPEND SLIC3R_GUI_SOURCES
             GUI/wxMediaCtrl2.cpp
@@ -859,6 +866,10 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
 elseif (APPLE)
     target_link_libraries(libslic3r_gui ${DISKARBITRATION_LIBRARY} "-framework Security")
+    if (DEFINED SPARKLE_ROOT)
+        # Compile against the official prebuilt headers; the executable links the framework.
+        target_compile_options(libslic3r_gui PRIVATE "-F${SPARKLE_ROOT}")
+    endif ()
 endif()
 
 if (SLIC3R_STATIC)

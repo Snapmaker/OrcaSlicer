@@ -171,5 +171,15 @@
 			</dict>
 		</dict>
 	</dict>
+	<!-- Sparkle soft-upgrade (official prebuilt framework). Default feed is EN;
+	     runtime selects CN via SPUUpdaterDelegate when AppConfig region is CN. -->
+	<key>SUFeedURL</key>
+	<string>https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>taWwL7dB1fnzkdYO0dc9b/+BMn+X7CsEuul8dOakz9Q=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>

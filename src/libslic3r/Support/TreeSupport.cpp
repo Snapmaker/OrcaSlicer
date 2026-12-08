@@ -2748,14 +2748,15 @@ void TreeSupport::draw_circles()
                 }
                 if (!on_buildplate_only && !base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
                     const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
-                    coordf_t interface_start_z = support_bottom_z;
-                    size_t remaining_layers = bottom_interface_layers;
-                    for (size_t previous = layer_nr; previous > 0 && remaining_layers > 1;) {
-                        const LayerHeightData &layer = m_ts_data->layer_heights[--previous];
-                        if (layer.height > EPSILON) {
-                            interface_start_z = layer.print_z - layer.height;
-                            --remaining_layers;
-                        }
+                    coordf_t       contact_z_cutoff = bottom_interface_layers == 0 ? support_bottom_z :
+                                                                                     -std::numeric_limits<coordf_t>::infinity();
+                    size_t         remaining_layers = bottom_interface_layers;
+                    // A surface has already used up its interface layers only if the
+                    // Nth preceding support layer could start at or above its contact Z.
+                    for (size_t previous = layer_nr; previous > 0 && remaining_layers > 0;) {
+                        const LayerHeightData& layer = m_ts_data->layer_heights[--previous];
+                        if (layer.height > EPSILON && --remaining_layers == 0)
+                            contact_z_cutoff = layer.print_z - layer.height;
                     }
 
                     // Classify each footprint against the highest model surface beneath it.
@@ -2767,7 +2768,7 @@ void TreeSupport::draw_circles()
                         if (model_layer->print_z > ts_layer->print_z + EPSILON)
                             continue;
                         const coordf_t contact_z = model_layer->print_z + bottom_gap;
-                        if (contact_z <= interface_start_z - EPSILON)
+                        if (contact_z <= contact_z_cutoff + EPSILON)
                             break;
 
                         ExPolygons footprint = intersection_ex(base_areas, model_layer->lslices);

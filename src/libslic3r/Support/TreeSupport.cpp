@@ -1570,17 +1570,18 @@ static void make_perimeter_and_infill(ExtrusionEntitiesPtr& dst, const ExPolygon
     }
 }
 
+static coordf_t resolve_tree_support_width(coordf_t width, coordf_t nozzle_diameter)
+{
+    return width > 0. ? width : Flow::auto_extrusion_width(FlowRole::frSupportMaterial, float(nozzle_diameter));
+}
+
 void TreeSupport::generate_toolpaths()
 {
     const PrintObjectConfig &object_config = m_object->config();
-    coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
-    coordf_t nozzle_diameter = m_print_config->nozzle_diameter.get_at(object_config.support_filament - 1);
+    const coordf_t nozzle_diameter = m_print_config->nozzle_diameter.get_at(object_config.support_filament - 1);
+    const coordf_t support_extrusion_width = resolve_tree_support_width(m_support_params.support_extrusion_width, nozzle_diameter);
     coordf_t layer_height = object_config.layer_height.value;
     const size_t wall_count = tree_support_effective_wall_count(m_support_params.support_style, object_config.tree_support_wall_count.value);
-
-    // Check if set to zero, use default if so.
-    if (support_extrusion_width <= 0.0)
-        support_extrusion_width = Flow::auto_extrusion_width(FlowRole::frSupportMaterial, (float)nozzle_diameter);
 
     // coconut: use same intensity settings as SupportMaterial.cpp
     auto m_support_material_interface_flow = support_material_interface_flow(m_object, float(m_slicing_params.layer_height));
@@ -2437,12 +2438,17 @@ void TreeSupport::draw_circles()
     // generate areas
     const coordf_t layer_height = config.layer_height.value;
     const size_t   top_interface_layers = config.support_interface_top_layers.value;
-    const size_t   bottom_interface_layers = config.support_interface_bottom_layers.value < 0 ? top_interface_layers : config.support_interface_bottom_layers.value;
+    // Bed-only branches can extend over the model and still need bottom clearance.
+    const int configured_bottom_interface_layers = config.support_interface_bottom_layers.value;
+    const size_t bottom_interface_layers = on_buildplate_only ? 0 :
+        (configured_bottom_interface_layers < 0 ? top_interface_layers : configured_bottom_interface_layers);
     const double nozzle_diameter = m_object->print()->config().nozzle_diameter.get_at(0);
     const coordf_t line_width = config.get_abs_value("support_line_width", nozzle_diameter);
     const coordf_t line_width_scaled           = scale_(line_width);
     const bool with_lightning_infill = m_support_params.base_fill_pattern == ipLightning;
     coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
+    const coordf_t support_nozzle_diameter = m_print_config->nozzle_diameter.get_at(config.support_filament - 1);
+    const coordf_t clearance_extrusion_width = resolve_tree_support_width(support_extrusion_width, support_nozzle_diameter);
     // Align with BambuStudio: no-raft tree first-layer expansion is driven by
     // raft_first_layer_expansion (the same key as the raft path), so first-layer
     // expansion works independently of whether a raft is generated.
@@ -2747,8 +2753,18 @@ void TreeSupport::draw_circles()
                     base_areas = std::move(base_areas_simplified);
                 }
                 ExPolygons bottom_clearance_areas;
-                if (!on_buildplate_only && !base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
+                if (!base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
                     const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
+                    coordf_t clearance_padding = 0.;
+                    if (on_buildplate_only) {
+                        const bool base_on_bed = layer_nr == 0 && m_raft_layers == 0;
+                        const Flow flow = base_on_bed ? print->brim_flow() :
+                            Flow(clearance_extrusion_width, ts_layer->height, support_nozzle_diameter);
+                        // Fill links can follow the area boundary. Hollow branches have an inset perimeter.
+                        const coord_t inset_spacing = base_on_bed || with_infill ? 0 : flow.scaled_spacing();
+                        // Include the XY rounding of exported toolpaths.
+                        clearance_padding = 0.5 * (flow.scaled_width() - inset_spacing) + scale_(0.001);
+                    }
                     coordf_t       contact_z_cutoff = bottom_interface_layers == 0 ? support_bottom_z :
                                                                                      -std::numeric_limits<coordf_t>::infinity();
                     size_t         remaining_layers = bottom_interface_layers;
@@ -2771,7 +2787,10 @@ void TreeSupport::draw_circles()
                         if (contact_z <= contact_z_cutoff + EPSILON)
                             break;
 
-                        ExPolygons footprint = intersection_ex(base_areas, model_layer->lslices);
+                        // Round joins keep the clearance padding bounded at sharp model corners.
+                        ExPolygons footprint = clearance_padding > 0. ?
+                            intersection_ex(base_areas, offset_ex(model_layer->lslices, clearance_padding, jtRound, SCALED_EPSILON)) :
+                            intersection_ex(base_areas, model_layer->lslices);
                         if (!classified.empty())
                             footprint = diff_ex(footprint, classified);
                         if (footprint.empty())

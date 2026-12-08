@@ -19493,6 +19493,9 @@ bool Plater::preview_zip_archive(const boost::filesystem::path& archive_path)
             archive_path_string = archive_path_string.substr(0, archive_path_string.size() - 4);
             fs::path archive_dir(wxStandardPaths::Get().GetTempDir().utf8_str().data());
 
+            // Only used on macOS / Linux, where there is no local code page to fall back to
+            const std::string legacy_charset = Slic3r::legacy_charset_for_language(into_u8(wxGetApp().current_language_code()));
+
             for (auto& path_w_size : selected_paths) {
                 const fs::path& path = path_w_size.first;
                 size_t size = path_w_size.second;
@@ -19501,16 +19504,8 @@ bool Plater::preview_zip_archive(const boost::filesystem::path& archive_path)
                     if (mz_zip_reader_file_stat(&archive, i, &stat)) {
                         if (size != stat.m_uncomp_size) // size must fit
                             continue;
-                        wxString wname = boost::nowide::widen(stat.m_filename);
-                        std::string name = into_u8(wname);
+                        std::string name = Slic3r::decode_archive_entry_path(&archive, stat, legacy_charset);
                         fs::path archive_path(name);
-
-                        std::string extra(1024, 0);
-                        size_t extra_size = mz_zip_reader_get_filename_from_extra(&archive, i, extra.data(), extra.size());
-                        if (extra_size > 0) {
-                            archive_path = fs::path(extra.substr(0, extra_size));
-                            name = archive_path.string();
-                        }
 
                         if (archive_path.empty())
                             continue;

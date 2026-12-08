@@ -11,6 +11,14 @@ bool open_zip_writer(mz_zip_archive *zip, const std::string &fname_utf8);
 bool close_zip_reader(mz_zip_archive *zip);
 bool close_zip_writer(mz_zip_archive *zip);
 
+// Character set of legacy (not UTF-8) entry names for systems without a local code page, chosen by the
+// UI language ("zh_CN", "zh_TW", "ja_JP", "ko_KR", ...). Empty means: do not guess.
+std::string legacy_charset_for_language(const std::string &language_code);
+
+// Decodes a zip entry name into (always valid) UTF-8. legacy_charset is only used on macOS / Linux.
+std::string decode_archive_entry_path(mz_zip_archive *zip, const mz_zip_archive_file_stat &stat,
+                                      const std::string &legacy_charset = std::string());
+
 class MZ_Archive {
 public:
     mz_zip_archive arch;

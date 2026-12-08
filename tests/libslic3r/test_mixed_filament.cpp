@@ -7084,7 +7084,9 @@ TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament]
     REQUIRE(side_facets > 0);
     REQUIRE(volume->mmu_segmentation_facets.set(selector));
 
-    DynamicPrintConfig config = mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id));
+    DynamicPrintConfig config;
+    // Create the options from their definitions so enum lists can be serialized during export.
+    config.apply(mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id)));
     config.set("dithering_local_z_mode", true);
     config.set("exclude_object", true);
     config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value = gcfKlipper;

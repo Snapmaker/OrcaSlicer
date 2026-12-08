@@ -579,6 +579,53 @@ TEST_CASE("A mixed patch that ends does not disturb the stack of the patches tha
     CHECK_THAT(cursor, Catch::Matchers::WithinAbs(1., .0011));
 }
 
+TEST_CASE("A flat face narrower than the nozzle does not square off the stack of a mixed filament", "[LocalZ][LocalZPlan][Remediation]")
+{
+    LocalZTestSettings settings;
+    // Tops and heights of the passes of a mixed cube. A lip on its side ends in a flat face at Z = 1 while the cube
+    // continues, the way a small horizontal triangle of a finely tessellated surface does.
+    using Stack               = std::vector<std::pair<double, double>>;
+    const auto stack_with_lip = [](const double lip_width) {
+        Model model;
+        auto* object = add_mixed_cube(model, 3.);
+        if (lip_width > 0.) {
+            auto lip = make_cube(lip_width, 6., 1.);
+            lip.translate(10.f, 2.f, 0.f);
+            object->add_volume(lip);
+        }
+        Print print;
+        print.set_status_silent();
+        print.apply(model, local_z_config());
+        auto* print_object = print.get_object(0);
+        print_object->slice();
+        Stack stack;
+        for (const SubLayerPlan& plan : print_object->local_z_sublayer_plan())
+            if (plan.split_interval)
+                stack.emplace_back(plan.z_hi, plan.flow_height);
+        return stack;
+    };
+    const auto ends_at = [](const Stack& stack, const double z) {
+        return std::any_of(stack.begin(), stack.end(), [z](const auto& pass) { return std::abs(pass.first - z) < 1e-6; });
+    };
+
+    const Stack alone = stack_with_lip(0.);
+    REQUIRE(alone.size() > 10);
+    // The cadence of the cube alone does not happen to stop at the top of the lip.
+    REQUIRE_FALSE(ends_at(alone, 1.));
+
+    // A lip narrower than the 0.4 mm nozzle leaves the stack as it is.
+    const Stack narrow = stack_with_lip(.2);
+    REQUIRE(narrow.size() == alone.size());
+    for (size_t i = 0; i < alone.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(narrow[i].first, Catch::Matchers::WithinAbs(alone[i].first, 1e-6));
+        CHECK_THAT(narrow[i].second, Catch::Matchers::WithinAbs(alone[i].second, 1e-6));
+    }
+
+    // A shelf that can be printed flat still closes the stack at its top.
+    CHECK(ends_at(stack_with_lip(1.), 1.));
+}
+
 TEST_CASE("A sloping paint boundary keeps the gradient cadence on the opposite wall", "[LocalZ][Remediation][Gradient][GCode]")
 {
     LocalZTestSettings settings;
@@ -644,9 +691,11 @@ TEST_CASE("Transformed parts of a gradient share the sliced filament at the same
     print.apply(model, local_z_config(true));
     auto* printed = print.get_object(0);
     printed->slice();
-    const auto tall          = Point::new_scale(5., 5.) - printed->center_offset();
-    const auto short_part    = Point::new_scale(22., 2.) - printed->center_offset();
-    size_t     shared_passes = 0;
+    // Point, not auto: the difference of two points is an Eigen expression that refers to its operands, and the
+    // scaled point is a temporary.
+    const Point tall          = Point::new_scale(5., 5.) - printed->center_offset();
+    const Point short_part    = Point::new_scale(22., 2.) - printed->center_offset();
+    size_t      shared_passes = 0;
     for (const auto& pass : printed->local_z_sublayer_plan()) {
         if (!pass.split_interval || pass.z_lo < .8 || pass.z_hi > 1.4)
             continue;

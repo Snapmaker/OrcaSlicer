@@ -1826,6 +1826,16 @@ static void build_local_z_plan(PrintObject&                                print
     // that layer on their own, while the rest of the row keeps its cadence. No value: the whole row is closed there,
     // because nothing of it continues, a ledge cuts into an island that does, or the row cannot be closed island
     // by island (a gradient, or a row made of several zones).
+    //
+    // A flat face is a ledge only where the row gives up a strip at least as wide as the narrowest nozzle under
+    // it. A finely tessellated organic surface has horizontal triangles a few hundredths of a millimetre across
+    // on most layers. They are no shelf that could be printed flat, and closing the whole row for them would
+    // stretch its passes on every such layer.
+    double narrowest_nozzle = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < num_physical; ++i)
+        narrowest_nozzle = std::min(narrowest_nozzle, print_cfg.nozzle_diameter.get_at(i));
+    const float min_ledge_half_width = float(scale_(0.5 * narrowest_nozzle));
+
     std::optional<std::vector<Polygons>>                           horizontal_interfaces;
     std::map<std::pair<size_t, size_t>, std::optional<ExPolygons>> row_endings;
     auto row_ending_islands = [&](size_t row, size_t layer) -> const std::optional<ExPolygons>& {
@@ -1856,8 +1866,10 @@ static void build_local_z_plan(PrintObject&                                print
 
             if (!horizontal_interfaces)
                 horizontal_interfaces = local_z_horizontal_interfaces(print_object, throw_on_cancel);
-            const Polygons&  faces  = (*horizontal_interfaces)[layer];
-            const ExPolygons ledges = faces.empty() ? ExPolygons() : intersection_ex(diff_ex(here[c], above[c]), faces);
+            const Polygons& faces  = (*horizontal_interfaces)[layer];
+            ExPolygons      ledges = faces.empty() ? ExPolygons() : intersection_ex(diff_ex(here[c], above[c]), faces);
+            if (!ledges.empty())
+                ledges = opening_ex(ledges, min_ledge_half_width);
             if (!by_island && !ledges.empty())
                 return ending;
 

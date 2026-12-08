@@ -2756,7 +2756,7 @@ void TreeSupport::draw_circles()
                 if (!base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
                     const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
                     coordf_t clearance_padding = 0.;
-                    if (on_buildplate_only) {
+                    if (bottom_gap > 0.) {
                         const bool base_on_bed = layer_nr == 0 && m_raft_layers == 0;
                         const Flow flow = base_on_bed ? print->brim_flow() :
                             Flow(clearance_extrusion_width, ts_layer->height, support_nozzle_diameter);
@@ -2787,8 +2787,10 @@ void TreeSupport::draw_circles()
                         if (contact_z <= contact_z_cutoff + EPSILON)
                             break;
 
-                        // Round joins keep the clearance padding bounded at sharp model corners.
-                        ExPolygons footprint = clearance_padding > 0. ?
+                        // Allow for bead width only inside the gap. Printable bottom
+                        // interfaces follow the actual footprint of the model surface.
+                        const bool in_bottom_gap = contact_z > support_bottom_z + EPSILON;
+                        ExPolygons footprint = in_bottom_gap && clearance_padding > 0. ?
                             intersection_ex(base_areas, offset_ex(model_layer->lslices, clearance_padding, jtRound, SCALED_EPSILON)) :
                             intersection_ex(base_areas, model_layer->lslices);
                         if (!classified.empty())
@@ -2796,7 +2798,7 @@ void TreeSupport::draw_circles()
                         if (footprint.empty())
                             continue;
                         append(classified, footprint);
-                        if (contact_z > support_bottom_z + EPSILON)
+                        if (in_bottom_gap)
                             append(bottom_clearance_areas, std::move(footprint));
                         else if (bottom_interface_layers > 0)
                             append(floor_areas, std::move(footprint));

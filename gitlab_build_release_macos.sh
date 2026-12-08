@@ -512,6 +512,12 @@ function build_slicer() {
         resources_path=$(readlink "./Snapmaker Orca.app/Contents/Resources")
         rm "./Snapmaker Orca.app/Contents/Resources"
         cp -R "$resources_path" "./Snapmaker Orca.app/Contents/Resources"
+        # The CLI helper app is staged with resources but belongs in Contents/Helpers.
+        if [ -d "./Snapmaker Orca.app/Contents/Resources/SnapmakerControl.app" ]; then
+            mkdir -p "./Snapmaker Orca.app/Contents/Helpers"
+            rm -rf "./Snapmaker Orca.app/Contents/Helpers/SnapmakerControl.app"
+            mv "./Snapmaker Orca.app/Contents/Resources/SnapmakerControl.app" "./Snapmaker Orca.app/Contents/Helpers/SnapmakerControl.app"
+        fi
         # delete .DS_Store file
         find "./Snapmaker Orca.app/" -name '.DS_Store' -delete
 

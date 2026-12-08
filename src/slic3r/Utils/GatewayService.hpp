@@ -198,6 +198,10 @@ private:
     std::string             websocket_error_;
     std::uint16_t           stale_owner_port_{0};
     std::uint32_t           stale_owner_failures_{0};
+    std::uint32_t           starting_owner_timeouts_{0};
+    std::optional<std::uint64_t> starting_owner_pid_;
+    std::uint16_t           websocket_failure_port_{0};
+    std::uint32_t           websocket_failures_{0};
     std::atomic<bool>       stop_requested_{false};
     std::thread             worker_;
 

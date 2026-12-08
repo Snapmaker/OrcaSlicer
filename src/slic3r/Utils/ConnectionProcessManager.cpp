@@ -5,6 +5,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/read_until.hpp>
 #include <boost/asio/streambuf.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/process.hpp>
 #include <boost/system/error_code.hpp>
@@ -18,9 +19,11 @@
 #include <iphlpapi.h>
 #pragma comment(lib, "iphlpapi.lib")
 #elif defined(__APPLE__)
+#include <fcntl.h>
 #include <libproc.h>
 #include <signal.h>
 #include <sys/param.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #elif defined(__linux__)
 #include <poll.h>
@@ -32,11 +35,14 @@
 #include "libslic3r/Utils.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <limits.h>
 #include <limits>
 #include <memory>
@@ -91,8 +97,29 @@ constexpr std::uint64_t maximum_owner_pid()
 }
 
 #if defined(__APPLE__) || defined(__linux__)
-boost::filesystem::path shared_cli_lock_path()
-{ return boost::filesystem::path{Slic3r::data_dir()} / "snapmaker_control" / "data" / "snapmaker_control.lock"; }
+boost::filesystem::path cli_data_dir()
+{
+    boost::filesystem::path base;
+#if defined(__APPLE__)
+    const char* home = std::getenv("HOME");
+    if (home != nullptr && *home != '\0')
+        base = boost::filesystem::path{home} / "Library" / "Application Support";
+#else
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    if (xdg != nullptr && *xdg != '\0') {
+        base = xdg;
+    } else {
+        const char* home = std::getenv("HOME");
+        if (home != nullptr && *home != '\0')
+            base = boost::filesystem::path{home} / ".config";
+    }
+#endif
+    if (base.empty())
+        return boost::filesystem::path{Slic3r::data_dir()} / "snapmaker_control" / "data";
+    return base / "Snapmaker_Orca" / "snapmaker_control" / "data";
+}
+
+boost::filesystem::path shared_cli_lock_path() { return cli_data_dir() / "snapmaker_control.lock"; }
 
 std::string process_executable_path(std::uint64_t pid)
 {
@@ -141,7 +168,9 @@ bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expe
 }
 #endif
 
-bool process_executable_name_matches(std::uint64_t pid, const boost::filesystem::path& expected_executable)
+bool process_executable_name_matches(std::uint64_t                  pid,
+                                     const boost::filesystem::path& expected_executable,
+                                     const boost::filesystem::path& app_bundle = {})
 {
     const std::string executable_path = process_executable_path(pid);
     if (executable_path.empty()) {
@@ -156,7 +185,22 @@ bool process_executable_name_matches(std::uint64_t pid, const boost::filesystem:
     }
 
     const boost::filesystem::path actual_executable{executable_path};
-    return actual_executable.filename() == expected_executable.filename();
+    if (actual_executable.filename() == expected_executable.filename())
+        return true;
+
+    if (!app_bundle.empty()) {
+        // A universal CLI launcher may exec an architecture-specific binary from the same
+        // Contents/MacOS directory. Accept any executable inside the app bundle.
+        boost::system::error_code error;
+        const auto                actual = boost::filesystem::canonical(actual_executable, error);
+        if (error)
+            return false;
+        const auto bundle_macos = boost::filesystem::canonical(app_bundle / "Contents" / "MacOS", error);
+        if (error)
+            return false;
+        return actual.parent_path() == bundle_macos;
+    }
+    return false;
 }
 
 bool process_exited(std::uint64_t pid)
@@ -171,7 +215,10 @@ bool process_exited(std::uint64_t pid)
 #endif
 }
 
-bool terminate_process(std::uint64_t pid, const boost::filesystem::path& expected_executable, std::uint16_t port)
+bool terminate_process(std::uint64_t                  pid,
+                       const boost::filesystem::path& expected_executable,
+                       std::uint16_t                  port,
+                       const boost::filesystem::path& app_bundle = {})
 {
     constexpr int signal_timeout_ms = 5000;
 #if defined(__linux__)
@@ -184,7 +231,7 @@ bool terminate_process(std::uint64_t pid, const boost::filesystem::path& expecte
     const int pid_fd = static_cast<int>(::syscall(SYS_pidfd_open, static_cast<pid_t>(pid), 0));
     if (pid_fd >= 0) {
         // The pidfd pins this PID while the executable identity is checked and signaled.
-        if (!process_executable_name_matches(pid, expected_executable)) {
+        if (!process_executable_name_matches(pid, expected_executable, app_bundle)) {
             BOOST_LOG_TRIVIAL(warning)
                 << "[FLUTTER_FLOW] [gateway]connection gateway stale owner ignored because its executable does not match: pid=" << pid
                 << ", port=" << port << ", expected=" << expected_executable.filename().string();
@@ -213,7 +260,7 @@ bool terminate_process(std::uint64_t pid, const boost::filesystem::path& expecte
 
     // Old Linux kernels and macOS cannot pin a PID here, so this fallback retains a narrow
     // reuse window between identity validation and kill.
-    if (!process_executable_name_matches(pid, expected_executable)) {
+    if (!process_executable_name_matches(pid, expected_executable, app_bundle)) {
         BOOST_LOG_TRIVIAL(warning)
             << "[FLUTTER_FLOW] [gateway]connection gateway stale owner ignored because its executable does not match: pid=" << pid
             << ", port=" << port << ", expected=" << expected_executable.filename().string();
@@ -284,9 +331,327 @@ bool process_executable_name_matches(HANDLE process, const boost::filesystem::pa
 }
 #endif
 
+bool lock_card_serving(const LockCard& card)
+{
+    // Older CLI builds did not publish state on the card. Accept those as serving.
+    return card.state.empty() || card.state == "serving";
+}
+
+#if defined(__APPLE__)
+std::string normalize_locale(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::replace(value.begin(), value.end(), '_', '-');
+    return value;
+}
+
+bool locale_matches(const std::string& card_locale, const std::string& requested_locale)
+{
+    // Older CLI builds did not publish locale on the card. Accept those rather than timing out.
+    if (card_locale.empty() || requested_locale.empty())
+        return true;
+    return normalize_locale(card_locale) == normalize_locale(requested_locale);
+}
+
+std::string locale_from_arguments(const std::vector<std::string>& arguments)
+{
+    constexpr std::string_view prefix{"--locale="};
+    for (const std::string& argument : arguments) {
+        if (argument.size() > prefix.size() && argument.compare(0, prefix.size(), prefix) == 0)
+            return argument.substr(prefix.size());
+    }
+    return {};
+}
+
+bool lock_card_ready(const LockCard& card, const std::string& requested_locale)
+{
+    return lock_card_serving(card) && card.port > 0 && (card.mode == "orca" || card.mode == "standalone") &&
+           locale_matches(card.locale, requested_locale);
+}
+
+constexpr off_t lock_sentinel_offset = 1 << 20;
+
+enum class LockProbe {
+    Free,
+    Held,
+    Unavailable,
+};
+
+struct LockProbeResult
+{
+    LockProbe                    state{LockProbe::Unavailable};
+    std::optional<std::uint64_t> pid;
+};
+
+class FileDescriptor
+{
+public:
+    explicit FileDescriptor(int descriptor) : descriptor_(descriptor) {}
+    ~FileDescriptor()
+    {
+        if (descriptor_ >= 0)
+            ::close(descriptor_);
+    }
+    FileDescriptor(const FileDescriptor&)            = delete;
+    FileDescriptor& operator=(const FileDescriptor&) = delete;
+    int             get() const { return descriptor_; }
+
+private:
+    int descriptor_;
+};
+
+LockProbeResult probe_lock(const boost::filesystem::path& lock_path)
+{
+    const FileDescriptor fd{::open(lock_path.string().c_str(), O_RDONLY | O_CLOEXEC)};
+    if (fd.get() < 0) {
+        if (errno == ENOENT)
+            return {LockProbe::Free, std::nullopt};
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock open failed: path=" << lock_path << ", error=" << errno;
+        return {LockProbe::Unavailable, std::nullopt};
+    }
+
+    struct flock lock{};
+    lock.l_type   = F_WRLCK;
+    lock.l_whence = SEEK_SET;
+    lock.l_start  = lock_sentinel_offset;
+    lock.l_len    = 1;
+    if (::fcntl(fd.get(), F_GETLK, &lock) != 0) {
+        const int error = errno;
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock probe failed: path=" << lock_path << ", error=" << error;
+        return {LockProbe::Unavailable, std::nullopt};
+    }
+
+    if (lock.l_type == F_UNLCK)
+        return {LockProbe::Free, std::nullopt};
+    if (lock.l_pid <= 0)
+        return {LockProbe::Unavailable, std::nullopt};
+    return {LockProbe::Held, static_cast<std::uint64_t>(lock.l_pid)};
+}
+
+const char* lock_probe_name(LockProbe state)
+{
+    switch (state) {
+    case LockProbe::Free: return "free";
+    case LockProbe::Held: return "held";
+    case LockProbe::Unavailable: return "unavailable";
+    }
+    return "unknown";
+}
+
+bool reap_launcher(boost::process::child& child, int& status, std::chrono::milliseconds timeout)
+{
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (true) {
+        errno              = 0;
+        const pid_t reaped = ::waitpid(static_cast<pid_t>(child.id()), &status, WNOHANG);
+        if (reaped != 0)
+            return true;
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+}
+
+bool launch_app_bundle(const boost::filesystem::path&  app_bundle,
+                       const std::vector<std::string>& arguments,
+                       const std::function<bool()>&    cancelled,
+                       std::string&                    error)
+{
+    namespace bp = boost::process;
+
+    std::vector<std::string> open_arguments{"-n", "-g", "-a", app_bundle.string(), "--args"};
+    open_arguments.insert(open_arguments.end(), arguments.begin(), arguments.end());
+
+    BOOST_LOG_TRIVIAL(info) << "connection app launch: bundle=" << app_bundle << ", arguments=" << format_arguments(arguments);
+
+    if (cancelled && cancelled()) {
+        error = "cancelled";
+        return false;
+    }
+
+    bp::ipstream    stderr_stream;
+    std::error_code launch_error;
+    bp::child       child;
+    child = bp::child("/usr/bin/open", bp::args = open_arguments, bp::std_out > bp::null, bp::std_err > stderr_stream, launch_error);
+    if (launch_error) {
+        error = launch_error.message();
+        return false;
+    }
+
+    // boost::process::child::wait_for() waits for SIGCHLD with sigwait() on macOS. When
+    // another thread reaps or ignores SIGCHLD, sigwait() never returns and the gateway
+    // worker blocks forever even though open already exited. Reap with waitpid(WNOHANG)
+    // instead so this handshake never depends on signal delivery.
+    int   status        = 0;
+    pid_t reaped        = 0;
+    errno               = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (true) {
+        reaped = ::waitpid(static_cast<pid_t>(child.id()), &status, WNOHANG);
+        if (reaped != 0)
+            break;
+        if ((cancelled && cancelled()) || std::chrono::steady_clock::now() >= deadline)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    }
+
+    if (reaped < 0) {
+        const int wait_error = errno;
+        child.detach();
+        if (wait_error == ECHILD)
+            return true; // Another thread already reaped the launcher.
+        error = "waitpid for open failed: " + std::string(std::strerror(wait_error));
+        return false;
+    }
+    if (reaped == 0) {
+        if (cancelled && cancelled()) {
+            // Reap the launcher before returning so a gateway restart does not leave a zombie.
+            std::error_code terminate_error;
+            child.terminate(terminate_error);
+            if (!reap_launcher(child, status, std::chrono::milliseconds{200})) {
+                ::kill(static_cast<pid_t>(child.id()), SIGKILL);
+                reap_launcher(child, status, std::chrono::milliseconds{200});
+            }
+            child.detach();
+            error = "cancelled";
+            return false;
+        }
+        // open is only the launcher; the lock card is the source of truth. Do not block the
+        // handshake on it, but make sure it cannot linger as a zombie.
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection open did not exit within 5s; continuing with lock polling";
+        std::error_code terminate_error;
+        child.terminate(terminate_error);
+        if (!reap_launcher(child, status, std::chrono::milliseconds{200})) {
+            ::kill(static_cast<pid_t>(child.id()), SIGKILL);
+            reap_launcher(child, status, std::chrono::milliseconds{500});
+        }
+        child.detach();
+        return true;
+    }
+
+    child.detach();
+
+    const std::string stderr_data{std::istreambuf_iterator<char>{stderr_stream}, std::istreambuf_iterator<char>{}};
+    if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+        error = "open failed with exit code " + std::to_string(WEXITSTATUS(status));
+        if (!stderr_data.empty())
+            error += ": " + stderr_data;
+        return false;
+    }
+    if (WIFSIGNALED(status)) {
+        error = "open terminated by signal " + std::to_string(WTERMSIG(status));
+        if (!stderr_data.empty())
+            error += ": " + stderr_data;
+        return false;
+    }
+    if (!stderr_data.empty())
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection open stderr: " << stderr_data;
+    return true;
+}
+
+struct AppDiscoveryResult
+{
+    bool          launch_failed{false};
+    bool          timed_out{false};
+    std::uint16_t port{0};
+    std::string   error;
+};
+
+AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Config& config,
+                                           const std::vector<std::string>&         arguments,
+                                           const std::function<bool()>&            cancelled)
+{
+    AppDiscoveryResult result;
+
+    const std::string     requested_locale = locale_from_arguments(arguments);
+    const auto            lock_path        = shared_cli_lock_path();
+    const LockProbeResult initial_probe    = probe_lock(lock_path);
+    bool                  launched         = false;
+    bool                  lock_was_free    = false;
+
+    if (cancelled && cancelled()) {
+        result.timed_out = true;
+        result.error     = "cancelled";
+        return result;
+    }
+    if (initial_probe.state == LockProbe::Unavailable) {
+        result.launch_failed = true;
+        result.error         = "connection lock probe is unavailable";
+        return result;
+    }
+
+    if (initial_probe.state == LockProbe::Held) {
+        const auto card = ConnectionProcessManager::read_lock_card(lock_path);
+        if (card && initial_probe.pid && card->pid == *initial_probe.pid && lock_card_ready(*card, requested_locale)) {
+            result.port = card->port;
+            return result;
+        }
+        if (card && initial_probe.pid && card->pid == *initial_probe.pid && lock_card_serving(*card)) {
+            // A serving instance with another locale: launch a second instance to request the handoff.
+            if (!launch_app_bundle(config.app_bundle, arguments, cancelled, result.error)) {
+                result.launch_failed = true;
+                return result;
+            }
+            launched = true;
+        }
+    } else if (initial_probe.state == LockProbe::Free) {
+        if (!launch_app_bundle(config.app_bundle, arguments, cancelled, result.error)) {
+            result.launch_failed = true;
+            return result;
+        }
+        launched      = true;
+        lock_was_free = true;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + config.timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (cancelled && cancelled()) {
+            result.timed_out = true;
+            result.error     = "cancelled";
+            return result;
+        }
+        const LockProbeResult probe = probe_lock(lock_path);
+        const auto            card  = ConnectionProcessManager::read_lock_card(lock_path);
+        if (probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_ready(*card, requested_locale)) {
+            result.port = card->port;
+            return result;
+        }
+        if (probe.state == LockProbe::Free && !launched) {
+            if (!launch_app_bundle(config.app_bundle, arguments, cancelled, result.error)) {
+                result.launch_failed = true;
+                return result;
+            }
+            launched      = true;
+            lock_was_free = true;
+        }
+        if (!launched && probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_serving(*card)) {
+            // The incumbent was still starting when we began; now request the locale handoff.
+            if (!launch_app_bundle(config.app_bundle, arguments, cancelled, result.error)) {
+                result.launch_failed = true;
+                return result;
+            }
+            launched = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    }
+
+    result.timed_out                  = true;
+    result.error                      = "timed out waiting for a serving connection lock card";
+    const LockProbeResult final_probe = probe_lock(lock_path);
+    const auto            final_card  = ConnectionProcessManager::read_lock_card(lock_path);
+    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection app discovery timed out: launched=" << launched
+                               << ", lock_was_free=" << lock_was_free << ", probe=" << lock_probe_name(final_probe.state)
+                               << ", lock_pid=" << (final_probe.pid ? std::to_string(*final_probe.pid) : "none")
+                               << ", card_pid=" << (final_card ? std::to_string(final_card->pid) : "none")
+                               << ", card_state=" << (final_card ? final_card->state : "none")
+                               << ", card_locale=" << (final_card ? final_card->locale : "none");
+    return result;
+}
+#endif // __APPLE__
+
 } // namespace
 
-std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port)
+std::optional<LockCard> ConnectionProcessManager::read_lock_card(const boost::filesystem::path& lock_path)
 {
     boost::system::error_code file_size_error;
     const std::uintmax_t      file_size = boost::filesystem::file_size(lock_path, file_size_error);
@@ -312,19 +677,35 @@ std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const
     const auto lock_port = lock.find("port");
     const auto mode      = lock.find("mode");
     const auto state     = lock.find("state");
+    const auto locale    = lock.find("locale");
     if (pid == lock.end() || !pid->is_number_unsigned())
         return std::nullopt;
-    const std::uint64_t owner_pid = pid->get<std::uint64_t>();
-    if (owner_pid == 0 || owner_pid > maximum_owner_pid())
+    LockCard card;
+    card.pid = pid->get<std::uint64_t>();
+    if (card.pid == 0 || card.pid > maximum_owner_pid())
         return std::nullopt;
-    if (lock_port == lock.end() || !lock_port->is_number_unsigned() || lock_port->get<std::uint64_t>() != port)
+    if (lock_port == lock.end() || !lock_port->is_number_unsigned())
         return std::nullopt;
-    if (mode == lock.end() || !mode->is_string() || mode->get<std::string>() != "orca")
+    const std::uint64_t parsed_port = lock_port->get<std::uint64_t>();
+    if (parsed_port > 65535)
         return std::nullopt;
-    if (state == lock.end() || !state->is_string() || state->get<std::string>() != "serving")
+    card.port = static_cast<std::uint16_t>(parsed_port);
+    if (mode == lock.end() || !mode->is_string())
         return std::nullopt;
+    card.mode = mode->get<std::string>();
+    if (state != lock.end() && state->is_string())
+        card.state = state->get<std::string>();
+    if (locale != lock.end() && locale->is_string())
+        card.locale = locale->get<std::string>();
+    return card;
+}
 
-    return owner_pid;
+std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port)
+{
+    const std::optional<LockCard> card = read_lock_card(lock_path);
+    if (!card || card->port != port || card->mode != "orca" || !lock_card_serving(*card))
+        return std::nullopt;
+    return card->pid;
 }
 
 bool ConnectionProcessManager::truncated_process_name_matches(std::string_view process_name, std::string_view expected_name)
@@ -342,6 +723,7 @@ struct ConnectionProcessManager::ChildProcessTracker
     // handles here until the next terminate() call reaps them.
     std::mutex                                          mutex;
     std::vector<std::shared_ptr<boost::process::child>> children;
+    std::atomic<bool>                                   stop_requested{false};
 
     void track(std::shared_ptr<boost::process::child> child)
     {
@@ -369,7 +751,30 @@ ConnectionProcessManager::ConnectionProcessManager(Config config, ProcessRunner 
         runner_ = default_runner(config_, tracker_);
 }
 
-void ConnectionProcessManager::terminate() { tracker_->terminate_all(); }
+void ConnectionProcessManager::request_stop()
+{
+    if (tracker_)
+        tracker_->stop_requested.store(true, std::memory_order_relaxed);
+}
+
+void ConnectionProcessManager::reset_stop()
+{
+    if (tracker_)
+        tracker_->stop_requested.store(false, std::memory_order_relaxed);
+}
+
+void ConnectionProcessManager::terminate()
+{
+#if defined(__APPLE__)
+    // The app-bundle CLI is a shared single-instance service. Orca cannot prove which
+    // process its own `open` request started (LaunchServices does not report the PID), so
+    // terminate() must not kill an inferred lock owner. Stale shared owners are handled by
+    // terminate_port_owner after a health timeout.
+    if (!config_.app_bundle.empty())
+        return;
+#endif
+    tracker_->terminate_all();
+}
 
 PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint16_t port)
 {
@@ -428,7 +833,7 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
         return PortOwnerTakeoverResult::NotTakenOver;
     }
 
-    if (!terminate_process(*pid, config_.executable, port)) {
+    if (!terminate_process(*pid, config_.executable, port, config_.app_bundle)) {
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner ignored or termination failed: pid=" << *pid
                                    << ", port=" << port;
         return PortOwnerTakeoverResult::NotTakenOver;
@@ -440,6 +845,49 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
 #else
     BOOST_LOG_TRIVIAL(warning) << "connection gateway stale shared CLI owner takeover is not supported on this platform; port=" << port;
     return PortOwnerTakeoverResult::Unsupported;
+#endif
+}
+
+std::optional<std::uint64_t> ConnectionProcessManager::starting_owner_pid() const
+{
+#if defined(__APPLE__)
+    if (config_.app_bundle.empty())
+        return std::nullopt;
+    const auto lock_path = shared_cli_lock_path();
+    const auto probe     = probe_lock(lock_path);
+    const auto card      = read_lock_card(lock_path);
+    if (probe.state != LockProbe::Held || !probe.pid || !card || card->pid != *probe.pid || card->state != "starting" ||
+        card->mode != "orca")
+        return std::nullopt;
+    return *probe.pid;
+#else
+    return std::nullopt;
+#endif
+}
+
+bool ConnectionProcessManager::terminate_starting_owner(std::uint64_t expected_pid)
+{
+#if defined(__APPLE__)
+    if (config_.app_bundle.empty() || expected_pid == 0)
+        return false;
+    const auto lock_path = shared_cli_lock_path();
+    const auto probe     = probe_lock(lock_path);
+    const auto card      = read_lock_card(lock_path);
+    if (probe.state != LockProbe::Held || !probe.pid || *probe.pid != expected_pid || !card || card->pid != expected_pid ||
+        card->state != "starting" || card->mode != "orca")
+        return false;
+
+    // Re-verify immediately before signaling: the helper may have moved to serving or
+    // released the lock since the first read.
+    const auto current_probe = probe_lock(lock_path);
+    const auto current_card  = read_lock_card(lock_path);
+    if (current_probe.state != LockProbe::Held || !current_probe.pid || *current_probe.pid != expected_pid || !current_card ||
+        current_card->pid != expected_pid || current_card->state != "starting" || current_card->mode != "orca")
+        return false;
+
+    return terminate_process(expected_pid, config_.executable, 0, config_.app_bundle);
+#else
+    return false;
 #endif
 }
 
@@ -503,6 +951,24 @@ std::string_view ConnectionProcessManager::cli_executable_name()
 #endif
 #else
 #error "unsupported platform for the snapmaker_control CLI"
+#endif
+}
+
+std::string_view ConnectionProcessManager::cli_bundle_name()
+{
+#if defined(__APPLE__)
+    return "SnapmakerControl.app";
+#else
+    return {};
+#endif
+}
+
+std::string_view ConnectionProcessManager::cli_bundle_executable_name()
+{
+#if defined(__APPLE__)
+    return "SnapmakerControl";
+#else
+    return {};
 #endif
 }
 
@@ -570,7 +1036,7 @@ ConnectionProcessManager::DiscoveryResult ConnectionProcessManager::discover_por
     }
     if (process_result.timed_out) {
         result.error   = ProcessDiscoveryError::Timeout;
-        result.message = "timed out waiting for PORT frame";
+        result.message = process_result.error.empty() ? "timed out waiting for PORT frame" : process_result.error;
         return result;
     }
     if (!process_result.error.empty()) {
@@ -600,6 +1066,27 @@ ConnectionProcessManager::ProcessRunner ConnectionProcessManager::default_runner
                                                                                  const std::shared_ptr<ChildProcessTracker>& tracker)
 {
     return [config = std::move(config), tracker](const std::vector<std::string>& arguments) -> ProcessRunResult {
+#if defined(__APPLE__)
+        if (!config.app_bundle.empty()) {
+            ProcessRunResult   result;
+            AppDiscoveryResult discovery = discover_via_app_bundle(config, arguments, [tracker] {
+                return tracker && tracker->stop_requested.load(std::memory_order_relaxed);
+            });
+            if (discovery.launch_failed) {
+                result.launch_failed = true;
+                result.error         = discovery.error;
+                return result;
+            }
+            if (discovery.timed_out) {
+                result.timed_out = true;
+                result.error     = discovery.error;
+                return result;
+            }
+            result.stdout_data = "PORT:" + std::to_string(discovery.port) + "\r\n\r\n";
+            return result;
+        }
+#endif
+
         ProcessRunResult           result;
         boost::asio::io_context    io_context;
         boost::process::async_pipe stdout_pipe(io_context);

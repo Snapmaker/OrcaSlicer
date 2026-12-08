@@ -7,6 +7,12 @@
 
 using namespace Slic3r;
 
+// Convert explicitly at the test boundary; production passes keep chunk ownership.
+static std::string process_layer(SpiralVase& processor, std::string_view text, bool last_layer)
+{
+    return processor.process_layer(GCodeString(text), last_layer).to_string();
+}
+
 // Fill the spiral-vase fields of a PrintConfig. Relative E is used throughout so
 // transition-layer E tapering is active.
 static void init_vase_config(FullPrintConfig &config, bool smooth, bool relative_e,
@@ -38,7 +44,7 @@ SCENARIO("SpiralVase disabled passes gcode through unchanged", "[SpiralVase]") {
 
         WHEN("a layer is processed") {
             std::string in  = layer_at(0.2f, 10.f, 20.f);
-            std::string out = vase.process_layer(in, false);
+            std::string out = process_layer(vase, in, false);
 
             THEN("the output is byte-identical to the input") {
                 REQUIRE(out == in);
@@ -55,7 +61,7 @@ SCENARIO("SpiralVase ramps Z and E on the transition layer", "[SpiralVase]") {
         vase.enable(true); // first enabled layer is the transition layer
 
         WHEN("the transition layer is processed") {
-            std::string out = vase.process_layer(layer_at(0.2f, 10.f, 20.f), false);
+            std::string out = process_layer(vase, layer_at(0.2f, 10.f, 20.f), false);
 
             THEN("Z ramps from the layer base and E ramps up from half flow") {
                 const std::string expected =
@@ -75,11 +81,11 @@ SCENARIO("SpiralVase keeps full flow on non-transition layers", "[SpiralVase]") 
         SpiralVase vase(config);
 
         vase.enable(true);             // first layer -> transition
-        vase.process_layer(layer_at(0.2f, 10.f, 20.f), false);
+        process_layer(vase, layer_at(0.2f, 10.f, 20.f), false);
         vase.enable(true);             // subsequent layer -> non-transition
 
         WHEN("a subsequent layer is processed") {
-            std::string out = vase.process_layer(layer_at(0.4f, 10.f, 20.f), false);
+            std::string out = process_layer(vase, layer_at(0.4f, 10.f, 20.f), false);
 
             THEN("E is not tapered (full flow) while Z still ramps") {
                 const std::string expected =
@@ -99,11 +105,11 @@ SCENARIO("SpiralVase ramps E down on the last layer", "[SpiralVase]") {
         SpiralVase vase(config);
 
         vase.enable(true);
-        vase.process_layer(layer_at(0.2f, 10.f, 20.f), false);
+        process_layer(vase, layer_at(0.2f, 10.f, 20.f), false);
         vase.enable(true);
 
         WHEN("the last layer is processed") {
-            std::string out = vase.process_layer(layer_at(0.4f, 10.f, 20.f), true);
+            std::string out = process_layer(vase, layer_at(0.4f, 10.f, 20.f), true);
 
             THEN("a ramped-down transition layer is appended at constant Z") {
                 const std::string expected =
@@ -131,7 +137,7 @@ SCENARIO("SpiralVase filters retractions at layer change", "[SpiralVase]") {
                 "G1 E-0.5 F600\n"
                 "G1 X10 Y0 E0.5 F600\n"
                 "G1 X20 Y0 E0.5 F600\n";
-            std::string out = vase.process_layer(gcode, false);
+            std::string out = process_layer(vase, gcode, false);
 
             THEN("the retraction is not present in the output") {
                 REQUIRE(out.find("E-0.5") == std::string::npos);
@@ -148,12 +154,11 @@ SCENARIO("SpiralVase interpolates XY on the smooth spiral", "[SpiralVase]") {
         vase.set_max_xy_smoothing(1000.f);
 
         vase.enable(true);
-        vase.process_layer(layer_at(0.2f, 10.f, 20.f), false); // seed previous layer
+        process_layer(vase, layer_at(0.2f, 10.f, 20.f), false); // seed previous layer
         vase.enable(true);
 
         WHEN("the next layer (shifted in Y) is processed") {
-            std::string out = vase.process_layer(
-                "G1 Z0.4 F600\nG1 X10 Y2 E0.5 F600\nG1 X20 Y2 E0.5 F600\n", false);
+            std::string out = process_layer(vase, "G1 Z0.4 F600\nG1 X10 Y2 E0.5 F600\nG1 X20 Y2 E0.5 F600\n", false);
 
             THEN("the extrusion XY is blended toward the previous layer and E rescaled") {
                 // The first segment (factor ≈ 0.505, a diagonal move) interpolates Y=2
@@ -185,15 +190,15 @@ SCENARIO("SpiralVase skips smoothing beyond the threshold", "[SpiralVase]") {
         const std::string layer2 = "G1 Z0.4 F600\nG1 X10 Y2 E0.5 F600\nG1 X20 Y2 E0.5 F600\n";
 
         smooth.enable(true);
-        smooth.process_layer(layer1, false);
+        process_layer(smooth, layer1, false);
         smooth.enable(true);
         plain.enable(true);
-        plain.process_layer(layer1, false);
+        process_layer(plain, layer1, false);
         plain.enable(true);
 
         WHEN("the shifted second layer is processed") {
-            std::string out_smooth = smooth.process_layer(layer2, false);
-            std::string out_plain  = plain.process_layer(layer2, false);
+            std::string out_smooth = process_layer(smooth, layer2, false);
+            std::string out_plain  = process_layer(plain, layer2, false);
 
             THEN("the smooth mode degrades to plain (no interpolation)") {
                 REQUIRE(out_smooth == out_plain);
@@ -210,8 +215,7 @@ SCENARIO("SpiralVase disables transition taper with absolute E", "[SpiralVase]")
         vase.enable(true); // would be the transition layer
 
         WHEN("the layer is processed") {
-            std::string out = vase.process_layer(
-                "G1 Z0.2 F600\nG1 X10 Y0 E0.5 F600\nG1 X20 Y0 E1 F600\n", false);
+            std::string out = process_layer(vase, "G1 Z0.2 F600\nG1 X10 Y0 E0.5 F600\nG1 X20 Y0 E1 F600\n", false);
 
             THEN("E is not tapered, but Z still ramps normally") {
                 const std::string expected =
@@ -232,7 +236,7 @@ SCENARIO("SpiralVase handles an empty layer", "[SpiralVase]") {
         vase.enable(true);
 
         WHEN("an empty layer is processed") {
-            std::string out = vase.process_layer("", false);
+            std::string out = process_layer(vase, "", false);
 
             THEN("the output is empty without crashing") {
                 REQUIRE(out.empty());
@@ -254,7 +258,7 @@ SCENARIO("SpiralVase filters zero-length extrusions", "[SpiralVase]") {
                 "G1 E0.1 F600\n"        // zero-XY extrusion (purge)
                 "G1 X10 Y0 E0.5 F600\n"
                 "G1 X20 Y0 E0.5 F600\n";
-            std::string out = vase.process_layer(gcode, false);
+            std::string out = process_layer(vase, gcode, false);
 
             THEN("the purge move is filtered out") {
                 // "E0.1" is chosen to not collide with the transition taper
@@ -278,7 +282,7 @@ SCENARIO("SpiralVase drops travel moves", "[SpiralVase]") {
                 "G1 X5 Y0 F600\n"        // travel: XY, no E
                 "G1 X10 Y0 E0.5 F600\n"
                 "G1 X20 Y0 E0.5 F600\n";
-            std::string out = vase.process_layer(gcode, false);
+            std::string out = process_layer(vase, gcode, false);
 
             THEN("the travel move is not emitted") {
                 REQUIRE(out.find("X5") == std::string::npos);
@@ -294,13 +298,13 @@ SCENARIO("SpiralVase re-triggers the transition after re-enable", "[SpiralVase]"
         SpiralVase vase(config);
 
         vase.enable(true);
-        vase.process_layer(layer_at(0.2f, 10.f, 20.f), false); // transition
+        process_layer(vase, layer_at(0.2f, 10.f, 20.f), false); // transition
 
         vase.enable(false);
         std::string passthrough_in = layer_at(0.4f, 10.f, 20.f);
 
         WHEN("a layer is processed while disabled") {
-            std::string out = vase.process_layer(passthrough_in, false);
+            std::string out = process_layer(vase, passthrough_in, false);
             THEN("it passes through unchanged") {
                 REQUIRE(out == passthrough_in);
             }
@@ -308,7 +312,7 @@ SCENARIO("SpiralVase re-triggers the transition after re-enable", "[SpiralVase]"
 
         AND_WHEN("the next layer is processed after re-enable") {
             vase.enable(true); // re-enable -> transition again
-            std::string out = vase.process_layer(layer_at(0.6f, 10.f, 20.f), false);
+            std::string out = process_layer(vase, layer_at(0.6f, 10.f, 20.f), false);
             THEN("the transition taper is re-applied") {
                 REQUIRE(out.find("E0.375") != std::string::npos);
             }
@@ -326,7 +330,7 @@ SCENARIO("SpiralVase applies a non-zero z offset", "[SpiralVase]") {
 
         WHEN("the first layer is processed") {
             // Reader starts at Z = z_offset = 0.1, so a Z0.2 move is only +0.1.
-            std::string out = vase.process_layer(layer_at(0.2f, 10.f, 20.f), false);
+            std::string out = process_layer(vase, layer_at(0.2f, 10.f, 20.f), false);
 
             THEN("the Z ramp is offset by 0.1") {
                 const std::string expected =

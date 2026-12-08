@@ -188,6 +188,20 @@ CommonGizmosDataID GLGizmoMeshBoolean::on_get_requirements() const
         | int(CommonGizmosDataID::ObjectClipper));
 }
 
+std::optional<TriangleSelector::SavedPainting> VolumeInfo::save_painting() const
+{
+    if (wxGetApp().app_config->get_bool("keep_painting")) {
+        std::optional<TriangleSelector::SavedPainting> saved_painting = mv->save_painting();
+        if (saved_painting) {
+            // Keep root corner order for the saved subdivision trees.
+            saved_painting->transform(trafo);
+        }
+        return saved_painting;
+    }
+
+    return {};
+}
+
 void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_limit)
 {
     y = std::min(y, bottom_limit - ImGui::GetWindowHeight());
@@ -346,7 +360,9 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             std::vector<TriangleMesh> temp_mesh_resuls;
             Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "UNION");
             if (temp_mesh_resuls.size() != 0) {
-                generate_new_volume(true, *temp_mesh_resuls.begin());
+                // For union, we want to keep paint from both meshes
+                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(), m_tool.save_painting()};
+                generate_new_volume(true, *temp_mesh_resuls.begin(), saved_paintings);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }
             else {
@@ -364,7 +380,9 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             std::vector<TriangleMesh> temp_mesh_resuls;
             Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "A_NOT_B");
             if (temp_mesh_resuls.size() != 0) {
-                generate_new_volume(m_diff_delete_input, *temp_mesh_resuls.begin());
+                // For diff, we only need paint from src
+                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting()};
+                generate_new_volume(m_diff_delete_input, *temp_mesh_resuls.begin(), saved_paintings);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }
             else {
@@ -382,7 +400,9 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             std::vector<TriangleMesh> temp_mesh_resuls;
             Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "INTERSECTION");
             if (temp_mesh_resuls.size() != 0) {
-                generate_new_volume(m_inter_delete_input, *temp_mesh_resuls.begin());
+                // For intersection, we want to keep paint from both meshes
+                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(), m_tool.save_painting()};
+                generate_new_volume(m_inter_delete_input, *temp_mesh_resuls.begin(), saved_paintings);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }
             else {
@@ -420,14 +440,19 @@ void GLGizmoMeshBoolean::on_save(cereal::BinaryOutputArchive &ar) const
     ar(m_enable, m_operation_mode, m_selecting_state, m_diff_delete_input, m_inter_delete_input, m_src, m_tool);
 }
 
-void GLGizmoMeshBoolean::generate_new_volume(bool delete_input, const TriangleMesh& mesh_result) {
+void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMesh& mesh_result, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings) {
 
     wxGetApp().plater()->take_snapshot("Mesh Boolean");
 
     ModelObject* curr_model_object = m_c->selection_info()->model_object();
 
-    // generate new volume
+    // The result is already in object space. Keep the offset add_volume sets when centering it.
     ModelVolume* new_volume = curr_model_object->add_volume(std::move(mesh_result));
+
+    // Remap paintings
+    for (const auto& saved_painting : saved_paintings) {
+        new_volume->restore_painting(saved_painting, true);
+    }
 
     // assign to new_volume from old_volume
     ModelVolume* old_volume = m_src.mv;
@@ -449,7 +474,6 @@ void GLGizmoMeshBoolean::generate_new_volume(bool delete_input, const TriangleMe
     new_volume->config.apply(old_volume->config);
     new_volume->set_type(old_volume->type());
     new_volume->set_material_id(old_volume->material_id());
-    new_volume->set_offset(old_volume->get_transformation().get_offset());
     //Vec3d translate_z = { 0,0, (new_volume->source.mesh_offset - old_volume->source.mesh_offset).z() };
     //new_volume->translate(new_volume->get_transformation().get_matrix_no_offset() * translate_z);
     //new_volume->supported_facets.assign(old_volume->supported_facets);

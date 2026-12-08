@@ -22,10 +22,19 @@ endif ()
 # ** THIS INCLUDES BUILD ARGS. **
 # ...if you can find a way around this size limitation, be my guest.
 
+set(DEP_WXWIDGETS_SOURCE_DIR "" CACHE PATH "Optional local wxWidgets source directory (skips GitHub git clone when set)")
+if (DEP_WXWIDGETS_SOURCE_DIR)
+    set(_wx_source_args SOURCE_DIR "${DEP_WXWIDGETS_SOURCE_DIR}")
+else ()
+    set(_wx_source_args
+        GIT_REPOSITORY "https://github.com/SoftFever/Orca-deps-wxWidgets"
+        GIT_SHALLOW ON
+    )
+endif ()
+
 Snapmaker_Orca_add_cmake_project(
     wxWidgets
-    GIT_REPOSITORY "https://github.com/SoftFever/Orca-deps-wxWidgets"
-    GIT_SHALLOW ON
+    ${_wx_source_args}
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DwxBUILD_PRECOMP=ON

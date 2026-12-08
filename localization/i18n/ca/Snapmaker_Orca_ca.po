@@ -8828,12 +8828,13 @@ msgstr ""
 "Nota: El color ha estat seleccionat, podeu triar D'acord \n"
 "per continuar-lo o ajustar-lo manualment."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Advertència:El recompte de nous afegits i \n"
-"Els extrusors de corrent superen els 16."
+"Els extrusors de corrent superen els %u."
 
 msgid "Ramming customization"
 msgstr "Configuració de Moldejat de punta( Ramming )"
@@ -20178,3 +20179,23 @@ msgstr ""
 
 #~ msgid "End end: "
 #~ msgstr "Final: "
+msgid "Jump to: Support on build plate only"
+msgstr "Jump to: Support on build plate only"
+
+msgid "Jump to: Support"
+msgstr "Jump to: Support"
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+

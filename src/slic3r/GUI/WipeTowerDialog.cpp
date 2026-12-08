@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <sstream>
 #include <wx/display.h>
@@ -292,14 +291,22 @@ namespace {
 
 /// \brief Work area (task bar excluded) of the display the given dialog is on.
 ///
-/// The dialog itself is the reference, so one dragged to a secondary display is measured on
-/// that display. The caller must centre it on the parent first: the native handle already
-/// exists, so otherwise wxDisplay resolves to the dialog's default position. Parent and then
-/// the main frame are the fallbacks. GUI thread only.
-/// \return The client area, or an empty rectangle when unresolvable (headless).
+/// \param dlg  The dialog whose display is queried. The dialog itself is used as the reference
+///             window so that a dialog dragged to a secondary display is measured on that
+///             display, not on the one its parent is on; the parent and then the main frame are
+///             tried next, which is what the constructor call relies on (the dialog has no
+///             native handle of its own yet at that point).
+/// \return     The client area of that display, or an empty rectangle when it cannot be
+///             resolved (headless / no display).
+///
+/// GUI thread only: it queries window hierarchy and display geometry.
 wxRect dialog_work_area(const wxWindow* dlg)
 {
-    const std::array<const wxWindow*, 3> candidates = {
+    // Prefer the dialog itself: a dialog dragged to a secondary display must be measured on
+    // that display, not on the one its parent is on. The parent (and then the main frame) are
+    // the fallbacks for the constructor call, where the dialog has no native handle yet and
+    // wxDisplay cannot resolve it.
+    const wxWindow* candidates[] = {
         dlg,
         dlg != nullptr ? dlg->GetParent() : nullptr,
         wxGetApp().mainframe,
@@ -314,24 +321,38 @@ wxRect dialog_work_area(const wxWindow* dlg)
     return wxRect();
 }
 
-/// \brief Size the dialog so the whole flushing matrix stays reachable.
+/// \brief Size the dialog so that the whole flushing matrix stays reachable.
 ///
-/// The matrix grows with the filament count; the old SetSizeHints() clamped the dialog to the
-/// display and clipped everything past the screen edge (no scrollbar, not resizable). Instead,
-/// keep the dialog inside 4/5 of the work area (same ratio as GUI::fit_in_display()) and leave
-/// the overflow to the scrolling viewport: pin the panel minimum and the viewport virtual size
-/// to the content size.
+/// The matrix holds one row and one column per filament, so its natural size grows with the
+/// filament count. WipingDialog used to size itself to the content via SetSizeHints(), and
+/// because wx clamps that size to the display, every row/column past the screen edge was
+/// simply clipped: there was no scrollbar and the dialog was not resizable, so the rest of
+/// the matrix could not be reached at all.
 ///
-/// \param dlg      The dialog to size (resized as a side effect; minimum client size = fitted).
-/// \param viewport The scrolling parent of \a content; its minimum and virtual size are pinned.
-/// \param content  The panel holding the matrix; its best size is the content size.
+/// This keeps the dialog inside 4/5 of the display work area (the same ratio as
+/// GUI::fit_in_display()) and leaves the overflow to the scrolling viewport that hosts the
+/// panel: the panel's minimum size and the viewport's virtual size are both set to the
+/// measured content size, and what does not fit becomes scrollable.
 ///
-/// Re-run on a DPI change (WipingPanel::refit_in_dialog()); the content does not change while
-/// the dialog is open. GUI thread only.
+/// \param dlg       The dialog to size. It is resized as a side effect and its minimum client
+///                  size is set to the fitted size, so it can be shrunk but not below chrome +
+///                  the DIP floor.
+/// \param viewport  The scrolling window that hosts \a content. Must be the parent of
+///                  \a content: its sizer lays \a content out, and it is the window whose
+///                  minimum size and virtual size are pinned.
+/// \param content   The panel holding the matrix; its best size is the content size.
 ///
-/// Not reusing GUI::fit_in_display(): it resizes a top level window and knows nothing about the
-/// scrolling viewport. And do NOT call SetSizeHints(): it pins the minimum to the content size,
-/// forcing the viewport back to the full matrix so the scrollbars never appear.
+/// Call it again on a DPI change (WipingPanel::refit_in_dialog()). The content itself does not
+/// change while the dialog is open, so no other caller is needed.
+///
+/// GUI thread only: it reads/sets window geometry and queries the display the dialog is on.
+/// GUI::fit_in_display() is not reused here: it only resizes a top level window from a desired
+/// size and knows nothing about the scrolling viewport that has to be resized instead, nor
+/// about the minimum size the window keeps while it can be shrunk.
+///
+/// Note: do NOT call SetSizeHints() here. It pins the window's minimum client size to the
+/// fitted size, and that size is computed from the content size, so the viewport would be
+/// forced back to the full matrix size and the scrollbars would never appear.
 void fit_wiping_dialog_to_display(wxDialog* dlg, wxScrolledWindow* viewport, WipingPanel* content)
 {
     if (dlg == nullptr || viewport == nullptr || content == nullptr)
@@ -341,18 +362,29 @@ void fit_wiping_dialog_to_display(wxDialog* dlg, wxScrolledWindow* viewport, Wip
     if (sizer == nullptr)
         return;
 
-    // Clear the minimum before measuring: GetBestSize() ends with IncTo(GetMinSize()), so a
-    // stale minimum would leak in and make the size grow-only across DPI changes. The minimum's
-    // source is the panel's business and may already be set here, so clear it unconditionally -
-    // do not remove it as dead code.
+    // Measure the matrix at its full content size. GetBestSize() is clamped to the window's
+    // current minimum size (wxWindowBase::DoGetBestSize ends with IncTo(GetMinSize())), so any
+    // minimum the panel already carries would leak into the measurement and make the content
+    // size grow-only (it would not shrink back after a DPI decrease).
+    //
+    // Drop it first, and keep doing so unconditionally: where that minimum comes from is the
+    // panel's business and may change with the wx version and with the order of the calls in
+    // its constructor (in wx 3.1.5 the `m_sizer->SetSizeHints(this)` that runs before
+    // `SetSizer(m_sizer)` takes `GetSizer()` internally and therefore sets nothing; a version
+    // or a reordering that lets it see the sizer would pin the minimum to whatever page was
+    // visible at construction). Resetting here is cheap and keeps this function correct either
+    // way - do not remove it as "dead code".
     content->SetMinSize(wxDefaultSize);
-    const wxSize content_size = content->GetBestSize();
+    const wxSize content_size = content->GetBestSize(); // == min size of WipingPanel's sizer
 
-    // Pin the panel minimum to the content size, so the whole matrix is laid out and scrollable;
-    // otherwise the panel shrinks to the visible area and its rows are clipped a second time.
+    // Pin the panel's minimum to that content size: the viewport sizer lays the panel out at
+    // this size, so the whole matrix is laid out and the viewport can scroll over it. Without
+    // it the panel would be shrunk to the visible area and its rows would be clipped a second
+    // time, where scrolling cannot reach them.
     content->SetMinSize(content_size);
 
-    // Dialog size if the whole matrix were visible: viewport at content size plus fixed chrome.
+    // Measure the dialog as if the whole matrix was visible at once: the viewport at full
+    // content size plus the fixed chrome (separator + button row).
     viewport->SetMinSize(content_size);
     const wxSize full_size = sizer->GetMinSize();
 
@@ -360,10 +392,8 @@ void fit_wiping_dialog_to_display(wxDialog* dlg, wxScrolledWindow* viewport, Wip
     wxSize     view_size   = content_size;
     if (work_area.GetWidth() > 0 && work_area.GetHeight() > 0) {
         const wxSize max_size(work_area.GetWidth() * 4 / 5, work_area.GetHeight() * 4 / 5);
-        const int min_view_w = dlg->FromDIP(MIN_WIPING_VIEW_WIDTH_DIP);
-        const int min_view_h = dlg->FromDIP(MIN_WIPING_VIEW_HEIGHT_DIP);
-        view_size.x = std::max(view_size.x - std::max(0, full_size.x - max_size.x), min_view_w);
-        view_size.y = std::max(view_size.y - std::max(0, full_size.y - max_size.y), min_view_h);
+        view_size.x = std::max(view_size.x - std::max(0, full_size.x - max_size.x), dlg->FromDIP(MIN_WIPING_VIEW_WIDTH_DIP));
+        view_size.y = std::max(view_size.y - std::max(0, full_size.y - max_size.y), dlg->FromDIP(MIN_WIPING_VIEW_HEIGHT_DIP));
     }
 
     viewport->SetMinSize(view_size);
@@ -399,11 +429,17 @@ void WipingDialog::on_dpi_changed(const wxRect &suggested_rect)
     }
     m_panel_wiping->msw_rescale();
 
-    // Re-clamp the dialog for the display it is on now. Frozen: the panel's DIP sizes and icon
-    // bitmaps (only msw_rescale() swaps them). Recomputed: the display work area and the DIP
-    // floors. Trade-off: the fit sets the client size explicitly, replacing a size the user
-    // dragged to - intentional, the fitted size is what keeps the matrix reachable after a DPI
-    // change, and the user can resize again.
+    // Re-clamp the dialog for the display it is on now. Two things are frozen and two are not:
+    //  - frozen: the panel's DIP sizes, evaluated once when it was constructed (ITEM_WIDTH() and
+    //    the FromDIP constants are baked into the controls' minimum sizes), and msw_rescale()
+    //    only swaps the icon bitmaps - so the re-measured content size keeps its width and can
+    //    only differ in height (fonts);
+    //  - recomputed: the display work area and the DIP floors (240x120 / 300 DIP).
+    // The re-fit therefore re-applies the display area to the same content size.
+    //
+    // Trade-off: the fit sets the client size explicitly, so a size the user dragged the dialog
+    // to is replaced by the fitted one. That is intentional - after a DPI change the fitted size
+    // is what keeps the whole matrix reachable, and the user can resize again afterwards.
     m_panel_wiping->refit_in_dialog();
     this->Refresh();
 };
@@ -429,13 +465,11 @@ WipingDialog::WipingDialog(wxWindow* parent, const std::vector<float>& matrix, c
     // filament), so host it in a scrolling viewport instead of letting the dialog grow
     // with the content: the dialog is kept inside the display work area below, and
     // whatever does not fit (the last rows and columns) stays reachable by scrolling.
-    wxScrolledWindow* viewport = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition,
-                                                      wxDefaultSize, wxHSCROLL | wxVSCROLL);
+    wxScrolledWindow* viewport = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHSCROLL | wxVSCROLL);
     viewport->SetScrollRate(FromDIP(SCROLL_RATE_DIP), FromDIP(SCROLL_RATE_DIP));
     viewport->SetBackgroundColour(*wxWHITE);
 
-    m_panel_wiping = new WipingPanel(viewport, matrix, extruders, extruder_colours, nullptr,
-                                     extra_flush_volume, flush_multiplier);
+    m_panel_wiping = new WipingPanel(viewport, matrix, extruders, extruder_colours, nullptr, extra_flush_volume, flush_multiplier);
 
     auto viewport_sizer = new wxBoxSizer(wxVERTICAL);
     // proportion 1: when the viewport is larger than the matrix, the panel still fills it
@@ -452,10 +486,6 @@ WipingDialog::WipingDialog(wxWindow* parent, const std::vector<float>& matrix, c
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
     main_sizer->Add(dlg_btns, 0, wxEXPAND);
     SetSizer(main_sizer);
-    // Centre on the parent first: the native handle already exists, so wxDisplay(this) resolves
-    // to the dialog's default position (primary display). Centring moves it to the parent's
-    // display before the fit measures the work area.
-    this->CenterOnParent();
     fit_wiping_dialog_to_display(this, viewport, m_panel_wiping);
     this->CenterOnParent();
 
@@ -632,9 +662,13 @@ WipingPanel::WipingPanel(wxWindow* parent, const std::vector<float>& matrix, con
     auto header_line_sizer = new wxBoxSizer(wxHORIZONTAL);
     header_line_panel->SetSizer(header_line_sizer);
 
-    // Build the header from the same per-column geometry as the matrix rows. The old layout used
-    // a 44 DIP gap + 16 DIP icon vs EDIT_BOXES_GAP + ITEM_WIDTH below: same 60 DIP nominally, but
-    // FromDIP rounds each term separately, so the header drifted 1 px per column (~40 px at column 40).
+    // The header row must be built from exactly the same per-column geometry as the matrix
+    // rows (spacer EDIT_BOXES_GAP + a cell ITEM_WIDTH wide), and the same leading offset as
+    // a row's first cell (ROW_BEG_PADDING + icon width). The two layouts used to compute the
+    // column pitch differently - a 44 DIP gap plus the 16 DIP icon here vs EDIT_BOXES_GAP
+    // plus ITEM_WIDTH there - which is the same 60 DIP nominally but rounds differently at
+    // fractional DPI scaling: the header drifted 1 px per column, so by the time you scrolled
+    // to the 40th column the icons were ~40 px away from the values underneath them.
     header_line_sizer->AddSpacer(ROW_BEG_PADDING + ICON_SIZE.x);
     for (unsigned int i = 0; i < m_number_of_extruders; ++i) {
         auto* cell = new wxPanel(header_line_panel, wxID_ANY, wxDefaultPosition, wxSize(ITEM_WIDTH(), -1));
@@ -650,8 +684,10 @@ WipingPanel::WipingPanel(wxWindow* parent, const std::vector<float>& matrix, con
         cell_sizer->Add(icon, 0, wxALIGN_CENTER_VERTICAL);
         cell_sizer->AddStretchSpacer();
         cell->SetSizer(cell_sizer);
-        // The sizer's minimum is just the icon width (stretch spacers shrink to 0), so without a
-        // minimum the cell would be ICON_SIZE.x wide against ITEM_WIDTH() below.
+        // The sizer's minimum is just the icon width (the stretch spacers can shrink to 0), and
+        // this cell is added with proportion 0, so without a minimum the header cell would be
+        // ICON_SIZE.x wide while the data cells below it are ITEM_WIDTH() wide - the very
+        // column-pitch mismatch this change is meant to remove.
         cell->SetMinSize(wxSize(ITEM_WIDTH(), -1));
 
         header_line_sizer->AddSpacer(EDIT_BOXES_GAP);
@@ -941,8 +977,9 @@ void WipingPanel::msw_rescale()
 
 // Reads values from the (advanced) wiping matrix:
 std::vector<float> WipingPanel::read_matrix_values() {
-    // No fill_in_matrix() call here: it is only reachable from toggle_advanced(true), which nothing
-    // calls - the constructor's toggle_advanced() takes no user_action, so m_advanced is always true.
+    // No fill_in_matrix() call here: it is only reachable from toggle_advanced(true), which
+    // nothing calls - the constructor's toggle_advanced() takes no user_action, so m_advanced is
+    // always true and the removed "if (!m_advanced)" branch never ran.
     float flush_multipler = get_flush_multiplier();
 
     std::vector<float> output;
@@ -955,7 +992,7 @@ std::vector<float> WipingPanel::read_matrix_values() {
                 output.push_back(0.);
             }
             else {
-                output.push_back(static_cast<float>(val) / flush_multipler);
+                output.push_back((float) val / flush_multipler);
             }
         }
     }
@@ -1019,11 +1056,22 @@ void WipingPanel::toggle_advanced(bool user_action) {
 
 /// \brief Re-measure this panel and resize the dialog that hosts it.
 ///
-/// Recomputes the fitted size on a DPI change (panel DIP sizes are frozen, the work area and
-/// DIP floors are not). No page-switch caller is needed: toggle_advanced() runs once from the
-/// constructor without user_action, so the visible page never changes. Looks the viewport (our
-/// parent) and the dialog (top level) up from the hierarchy; does nothing if not found. GUI
-/// thread only.
+/// The dialog pins this panel's minimum size and the scrolling viewport's virtual size to the
+/// panel's content size, so both have to be recomputed when the fitted size would change. That
+/// happens on a DPI change: the panel's DIP sizes are frozen at construction, while the display
+/// work area and the DIP floors follow the scale factor.
+///
+/// No page-switch caller is needed: toggle_advanced() is called once from the constructor
+/// without user_action and nothing else calls it, so the visible page never changes and the
+/// panel's content size stays the same while the dialog is open.
+/// WipingDialog::on_dpi_changed() is therefore the only caller.
+///
+/// Both windows are looked up from the hierarchy: the scrolling viewport is our parent and the
+/// dialog is our top level window.
+///
+/// Does nothing outside the expected hierarchy (for example when no viewport/dialog was found).
+///
+/// GUI thread only: it reads/sets window geometry.
 void WipingPanel::refit_in_dialog()
 {
     auto* viewport = dynamic_cast<wxScrolledWindow*>(GetParent());
@@ -1031,7 +1079,8 @@ void WipingPanel::refit_in_dialog()
     if (viewport == nullptr || dlg == nullptr)
         return;
 
-    // Re-apply the scroll step: it was converted from DIP at construction, and this is the DPI-change path.
+    // Re-apply the scroll step too: it was converted from DIP with the scale factor that was
+    // active when the dialog was built, and this is the DPI-change path.
     viewport->SetScrollRate(viewport->FromDIP(SCROLL_RATE_DIP), viewport->FromDIP(SCROLL_RATE_DIP));
     fit_wiping_dialog_to_display(dlg, viewport, this);
 }

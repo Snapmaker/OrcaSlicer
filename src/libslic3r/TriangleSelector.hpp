@@ -18,9 +18,9 @@ namespace Slic3r {
 
 enum class EnforcerBlockerType : int16_t {
     // Maximum is 3. The value is serialized in TriangleSelector into 2 bits.
-    NONE      = 0,
-    ENFORCER  = 1,
-    BLOCKER   = 2,
+    NONE     = 0,
+    ENFORCER = 1,
+    BLOCKER  = 2,
     // For the fuzzy skin, we use just two values (NONE and FUZZY_SKIN).
     FUZZY_SKIN = ENFORCER,
     // Extruder states are serialized using a 2-bit prefix plus one or more 4-bit nibbles.
@@ -41,7 +41,7 @@ enum class EnforcerBlockerType : int16_t {
     Extruder14,
     Extruder15,
     Extruder16,
-    ExtruderMax = 255
+    ExtruderMax = MAXIMUM_FILAMENT_NUMBER
 };
 
 // Type alias for the state mapping array to improve code readability
@@ -90,6 +90,10 @@ public:
         virtual int  vertices_inside(const Triangle &tr, const std::vector<Vertex> &vertices) const;
         virtual bool is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const = 0;
         virtual bool is_facet_visible(int facet_idx, const std::vector<Vec3f> &face_normals) const = 0;
+
+        // The existing whole-triangle shortcut is valid for convex cursors. Concave cursors
+        // override this so an inward notch still causes boundary subdivision.
+        virtual bool all_vertices_inside_implies_whole_triangle_inside() const { return true; }
 
         static bool is_facet_visible(const Cursor &cursor, int facet_idx, const std::vector<Vec3f> &face_normals);
 
@@ -220,6 +224,107 @@ public:
         float m_height;
     };
 
+    class RectangleProjectionCursor : public SinglePointCursor
+    {
+    public:
+        RectangleProjectionCursor()           = delete;
+        ~RectangleProjectionCursor() override = default;
+
+        explicit RectangleProjectionCursor(const Vec3f&              camera_pos_mesh,
+                                           const Vec3f&              camera_target_mesh,
+                                           const Matrix4d&           view_projection_matrix,
+                                           const std::array<int, 4>& viewport,
+                                           const Vec2f&              rect_min,
+                                           const Vec2f&              rect_max,
+                                           const Transform3d&        trafo_,
+                                           const ClippingPlane&      clipping_plane_)
+            : SinglePointCursor(camera_target_mesh, camera_pos_mesh, 1.f, trafo_, clipping_plane_)
+            , m_view_projection_matrix(view_projection_matrix)
+            , m_viewport(viewport)
+            , m_rect_min(rect_min)
+            , m_rect_max(rect_max)
+        {}
+
+        static std::unique_ptr<Cursor> cursor_factory(const Vec3f&              camera_pos_mesh,
+                                                      const Vec3f&              camera_target_mesh,
+                                                      const Matrix4d&           view_projection_matrix,
+                                                      const std::array<int, 4>& viewport,
+                                                      const Vec2f&              rect_min,
+                                                      const Vec2f&              rect_max,
+                                                      const Transform3d&        trafo_matrix,
+                                                      const ClippingPlane&      clipping_plane)
+        {
+            return std::make_unique<RectangleProjectionCursor>(camera_pos_mesh, camera_target_mesh, view_projection_matrix, viewport,
+                                                               rect_min, rect_max, trafo_matrix, clipping_plane);
+        }
+
+        bool is_mesh_point_inside(const Vec3f& point) const override;
+        bool is_pointer_in_triangle(const Vec3f& p1, const Vec3f& p2, const Vec3f& p3) const override;
+        bool is_edge_inside_cursor(const Triangle& tr, const std::vector<Vertex>& vertices) const override;
+        bool is_facet_visible(int facet_idx, const std::vector<Vec3f>& face_normals) const override
+        {
+            return TriangleSelector::Cursor::is_facet_visible(*this, facet_idx, face_normals);
+        }
+
+    private:
+        bool project_to_screen(const Vec3f& mesh_point, Vec2f& out_screen) const;
+
+        Matrix4d           m_view_projection_matrix;
+        std::array<int, 4> m_viewport;
+        Vec2f              m_rect_min;
+        Vec2f              m_rect_max;
+    };
+
+    class PolygonProjectionCursor : public SinglePointCursor
+    {
+    public:
+        PolygonProjectionCursor()           = delete;
+        ~PolygonProjectionCursor() override = default;
+
+        explicit PolygonProjectionCursor(const Vec3f&              camera_pos_mesh,
+                                         const Vec3f&              camera_target_mesh,
+                                         const Matrix4d&           view_projection_matrix,
+                                         const std::array<int, 4>& viewport,
+                                         std::vector<Vec2f>        polygon,
+                                         const Transform3d&        trafo_,
+                                         const ClippingPlane&      clipping_plane_)
+            : SinglePointCursor(camera_target_mesh, camera_pos_mesh, 1.f, trafo_, clipping_plane_)
+            , m_view_projection_matrix(view_projection_matrix)
+            , m_viewport(viewport)
+            , m_polygon(std::move(polygon))
+        {
+            assert(m_polygon.size() >= 3);
+        }
+
+        static std::unique_ptr<Cursor> cursor_factory(const Vec3f&              camera_pos_mesh,
+                                                      const Vec3f&              camera_target_mesh,
+                                                      const Matrix4d&           view_projection_matrix,
+                                                      const std::array<int, 4>& viewport,
+                                                      std::vector<Vec2f>        polygon,
+                                                      const Transform3d&        trafo_matrix,
+                                                      const ClippingPlane&      clipping_plane)
+        {
+            return std::make_unique<PolygonProjectionCursor>(camera_pos_mesh, camera_target_mesh, view_projection_matrix, viewport,
+                                                             std::move(polygon), trafo_matrix, clipping_plane);
+        }
+
+        bool is_mesh_point_inside(const Vec3f& point) const override;
+        bool is_pointer_in_triangle(const Vec3f& p1, const Vec3f& p2, const Vec3f& p3) const override;
+        bool is_edge_inside_cursor(const Triangle& tr, const std::vector<Vertex>& vertices) const override;
+        bool is_facet_visible(int facet_idx, const std::vector<Vec3f>& face_normals) const override
+        {
+            return TriangleSelector::Cursor::is_facet_visible(*this, facet_idx, face_normals);
+        }
+        bool all_vertices_inside_implies_whole_triangle_inside() const override { return false; }
+
+    private:
+        bool project_to_screen(const Vec3f& mesh_point, Vec2f& out_screen) const;
+
+        Matrix4d           m_view_projection_matrix;
+        std::array<int, 4> m_viewport;
+        std::vector<Vec2f> m_polygon;
+    };
+
     class Capsule3D : public DoublePointCursor
     {
     public:
@@ -345,6 +450,9 @@ public:
     // Called by select_patch() internally. Made public for debugging purposes, see TriangleSelectorGUI::render_debug().
     void set_edge_limit(float edge_limit);
 
+    // Values above 1 subdivide brush boundaries more finely. The default preserves stock behavior.
+    void set_precision_factor(float factor);
+
     // Create new object on a TriangleMesh. The referenced mesh must
     // stay valid, a ptr to it is saved and used.
     explicit TriangleSelector(const TriangleMesh& mesh, float edge_limit = 0.6f);
@@ -388,7 +496,8 @@ public:
                       EnforcerBlockerType       new_state,                     // enforcer or blocker?
                       const Transform3d        &trafo_no_translate,            // matrix to get from mesh to world without translation
                       bool                      triangle_splitting,            // If triangles will be split base on the cursor or not
-                      float                     highlight_by_angle_deg = 0.f); // The maximal angle of overhang. If it is set to a non-zero value, it is possible to paint only the triangles of overhang defined by this angle in degrees.
+                      float                     highlight_by_angle_deg = 0.f,  // The maximal angle of overhang. If it is set to a non-zero value, it is possible to paint only the triangles of overhang defined by this angle in degrees.
+                      bool                      select_partially = false);     // Select a triangle if it's partially in the cursor but too small to be subdivided
 
     /** Applies a height-range cursor directly to indexed source-root candidates without root-neighbor traversal. */
     void SelectHeightRange(const std::vector<uint32_t>& sourceRoots, std::unique_ptr<HeightRange>&& cursor,
@@ -412,10 +521,16 @@ public:
     bool                 has_facets(EnforcerBlockerType state) const;
     static bool          has_facets(const TriangleSplittingData &data, EnforcerBlockerType test_state);
     int                  num_facets(EnforcerBlockerType state) const;
+    // Collect indices of the original (level-0) triangles whose subtree contains at
+    // least one leaf triangle in the given state.
+    std::vector<int>     get_facets_indices_by_state(EnforcerBlockerType state) const;
     // Get facets at a given state. Don't triangulate T-joints.
     indexed_triangle_set get_facets(EnforcerBlockerType state) const;
     // Get facets at a given state. Triangulate T-joints.
     indexed_triangle_set get_facets_strict(EnforcerBlockerType state) const;
+    // Same strict triangles and vertex coordinates, omitting unused vertices.
+    // Retains original relative vertex order; intended for painted slab slicing.
+    indexed_triangle_set get_facets_strict_compact(EnforcerBlockerType state) const;
     // Get edges around the selected area by seed fill.
     std::vector<Vec2i32> get_seed_fill_contour() const;
 
@@ -456,6 +571,32 @@ public:
     // For all triangles selected by seed fill, set new EnforcerBlockerType and remove flag indicating that triangle was selected by seed fill.
     // The operation may merge split triangles if they are being assigned the same color.
     void seed_fill_apply_on_triangles(EnforcerBlockerType new_state, CleanupMode cleanupMode = CleanupMode::Immediate);
+
+    // Saved painting data for remapping after mesh change.
+    struct SavedPainting {
+        TriangleMesh          mesh;  // Original mesh, with the vertex order used by the paint trees.
+        Transform3d           mesh_transform = Transform3d::Identity();
+
+        TriangleSplittingData supported;
+        TriangleSplittingData seam;
+        TriangleSplittingData mmu;
+        TriangleSplittingData fuzzy;
+
+        // Preserve the mesh indices used by all four paint trees.
+        void transform(const Transform3d& trafo) { mesh_transform = trafo * mesh_transform; }
+    };
+
+    // Remap painting data from source mesh to target mesh using spatial mapping.
+    // Both transforms place their mesh into the same mapping coordinate space.
+    // The source transform preserves root corner order, including for mirrors.
+    // If `existing_painting` is present, the result will be a combine of `existing_painting` and remapped `source_painting`.
+    static TriangleSplittingData remap_painting(
+        const indexed_triangle_set& source_its,
+        const TriangleSplittingData& source_painting,
+        const indexed_triangle_set& target_its,
+        const Transform3d& target_transform,
+        const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
+        const Transform3d& source_transform = Transform3d::Identity());
 
 protected:
     enum class MutationKind : uint8_t
@@ -559,6 +700,8 @@ protected:
     // BBS
     float m_edge_limit = 0.6f;
 
+    float m_precision_factor = 1.f;
+
     // Number of invalid triangles (to trigger garbage collection).
     int m_invalid_triangles;
 
@@ -593,8 +736,8 @@ private:
     void PrepareForLeafIdentityChange();
     void RecordDeferredCleanupRoot(uint32_t sourceTriangle);
     void ClearDeferredCleanup();
-    bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting);
-    bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting);
+    bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially = false);
+    bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially = false);
     void undivide_triangle(int facet_idx);
     void split_triangle(int facet_idx, const Vec3i32 &neighbors);
     bool remove_useless_children(int facet_idx); // No hidden meaning. Triangles are meant.
@@ -654,10 +797,9 @@ private:
     std::vector<uint32_t> m_triangleQueryStamp;
     int m_free_triangles_head { -1 };
     int m_free_vertices_head { -1 };
+
+    friend class TriangleCursor;
 };
-
-
-
 
 } // namespace Slic3r
 

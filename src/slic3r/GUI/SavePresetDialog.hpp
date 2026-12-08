@@ -78,6 +78,7 @@ class SavePresetDialog : public DPIDialog
     std::vector<Item*>   m_items;
 
     wxBoxSizer*         m_presets_sizer     {nullptr};
+    Button*             m_ok_btn            {nullptr};
     wxStaticText*       m_label             {nullptr};
     wxBoxSizer*         m_radio_sizer       {nullptr};  
     ActionType          m_action            {UndefAction};
@@ -113,6 +114,8 @@ private:
     void on_select_cancel(wxCommandEvent &event);
     void update_physical_printers(const std::string &preset_name);
     void accept(wxCommandEvent &event);
+    void update_ok_btn_state() const;
+    void apply_ok_button_style();
 };
 
 } // namespace GUI

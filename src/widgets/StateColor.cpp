@@ -71,6 +71,9 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#019687", "#00675B"}, // rgb(1, 150, 135)    Confirm button bg (near #009688)
     {"#26A69A", "#00675B"}, // rgb(38, 166, 154)   Default target/match color
     {"#FEFEFE", "#FEFEFE"}, // rgb(254, 254, 254)   Near-white text (segment btn selected, confirm btn)
+    // Offset dark values keep revert()'s reverse map unambiguous (see the #939393 note).
+    {"#00FFD4", "#00675C"}, // rgb(0, 255, 212)     Confirm button focused border (light)
+    {"#555555", "#3E3E44"}, // rgb(85, 85, 85)      SavePresetDialog disabled OK bg/border (light)
     // TextureImportDialog dark mode (2026-11). Dark values deliberately differ
     // by one step from look-alike entries above so revert()'s reverse map
     // stays unambiguous (see the #939393 note).

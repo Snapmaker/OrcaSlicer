@@ -185,6 +185,9 @@ public:
     std::string version_name;
     std::string description;
     std::string url;
+    std::string file_md5;
+    std::string file_sha256;
+    int         file_size{0};
     bool        force_upgrade{ false };
     int      ver_items[VERSION_LEN];  // AA.BB.CC.DD
     VersionInfo() {
@@ -193,6 +196,7 @@ public:
         }
         force_upgrade = false;
         version_str = "";
+        file_size = 0;
     }
 
     void parse_version_str(std::string str) {
@@ -684,6 +688,12 @@ private:
     void            enter_force_upgrade();
     void            set_skip_version(bool skip = true);
     void            no_new_version();
+#ifdef _WIN32
+    // Installed build: download installer, verify hash, hand off to update.exe, then exit.
+    // Portable build: open the download URL in the browser.
+    // Returns true when the caller should close the application (handoff started).
+    bool            start_windows_software_update();
+#endif
     static std::string format_display_version();
     std::string     format_IP(const std::string& ip);
     void            show_dialog(wxString msg);

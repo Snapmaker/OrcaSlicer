@@ -359,10 +359,20 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
     m_button_download->SetCursor(wxCURSOR_HAND);
 
     m_button_download->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
+#ifdef _WIN32
+        // Installed builds download + verify + hand off to update.exe; portable
+        // builds still open the download URL. Closing after handoff lets the
+        // updater replace files that the running process would lock.
+        const bool should_exit = wxGetApp().start_windows_software_update();
+        wxGetApp().destroy_update_dialog();
+        if (should_exit && wxGetApp().mainframe)
+            wxGetApp().mainframe->Close(true);
+#else
         // Open the download page directly and destroy the dialog: Hide() on macOS
         // leaves a blank zombie window.
         wxLaunchDefaultBrowser(getUrl());
         wxGetApp().destroy_update_dialog();
+#endif
     });
 
     m_button_skip_version = new Button(this, _L("Skip this Version"));

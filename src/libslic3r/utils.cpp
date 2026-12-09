@@ -1625,6 +1625,45 @@ bool bbl_calc_md5(const std::string& filename, std::string& md5_out)
     return true;
 }
 
+bool bbl_calc_sha256(const std::string &filename, std::string &sha256_out)
+{
+    sha256_out.clear();
+
+    boost::system::error_code error_code;
+    if (!boost::filesystem::is_regular_file(filename, error_code) || error_code)
+        return false;
+
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> mdctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!mdctx || EVP_DigestInit_ex(mdctx.get(), EVP_sha256(), nullptr) != 1)
+        return false;
+
+    boost::nowide::ifstream ifs(filename, std::ios::binary);
+    if (!ifs)
+        return false;
+
+    std::string buffer(64 * 1024, 0);
+    while (ifs) {
+        ifs.read(buffer.data(), buffer.size());
+        const std::streamsize read_bytes = ifs.gcount();
+        if (read_bytes > 0 && EVP_DigestUpdate(mdctx.get(), buffer.data(), static_cast<std::size_t>(read_bytes)) != 1)
+            return false;
+    }
+    if (!ifs.eof())
+        return false;
+
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int  digest_size = 0;
+    if (EVP_DigestFinal_ex(mdctx.get(), digest, &digest_size) != 1 || digest_size != 32)
+        return false;
+
+    char sha_str[65];
+    for (unsigned int byte_index = 0; byte_index < digest_size; ++byte_index) {
+        sprintf(&sha_str[byte_index * 2], "%02X", static_cast<unsigned int>(digest[byte_index]));
+    }
+    sha256_out = std::string(sha_str);
+    return true;
+}
+
 // SoftFever: copy directory recursively
 bool copy_directory_recursively(const boost::filesystem::path &source, const boost::filesystem::path &target,
                                 std::function<bool(const std::string)> filter)

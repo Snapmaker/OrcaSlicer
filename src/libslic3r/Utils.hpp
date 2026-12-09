@@ -685,6 +685,7 @@ inline std::string get_bbl_remain_time_dhms(float time_in_secs)
 }
 
 bool bbl_calc_md5(const std::string &filename, std::string &md5_out);
+bool bbl_calc_sha256(const std::string &filename, std::string &sha256_out);
 
 inline std::string filter_characters(const std::string& str, const std::string& filterChars)
 {

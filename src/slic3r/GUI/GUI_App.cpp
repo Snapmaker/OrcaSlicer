@@ -108,6 +108,9 @@
 #include "../Utils/GatewayDevice.hpp"
 #include "../Utils/MoonRaker.hpp"
 #include "../Utils/Http.hpp"
+#ifdef _WIN32
+#include "../Utils/WindowsSoftUpdate.hpp"
+#endif
 #include "../Utils/InstanceID.hpp"
 #include "../Utils/SnapLogClient.hpp"
 #include "../Utils/UndoRedo.hpp"
@@ -2947,10 +2950,12 @@ bool GUI_App::on_init_inner()
                 wxGetApp().app_config->set("upgrade", "description", version_info.description);
                 wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
                 wxGetApp().app_config->set("upgrade", "url", version_info.url);
+                wxGetApp().app_config->set("upgrade", "file_md5", version_info.file_md5);
+                wxGetApp().app_config->set("upgrade", "file_sha256", version_info.file_sha256);
                 wxString      version_str = wxString::FromUTF8(this->app_config->get("upgrade", "version"));
                 wxString      description_text = wxString::FromUTF8(this->app_config->get("upgrade", "description"));
                 std::string   download_url = this->app_config->get("upgrade", "url");
-                wxString tips = wxString::Format(_L("Click to download new version in default browser: %s"), version_str);
+                wxString tips = wxString::Format(_L("Click to download new version: %s"), version_str);
                 int result = wxID_CANCEL;
                 {
                     DownloadDialog dialog(this->mainframe,
@@ -2964,7 +2969,13 @@ bool GUI_App::on_init_inner()
                 switch (result)
                 {
                  case wxID_YES:
+#ifdef _WIN32
+                     // Keep hashes from version_info for verification during download.
+                     (void)download_url;
+                     wxGetApp().start_windows_software_update();
+#else
                      wxLaunchDefaultBrowser(download_url);
+#endif
                      wxGetApp().mainframe->Close(true);
                      break;
                  case wxID_NO:
@@ -5543,6 +5554,9 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
                 fileMd5    = defaultObj.value("file_md5", "");
                 fileSha256 = defaultObj.value("file_sha256", "");
                 version_info.url         = defaultObj.value("file_url", "");
+                version_info.file_md5    = fileMd5;
+                version_info.file_sha256 = fileSha256;
+                version_info.file_size   = fileSize;
 
                 reservedData             = defaultObj.value("reserved_1", "");
                 reservedData2            = defaultObj.value("reserved_2", "");
@@ -5572,6 +5586,9 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
                 fileMd5          = platformObj.value("file_md5", "");
                 fileSha256       = platformObj.value("file_sha256", "");
                 version_info.url = platformObj.value("file_url", "");
+                version_info.file_md5    = fileMd5;
+                version_info.file_sha256 = fileSha256;
+                version_info.file_size   = fileSize;
 
                 reservedData  = platformObj.value("reserved_1", "");
                 reservedData2 = platformObj.value("reserved_2", "");
@@ -5767,6 +5784,13 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
 
             if (platformType == "win") {
                 version_info.url         = str_field(defaultObj, "file_url");
+                version_info.file_md5    = str_field(defaultObj, "file_md5");
+                version_info.file_sha256 = str_field(defaultObj, "file_sha256");
+                version_info.file_size   = 0;
+                try {
+                    if (defaultObj.contains("file_size") && defaultObj["file_size"].is_number_integer())
+                        version_info.file_size = defaultObj["file_size"].get<int>();
+                } catch (...) {}
             }
             else if (platformType == "mac")
             {
@@ -5790,6 +5814,8 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
                 }
 
                 version_info.url = str_field(platformObj, "file_url");
+                version_info.file_md5    = str_field(platformObj, "file_md5");
+                version_info.file_sha256 = str_field(platformObj, "file_sha256");
             }
             else
             {
@@ -5837,6 +5863,114 @@ void GUI_App::enter_force_upgrade()
     wxCommandEvent *evt = new wxCommandEvent(EVT_ENTER_FORCE_UPGRADE);
     GUI::wxGetApp().QueueEvent(evt);
 }
+
+#ifdef _WIN32
+bool GUI_App::start_windows_software_update()
+{
+    const std::string url = version_info.url;
+    if (url.empty()) {
+        MessageDialog(nullptr, _L("Download URL is missing."), _L("Software Update"), wxOK | wxICON_ERROR).ShowModal();
+        return false;
+    }
+
+    if (!is_windows_installed_build()) {
+        wxLaunchDefaultBrowser(from_u8(url));
+        return false;
+    }
+
+    boost::system::error_code ec;
+    if (!ensure_windows_updates_dir(ec)) {
+        MessageDialog(nullptr, _L("Failed to create the updates directory."), _L("Software Update"), wxOK | wxICON_ERROR).ShowModal();
+        return false;
+    }
+
+    std::string filename = Http::get_filename_from_url(url);
+    if (filename.empty())
+        filename = "Snapmaker_Orca_Update.exe";
+    const boost::filesystem::path target_path = windows_updates_dir() / filename;
+    const boost::filesystem::path tmp_path = windows_updates_dir() / (filename + ".part");
+
+    wxProgressDialog progress(_L("Software Update"), _L("Downloading update package..."), 100, mainframe,
+                              wxPD_APP_MODAL | wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_SMOOTH);
+    progress.Pulse();
+
+    int result = 0;
+    std::string err_msg;
+    Slic3r::Http http = Slic3r::Http::get(url);
+    http.size_limit(2ull * 1024ull * 1024ull * 1024ull)
+        .timeout_max(60 * 30)
+        .on_progress([&progress, &result, &err_msg](Slic3r::Http::Progress p, bool &cancel) {
+            if (p.dltotal > 0) {
+                const int percent = static_cast<int>(p.dlnow * 100 / p.dltotal);
+                if (!progress.Update(std::min(99, percent),
+                                     wxString::Format(_L("Downloading update package... %d%%"), percent))) {
+                    cancel = true;
+                    result = -1;
+                    err_msg = "cancelled";
+                }
+            } else if (!progress.Pulse()) {
+                cancel = true;
+                result = -1;
+                err_msg = "cancelled";
+            }
+        })
+        .on_complete([&tmp_path, &target_path, &result](std::string body, unsigned status) {
+            if (status < 200 || status >= 300) {
+                result = -1;
+                return;
+            }
+            try {
+                boost::nowide::ofstream file(tmp_path.string(), std::ios::binary | std::ios::trunc);
+                file.write(body.data(), static_cast<std::streamsize>(body.size()));
+                file.close();
+                boost::system::error_code rename_ec;
+                boost::filesystem::rename(tmp_path, target_path, rename_ec);
+                if (rename_ec)
+                    result = -1;
+            } catch (...) {
+                result = -1;
+            }
+        })
+        .on_error([&result, &err_msg](std::string /*body*/, std::string error, unsigned /*status*/) {
+            result = -1;
+            err_msg = error;
+        });
+    http.perform_sync();
+    progress.Update(100);
+
+    if (result < 0) {
+        boost::system::error_code ignore;
+        boost::filesystem::remove(tmp_path, ignore);
+        if (err_msg != "cancelled") {
+            MessageDialog(nullptr,
+                          wxString::Format(_L("Failed to download the update package.\n%s"), from_u8(err_msg)),
+                          _L("Software Update"), wxOK | wxICON_ERROR)
+                .ShowModal();
+        }
+        return false;
+    }
+
+    std::string hash_error;
+    if (!verify_installer_hash(target_path, version_info.file_sha256, version_info.file_md5, hash_error)) {
+        MessageDialog(nullptr,
+                      wxString::Format(_L("Update package verification failed (%s).\nPlease try again later."), from_u8(hash_error)),
+                      _L("Software Update"), wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+
+    std::string launch_error;
+    if (!launch_windows_soft_update(target_path, launch_error)) {
+        MessageDialog(nullptr,
+                      wxString::Format(_L("Failed to start the updater.\n%s\nThe package was saved under %%LOCALAPPDATA%%\\snapmaker_Orca\\updates"),
+                                       from_u8(launch_error)),
+                      _L("Software Update"), wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+    return true;
+}
+#endif
 
 void GUI_App::set_skip_version(bool skip)
 {

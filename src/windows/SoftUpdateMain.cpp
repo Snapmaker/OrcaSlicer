@@ -1,0 +1,225 @@
+// Standalone Windows soft-update helper. No wxWidgets.
+// Usage: update.exe "<path-to-installer.exe>"
+// Launches the installer with /UPDATE, maps exit codes to MessageBox prompts,
+// and starts snapmaker-orca.exe on success.
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <cstdio>
+#include <string>
+
+namespace {
+
+constexpr wchar_t kSoftUpdateFlag[] = L"/UPDATE";
+constexpr DWORD kErrorCancelled = 1223; // ERROR_CANCELLED
+
+std::wstring updates_dir()
+{
+    wchar_t *local_app_data = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_data)) || !local_app_data)
+        return {};
+    std::wstring path(local_app_data);
+    CoTaskMemFree(local_app_data);
+    path += L"\\snapmaker_Orca\\updates";
+    return path;
+}
+
+void append_log(const std::wstring &line)
+{
+    const std::wstring dir = updates_dir();
+    if (dir.empty())
+        return;
+    const size_t slash = dir.rfind(L'\\');
+    if (slash != std::wstring::npos)
+        CreateDirectoryW(dir.substr(0, slash).c_str(), nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring log_path = dir + L"\\update.log";
+    FILE *fp = nullptr;
+    if (_wfopen_s(&fp, log_path.c_str(), L"a") != 0 || !fp)
+        return;
+    fwprintf(fp, L"%s\n", line.c_str());
+    fclose(fp);
+}
+
+void show_error(const wchar_t *title, const wchar_t *body)
+{
+    MessageBoxW(nullptr, body, title, MB_OK | MB_ICONERROR);
+}
+
+std::wstring read_install_location()
+{
+    HKEY key = nullptr;
+    const wchar_t *paths[] = {
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Snapmaker_Orca",
+        L"Software\\Snapmaker\\Snapmaker_Orca",
+    };
+    for (const wchar_t *subkey : paths) {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ | KEY_WOW64_32KEY, &key) != ERROR_SUCCESS)
+            continue;
+        wchar_t buffer[MAX_PATH] = {0};
+        DWORD type = 0;
+        DWORD size = sizeof(buffer);
+        const wchar_t *value_names[] = {L"InstallLocation", L"InstallPath", L""};
+        for (const wchar_t *name : value_names) {
+            size = sizeof(buffer);
+            if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(buffer), &size) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ) && buffer[0] != L'\0') {
+                RegCloseKey(key);
+                std::wstring path(buffer);
+                while (!path.empty() && (path.back() == L'\\' || path.back() == L'/'))
+                    path.pop_back();
+                return path;
+            }
+        }
+        RegCloseKey(key);
+    }
+    return {};
+}
+
+bool file_exists(const std::wstring &path)
+{
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+int launch_orca(const std::wstring &install_dir)
+{
+    std::wstring exe = install_dir + L"\\snapmaker-orca.exe";
+    if (!file_exists(exe))
+        exe = install_dir + L"\\Snapmaker_Orca.exe";
+    if (!file_exists(exe)) {
+        show_error(L"Snapmaker Orca", L"Installation finished, but snapmaker-orca.exe was not found.");
+        return 1;
+    }
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"open";
+    sei.lpFile = exe.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei)) {
+        show_error(L"Snapmaker Orca", L"Failed to start Snapmaker Orca after update.");
+        return 1;
+    }
+    if (sei.hProcess)
+        CloseHandle(sei.hProcess);
+    return 0;
+}
+
+int run_installer(const std::wstring &installer)
+{
+    if (!file_exists(installer)) {
+        show_error(L"Snapmaker Orca Update", L"Installer package was not found.");
+        return 1;
+    }
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = installer.c_str();
+    sei.lpParameters = kSoftUpdateFlag;
+    sei.nShow = SW_SHOWNORMAL;
+
+    if (!ShellExecuteExW(&sei)) {
+        const DWORD err = GetLastError();
+        append_log(L"ShellExecuteEx failed: " + std::to_wstring(err));
+        if (err == kErrorCancelled) {
+            // System UAC cancel already showed UI; optional brief note.
+            MessageBoxW(nullptr,
+                        L"Update was cancelled because elevation was denied.",
+                        L"Snapmaker Orca Update",
+                        MB_OK | MB_ICONINFORMATION);
+            return static_cast<int>(err);
+        }
+        wchar_t buf[256];
+        swprintf_s(buf, L"Failed to start the installer (error %lu).\nYou can run the package manually from:\n%%LOCALAPPDATA%%\\snapmaker_Orca\\updates",
+                   err);
+        show_error(L"Snapmaker Orca Update", buf);
+        return static_cast<int>(err);
+    }
+
+    if (!sei.hProcess) {
+        show_error(L"Snapmaker Orca Update", L"Installer did not start.");
+        return 1;
+    }
+
+    WaitForSingleObject(sei.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(sei.hProcess, &exit_code);
+    CloseHandle(sei.hProcess);
+
+    append_log(L"installer exit code: " + std::to_wstring(exit_code));
+
+    if (exit_code == 0) {
+        const std::wstring install_dir = read_install_location();
+        if (install_dir.empty()) {
+            show_error(L"Snapmaker Orca Update",
+                       L"Update finished, but the install location could not be read from the registry.\n"
+                       L"Please start Snapmaker Orca from the Start Menu.");
+            return 0;
+        }
+        return launch_orca(install_dir);
+    }
+
+    if (exit_code == 7) {
+        show_error(L"Snapmaker Orca Update",
+                   L"Update failed: Snapmaker Orca is still running and files are in use.\n"
+                   L"Close the application, then run the installer again from:\n"
+                   L"%LOCALAPPDATA%\\snapmaker_Orca\\updates");
+        return 7;
+    }
+    if (exit_code == 8) {
+        show_error(L"Snapmaker Orca Update",
+                   L"Update failed: the previous version could not be uninstalled.\n"
+                   L"You can run the installer manually from:\n"
+                   L"%LOCALAPPDATA%\\snapmaker_Orca\\updates");
+        return 8;
+    }
+    if (exit_code == 9) {
+        show_error(L"Snapmaker Orca Update",
+                   L"Update failed: the installer package is missing the main executable.\n"
+                   L"Please download the package again.");
+        return 9;
+    }
+
+    wchar_t buf[320];
+    swprintf_s(buf,
+               L"Update failed with exit code %lu.\n"
+               L"You can run the installer manually from:\n"
+               L"%%LOCALAPPDATA%%\\snapmaker_Orca\\updates",
+               exit_code);
+    show_error(L"Snapmaker Orca Update", buf);
+    return static_cast<int>(exit_code);
+}
+
+std::wstring trim_quotes(std::wstring value)
+{
+    if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"')
+        return value.substr(1, value.size() - 2);
+    return value;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+{
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv || argc < 2) {
+        show_error(L"Snapmaker Orca Update", L"Usage: update.exe \"<installer-path>\"");
+        if (argv)
+            LocalFree(argv);
+        return 1;
+    }
+
+    const std::wstring installer = trim_quotes(argv[1]);
+    LocalFree(argv);
+    return run_installer(installer);
+}

@@ -611,6 +611,12 @@ if (WIN32)
     if (SLIC3R_SENTRY)
         target_compile_definitions(Snapmaker_Orca_app_gui PRIVATE SLIC3R_SENTRY)
     endif()
+
+    # Soft-update helper: launched after the main process exits so files can be replaced.
+    add_executable(orca_soft_update WIN32 windows/SoftUpdateMain.cpp)
+    set_target_properties(orca_soft_update PROPERTIES OUTPUT_NAME "update")
+    target_link_libraries(orca_soft_update PRIVATE Shell32 Ole32 Advapi32)
+    add_dependencies(Snapmaker_Orca_app_gui orca_soft_update)
 endif ()
 
 # Link the resources dir to where Slic3r GUI expects it
@@ -793,6 +799,9 @@ if (WIN32)
     install(TARGETS Snapmaker_Orca RUNTIME DESTINATION ".")
     if (MSVC)
         install(TARGETS Snapmaker_Orca_app_gui RUNTIME DESTINATION ".")
+        if (TARGET orca_soft_update)
+            install(TARGETS orca_soft_update RUNTIME DESTINATION ".")
+        endif ()
     endif ()
     install(FILES ${output_dlls_${build_type}} DESTINATION ".")
     if(TARGET 3mf_engine)

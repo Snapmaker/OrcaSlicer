@@ -86,6 +86,13 @@ InstallDir "${INSTALL_DIR_RUNTIME}"
 
 RequestExecutionLevel admin
 
+; Pack script pass 1: dump the embedded uninstaller binary for Authenticode signing.
+; Pass 2: /DPREBUILT_UNINSTALLER=<signed Uninstall.exe> embeds that file instead of
+; WriteUninstaller (see windows-uninstaller-signing-assessment.html).
+!ifdef DUMP_UNINSTALLER
+    !uninstfinalize 'cmd /c copy /y "%1" "${DUMP_UNINSTALLER}"'
+!endif
+
 ; No /SOLID to avoid "Internal compiler error #12345: error mmapping datablock"
 SetCompressor lzma
 
@@ -106,6 +113,8 @@ Var StartMenuFolder
 ; "1" once a previous installation is detected, before the old
 ; uninstaller removes the registry keys it would be detected by.
 Var SnapmakerIsUpgrade
+; "1" when launched by update.exe with /UPDATE (skip wizard pages).
+Var SoftUpdate
 Var SnapmakerFinTitle
 Var SnapmakerFinText
 Var SnapmakerFinBitmap
@@ -115,16 +124,27 @@ Var SnapmakerFinCheckbox
 Var SnapmakerFinCheckboxText
 Var SnapmakerFinTextCtl
 
+; Soft-update skips welcome / license / directory / start-menu / finish.
+; The INSTFILES progress page is kept so the user can see install progress.
+Function SoftUpdateSkipPage
+    StrCmp $SoftUpdate "1" 0 soft_update_keep_page
+    Abort
+    soft_update_keep_page:
+FunctionEnd
+
 ; No MUI_WELCOMEPAGE_TITLE/TEXT, the page falls back to the MUI default text
 ; (localized, and the title follows the Name directive).
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SoftUpdateSkipPage
 !insertmacro MUI_PAGE_WELCOME
 
 ; License page without the mandatory checkbox.
 !ifdef LICENSE_FILE
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE SoftUpdateSkipPage
     !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !endif
 
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Choose the folder in which to install ${PRODUCT_DISPLAY_NAME}."
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SoftUpdateSkipPage
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; The Start Menu page owns both the folder name and the "create
@@ -134,11 +154,16 @@ Var SnapmakerFinTextCtl
 !define MUI_STARTMENUPAGE_REGISTRY_KEY "${PRODUCT_INSTALL_KEY}"
 !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "Start Menu Folder"
 !define MUI_STARTMENUPAGE_DEFAULTFOLDER "${PRODUCT_NAME}"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SoftUpdateSkipPage
 !insertmacro MUI_PAGE_STARTMENU Application $StartMenuFolder
 
 !insertmacro MUI_PAGE_INSTFILES
 
-; No "run application" option and no website link on the finish page.
+; Manual installs offer "Run Snapmaker Orca". Soft-update skips this page so
+; update.exe is the only launcher (avoids double-start).
+!define MUI_FINISHPAGE_RUN "$INSTDIR\snapmaker-orca.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Run Snapmaker Orca"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SoftUpdateSkipPage
 !insertmacro MUI_PAGE_FINISH
 
 ; The uninstaller's finish page carries the "delete personal data" option
@@ -347,7 +372,13 @@ Section "Main program" SecMain
     snap_payload_ok:
 
     DetailPrint "Creating uninstaller..."
-    WriteUninstaller "$INSTDIR\Uninstall.exe"
+    ; Prefer a pre-signed Uninstall.exe from the pack script (GitLab).
+    ; Falling back to WriteUninstaller keeps local/dev builds working.
+    !ifdef PREBUILT_UNINSTALLER
+        File "/oname=$INSTDIR\Uninstall.exe" "${PREBUILT_UNINSTALLER}"
+    !else
+        WriteUninstaller "$INSTDIR\Uninstall.exe"
+    !endif
 
     ; Registration name, and the vendor key gets the default value the CPack
     ; installer writes (it is what the directory prefill and the uninstall delete target read back).
@@ -584,6 +615,8 @@ Function EnsureSnapmakerNotRunning
         Pop $0
         IntCmp $0 0 snapmaker_in_use snapmaker_idle snapmaker_idle
     snapmaker_in_use:
+        ; Soft-update and silent installs both exit with code 7 for update.exe.
+        StrCmp $SoftUpdate "1" snapmaker_silent 0
         IfSilent snapmaker_silent snapmaker_prompt
     snapmaker_silent:
         SetErrorLevel 7
@@ -647,7 +680,16 @@ FunctionEnd
 
 ; Prefill the directory page from the previous installation, unless the
 ; user already overrode $INSTDIR on the command line (/D=).
+; /UPDATE is used by update.exe for in-app upgrades.
 Function .onInit
+    StrCpy $SoftUpdate "0"
+    ${GetParameters} $R7
+    ${GetOptions} $R7 "/UPDATE" $R8
+    IfErrors soft_update_flag_done
+    StrCpy $SoftUpdate "1"
+    soft_update_flag_done:
+    ClearErrors
+
     StrCmp "$INSTDIR" "${INSTALL_DIR_RUNTIME}" 0 snap_on_init_done
     !insertmacro SNAPMAKER_RESOLVE_INSTALL_DIR snap_on_init
     StrCmp $R0 "" snap_on_init_done

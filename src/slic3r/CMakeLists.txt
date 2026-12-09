@@ -682,6 +682,9 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MoonRaker.cpp
     Utils/MoonRaker.hpp
+    Utils/SnapmakerFilamentSync.cpp
+    Utils/SnapmakerFilamentSyncHttp.cpp
+    Utils/SnapmakerFilamentSync.hpp
     Utils/TimeSyncManager.cpp
     Utils/TimeSyncManager.hpp
     Utils/TimeoutMap.hpp

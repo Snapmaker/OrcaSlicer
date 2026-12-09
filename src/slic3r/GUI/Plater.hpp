@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <functional>
 #include <boost/filesystem/path.hpp>
 
 #include <wx/panel.h>
@@ -14,6 +15,8 @@
 
 #include "Selection.hpp"
 #include "MixedColorMatchHelpers.hpp"
+#include "filamentsync/FilamentData.hpp"
+#include "slic3r/Utils/SnapmakerFilamentSync.hpp"
 
 #include "libslic3r/enum_bitmask.hpp"
 #include "libslic3r/Preset.hpp"
@@ -231,6 +234,19 @@ public:
 
 private:
     void continue_sync_filament_dialog(bool got_machine_info, const std::string& machine_type);
+
+    // Artisan RELOADED (A400): the screen exposes a Moonraker-compatible PrintHost layer,
+    // so this path queries it instead of the Snapmaker Connect gateway. Slot data is
+    // resolved on a worker thread and applied on the UI thread (see show_sync_filament_dialog).
+    void continue_sync_filament_dialog_pull(bool ok,
+                                               std::vector<SnapmakerFilamentSlot> slots,
+                                               const std::string& error);
+
+    // Shared tail of both filament-sync paths: runs SyncFilamentColorDialog over the given
+    // machine filament list and applies the result to the project. `write_back` (optional)
+    // receives the final per-slot data and is used to push colours to the device.
+    void apply_sync_filament_dialog(const std::vector<FilamentData>& machine_filament_list,
+                                    const std::function<void(const std::vector<FilamentData>&)>& write_back = {});
 
     // Applies a nozzle sync query result on the UI thread (async sync-button path).
     void apply_nozzle_sync_result(bool got_machine_info, std::string machine_type,

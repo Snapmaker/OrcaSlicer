@@ -222,7 +222,7 @@ TEST_CASE("Resetting U1 conversion clears a completed or abandoned file", "[3mf]
 
 #endif
 
-TEST_CASE("Prusa and unknown archives without project settings use standard import", "[3mf]")
+TEST_CASE("Prusa and unknown archives without project settings bypass U1 conversion", "[3mf]")
 {
     namespace fs        = boost::filesystem;
     const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-%%%%-%%%%-%%%%.3mf");
@@ -231,8 +231,17 @@ TEST_CASE("Prusa and unknown archives without project settings use standard impo
         fs::remove(path, ec);
     });
     std::string    application;
-    SECTION("Prusa producer") { application = "PrusaSlicer-2.9.0"; }
-    SECTION("Unknown producer") { application = "UnknownSlicer-1.0"; }
+    En3mfType      expected_type = En3mfType::From_Other;
+    SECTION("Prusa producer")
+    {
+        application   = "PrusaSlicer-2.9.0";
+        expected_type = En3mfType::From_Prusa;
+    }
+    SECTION("Unknown producer")
+    {
+        application   = "UnknownSlicer-1.0";
+        expected_type = En3mfType::From_Other;
+    }
     {
         Zipper zip(path.string());
         zip.add_entry("_rels/.rels");
@@ -258,10 +267,10 @@ TEST_CASE("Prusa and unknown archives without project settings use standard impo
     PlateDataPtrs             plates;
     std::vector<Preset*>      presets;
     Semver                    version;
-    En3mfType                 file_type = En3mfType::From_Prusa;
+    En3mfType                 file_type = En3mfType::From_BBS;
     Model                     model     = Model::read_from_archive(path.string(), &config, &substitutions, file_type,
                                                                    LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates, &presets, &version);
-    CHECK(file_type == En3mfType::From_Other);
+    CHECK(file_type == expected_type);
     REQUIRE(model.objects.size() == 1);
     REQUIRE(model.objects.front()->volumes.size() == 1);
     CHECK(model.objects.front()->volumes.front()->mesh().facets_count() == 4);

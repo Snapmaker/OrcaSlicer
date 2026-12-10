@@ -59,10 +59,17 @@ struct U1ConversionReport
 /** @return Localized report text for the GUI. */
 std::string format_u1_conversion_report(const std::string& report);
 
+struct U1PartBounds
+{
+    std::string           part_id;
+    std::array<double, 5> bounds;
+};
+
 struct U1InstanceBounds
 {
     std::string                          object_id;
     std::optional<std::array<double, 5>> bounds;
+    std::vector<U1PartBounds>            parts;
 };
 
 struct U1EntryConversionState;

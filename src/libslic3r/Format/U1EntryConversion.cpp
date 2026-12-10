@@ -1003,7 +1003,12 @@ bool U1EntryConversion::finish_geometry(const std::vector<U1InstanceBounds>& ins
         std::vector<u1c::conv::InstanceBounds> bounds;
         bounds.reserve(instances.size());
         for (const auto& instance : instances) {
-            bounds.push_back({instance.object_id, instance.bounds});
+            u1c::conv::InstanceBounds entry{instance.object_id, instance.bounds, {}};
+            entry.parts.reserve(instance.parts.size());
+            for (const auto& part : instance.parts) {
+                entry.parts.push_back({part.part_id, part.bounds});
+            }
+            bounds.push_back(std::move(entry));
         }
         auto finished = state->preset_generation->engine.finish_entry_geometry(bounds, *state->plan);
         if (!finished) {

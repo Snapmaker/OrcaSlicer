@@ -19,13 +19,16 @@
 #include <iterator>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <libproc.h>
 #include <signal.h>
 #include <sys/event.h>
+#include <sys/proc_info.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -501,6 +504,37 @@ void remove_helper_dir()
         log_line("failed to remove helper dir " + dir.string() + ": " + dir_ec.message());
 }
 
+void terminate_connection_cli()
+{
+    constexpr std::string_view marker = "SnapmakerControl.app/Contents/MacOS/";
+    std::vector<pid_t>         pids(8192);
+    const int                  bytes = proc_listpids(PROC_ALL_PIDS, 0, pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+    if (bytes <= 0)
+        return;
+    const std::size_t count   = std::min<std::size_t>(static_cast<std::size_t>(bytes) / sizeof(pid_t), pids.size());
+    const auto        matches = [&](pid_t pid) {
+        char path[PROC_PIDPATHINFO_MAXSIZE]{};
+        if (proc_pidpath(pid, path, sizeof(path)) <= 0)
+            return false;
+        return std::string_view{path}.find(marker) != std::string_view::npos;
+    };
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const pid_t pid = pids[i];
+        if (pid <= 0 || !matches(pid))
+            continue;
+        log_line("terminating SnapmakerControl pid " + std::to_string(pid));
+        ::kill(pid, SIGTERM);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    for (std::size_t i = 0; i < count; ++i) {
+        const pid_t pid = pids[i];
+        if (pid <= 0 || !matches(pid))
+            continue;
+        ::kill(pid, SIGKILL);
+    }
+}
+
 void remove_user_data_dir(const std::filesystem::path& path)
 {
     if (!SnapmakerUninstall::safe_remove_exact(path)) {
@@ -544,6 +578,7 @@ SnapmakerUninstall::CleanupResult try_finish(bool delete_user_data)
     {
         return SnapmakerUninstall::CleanupResult::CommandFailed;
     }
+    terminate_connection_cli();
 
     if (delete_user_data) {
         log_line("removing Snapmaker Orca user data: Application Support, WebKit, caches, HTTP storage, preferences, saved state");

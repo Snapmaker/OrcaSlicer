@@ -3658,10 +3658,20 @@ std::string PrintStatistics::finalize_output_path(const std::string &path_in) co
     return final_path;
 }
 
+// Filaments whose shrinkage decides the compensation: the ones that print the objects themselves.
+// Support-only and prime tower filaments are left out (#200): the scale is applied to the whole
+// instance, so a support filament with another shrinkage only makes the supports a little off,
+// which is better than turning compensation off for the part.
+static std::vector<unsigned int> shrinkage_compensation_extruders(const Print &print)
+{
+    std::vector<unsigned int> extruders = print.object_extruders();
+    return extruders.empty() ? print.extruders() : extruders;
+}
+
 // Orca: Implement prusa's filament shrink compensation approach
-// Returns if all used filaments have same shrinkage compensations.
+// Returns if all filaments printing the objects have same shrinkage compensations.
  bool Print::has_same_shrinkage_compensations() const {
-     const std::vector<unsigned int> extruders = this->extruders();
+     const std::vector<unsigned int> extruders = shrinkage_compensation_extruders(*this);
      if (extruders.empty())
          return false;
 
@@ -3685,7 +3695,7 @@ Vec3d Print::shrinkage_compensation() const
     if (!this->has_same_shrinkage_compensations())
         return Vec3d::Ones();
 
-    const unsigned int first_extruder = this->extruders().front();
+    const unsigned int first_extruder = shrinkage_compensation_extruders(*this).front();
 
     const double xy_shrinkage_percent = m_config.filament_shrink.get_at(first_extruder);
     const double z_shrinkage_percent  = m_config.filament_shrinkage_compensation_z.get_at(first_extruder);

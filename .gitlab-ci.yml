@@ -555,3 +555,19 @@ weekly_sanitizer_smoke:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_ID == "72" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == "72" && $CI_MERGE_REQUEST_PROJECT_ID == "72" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "release_2.5.0")'
   script:
     - printf '门户规范检查已派发，提交 %s。结果回写到 MR 评论。\n' "$CI_COMMIT_SHA"
+
+# The portal observes this GitLab job result. The job does not use a bot credential.
+通知门户 MR:
+  stage: test
+  image: python:3.12-slim
+  tags: [shared]
+  needs: []
+  allow_failure: true
+  timeout: 1m
+  interruptible: true
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_ID == "72" && $CI_MERGE_REQUEST_PROJECT_ID == "72" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == "72" && $CI_MERGE_REQUEST_TARGET_BRANCH_PROTECTED == "true"'
+  script:
+    - printf '门户 MR 通知已派发，MR !%s，提交 %s。\n' "$CI_MERGE_REQUEST_IID" "$CI_COMMIT_SHA"

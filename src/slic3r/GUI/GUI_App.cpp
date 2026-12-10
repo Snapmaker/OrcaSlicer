@@ -2,6 +2,7 @@
 #include "libslic3r/AllowlistManager.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 #include "GUI_App.hpp"
+#include "SupportPairRules.hpp"
 #include "GUI_Init.hpp"
 #include "WidgetInspector.hpp"
 #include "GUI_ObjectList.hpp"
@@ -8080,20 +8081,40 @@ void GUI_App::start_download(std::string url)
 
 //---------------------------------------------------------------------------
 // Extensible incompatible support-material pair detection.
-// Each entry: {interface_material, incompatible_model_material}.
+// Each entry: {interface_material, incompatible_model_material, recipe}.
 // When the interface filament equals the first type AND the plate
-// contains models of the second type, a parameter recommendation is
+// contains models of the second type, the recipe's parameter recommendation is
 // triggered. Add new pairs here — no other code changes needed.
+//
+// High temperature materials (ABS/ASA/PC/PA/PPS) notes, keep in sync with the
+// materials survey:
+//  - HIPS is the established breakaway/soluble support for ABS and ASA.
+//  - A nylon interface is the only community-validated way to peel support off
+//    PC; HIPS, ABS and "Support for ABS" weld to PC, so they are not listed.
+//  - PETG over ABS/ASA is only validated for thin interfaces in a community
+//    setup and creeps inside a 45-60 C enclosure, so it is not recommended.
+//  - No low temperature filament can support PPS: it would have to be melted
+//    through a 300+ C hotend. Use a high temperature breakaway instead.
 //---------------------------------------------------------------------------
 namespace {
 struct IncompatibleSupportPair {
-    const char *interface_type;
-    const char *model_type;
+    const char        *interface_type;
+    const char        *model_type;
+    SupportPairRecipe  recipe;
 };
 
+// IMPORTANT: each row is directional — {support interface material, model
+// material}. It is not an unordered pair. PLA/PETG is listed both ways because
+// either can be a valid breakaway interface for the other. HIPS/ABS is listed
+// only HIPS -> ABS because ABS as an interface on HIPS would weld, not release.
+// Do not "symmetrize" the table just for visual consistency.
 const IncompatibleSupportPair INCOMPATIBLE_SUPPORT_PAIRS[] = {
-    {"PETG", "PLA"},
-    {"PLA",  "PETG"},
+    {"PETG",  "PLA", SupportPairRecipe::PlaPetg},
+    {"PLA",   "PETG", SupportPairRecipe::PlaPetg},
+    {"HIPS",  "ABS", SupportPairRecipe::StyrenicHips},
+    {"HIPS",  "ASA", SupportPairRecipe::StyrenicHips},
+    {"PA",    "PC",  SupportPairRecipe::PcPaFamily},
+    {"PA-CF", "PC",  SupportPairRecipe::PcPaFamily},
     // Future: {"PLA", "TPU"},
     // Future: {"PLA", "TPU-AMS"},
 };
@@ -8173,10 +8194,10 @@ bool has_filaments(const std::vector<std::string> &filament_types)
     return false;
 }
 
-// Checks whether the filament at extruder_id forms an incompatible
-// PLA↔PETG support pair with any model material on the plate.
-// Returns true if a recommendation dialog should be shown.
-bool check_pla_petg_support_pair(int extruder_id)
+// Checks whether the filament at extruder_id forms an incompatible support pair
+// with a body material on the plate. On a hit, `match_out` receives the recipe
+// to recommend plus the interface / body filament types that matched.
+bool find_support_pair_match(int extruder_id, SupportPairMatch &match_out)
 {
     PresetBundle *preset_bundle = Slic3r::GUI::wxGetApp().preset_bundle;
     if (preset_bundle == nullptr)
@@ -8200,14 +8221,27 @@ bool check_pla_petg_support_pair(int extruder_id)
     const std::string &interface_type = ft_opt->values[0];
 
     for (const IncompatibleSupportPair &pair : INCOMPATIBLE_SUPPORT_PAIRS) {
-        if (interface_type == pair.interface_type) {
-            bool found = has_filaments({pair.model_type});
-            if (found)
-                return true;
-        }
+        if (interface_type != pair.interface_type)
+            continue;
+        if (!has_filaments({pair.model_type}))
+            continue;
+        match_out.recipe         = pair.recipe;
+        match_out.interface_type = interface_type;
+        match_out.model_type     = pair.model_type;
+        return true;
     }
 
     return false;
+}
+
+// Kept for the "non-soluble material used as support base" warning, which is
+// only established for the PLA <-> PETG pair. The other pair entries must not
+// widen that warning.
+bool check_pla_petg_support_pair(int extruder_id)
+{
+    SupportPairMatch match;
+    return find_support_pair_match(extruder_id, match) &&
+           match.recipe == SupportPairRecipe::PlaPetg;
 }
 bool is_support_filament(int extruder_id)
 {

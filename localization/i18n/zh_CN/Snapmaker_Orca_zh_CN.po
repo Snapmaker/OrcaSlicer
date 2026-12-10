@@ -15736,6 +15736,25 @@ msgid ""
 "bond together — we recommend adjusting the following parameters:"
 msgstr "检测到%s作为%s模型的支撑界面材料。PLA与PETG无法粘合——建议调整以下参数："
 
+#, c-format, boost-format
+msgid ""
+"Detected %s as support interface material for %s models. HIPS bonds only "
+"weakly to ABS/ASA and is limonene soluble, so a zero gap with a dense "
+"interlaced interface peels off cleanly — we recommend adjusting the "
+"following parameters:"
+msgstr ""
+"检测到%s作为%s模型的支撑界面材料。HIPS与ABS/ASA之间结合力很弱，且可溶于柠檬烯，"
+"零间隙配合密实的交叠接触面即可干净剥离——建议调整以下参数："
+
+#, c-format, boost-format
+msgid ""
+"Detected %s as support interface material for %s models. A nylon interface "
+"peels off PC more easily than a styrenic one, but a dense zero-gap interface "
+"welds to PC — keep a small gap and a thin interface:"
+msgstr ""
+"检测到%s作为%s模型的支撑界面材料。尼龙系接触面比苯乙烯系更容易从PC上剥离，"
+"但零间隙的密实接触面会与PC焊死——建议保留少量间隙并使用较薄的接触面："
+
 msgid ""
 "Non-soluble support materials are not recommended for support base.\n"
 "Are you sure to use them for support base?"
@@ -15744,22 +15763,25 @@ msgstr ""
 "确定要将其用作支撑基底吗？"
 
 #, c-format, boost-format
-msgid "  • Top Z distance: %.2f → 0 mm\n"
-msgstr "  • 顶部Z距离：%.2f → 0 mm\n"
-
-msgid "  • Base pattern → Rectilinear\n"
-msgstr "  • 支撑主体图案 → 直线网格\n"
+msgid "  • Top Z distance: %.2f → %.2f mm\n"
+msgstr "  • 顶部Z距离：%.2f → %.2f mm\n"
 
 #, c-format, boost-format
-msgid "  • Top interface layers: %d → 3\n"
-msgstr "  • 顶部接触面层数：%d → 3\n"
+msgid "  • Interface spacing: %.2f → %.2f mm\n"
+msgstr "  • 接触面间距：%.2f → %.2f mm\n"
+
+#, c-format, boost-format
+msgid "  • Top interface layers: %d → %d\n"
+msgstr "  • 顶部接触面层数：%d → %d\n"
 
 msgid "  • Interface pattern → Rectilinear Interlaced\n"
 msgstr "  • 接触面图案 → 交叠直线\n"
 
-#, c-format, boost-format
-msgid "  • Interface spacing: %.2f → 0 mm\n"
-msgstr "  • 接触面间距：%.2f → 0 mm\n"
+msgid "  • Base pattern → Default\n"
+msgstr "  • 支撑主体图案 → 默认\n"
+
+msgid "  • Independent support layer height → Off\n"
+msgstr "  • 支撑独立层高 → 关闭\n"
 
 msgid "Enable Snapmaker Space"
 msgstr "开启模型站"

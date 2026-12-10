@@ -341,6 +341,27 @@ bool Moonraker::send_gcodes(const std::vector<std::string>& codes, std::string& 
     return res;
 }
 
+bool Moonraker::server_info_reachable(std::string& resolved_address) const
+{
+    resolved_address.clear();
+
+    auto http = Http::get(make_url("server/info"));
+    set_auth(http);
+
+    bool reachable = false;
+    http.timeout_connect(5)
+        .timeout_max(10)
+        // Http only invokes on_complete for 2xx, so any callback means the endpoint answered.
+        .on_complete([&](std::string, unsigned) { reachable = true; })
+#ifdef WIN32
+        .ssl_revoke_best_effort(m_ssl_revoke_best_effort)
+        .on_ip_resolve([&](std::string address) { resolved_address = std::move(address); })
+#endif // WIN32
+        .perform_sync();
+
+    return reachable;
+}
+
 bool Moonraker::test(wxString& msg) const
 {
     auto& wcp_loger = GUI::WCP_Logger::getInstance();    
@@ -378,7 +399,32 @@ bool Moonraker::test(wxString& msg) const
         })
 #endif // WIN32
         .perform_sync();
-    
+
+    // Identity fallback: some Moonraker-compatible hosts (e.g. the Snapmaker A400 screen's
+    // PrintHost layer) implement /server/info but not /printer/info. Upstream OrcaSlicer's
+    // MoonrakerPrinterAgent validates a connection through /server/info for exactly this
+    // reason, so accepting it here keeps pre-fork compatibility. A stock Moonraker answers
+    // /printer/info, so this branch is not taken there.
+    //
+    // Note for such hosts: /server/info is normally a read-only, unauthenticated identity
+    // endpoint, so this fallback proves reachability rather than a valid API key. The key is
+    // still enforced by the control endpoints used for uploading / printing.
+    if (!res) {
+        std::string resolved_address;
+        if (server_info_reachable(resolved_address)) {
+            BOOST_LOG_TRIVIAL(info) << "[Moonraker] /printer/info unavailable; accepted /server/info";
+            wcp_loger.add_log(name + std::string(": /printer/info unavailable, accepted /server/info"),
+                              false, "", "Moonraker_Mqtt", "info");
+            res = true;
+            msg.Clear();
+#ifdef WIN32
+            // Preserve test()'s contract of handing the resolved IP back through msg.
+            if (!resolved_address.empty())
+                msg = GUI::from_u8(resolved_address);
+#endif // WIN32
+        }
+    }
+
     wcp_loger.add_log("Connection test completed, result: " + std::string((res ? "success" : "failed")), false, "", "Moonraker_Mqtt", "info");
     return res;
 }

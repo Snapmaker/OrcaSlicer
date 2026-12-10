@@ -56,6 +56,10 @@ PrintHost* PrintHost::get_print_host(DynamicPrintConfig *config, bool change_eng
         switch (host_type) {
             case htMoonRaker_mqtt: return new Moonraker_Mqtt(config, change_engine);
             case htMoonRaker: return new Moonraker(config);
+            // Both transports are plain HTTP + X-Api-Key; Moonraker already speaks the
+            // screen's endpoints for upload (/server/files/upload), start
+            // (/printer/print/start) and identity (/server/info fallback in test()).
+            case htArtisan:   return new Moonraker(config);
             case htOctoPrint: return new OctoPrint(config);
             case htDuet:      return new Duet(config);
             case htFlashAir:  return new FlashAir(config);

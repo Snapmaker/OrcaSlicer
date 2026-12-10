@@ -1687,6 +1687,12 @@ bool MainFrame::can_send_gcode() const
             return true;
         }
 
+        // Artisan RELOADED devices live in the Artisan device store, not in
+        // Physical Printer; the send dialog resolves the active device itself.
+        const auto *host_type = printer_config.option<ConfigOptionEnum<PrintHostType>>("host_type");
+        if (host_type != nullptr && host_type->value == htArtisan)
+            return true;
+
         if (wxGetApp().physical_printer_connected()) {
             return true;
         } else {
@@ -1909,6 +1915,28 @@ wxBoxSizer* MainFrame::create_side_tools()
             });
 
             p->append_button(send_gcode_btn);
+
+            // Artisan RELOADED: Print all is a main-window action (Bambu-style);
+            // the native send dialog then uploads the project and starts the chosen plate.
+            bool is_artisan = false;
+            if (wxGetApp().preset_bundle) {
+                const auto cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+                const auto *host = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+                is_artisan = host != nullptr && host->value == htArtisan;
+            }
+            if (is_artisan) {
+                SideButton* print_all_btn = new SideButton(p, _L("Print all"), "");
+                print_all_btn->SetCornerRadius(0);
+                print_all_btn->Bind(wxEVT_BUTTON, [this, p](wxCommandEvent&) {
+                    m_print_btn->SetLabel(_L("Print all"));
+                    m_print_select = ePrintAll;
+                    m_print_enable = get_enable_print_status();
+                    m_print_btn->Enable(m_print_enable);
+                    this->Layout();
+                    p->Dismiss();
+                });
+                p->append_button(print_all_btn);
+            }
             p->append_button(export_gcode_btn);
         } else {
             SideButton* print_plate_btn = new SideButton(p, _L("Print"), "");
@@ -2080,6 +2108,12 @@ bool MainFrame::get_enable_print_status()
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
     PartPlate *current_plate = part_plate_list.get_curr_plate();
     bool is_all_plates = wxGetApp().plater()->get_preview_canvas3D()->is_all_plates_selected();
+    bool is_artisan_printer = false;
+    if (wxGetApp().preset_bundle) {
+        const auto &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        if (const auto *host = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type"); host != nullptr && host->value == htArtisan)
+            is_artisan_printer = true;
+    }
     if (m_print_select == ePrintAll)
     {
         if (!part_plate_list.is_all_slice_results_ready_for_print())
@@ -2109,7 +2143,10 @@ bool MainFrame::get_enable_print_status()
             enable = false;
         if (!can_send_gcode())
             enable = false;
-        enable = enable && !is_all_plates;
+        // The Artisan dialog has its own current-plate selector, so a sliced
+        // current plate can be printed even when the 3D view is showing all plates.
+        if (!is_artisan_printer)
+            enable = enable && !is_all_plates;
     }
     else if (m_print_select == eUploadGcode)
     {

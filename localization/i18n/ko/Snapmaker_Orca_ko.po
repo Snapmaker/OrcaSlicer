@@ -18182,6 +18182,330 @@ msgstr ""
 "ABS와 같이 뒤틀림이 발생하기 쉬운 소재를 출력할 때, 히트베드 온도를 적절하게 "
 "높이면 뒤틀림 가능성을 줄일 수 있다는 사실을 알고 계셨나요?"
 
+msgid "  · Key required"
+msgstr "  · 키 필요"
+
+msgid "  · Online"
+msgstr "  · 온라인"
+
+msgid "  · Saved"
+msgstr "  · 저장됨"
+
+msgid " (not sliced)"
+msgstr " (슬라이스 안 됨)"
+
+msgid "%d plates · %d sliced"
+msgstr "%d 플레이트 · %d 슬라이스됨"
+
+msgid "%s failed: %s"
+msgstr "%s failed: %s"
+
+msgid "API Key"
+msgstr "API 키"
+
+msgid "Accepted: homing, printing starts automatically"
+msgstr "Accepted: homing, printing starts automatically"
+
+msgid "Accepted: leveling, printing starts automatically"
+msgstr "Accepted: leveling, printing starts automatically"
+
+msgid "Add device"
+msgstr "장치 추가"
+
+msgid "All plates"
+msgstr "모든 플레이트"
+
+msgid "Canceling…"
+msgstr "Canceling…"
+
+msgid "Cannot reach the device. Check IP/port and network."
+msgstr "Cannot reach the device. Check IP/port and network."
+
+msgid "Color mismatch"
+msgstr "색상 불일치"
+
+msgid "Connected"
+msgstr "연결됨"
+
+msgid "Connecting…"
+msgstr "연결 중…"
+
+msgid "Current plate"
+msgstr "현재 플레이트"
+
+msgid "Delete device"
+msgstr "장치 삭제"
+
+msgid "Device busy (%s): upload only."
+msgstr "Device busy (%s): upload only."
+
+msgid "Device busy: upload only."
+msgstr "장치 사용 중: 업로드만 가능."
+
+msgid "Device busy: upload only. Wait for the job to finish."
+msgstr "Device busy: upload only. Wait for the job to finish."
+
+msgid "Device busy; cannot write nozzle mapping."
+msgstr "Device busy; cannot write nozzle mapping."
+
+msgid "Device error / E-stop"
+msgstr "장치 오류 / 비상정지"
+
+msgid "Device name"
+msgstr "장치 이름"
+
+msgid "Device online"
+msgstr "장치 온라인"
+
+msgid "Diameter mismatch"
+msgstr "직경 불일치"
+
+msgid "Disconnected"
+msgstr "연결 안 됨"
+
+msgid "Discover devices"
+msgstr "장치 검색"
+
+msgid "Export canceled"
+msgstr "Export canceled"
+
+msgid "Export failed"
+msgstr "Export failed"
+
+msgid "Exported: %s"
+msgstr "Exported: %s"
+
+msgid "Exporting…"
+msgstr "Exporting…"
+
+msgid "Exporting… %d%%"
+msgstr "Exporting… %d%%"
+
+msgid "Firmware %s    Nozzle %s mm"
+msgstr "펌웨어 %s    노즐 %s mm"
+
+msgid "Firmware —    Nozzle — / — mm"
+msgstr "펌웨어 —    노즐 — / — mm"
+
+msgid "Found %d device(s)"
+msgstr "장치 %d개 발견"
+
+msgid "G-code parsing failed. Slice/export again."
+msgstr "G-code parsing failed. Slice/export again."
+
+msgid "IP / hostname"
+msgstr "IP / 호스트명"
+
+msgid "Incorrect API key, or it was reset on the screen. Edit the device key."
+msgstr "Incorrect API key, or it was reset on the screen. Edit the device key."
+
+msgid "Invalid IP / hostname format"
+msgstr "IP/호스트 형식이 잘못되었습니다"
+
+msgid "Invalid or missing file. Export again."
+msgstr "Invalid or missing file. Export again."
+
+msgid "Job sent"
+msgstr "Job sent"
+
+msgid "Just finished"
+msgstr "방금 완료"
+
+msgid "Key unverified"
+msgstr "키 미확인"
+
+msgid "Left nozzle T0"
+msgstr "왼쪽 노즐 T0"
+
+msgid "Leveling before print"
+msgstr "인쇄 전 레벨링"
+
+msgid "Loaded"
+msgstr "장착됨"
+
+msgid "Match"
+msgstr "일치"
+
+msgid "Missing filament"
+msgstr "필라멘트 부족"
+
+msgid "New device"
+msgstr "새 장치"
+
+msgid "No device found"
+msgstr "장치를 찾을 수 없습니다"
+
+msgid "No filament"
+msgstr "필라멘트 없음"
+
+msgid "Not connected"
+msgstr "연결 안 됨"
+
+msgid "Not sliced"
+msgstr "슬라이스 안 됨"
+
+msgid "Nozzle mapping is unsupported or could not be written."
+msgstr "Nozzle mapping is unsupported or could not be written."
+
+msgid "Nozzle material match"
+msgstr "노즐 재료 일치"
+
+msgid "Operation failed"
+msgstr "Operation failed"
+
+msgid "Paused"
+msgstr "일시정지"
+
+msgid "Plate %d"
+msgstr "플레이트 %d"
+
+msgid "Plate %d / %d"
+msgstr "플레이트 %d / %d"
+
+msgid "Plate %d material"
+msgstr "플레이트 %d 재료"
+
+msgid "Plate %d · %s"
+msgstr "플레이트 %d · %s"
+
+msgid "Plate 1 material"
+msgstr "플레이트 1 재료"
+
+msgid "Printing %d%%"
+msgstr "인쇄 중 %d%%"
+
+msgid "Ready"
+msgstr "준비됨"
+
+msgid "Remote connection is disabled on the screen."
+msgstr "Remote connection is disabled on the screen."
+
+msgid "Request timed out. Check the network and retry."
+msgstr "Request timed out. Check the network and retry."
+
+msgid "Right nozzle T1"
+msgstr "오른쪽 노즐 T1"
+
+msgid "Saved, cannot connect"
+msgstr "저장됨, 연결할 수 없음"
+
+msgid "Screen preheat → soak → probing, then starts automatically"
+msgstr "화면 예열 → 유지 → 프로브 후 자동 시작"
+
+msgid "Screen preheat/soak/probing, then starts automatically"
+msgstr "화면 예열/유지/프로브 후 자동 시작"
+
+msgid "Send = upload all plates and start selected"
+msgstr "전송 = 모든 플레이트 업로드 후 선택 시작"
+
+msgid "Send = upload and start printing"
+msgstr "Send = upload and start printing"
+
+msgid "Send job"
+msgstr "작업 보내기"
+
+msgid "Send to Printer"
+msgstr "프린터로 보내기"
+
+msgid "Slice %s / %.1fg"
+msgstr "슬라이스 %s / %.1fg"
+
+msgid "Slice not used"
+msgstr "슬라이스 사용 안 함"
+
+msgid "Slice type unreadable"
+msgstr "슬라이스 유형 읽기 불가"
+
+msgid "Slice —"
+msgstr "슬라이스 —"
+
+msgid "Sliced"
+msgstr "슬라이스됨"
+
+msgid "Start plate %d"
+msgstr "시작 플레이트 %d"
+
+msgid "Start plate 1"
+msgstr "시작 플레이트 1"
+
+msgid "Swap"
+msgstr "교환"
+
+msgid "Swap left/right nozzle mapping before start"
+msgstr "시작 전 좌우 노즐 매핑 교환"
+
+msgid "Swap only changes the mapping; it cannot fix type/missing/diameter issues."
+msgstr "교환은 매핑만 바꾸며 유형/부족/직경 문제는 해결하지 않습니다."
+
+msgid "Swapped, applied before start"
+msgstr "교환됨, 시작 전 적용"
+
+msgid "The 3mf printer model does not match the device."
+msgstr "The 3mf printer model does not match the device."
+
+msgid "The device is in E-stop. Release it first."
+msgstr "The device is in E-stop. Release it first."
+
+msgid "The device is leveling. Wait for it to finish."
+msgstr "The device is leveling. Wait for it to finish."
+
+msgid "The device is not homed; it will home and start automatically. Try again later."
+msgstr "The device is not homed; it will home and start automatically. Try again later."
+
+msgid "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+msgstr "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+
+msgid "The screen does not support 3mf/per-plate start. Update it before sending."
+msgstr "The screen does not support 3mf/per-plate start. Update it before sending."
+
+msgid "The screen does not support 3mf/per-plate start. Update it."
+msgstr "The screen does not support 3mf/per-plate start. Update it."
+
+msgid "The screen does not support pre-print leveling."
+msgstr "The screen does not support pre-print leveling."
+
+msgid "The screen returned a server error."
+msgstr "The screen returned a server error."
+
+msgid "The selected plate is missing or not printable."
+msgstr "The selected plate is missing or not printable."
+
+msgid "This job"
+msgstr "이 작업"
+
+msgid "Type mismatch"
+msgstr "유형 불일치"
+
+msgid "UNKNOWN"
+msgstr "UNKNOWN"
+
+msgid "Undo swap"
+msgstr "교환 취소"
+
+msgid "Unread"
+msgstr "읽지 못함"
+
+msgid "Upload is still running. Close and cancel?"
+msgstr "Upload is still running. Close and cancel?"
+
+msgid "Upload only"
+msgstr "업로드만"
+
+msgid "Uploaded: %s (not started)"
+msgstr "Uploaded: %s (not started)"
+
+msgid "Uploading… %d%%"
+msgstr "Uploading… %d%%"
+
+msgid "—"
+msgstr "—"
+
+msgid "Leveling…"
+msgstr "레벨링 중…"
+
+msgid "Calibrating…"
+msgstr "캘리브레이션 중…"
+
 #~ msgid ""
 #~ "Improve shell precision by adjusting outer wall spacing. This also "
 #~ "improves layer consistency."

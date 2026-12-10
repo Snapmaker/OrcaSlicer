@@ -16327,3 +16327,12 @@ msgstr ""
 msgid "Rebuild toolpath geometry on the GPU: much faster preview loading and lower memory on capable graphics cards. If the preview moves slower than before (for example on basic integrated graphics), turn this off to use the compatible renderer. Takes effect when the preview is reloaded."
 msgstr ""
 
+
+#: src/slic3r/GUI/Plater.cpp
+msgid "Could not read filament information from the printer. Please make sure the screen is reachable and try again."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
+#, c-format
+msgid "Could not read filament information from the printer: %s"
+msgstr ""

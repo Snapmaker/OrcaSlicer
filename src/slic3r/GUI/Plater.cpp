@@ -13,6 +13,11 @@
 #include "libslic3r/filament_mixer.h"
 #include "common_func/common_func.hpp"
 #include "slic3r/Utils/SnapLogClient.hpp"
+// Snapmaker Moonraker-dialect filament/nozzle sync (see SnapmakerFilamentSync.hpp). The list of
+// printer models allowed to use it is a policy, applied at the sync entry points below.
+#include "slic3r/Utils/MoonRaker.hpp"
+#include "slic3r/Utils/SnapmakerFilamentSync.hpp"
+#include "slic3r/Utils/PrintHost.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -142,6 +147,7 @@
 #include "SelectMachine.hpp"
 #include "SendMultiMachinePage.hpp"
 #include "SendToPrinter.hpp"
+#include "ArtisanPrintDialog.hpp"
 #include "PublishDialog.hpp"
 #include "ModelMall.hpp"
 #include "ConfigWizard.hpp"
@@ -733,7 +739,40 @@ Preset* resolve_filament_preset(PresetBundle* preset_bundle,
         }
     }
 
-    return nullptr;
+    // Last resort, by type: the device may report a material this project has no preset for, and
+    // leaving the slot unresolved would keep the previous filament in place. Name first, then
+    // family: several presets share one filament_type (TPU and TPE are both "TPU"), so a plain
+    // type match can land on an unrelated material.
+    const std::string type_lower  = to_lower(filament_type);
+    const std::string vendor_name = "snapmaker " + type_lower;
+    Preset*           named        = nullptr;
+    Preset*           named_generic = nullptr;
+    Preset*           fallback     = nullptr;
+    for (auto& preset : preset_bundle->filaments) {
+        if (!preset.is_compatible || !preset.is_system)
+            continue;
+
+        const std::string type = preset.config.opt_string("filament_type", static_cast<unsigned int>(0));
+        if (to_lower(type) != type_lower)
+            continue;
+
+        const std::string base       = extract_base_filament_name(preset.name);
+        const std::string base_lower = to_lower(base);
+        if (base_lower == vendor_name) {
+            named = &preset;
+            break;
+        }
+        if (base_lower == std::string("generic ") + type_lower && named_generic == nullptr)
+            named_generic = &preset;
+        if (fallback == nullptr)
+            fallback = &preset;
+    }
+
+    if (named != nullptr)
+        return named;
+    if (named_generic != nullptr)
+        return named_generic;
+    return fallback;
 }
 
 void build_design_filament_list(PresetBundle* preset_bundle, std::vector<FilamentData>& out_list)
@@ -804,6 +843,243 @@ void build_machine_filament_list(PresetBundle* preset_bundle, std::vector<Filame
     }
 }
 
+// Material name to offer for a slot. The dialog matches this against local filaments by name
+// (resolve_filament_preset), so it must be a material name, not a bare type.
+//
+// Matching by filename alone is not enough: the device reports a family ("TPU") and several
+// presets carry that same filament_type (Snapmaker TPU and Snapmaker TPE both inherit
+// fdm_filament_tpu_unspecified_category), so picking "the first preset of that type" surfaces
+// TPE for a TPU slot. Rank by the preset NAME instead, which is what the user reads anyway.
+std::string slot_material_name(PresetBundle* preset_bundle, const SnapmakerFilamentSlot& slot)
+{
+    if (preset_bundle == nullptr || slot.tray_type.empty())
+        return {};
+
+    auto lower = [](std::string v) {
+        std::transform(v.begin(), v.end(), v.begin(), ::tolower);
+        return v;
+    };
+    const std::string type_lower   = lower(slot.tray_type);
+    const std::string vendor_lower = lower(slot.tray_vendor);
+    const std::string vendor_family = vendor_lower.empty() ? std::string("snapmaker ") + type_lower
+                                                          : vendor_lower + " " + type_lower;
+    const std::string generic_family = std::string("generic ") + type_lower;
+
+    std::string best;
+    int         best_score = 5;   // 5 = no candidate
+    for (const auto& preset : preset_bundle->filaments) {
+        if (!preset.is_compatible || !preset.is_system)
+            continue;
+
+        const std::string base       = extract_base_filament_name(preset.name);
+        const std::string base_lower = lower(base);
+        const bool        type_match = lower(preset.config.opt_string("filament_type", static_cast<unsigned int>(0))) == type_lower;
+        const bool        name_match = base_lower.find(type_lower) != std::string::npos;
+        if (!type_match && !name_match)
+            continue;
+
+        int score = 5;
+        if (name_match && base_lower == vendor_family)
+            score = 0;                                  // vendor's own "<Vendor> <type>"
+        else if (name_match && base_lower == generic_family)
+            score = 1;                                  // "Generic <type>"
+        else if (name_match && base_lower.rfind("snapmaker ", 0) == 0)
+            score = 2;                                  // "<Vendor> <type> ..." variant
+        else if (name_match)
+            score = 3;
+        else if (type_match)
+            score = 4;                                  // same family, unrelated name
+
+        if (score < best_score) {
+            best_score = score;
+            best       = base;
+            // "Generic <type>" is exact; nothing later can beat score 1 except a vendor match,
+            // which is only reachable when the device names its vendor.
+            if (score <= 1)
+                break;
+        }
+    }
+
+    if (!best.empty())
+        return best;
+    return "Generic " + slot.tray_type;   // name resolver recognises this shape
+}
+
+// Protocol slots -> the dialog's machine-filament model, following the U1/AMS convention: the
+// pulled filaments are only offered as choices in the dialog, and empty slots are not offered
+// at all. m_index keeps the device slot number so the write-back can address the same slot.
+void build_moonraker_filament_list(PresetBundle* preset_bundle,
+                                   const std::vector<SnapmakerFilamentSlot>& slots,
+                                   std::vector<FilamentData>& out_list)
+{
+    for (const SnapmakerFilamentSlot& slot : slots) {
+        // An empty slot must not appear in the dropdown.
+        if (!slot.has_filament || slot.tray_type.empty() || slot.tray_type == "NONE")
+            continue;
+
+        FilamentData fd;
+        fd.m_index = static_cast<unsigned int>(slot.slot_index);
+        fd.m_name  = slot_material_name(preset_bundle, slot);
+        fd.m_type  = slot.tray_type;
+        fd.m_color = FilamentColor::FromColors({ slot.tray_color }, FilamentColorMode::Segment);
+        out_list.push_back(std::move(fd));
+    }
+}
+
+// Deliver protocol slots to a MachineObject so the existing AMS consumers
+// (build_filament_ams_list, filament combos) see them.
+//
+// This is the fork-side adaptation of upstream MoonrakerPrinterAgent::build_ams_payload(): the
+// BBL-shaped payload is identical, but upstream hands it to DevFilaSystemParser::ParseV1_0()
+// while this fork feeds it through MachineObject::parse_json(), which unwraps j["print"].
+void apply_filament_slots_to_machine(MachineObject* obj,
+                                    const std::vector<SnapmakerFilamentSlot>& slots)
+{
+    if (obj == nullptr || slots.empty())
+        return;
+
+    const int slot_count     = static_cast<int>(slots.size());
+    const int ams_count      = (slot_count + 3) / 4;
+    const int max_lane_index = slot_count - 1;
+
+    nlohmann::json payload = SnapmakerFilamentSync::build_ams_payload_json(ams_count, max_lane_index, slots);
+    const nlohmann::json envelope = SnapmakerFilamentSync::wrap_for_parse_json(payload);
+
+    obj->parse_json(envelope.dump(), false);
+
+    // Mark the payload as a complete push so is_info_ready()/pull-mode consumers accept it.
+    // (Upstream additionally assigns obj->printer_type from the preset; this fork's dialog
+    // path does not consult it, and Preset::get_printer_type() is non-const here.)
+    if (obj->m_push_count == 0)
+        obj->m_push_count = 1;
+    obj->last_push_time = std::chrono::system_clock::now();
+}
+
+// The A400 device page is the screen web UI on :8080 (the Moonraker API is
+// on :80/:8080 separately). Resolve it from the Artisan device store so the
+// device page is not empty when the printer has no Physical Printer entry.
+std::string artisan_reloaded_screen_base_url()
+{
+    if (AppConfig* app_config = wxGetApp().app_config) {
+        const std::string raw = app_config->get("artisan", "devices");
+        if (!raw.empty()) {
+            try {
+                const auto arr = nlohmann::json::parse(raw);
+                const std::string active_ip = app_config->get("artisan", "active_ip");
+                if (arr.is_array()) {
+                    std::string fallback_ip;
+                    for (const auto& item : arr) {
+                        const Artisan::Device d = Artisan::device_from_json(item);
+                        if (d.ip.empty())
+                            continue;
+                        if (fallback_ip.empty())
+                            fallback_ip = d.ip;
+                        if (!active_ip.empty() && d.ip == active_ip)
+                            return "http://" + d.ip + ":8080";
+                    }
+                    if (!fallback_ip.empty())
+                        return "http://" + fallback_ip + ":8080";
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // Legacy / still-configured print_host: keep only the host part and use
+    // the screen's web port.
+    if (PresetBundle* preset_bundle = wxGetApp().preset_bundle) {
+        const DynamicPrintConfig& cfg = preset_bundle->printers.get_edited_preset().config;
+        std::string host = cfg.opt_string("print_host");
+        if (host.empty())
+            host = cfg.opt_string("print_host_webui");
+        if (!host.empty()) {
+            if (host.rfind("http://", 0) == 0)
+                host.erase(0, 7);
+            else if (host.rfind("https://", 0) == 0)
+                host.erase(0, 8);
+            const size_t slash = host.find('/');
+            if (slash != std::string::npos)
+                host.resize(slash);
+            const size_t colon = host.rfind(':');
+            if (colon != std::string::npos)
+                host.resize(colon);
+            return "http://" + host + ":8080";
+        }
+    }
+    return {};
+}
+
+// Where the Snapmaker Artisan sync should send its requests, and with what key.
+// Empty base_url means "not applicable": the caller keeps the Snapmaker Connect path.
+struct ArtisanPullEndpoint
+{
+    std::string base_url;
+    std::string api_key;
+
+    bool valid() const { return !base_url.empty(); }
+};
+
+// POLICY GATE. Resolves the endpoint for a printer the user declared as "Snapmaker Artisan".
+//
+// The A400 screen answers Moonraker's mechanism (objects/query, result/eventtime, X-Api-Key,
+// websocket subscribe) with Snapmaker-private objects (print_task_config, filament_detect), and
+// it implements neither lane_data nor the Klipper filament sensor objects. No generic host type
+// can express that: htOctoPrint is also the factory default for every machine, and U1 shares it.
+// So this dialect gets its own host type and only that type takes this path.
+ArtisanPullEndpoint artisan_reloaded_pull_endpoint()
+{
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (preset_bundle == nullptr)
+        return {};
+
+    const DynamicPrintConfig& printer_cfg = preset_bundle->printers.get_edited_preset().config;
+
+    const auto* host_type_opt = printer_cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    if (host_type_opt == nullptr || host_type_opt->value != htArtisan)
+        return {};
+
+    ArtisanPullEndpoint endpoint;
+
+    // The A400 device is managed by the Artisan print dialog, not by the
+    // Physical Printer page. Prefer the active device from that store so sync
+    // keeps working when print_host/printhost_apikey are not configured.
+    if (AppConfig* app_config = wxGetApp().app_config) {
+        const std::string raw = app_config->get("artisan", "devices");
+        if (!raw.empty()) {
+            try {
+                const auto arr = nlohmann::json::parse(raw);
+                const std::string active_ip = app_config->get("artisan", "active_ip");
+                if (arr.is_array()) {
+                    for (const auto& item : arr) {
+                        const Artisan::Device d = Artisan::device_from_json(item);
+                        if (d.ip.empty() || (!active_ip.empty() && d.ip != active_ip))
+                            continue;
+                        endpoint.base_url = "http://" + d.ip;
+                        if (d.port != 80)
+                            endpoint.base_url += ":" + std::to_string(d.port);
+                        endpoint.api_key = d.api_key;
+                        break;
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // Fall back to the preset values for users who still configure a Physical
+    // Printer (or for a printer preset without an Artisan device entry yet).
+    if (endpoint.base_url.empty()) {
+        std::string base_url = printer_cfg.opt_string("print_host");
+        if (base_url.empty())
+            base_url = printer_cfg.opt_string("print_host_webui");
+        if (!base_url.empty()) {
+            endpoint.base_url = base_url;
+            if (printer_cfg.has("printhost_apikey"))
+                endpoint.api_key = printer_cfg.opt_string("printhost_apikey");
+        }
+    }
+    return endpoint;
+}
 } // namespace
 
 bool Plater::has_illegal_filename_characters(const wxString& wxs_name)
@@ -2221,6 +2497,34 @@ Sidebar::Sidebar(Plater *parent)
                 return;
             p->m_printerinfo_syncbtn->Disable();
 
+            // Artisan RELOADED (A400): the screen reports its real nozzle diameters on
+            // /server/info, so read that instead of the Connect gateway snapshot.
+            if (const auto endpoint = artisan_reloaded_pull_endpoint(); endpoint.valid()) {
+                const auto sync_state = p->nozzle_sync_state;
+                std::thread([sync_state, endpoint]() {
+                    std::vector<std::string> nozzle_diameters;
+                    std::string              device_name;
+                    std::string              error;
+                    const bool got_machine_info = SnapmakerFilamentSync::fetch_nozzle_info(
+                        endpoint.base_url, endpoint.api_key, nozzle_diameters, device_name, &error);
+
+                    wxTheApp->CallAfter([sync_state, got_machine_info,
+                                         nozzle_diameters = std::move(nozzle_diameters),
+                                         device_name = std::move(device_name)]() {
+                        if (!sync_state->alive.load(std::memory_order_acquire))
+                            return;
+                        Sidebar* self = sync_state->sidebar;
+                        if (self->p->m_printerinfo_syncbtn)
+                            self->p->m_printerinfo_syncbtn->Enable();
+                        // The screen reports no flow types; apply_nozzle_sync_result pads one
+                        // "standard" entry per nozzle when the vector is empty.
+                        self->apply_nozzle_sync_result(got_machine_info, "Snapmaker Artisan RELOADED",
+                                                       std::move(nozzle_diameters), {}, std::move(device_name));
+                    });
+                }).detach();
+                return;
+            }
+
             const auto gateway = wxGetApp().gateway_service();
             // wxWeakRef mutates wxTrackable state and must not be copied or destroyed on this worker.
             const auto sync_state = p->nozzle_sync_state;
@@ -2327,7 +2631,9 @@ Sidebar::Sidebar(Plater *parent)
             // machine_connecting_btn 的处理逻辑（如果有的话）
         });
         
-        // 显示编辑按钮（鼠标悬停时原来会显示，现在直接显示）
+        // Keep the preset edit cog available: it is how users edit G-code and
+        // motion parameters. Only the "connect to printer" entry is hidden for
+        // Artisan/U1 (handled by set_show_connection_button below).
         combo_printer->set_show_edit_button(true);
         
         // 设置按钮tooltip
@@ -3561,11 +3867,16 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
     auto printer_config     = wxGetApp().preset_bundle->printers.get_edited_preset().config;
     auto printer_model_opt  = printer_config.option<ConfigOptionString>("printer_model");
     bool is_snapmaker_u1    = false;
+    bool is_snapmaker_artisan = false;
     if (printer_model_opt) {
         std::string printer_model = printer_model_opt->value;
-        is_snapmaker_u1           = boost::icontains(printer_model, "Snapmaker") && boost::icontains(printer_model, "U1");
+        is_snapmaker_u1 = boost::icontains(printer_model, "Snapmaker") && boost::icontains(printer_model, "U1");
     }
+    if (const auto *host_type = printer_config.option<ConfigOptionEnum<PrintHostType>>("host_type");
+        host_type != nullptr && host_type->value == htArtisan)
+        is_snapmaker_artisan = true;
 
+    p->combo_printer->set_show_edit_button(true);
     p->combo_printer->set_show_machine_connecting_button(false);
     p->combo_printer->set_show_connection_button(false);
 
@@ -3581,7 +3892,8 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         const bool showing_u1_device = p_mainframe->m_printer_view && p_mainframe->m_printer_view->is_u1_device_page();
         // Non-U1: always leave path=2 for missing_connection / print_host. Keep skipping
         // when the physical connection already sits on the GIF (connect flow loads path=2 afterwards).
-        const bool load_non_u1_page = !is_snapmaker_u1 && reload_printer_view && (!use_new_connection || showing_u1_device);
+        const bool load_non_u1_page = !is_snapmaker_u1 && !is_snapmaker_artisan && reload_printer_view &&
+                                      (!use_new_connection || showing_u1_device);
 
         if (load_non_u1_page) {
 
@@ -3623,9 +3935,13 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                 if (reload_printer_view && !showing_u1_device) {
                     wxGetApp().mainframe->load_printer_url(url);
                 }
+            } else if (is_snapmaker_artisan && reload_printer_view) {
+                const std::string screen_url = artisan_reloaded_screen_base_url();
+                if (!screen_url.empty())
+                    p_mainframe->load_printer_url(from_u8(screen_url));
             }
 
-            if (!p->combo_printer->get_show_machine_connecting_button() && !is_snapmaker_u1) {
+            if (!p->combo_printer->get_show_machine_connecting_button() && !is_snapmaker_u1 && !is_snapmaker_artisan) {
                 p->combo_printer->set_show_connection_button(true);
             }
         }
@@ -9223,14 +9539,23 @@ void Sidebar::apply_nozzle_sync_result(bool got_machine_info, std::string machin
     machine_info.device_name          = device_name;
     machine_info.nozzle_diameters     = nozzle_diameters;
     machine_info.nozzle_volume_types = nozzle_volume_types;
+    // Gateway slot cache is U1/Connect-only; the RELOADED path has no such cache (it reads the
+    // diameters straight from /server/info), and mixing one device's cache into another's
+    // report would corrupt the values.
     const auto& sync_nozzle_slots = wxGetApp().preset_bundle->m_connect_machine_info_list;
-    if (!sync_nozzle_slots.empty()) {
+    if (machine_info.model == "Snapmaker U1" && !sync_nozzle_slots.empty()) {
         std::vector<std::pair<std::string, std::string>> cached_slots;
-        for (const auto& slot : sync_nozzle_slots)
+        for (const auto& slot : sync_nozzle_slots) {
             cached_slots.emplace_back(slot.nozzle_info, slot.nozzle_volume_type);
+        }
         SSWCPProtocol::select_complete_cached_nozzle_info(cached_slots, nozzle_diameters, machine_info.nozzle_volume_types);
     }
-    if (machine_info.model != "Snapmaker U1")
+
+    // Two printers support nozzle sync: U1 (Connect gateway, existing) and Artisan RELOADED
+    // (screen's Moonraker-compatible layer, added here). Anything else stays unsupported.
+    const bool is_sync_supported_model = machine_info.model == "Snapmaker U1" ||
+                                         machine_info.model == "Snapmaker Artisan RELOADED";
+    if (!is_sync_supported_model)
         return;
 
     if (nozzle_diameters.empty()) {
@@ -9297,6 +9622,30 @@ void Sidebar::show_sync_filament_dialog()
     if (p->m_bpButton_sync_filament == nullptr || !p->m_bpButton_sync_filament->IsEnabled())
         return;
 
+    // Artisan RELOADED (A400) connects through its screen's Moonraker-compatible layer, not
+    // the Snapmaker Connect gateway. Query it directly with the same request upstream
+    // SnapmakerPrinterAgent::fetch_filament_info() issued. Everything else keeps the
+    // gateway/U1 path unchanged.
+    if (const auto endpoint = artisan_reloaded_pull_endpoint(); endpoint.valid()) {
+        p->m_bpButton_sync_filament->Disable();
+        const auto      sync_state = p->nozzle_sync_state;
+        ScalableButton* button     = p->m_bpButton_sync_filament;
+        std::thread([endpoint, sync_state, button]() {
+            std::vector<SnapmakerFilamentSlot> slots;
+            std::string                      error;
+            const bool ok = SnapmakerFilamentSync::fetch_filament_slots(endpoint.base_url, endpoint.api_key, slots, &error);
+
+            wxTheApp->CallAfter([sync_state, button, ok, slots = std::move(slots), error = std::move(error)]() {
+                if (!sync_state->alive.load(std::memory_order_acquire))
+                    return;
+                if (button != nullptr)
+                    button->Enable();
+                sync_state->sidebar->continue_sync_filament_dialog_pull(ok, std::move(slots), error);
+            });
+        }).detach();
+        return;
+    }
+
     p->m_bpButton_sync_filament->Disable();
     const auto      gateway    = wxGetApp().gateway_service();
     const auto      sync_state = p->nozzle_sync_state;
@@ -9316,6 +9665,76 @@ void Sidebar::show_sync_filament_dialog()
             sync_state->sidebar->continue_sync_filament_dialog(got_machine_info, machine_type);
         });
     }).detach();
+}
+
+void Sidebar::continue_sync_filament_dialog_pull(bool ok,
+                                                    std::vector<SnapmakerFilamentSlot> slots,
+                                                    const std::string& error)
+{
+    if (!ok || slots.empty()) {
+        const wxString message =
+            error.empty()
+                ? _L("Could not read filament information from the printer. Please make sure the screen is reachable and try again.")
+                : wxString::Format(_L("Could not read filament information from the printer: %s"), from_u8(error));
+        SyncRichConfirmDialog dlg(this, message, wxOK);
+        dlg.SetOKLabel(_L("Got it"));
+        dlg.CentreOnScreen();
+        dlg.ShowModal();
+        return;
+    }
+
+    // Resolve the preset for each slot exactly as upstream SnapmakerPrinterAgent does, so the
+    // dialog offers the same filament/preset pairing it would have before the fork.
+    SnapmakerFilamentSync::resolve_preset_ids(wxGetApp().preset_bundle, slots);
+
+    std::vector<FilamentData> machineFilamentList;
+    build_moonraker_filament_list(wxGetApp().preset_bundle, slots, machineFilamentList);
+
+    // Push the slots into the MachineObject so the rest of the UI (filament combos, AMS view)
+    // sees the same data this dialog was built from. Same payload upstream's build_ams_payload()
+    // produces, delivered through this fork's parse_json() entry point.
+    if (MachineObject* obj = wxGetApp().getDeviceManager() ? wxGetApp().getDeviceManager()->get_selected_machine()
+                                                           : nullptr) {
+        apply_filament_slots_to_machine(obj, slots);
+    }
+
+    // After the dialog is applied, mirror the resulting per-slot colours back onto the screen
+    // (POST /server/filament_color) so the device colour swatch and the slicer agree.
+    std::vector<std::string> screen_colors(slots.size());
+    for (const SnapmakerFilamentSlot& slot : slots) {
+        if (slot.slot_index >= 0 && slot.slot_index < static_cast<int>(screen_colors.size()))
+            screen_colors[slot.slot_index] = SnapmakerFilamentSync::normalize_color_value(slot.tray_color);
+    }
+
+    auto write_back = [screen_colors](const std::vector<FilamentData>& synced) {
+        const auto endpoint = artisan_reloaded_pull_endpoint();
+        if (!endpoint.valid())
+            return;
+
+        // Build the target list on the UI thread, then push it off-thread: the write-back is
+        // fire-and-forget (failures are logged, the applied project state is never rolled back).
+        std::vector<std::pair<int, std::string>> updates;
+        for (const FilamentData& fd : synced) {
+            const int slot = static_cast<int>(fd.m_index);
+            if (slot < 0 || slot >= static_cast<int>(screen_colors.size()))
+                continue;
+            if (is_none_filament(fd))
+                continue;
+
+            const std::string rgba = SnapmakerFilamentSync::to_screen_rgba(getMainColor(fd.m_color).GetAsString(wxC2S_HTML_SYNTAX).ToStdString());
+            if (!rgba.empty() && rgba != screen_colors[slot])
+                updates.emplace_back(slot, rgba);
+        }
+        if (updates.empty())
+            return;
+
+        std::thread([endpoint, updates = std::move(updates)]() {
+            for (const auto& [slot, rgba] : updates)
+                SnapmakerFilamentSync::write_slot_color(endpoint.base_url, endpoint.api_key, slot, rgba);
+        }).detach();
+    };
+
+    apply_sync_filament_dialog(machineFilamentList, write_back);
 }
 
 void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::string& machine_type)
@@ -9376,6 +9795,18 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
         dlg.ShowModal();
         return;
     }
+
+    apply_sync_filament_dialog(machineFilamentList);
+}
+
+void Sidebar::apply_sync_filament_dialog(const std::vector<FilamentData>& machine_filament_list,
+                                         const std::function<void(const std::vector<FilamentData>&)>& write_back)
+{
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (!preset_bundle)
+        return;
+
+    const std::vector<FilamentData>& machineFilamentList = machine_filament_list;
 
     std::vector<FilamentData> designFilamentList;
     build_design_filament_list(preset_bundle, designFilamentList);
@@ -9441,6 +9872,12 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
         for (size_t i = 0; i < effective_size; ++i) {
             Preset* matched = resolve_filament_preset(preset_bundle, syncedData[i].m_name, syncedData[i].m_type);
             if (matched) {
+                // Visibility is driven by the "installed filaments" registry (Preset.cpp:814),
+                // and a filament the printer actually reports is usually not registered there --
+                // Generic * is not. Without this the combo filters it out (PresetComboBoxes.cpp
+                // skips !is_visible unconditionally) and keeps rendering the previous name even
+                // though filament_presets already points at the new one.
+                matched->is_visible = true;
                 preset_bundle->set_filament_preset(i, matched->name);
                 if (i == 0)
                     slot0_matched_preset = matched->name;
@@ -9505,6 +9942,8 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
                 combo->update();
         }
 
+
+
         for (size_t i = 0; i < effective_size; ++i) {
             auto_calc_flushing_volumes(i);
         }
@@ -9513,6 +9952,12 @@ void Sidebar::continue_sync_filament_dialog(bool got_machine_info, const std::st
             NotificationType::CustomNotification,
             NotificationManager::NotificationLevel::RegularNotificationLevel,
             _u8L("Filament types and colors have been successfully synced from the printer."));
+
+        // Device write-back hook (Artisan RELOADED only): mirror the final per-slot colours
+        // onto the printer. Runs after the project state is committed so a failed write never
+        // leaves the slicer half-applied.
+        if (write_back)
+            write_back(syncedData);
     }
 }
 
@@ -20655,8 +21100,27 @@ void Plater::export_gcode(bool prefer_removable)
     }
 }
 
+bool Plater::is_artisan_reloaded_printer() const
+{
+    if (wxGetApp().preset_bundle == nullptr)
+        return false;
+    const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    const auto *host = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    return host != nullptr && host->value == htArtisan;
+}
+
+void Plater::show_artisan_print_dialog(int plate_idx, bool all_plates)
+{
+    ArtisanPrintDialog dlg(this, plate_idx, all_plates);
+    dlg.ShowModal();
+}
+
 void Plater::send_to_printer(bool isall)
 {
+    if (is_artisan_reloaded_printer()) {
+        show_artisan_print_dialog(isall ? PLATE_ALL_IDX : PLATE_CURRENT_IDX, isall);
+        return;
+    }
     p->on_action_send_to_printer(isall);
 }
 
@@ -21871,6 +22335,11 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     DynamicPrintConfig* physical_printer_config = &Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
     if (! physical_printer_config || p->model.objects.empty())
         return;
+
+    if (is_artisan_reloaded_printer()) {
+        show_artisan_print_dialog(plate_idx, plate_idx == PLATE_ALL_IDX);
+        return;
+    }
 
     PrintHostJob upload_job;
 

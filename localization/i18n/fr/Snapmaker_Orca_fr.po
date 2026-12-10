@@ -19320,6 +19320,330 @@ msgstr ""
 "déformer, tels que l’ABS, une augmentation appropriée de la température du "
 "plateau chauffant peut réduire la probabilité de déformation?"
 
+msgid "  · Key required"
+msgstr "  · Clé requise"
+
+msgid "  · Online"
+msgstr "  · En ligne"
+
+msgid "  · Saved"
+msgstr "  · Enregistré"
+
+msgid " (not sliced)"
+msgstr " (non tranchée)"
+
+msgid "%d plates · %d sliced"
+msgstr "%d plaques · %d tranchées"
+
+msgid "%s failed: %s"
+msgstr "%s failed: %s"
+
+msgid "API Key"
+msgstr "Clé API"
+
+msgid "Accepted: homing, printing starts automatically"
+msgstr "Accepted: homing, printing starts automatically"
+
+msgid "Accepted: leveling, printing starts automatically"
+msgstr "Accepted: leveling, printing starts automatically"
+
+msgid "Add device"
+msgstr "Ajouter un appareil"
+
+msgid "All plates"
+msgstr "Toutes les plaques"
+
+msgid "Canceling…"
+msgstr "Canceling…"
+
+msgid "Cannot reach the device. Check IP/port and network."
+msgstr "Cannot reach the device. Check IP/port and network."
+
+msgid "Color mismatch"
+msgstr "Couleur incompatible"
+
+msgid "Connected"
+msgstr "Connecté"
+
+msgid "Connecting…"
+msgstr "Connexion…"
+
+msgid "Current plate"
+msgstr "Plaque actuelle"
+
+msgid "Delete device"
+msgstr "Supprimer l'appareil"
+
+msgid "Device busy (%s): upload only."
+msgstr "Device busy (%s): upload only."
+
+msgid "Device busy: upload only."
+msgstr "Appareil occupé : envoi uniquement."
+
+msgid "Device busy: upload only. Wait for the job to finish."
+msgstr "Device busy: upload only. Wait for the job to finish."
+
+msgid "Device busy; cannot write nozzle mapping."
+msgstr "Device busy; cannot write nozzle mapping."
+
+msgid "Device error / E-stop"
+msgstr "Erreur appareil / arrêt d'urgence"
+
+msgid "Device name"
+msgstr "Nom de l'appareil"
+
+msgid "Device online"
+msgstr "Appareil en ligne"
+
+msgid "Diameter mismatch"
+msgstr "Diamètre incompatible"
+
+msgid "Disconnected"
+msgstr "Déconnecté"
+
+msgid "Discover devices"
+msgstr "Rechercher des appareils"
+
+msgid "Export canceled"
+msgstr "Export canceled"
+
+msgid "Export failed"
+msgstr "Export failed"
+
+msgid "Exported: %s"
+msgstr "Exported: %s"
+
+msgid "Exporting…"
+msgstr "Exporting…"
+
+msgid "Exporting… %d%%"
+msgstr "Exporting… %d%%"
+
+msgid "Firmware %s    Nozzle %s mm"
+msgstr "Micrologiciel %s    Buse %s mm"
+
+msgid "Firmware —    Nozzle — / — mm"
+msgstr "Micrologiciel —    Buse — / — mm"
+
+msgid "Found %d device(s)"
+msgstr "%d appareil(s) trouvé(s)"
+
+msgid "G-code parsing failed. Slice/export again."
+msgstr "G-code parsing failed. Slice/export again."
+
+msgid "IP / hostname"
+msgstr "IP / hôte"
+
+msgid "Incorrect API key, or it was reset on the screen. Edit the device key."
+msgstr "Incorrect API key, or it was reset on the screen. Edit the device key."
+
+msgid "Invalid IP / hostname format"
+msgstr "Format IP/hôte invalide"
+
+msgid "Invalid or missing file. Export again."
+msgstr "Invalid or missing file. Export again."
+
+msgid "Job sent"
+msgstr "Job sent"
+
+msgid "Just finished"
+msgstr "Terminé"
+
+msgid "Key unverified"
+msgstr "Clé non vérifiée"
+
+msgid "Left nozzle T0"
+msgstr "Buse gauche T0"
+
+msgid "Leveling before print"
+msgstr "Nivellement avant impression"
+
+msgid "Loaded"
+msgstr "Chargé"
+
+msgid "Match"
+msgstr "Correspond"
+
+msgid "Missing filament"
+msgstr "Filament manquant"
+
+msgid "New device"
+msgstr "Nouvel appareil"
+
+msgid "No device found"
+msgstr "Aucun appareil trouvé"
+
+msgid "No filament"
+msgstr "Pas de filament"
+
+msgid "Not connected"
+msgstr "Non connecté"
+
+msgid "Not sliced"
+msgstr "Non tranchée"
+
+msgid "Nozzle mapping is unsupported or could not be written."
+msgstr "Nozzle mapping is unsupported or could not be written."
+
+msgid "Nozzle material match"
+msgstr "Correspondance buse/matériau"
+
+msgid "Operation failed"
+msgstr "Operation failed"
+
+msgid "Paused"
+msgstr "En pause"
+
+msgid "Plate %d"
+msgstr "Plaque %d"
+
+msgid "Plate %d / %d"
+msgstr "Plaque %d / %d"
+
+msgid "Plate %d material"
+msgstr "Matériau plaque %d"
+
+msgid "Plate %d · %s"
+msgstr "Plaque %d · %s"
+
+msgid "Plate 1 material"
+msgstr "Matériau plaque 1"
+
+msgid "Printing %d%%"
+msgstr "Impression %d%%"
+
+msgid "Ready"
+msgstr "Prêt"
+
+msgid "Remote connection is disabled on the screen."
+msgstr "Remote connection is disabled on the screen."
+
+msgid "Request timed out. Check the network and retry."
+msgstr "Request timed out. Check the network and retry."
+
+msgid "Right nozzle T1"
+msgstr "Buse droite T1"
+
+msgid "Saved, cannot connect"
+msgstr "Enregistré, connexion impossible"
+
+msgid "Screen preheat → soak → probing, then starts automatically"
+msgstr "Préchauffage écran → maintien → palpage, puis démarrage auto"
+
+msgid "Screen preheat/soak/probing, then starts automatically"
+msgstr "Préchauffage/maintien/palpage écran, puis démarrage auto"
+
+msgid "Send = upload all plates and start selected"
+msgstr "Envoyer = téléverser toutes les plaques et démarrer la sélection"
+
+msgid "Send = upload and start printing"
+msgstr "Send = upload and start printing"
+
+msgid "Send job"
+msgstr "Envoyer la tâche"
+
+msgid "Send to Printer"
+msgstr "Envoyer à l'imprimante"
+
+msgid "Slice %s / %.1fg"
+msgstr "Tranche %s / %.1fg"
+
+msgid "Slice not used"
+msgstr "Tranche non utilisée"
+
+msgid "Slice type unreadable"
+msgstr "Type de tranche illisible"
+
+msgid "Slice —"
+msgstr "Tranche —"
+
+msgid "Sliced"
+msgstr "Tranchée"
+
+msgid "Start plate %d"
+msgstr "Plaque de départ %d"
+
+msgid "Start plate 1"
+msgstr "Plaque de départ 1"
+
+msgid "Swap"
+msgstr "Échanger"
+
+msgid "Swap left/right nozzle mapping before start"
+msgstr "Échanger le mappage des buses avant le démarrage"
+
+msgid "Swap only changes the mapping; it cannot fix type/missing/diameter issues."
+msgstr "L'échange ne change que le mappage ; il ne corrige pas type/filament/diamètre."
+
+msgid "Swapped, applied before start"
+msgstr "Échangé, appliqué avant le démarrage"
+
+msgid "The 3mf printer model does not match the device."
+msgstr "The 3mf printer model does not match the device."
+
+msgid "The device is in E-stop. Release it first."
+msgstr "The device is in E-stop. Release it first."
+
+msgid "The device is leveling. Wait for it to finish."
+msgstr "The device is leveling. Wait for it to finish."
+
+msgid "The device is not homed; it will home and start automatically. Try again later."
+msgstr "The device is not homed; it will home and start automatically. Try again later."
+
+msgid "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+msgstr "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+
+msgid "The screen does not support 3mf/per-plate start. Update it before sending."
+msgstr "The screen does not support 3mf/per-plate start. Update it before sending."
+
+msgid "The screen does not support 3mf/per-plate start. Update it."
+msgstr "The screen does not support 3mf/per-plate start. Update it."
+
+msgid "The screen does not support pre-print leveling."
+msgstr "The screen does not support pre-print leveling."
+
+msgid "The screen returned a server error."
+msgstr "The screen returned a server error."
+
+msgid "The selected plate is missing or not printable."
+msgstr "The selected plate is missing or not printable."
+
+msgid "This job"
+msgstr "Cette tâche"
+
+msgid "Type mismatch"
+msgstr "Type incompatible"
+
+msgid "UNKNOWN"
+msgstr "UNKNOWN"
+
+msgid "Undo swap"
+msgstr "Annuler l'échange"
+
+msgid "Unread"
+msgstr "Non lu"
+
+msgid "Upload is still running. Close and cancel?"
+msgstr "Upload is still running. Close and cancel?"
+
+msgid "Upload only"
+msgstr "Téléverser uniquement"
+
+msgid "Uploaded: %s (not started)"
+msgstr "Uploaded: %s (not started)"
+
+msgid "Uploading… %d%%"
+msgstr "Uploading… %d%%"
+
+msgid "—"
+msgstr "—"
+
+msgid "Leveling…"
+msgstr "Nivellement…"
+
+msgid "Calibrating…"
+msgstr "Calibrage…"
+
 #~ msgid ""
 #~ "Improve shell precision by adjusting outer wall spacing. This also "
 #~ "improves layer consistency."

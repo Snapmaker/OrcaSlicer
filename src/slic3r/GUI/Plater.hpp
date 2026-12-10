@@ -518,6 +518,8 @@ public:
     void merge(size_t obj_idx, std::vector<int> &vol_indeces);
 
     void send_to_printer(bool isall = false);
+    bool is_artisan_reloaded_printer() const;
+    void show_artisan_print_dialog(int plate_idx, bool all_plates);
     void export_gcode(bool prefer_removable);
     void export_gcode_3mf(bool export_all = false);
     void send_gcode_finish(wxString name);

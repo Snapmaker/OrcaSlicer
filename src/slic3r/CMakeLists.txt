@@ -446,6 +446,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SendSystemInfoDialog.hpp
     GUI/SendToPrinter.cpp
     GUI/SendToPrinter.hpp
+    GUI/ArtisanPrintDialog.cpp
+    GUI/ArtisanPrintDialog.hpp
     GUI/SingleChoiceDialog.cpp
     GUI/SingleChoiceDialog.hpp
     GUI/SliceInfoPanel.cpp
@@ -683,6 +685,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/MQTT.cpp
     Utils/MoonRaker.cpp
     Utils/MoonRaker.hpp
+    Utils/ArtisanPrintProtocol.cpp
+    Utils/ArtisanPrintProtocol.hpp
+    Utils/ArtisanPrintClient.cpp
+    Utils/ArtisanPrintClient.hpp
     Utils/SnapmakerFilamentSync.cpp
     Utils/SnapmakerFilamentSyncHttp.cpp
     Utils/SnapmakerFilamentSync.hpp

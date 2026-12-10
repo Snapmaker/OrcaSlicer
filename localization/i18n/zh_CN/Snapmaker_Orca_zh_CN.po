@@ -12318,7 +12318,6 @@ msgstr "顶部壳体实心层层数，包括顶面。当由该层数计算的厚
 msgid "Top solid layers"
 msgstr "顶部壳体层数"
 
-
 msgid "Top shell thickness"
 msgstr "顶部壳体厚度"
 
@@ -15269,6 +15268,327 @@ msgstr "提示：当前耗材与特效纹理热床的粘附力较低，打印失
 msgid "Note: Using a %s mm %s nozzle for %s is not recommended."
 msgstr "提示：不推荐使用 %s mm %s热端打印 %s。"
 
+msgid "  · Key required"
+msgstr "  · 需要 Key"
+
+msgid "  · Online"
+msgstr "  · 在线"
+
+msgid "  · Saved"
+msgstr "  · 已保存"
+
+msgid " (not sliced)"
+msgstr "（未切片）"
+
+msgid "%d plates · %d sliced"
+msgstr "%d 盘 · %d 盘均已切片"
+
+msgid "%s failed: %s"
+msgstr "%s失败：%s"
+
+msgid "API Key"
+msgstr "API Key"
+
+msgid "Accepted: homing, printing starts automatically"
+msgstr "已受理：设备未归零，归零后自动起印"
+
+msgid "Accepted: leveling, printing starts automatically"
+msgstr "已受理：设备调平中，完成后自动起印"
+
+msgid "Add device"
+msgstr "添加设备"
+
+msgid "All plates"
+msgstr "全部盘"
+
+msgid "Canceling…"
+msgstr "正在取消…"
+
+msgid "Cannot reach the device. Check IP/port and network."
+msgstr "无法连接设备，请检查 IP/端口与网络。"
+
+msgid "Color mismatch"
+msgstr "颜色不一致"
+
+msgid "Connected"
+msgstr "设备已连接"
+
+msgid "Connecting…"
+msgstr "正在连接设备…"
+
+msgid "Current plate"
+msgstr "当前盘"
+
+msgid "Delete device"
+msgstr "删除设备"
+
+msgid "Device busy (%s): upload only."
+msgstr "设备任务进行中（%s）：只能上传，发送任务已被任务闸禁用。"
+
+msgid "Device busy: upload only."
+msgstr "设备任务进行中：只能上传。"
+
+msgid "Device busy: upload only. Wait for the job to finish."
+msgstr "设备任务进行中，仅可上传；请等任务结束后再发送。"
+
+msgid "Device busy; cannot write nozzle mapping."
+msgstr "设备忙，无法写入喷嘴映射。"
+
+msgid "Device error / E-stop"
+msgstr "设备错误/急停"
+
+msgid "Device name"
+msgstr "设备名"
+
+msgid "Device online"
+msgstr "设备在线"
+
+msgid "Diameter mismatch"
+msgstr "口径不一致"
+
+msgid "Disconnected"
+msgstr "未连接"
+
+msgid "Discover devices"
+msgstr "发现设备"
+
+msgid "Export canceled"
+msgstr "已取消导出"
+
+msgid "Export failed"
+msgstr "导出失败"
+
+msgid "Exported: %s"
+msgstr "已导出：%s"
+
+msgid "Exporting…"
+msgstr "正在导出…"
+
+msgid "Exporting… %d%%"
+msgstr "正在导出… %d%%"
+
+msgid "Firmware %s    Nozzle %s mm"
+msgstr "固件 %s    喷嘴 %s mm"
+
+msgid "Firmware —    Nozzle — / — mm"
+msgstr "固件 —    喷嘴 — / — mm"
+
+msgid "Found %d device(s)"
+msgstr "发现 %d 台设备"
+
+msgid "G-code parsing failed. Slice/export again."
+msgstr "G-code 解析失败，请重新切片/导出。"
+
+msgid "IP / hostname"
+msgstr "IP / 主机名"
+
+msgid "Incorrect API key, or it was reset on the screen. Edit the device key."
+msgstr "API Key 不正确，或已在屏幕端重置。请编辑设备 Key。"
+
+msgid "Invalid IP / hostname format"
+msgstr "IP / 主机名格式不正确"
+
+msgid "Invalid or missing file. Export again."
+msgstr "文件无效或已不存在，请重新导出。"
+
+msgid "Job sent"
+msgstr "任务已下发"
+
+msgid "Just finished"
+msgstr "刚完成"
+
+msgid "Key unverified"
+msgstr "Key 未验证"
+
+msgid "Left nozzle T0"
+msgstr "左喷嘴 T0"
+
+msgid "Leveling before print"
+msgstr "打印前调平"
+
+msgid "Loaded"
+msgstr "设备已装料"
+
+msgid "Missing filament"
+msgstr "缺料"
+
+msgid "New device"
+msgstr "新增设备"
+
+msgid "No device found"
+msgstr "未发现设备"
+
+msgid "No filament"
+msgstr "设备缺料"
+
+msgid "Not connected"
+msgstr "设备未连接"
+
+msgid "Not sliced"
+msgstr "未切片"
+
+msgid "Nozzle mapping is unsupported or could not be written."
+msgstr "设备不支持或无法写入喷嘴映射。"
+
+msgid "Nozzle material match"
+msgstr "喷嘴材料匹配"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Paused"
+msgstr "已暂停"
+
+msgid "Plate %d"
+msgstr "盘 %d"
+
+msgid "Plate %d / %d"
+msgstr "盘 %d / 共 %d 盘"
+
+msgid "Plate %d material"
+msgstr "盘 %d 材料匹配"
+
+msgid "Plate %d · %s"
+msgstr "盘 %d · %s"
+
+msgid "Plate 1 material"
+msgstr "盘 1 材料匹配"
+
+msgid "Printing %d%%"
+msgstr "打印中 %d%%"
+
+msgid "Ready"
+msgstr "就绪"
+
+msgid "Remote connection is disabled on the screen."
+msgstr "屏幕端未开启「允许远程连接」。"
+
+msgid "Request timed out. Check the network and retry."
+msgstr "请求超时，请检查网络后重试。"
+
+msgid "Right nozzle T1"
+msgstr "右喷嘴 T1"
+
+msgid "Saved, cannot connect"
+msgstr "已保存，无法连接"
+
+msgid "Screen preheat → soak → probing, then starts automatically"
+msgstr "走屏幕端预热 → 保温 → 探点链，完成后自动续跑起印"
+
+msgid "Screen preheat/soak/probing, then starts automatically"
+msgstr "走屏幕端预热/保温/探点链，完成后自动起印"
+
+msgid "Send = upload all plates and start selected"
+msgstr "发送任务 = 上传全部盘并起打所选盘"
+
+msgid "Send = upload and start printing"
+msgstr "发送任务 = 上传并立即开始打印"
+
+msgid "Send job"
+msgstr "发送任务"
+
+msgid "Send to Printer"
+msgstr "发送到打印机"
+
+msgid "Slice %s / %.1fg"
+msgstr "切片 %s / %.1fg"
+
+msgid "Slice not used"
+msgstr "切片未使用"
+
+msgid "Slice type unreadable"
+msgstr "切片类型未读取"
+
+msgid "Slice —"
+msgstr "切片 —"
+
+msgid "Sliced"
+msgstr "已切片"
+
+msgid "Start plate %d"
+msgstr "起打盘 %d"
+
+msgid "Start plate 1"
+msgstr "起打盘 1"
+
+msgid "Swap"
+msgstr "一键互换"
+
+msgid "Swap left/right nozzle mapping before start"
+msgstr "交换左右喷嘴映射，起打前写入"
+
+msgid "Swap only changes the mapping; it cannot fix type/missing/diameter issues."
+msgstr "类型/缺料/口径不一致时，互换只改变映射，不能解决类型"
+
+msgid "Swapped, applied before start"
+msgstr "已互换，发送前写入"
+
+msgid "The 3mf printer model does not match the device."
+msgstr "3mf 的机型与设备不匹配。"
+
+msgid "The device is in E-stop. Release it first."
+msgstr "设备处于急停状态，请先释放急停。"
+
+msgid "The device is leveling. Wait for it to finish."
+msgstr "设备正在调平，请等调平结束后再发送。"
+
+msgid "The device is not homed; it will home and start automatically. Try again later."
+msgstr "设备未归零，屏幕会自动归零后起打；请稍后重试。"
+
+msgid "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+msgstr "屏幕端无法解析该 3mf，请确认版本或改用兜底 gcode。"
+
+msgid "The screen does not support 3mf/per-plate start. Update it before sending."
+msgstr "屏端版本不支持 3mf/按盘起打，请升级屏幕后再发送"
+
+msgid "The screen does not support 3mf/per-plate start. Update it."
+msgstr "屏端版本不支持 3mf/按盘起打，请升级屏幕"
+
+msgid "The screen does not support pre-print leveling."
+msgstr "屏端不支持打印前调平"
+
+msgid "The screen returned a server error."
+msgstr "屏幕端返回服务器错误。"
+
+msgid "The selected plate is missing or not printable."
+msgstr "指定的盘不存在或不可打印。"
+
+msgid "This job"
+msgstr "本次任务"
+
+msgid "Type mismatch"
+msgstr "类型不一致"
+
+msgid "UNKNOWN"
+msgstr "UNKNOWN"
+
+msgid "Undo swap"
+msgstr "取消互换"
+
+msgid "Unread"
+msgstr "未读取"
+
+msgid "Upload is still running. Close and cancel?"
+msgstr "上传仍在进行，确定关闭并取消？"
+
+msgid "Upload only"
+msgstr "仅上传"
+
+msgid "Uploaded: %s (not started)"
+msgstr "已上传：%s（未起打）"
+
+msgid "Uploading… %d%%"
+msgstr "正在上传… %d%%"
+
+msgid "—"
+msgstr "—"
+
+msgid "Leveling…"
+msgstr "调平中…"
+
+msgid "Calibrating…"
+msgstr "校准中…"
+
 #~ msgid "Improve shell precision by adjusting outer wall spacing. This also improves layer consistency."
 #~ msgstr "优化外墙刀路以提高外墙精度。这个优化同时减少层纹"
 
@@ -15557,7 +15877,6 @@ msgstr "不存在。"
 
 msgid "Fit in all view"
 msgstr "相机适配"
-
 
 msgid "Memory Usage Warning"
 msgstr "内存占用预警"

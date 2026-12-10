@@ -147,6 +147,7 @@
 #include "SelectMachine.hpp"
 #include "SendMultiMachinePage.hpp"
 #include "SendToPrinter.hpp"
+#include "ArtisanPrintDialog.hpp"
 #include "PublishDialog.hpp"
 #include "ModelMall.hpp"
 #include "ConfigWizard.hpp"
@@ -954,6 +955,60 @@ void apply_filament_slots_to_machine(MachineObject* obj,
     obj->last_push_time = std::chrono::system_clock::now();
 }
 
+// The A400 device page is the screen web UI on :8080 (the Moonraker API is
+// on :80/:8080 separately). Resolve it from the Artisan device store so the
+// device page is not empty when the printer has no Physical Printer entry.
+std::string artisan_reloaded_screen_base_url()
+{
+    if (AppConfig* app_config = wxGetApp().app_config) {
+        const std::string raw = app_config->get("artisan", "devices");
+        if (!raw.empty()) {
+            try {
+                const auto arr = nlohmann::json::parse(raw);
+                const std::string active_ip = app_config->get("artisan", "active_ip");
+                if (arr.is_array()) {
+                    std::string fallback_ip;
+                    for (const auto& item : arr) {
+                        const Artisan::Device d = Artisan::device_from_json(item);
+                        if (d.ip.empty())
+                            continue;
+                        if (fallback_ip.empty())
+                            fallback_ip = d.ip;
+                        if (!active_ip.empty() && d.ip == active_ip)
+                            return "http://" + d.ip + ":8080";
+                    }
+                    if (!fallback_ip.empty())
+                        return "http://" + fallback_ip + ":8080";
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // Legacy / still-configured print_host: keep only the host part and use
+    // the screen's web port.
+    if (PresetBundle* preset_bundle = wxGetApp().preset_bundle) {
+        const DynamicPrintConfig& cfg = preset_bundle->printers.get_edited_preset().config;
+        std::string host = cfg.opt_string("print_host");
+        if (host.empty())
+            host = cfg.opt_string("print_host_webui");
+        if (!host.empty()) {
+            if (host.rfind("http://", 0) == 0)
+                host.erase(0, 7);
+            else if (host.rfind("https://", 0) == 0)
+                host.erase(0, 8);
+            const size_t slash = host.find('/');
+            if (slash != std::string::npos)
+                host.resize(slash);
+            const size_t colon = host.rfind(':');
+            if (colon != std::string::npos)
+                host.resize(colon);
+            return "http://" + host + ":8080";
+        }
+    }
+    return {};
+}
+
 // Where the Snapmaker Artisan sync should send its requests, and with what key.
 // Empty base_url means "not applicable": the caller keeps the Snapmaker Connect path.
 struct ArtisanPullEndpoint
@@ -983,21 +1038,48 @@ ArtisanPullEndpoint artisan_reloaded_pull_endpoint()
     if (host_type_opt == nullptr || host_type_opt->value != htArtisan)
         return {};
 
-    // The address comes from the preset, not from the live connection object: these are plain
-    // HTTP reads that need no established session.
-    std::string base_url = printer_cfg.opt_string("print_host");
-    if (base_url.empty())
-        base_url = printer_cfg.opt_string("print_host_webui");
-    if (base_url.empty())
-        return {};
-
     ArtisanPullEndpoint endpoint;
-    endpoint.base_url = base_url;
-    if (printer_cfg.has("printhost_apikey"))
-        endpoint.api_key = printer_cfg.opt_string("printhost_apikey");
+
+    // The A400 device is managed by the Artisan print dialog, not by the
+    // Physical Printer page. Prefer the active device from that store so sync
+    // keeps working when print_host/printhost_apikey are not configured.
+    if (AppConfig* app_config = wxGetApp().app_config) {
+        const std::string raw = app_config->get("artisan", "devices");
+        if (!raw.empty()) {
+            try {
+                const auto arr = nlohmann::json::parse(raw);
+                const std::string active_ip = app_config->get("artisan", "active_ip");
+                if (arr.is_array()) {
+                    for (const auto& item : arr) {
+                        const Artisan::Device d = Artisan::device_from_json(item);
+                        if (d.ip.empty() || (!active_ip.empty() && d.ip != active_ip))
+                            continue;
+                        endpoint.base_url = "http://" + d.ip;
+                        if (d.port != 80)
+                            endpoint.base_url += ":" + std::to_string(d.port);
+                        endpoint.api_key = d.api_key;
+                        break;
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // Fall back to the preset values for users who still configure a Physical
+    // Printer (or for a printer preset without an Artisan device entry yet).
+    if (endpoint.base_url.empty()) {
+        std::string base_url = printer_cfg.opt_string("print_host");
+        if (base_url.empty())
+            base_url = printer_cfg.opt_string("print_host_webui");
+        if (!base_url.empty()) {
+            endpoint.base_url = base_url;
+            if (printer_cfg.has("printhost_apikey"))
+                endpoint.api_key = printer_cfg.opt_string("printhost_apikey");
+        }
+    }
     return endpoint;
 }
-
 } // namespace
 
 bool Plater::has_illegal_filename_characters(const wxString& wxs_name)
@@ -2549,7 +2631,9 @@ Sidebar::Sidebar(Plater *parent)
             // machine_connecting_btn 的处理逻辑（如果有的话）
         });
         
-        // 显示编辑按钮（鼠标悬停时原来会显示，现在直接显示）
+        // Keep the preset edit cog available: it is how users edit G-code and
+        // motion parameters. Only the "connect to printer" entry is hidden for
+        // Artisan/U1 (handled by set_show_connection_button below).
         combo_printer->set_show_edit_button(true);
         
         // 设置按钮tooltip
@@ -3783,11 +3867,16 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
     auto printer_config     = wxGetApp().preset_bundle->printers.get_edited_preset().config;
     auto printer_model_opt  = printer_config.option<ConfigOptionString>("printer_model");
     bool is_snapmaker_u1    = false;
+    bool is_snapmaker_artisan = false;
     if (printer_model_opt) {
         std::string printer_model = printer_model_opt->value;
-        is_snapmaker_u1           = boost::icontains(printer_model, "Snapmaker") && boost::icontains(printer_model, "U1");
+        is_snapmaker_u1 = boost::icontains(printer_model, "Snapmaker") && boost::icontains(printer_model, "U1");
     }
+    if (const auto *host_type = printer_config.option<ConfigOptionEnum<PrintHostType>>("host_type");
+        host_type != nullptr && host_type->value == htArtisan)
+        is_snapmaker_artisan = true;
 
+    p->combo_printer->set_show_edit_button(true);
     p->combo_printer->set_show_machine_connecting_button(false);
     p->combo_printer->set_show_connection_button(false);
 
@@ -3803,7 +3892,8 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         const bool showing_u1_device = p_mainframe->m_printer_view && p_mainframe->m_printer_view->is_u1_device_page();
         // Non-U1: always leave path=2 for missing_connection / print_host. Keep skipping
         // when the physical connection already sits on the GIF (connect flow loads path=2 afterwards).
-        const bool load_non_u1_page = !is_snapmaker_u1 && reload_printer_view && (!use_new_connection || showing_u1_device);
+        const bool load_non_u1_page = !is_snapmaker_u1 && !is_snapmaker_artisan && reload_printer_view &&
+                                      (!use_new_connection || showing_u1_device);
 
         if (load_non_u1_page) {
 
@@ -3845,9 +3935,13 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
                 if (reload_printer_view && !showing_u1_device) {
                     wxGetApp().mainframe->load_printer_url(url);
                 }
+            } else if (is_snapmaker_artisan && reload_printer_view) {
+                const std::string screen_url = artisan_reloaded_screen_base_url();
+                if (!screen_url.empty())
+                    p_mainframe->load_printer_url(from_u8(screen_url));
             }
 
-            if (!p->combo_printer->get_show_machine_connecting_button() && !is_snapmaker_u1) {
+            if (!p->combo_printer->get_show_machine_connecting_button() && !is_snapmaker_u1 && !is_snapmaker_artisan) {
                 p->combo_printer->set_show_connection_button(true);
             }
         }
@@ -21006,8 +21100,27 @@ void Plater::export_gcode(bool prefer_removable)
     }
 }
 
+bool Plater::is_artisan_reloaded_printer() const
+{
+    if (wxGetApp().preset_bundle == nullptr)
+        return false;
+    const DynamicPrintConfig &cfg = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    const auto *host = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    return host != nullptr && host->value == htArtisan;
+}
+
+void Plater::show_artisan_print_dialog(int plate_idx, bool all_plates)
+{
+    ArtisanPrintDialog dlg(this, plate_idx, all_plates);
+    dlg.ShowModal();
+}
+
 void Plater::send_to_printer(bool isall)
 {
+    if (is_artisan_reloaded_printer()) {
+        show_artisan_print_dialog(isall ? PLATE_ALL_IDX : PLATE_CURRENT_IDX, isall);
+        return;
+    }
     p->on_action_send_to_printer(isall);
 }
 
@@ -22222,6 +22335,11 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
     DynamicPrintConfig* physical_printer_config = &Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
     if (! physical_printer_config || p->model.objects.empty())
         return;
+
+    if (is_artisan_reloaded_printer()) {
+        show_artisan_print_dialog(plate_idx, plate_idx == PLATE_ALL_IDX);
+        return;
+    }
 
     PrintHostJob upload_job;
 

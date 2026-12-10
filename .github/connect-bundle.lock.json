@@ -5,11 +5,11 @@
     "windows-arm64": "568dbdc2e65b4944516821b7167241e4d3625a46efc6a568a26992c78b1aeef8",
     "macos-x64": "9ddda0f3d1dc6e2599205bb87f700750aec996f86a510465496b17e874c3ec09",
     "macos-arm64": "015aa2879fb16bba8d0add9dcd662e89dd1d4f3f62407954bc0bad654631fbff",
-    "macos-universal": "fbb951654adefee3bd8be6d85fffa75a5b307bfd65c7ae1dfb049ec4f08c674b",
+    "macos-universal": "629862c8ddd16b7b270ca5424c4c880e9ee6d9c246bfcfd0fd1bf72caa508d61",
     "linux-x64": "0a29c234feb4219fdfcc777c6ddebda3bbbf8bc32e2192e3060285a406cd8f93",
     "linux-arm64": "80b7431fb618a621a425677d98e4ad9a8eacfec2bb34201c0f300720044f4587"
   },
   "urls": {
-    "macos-universal": "https://snapmaker-orca-artifacts.s3.us-west-1.amazonaws.com/snapmaker_control/snapmaker_control-1.10.8-beta-macos-universal-app-20261209-113956.zip"
+    "macos-universal": "https://snapmaker-orca-artifacts.s3.us-west-1.amazonaws.com/snapmaker_control/snapmaker_control-1.12.8-beta-macos-universal-app-20261210-104345.zip"
   }
 }

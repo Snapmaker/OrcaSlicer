@@ -1570,17 +1570,18 @@ static void make_perimeter_and_infill(ExtrusionEntitiesPtr& dst, const ExPolygon
     }
 }
 
+static coordf_t resolve_tree_support_width(coordf_t width, coordf_t nozzle_diameter)
+{
+    return width > 0. ? width : Flow::auto_extrusion_width(FlowRole::frSupportMaterial, float(nozzle_diameter));
+}
+
 void TreeSupport::generate_toolpaths()
 {
     const PrintObjectConfig &object_config = m_object->config();
-    coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
-    coordf_t nozzle_diameter = m_print_config->nozzle_diameter.get_at(object_config.support_filament - 1);
+    const coordf_t nozzle_diameter = m_print_config->nozzle_diameter.get_at(object_config.support_filament - 1);
+    const coordf_t support_extrusion_width = resolve_tree_support_width(m_support_params.support_extrusion_width, nozzle_diameter);
     coordf_t layer_height = object_config.layer_height.value;
     const size_t wall_count = tree_support_effective_wall_count(m_support_params.support_style, object_config.tree_support_wall_count.value);
-
-    // Check if set to zero, use default if so.
-    if (support_extrusion_width <= 0.0)
-        support_extrusion_width = Flow::auto_extrusion_width(FlowRole::frSupportMaterial, (float)nozzle_diameter);
 
     // coconut: use same intensity settings as SupportMaterial.cpp
     auto m_support_material_interface_flow = support_material_interface_flow(m_object, float(m_slicing_params.layer_height));
@@ -2403,7 +2404,7 @@ void TreeSupport::draw_circles()
     const PrintObjectConfig &config = m_object->config();
     const Print* print = m_object->print();
     bool has_brim = print->has_brim();
-    int bottom_gap_layers = round(m_slicing_params.gap_object_support / m_slicing_params.layer_height);
+    const coordf_t bottom_gap = m_slicing_params.gap_object_support;
     const coordf_t branch_radius = config.tree_support_branch_diameter.value / 2;
     const coordf_t branch_radius_scaled = scale_(branch_radius);
     bool on_buildplate_only = m_object_config->support_on_build_plate_only.value;
@@ -2437,12 +2438,17 @@ void TreeSupport::draw_circles()
     // generate areas
     const coordf_t layer_height = config.layer_height.value;
     const size_t   top_interface_layers = config.support_interface_top_layers.value;
-    const size_t   bottom_interface_layers = config.support_interface_bottom_layers.value < 0 ? top_interface_layers : config.support_interface_bottom_layers.value;
+    // Bed-only branches can extend over the model and still need bottom clearance.
+    const int configured_bottom_interface_layers = config.support_interface_bottom_layers.value;
+    const size_t bottom_interface_layers = on_buildplate_only ? 0 :
+        (configured_bottom_interface_layers < 0 ? top_interface_layers : configured_bottom_interface_layers);
     const double nozzle_diameter = m_object->print()->config().nozzle_diameter.get_at(0);
     const coordf_t line_width = config.get_abs_value("support_line_width", nozzle_diameter);
     const coordf_t line_width_scaled           = scale_(line_width);
     const bool with_lightning_infill = m_support_params.base_fill_pattern == ipLightning;
     coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
+    const coordf_t support_nozzle_diameter = m_print_config->nozzle_diameter.get_at(config.support_filament - 1);
+    const coordf_t clearance_extrusion_width = resolve_tree_support_width(support_extrusion_width, support_nozzle_diameter);
     // Align with BambuStudio: no-raft tree first-layer expansion is driven by
     // raft_first_layer_expansion (the same key as the raft path), so first-layer
     // expansion works independently of whether a raft is generated.
@@ -2746,35 +2752,62 @@ void TreeSupport::draw_circles()
                     for (auto &area : base_areas) { area.simplify(scale_(line_width / 2), &base_areas_simplified); }
                     base_areas = std::move(base_areas_simplified);
                 }
-                //Subtract support floors. We can only compute floor_areas here instead of with roof_areas,
-                // or we'll get much wider floor than necessary.
-                if (bottom_interface_layers + bottom_gap_layers > 0)
-                {
-                    if (layer_nr >= bottom_interface_layers + bottom_gap_layers)
-                    {
-                        // find the lowest interface layer
-                        // TODO the gap may not be exact when "independent support layer height" is enabled
-                        size_t layer_nr_next = layer_nr - bottom_interface_layers;
-                        size_t obj_layer_nr_next = m_ts_data->layer_heights[layer_nr_next].obj_layer_nr;
-                        for (size_t i = 0; i <= bottom_gap_layers && i <= obj_layer_nr_next; i++)
-                        {
-                            const Layer *below_layer      = m_object->get_layer(obj_layer_nr_next - i);
-                            ExPolygons bottom_interface = intersection_ex(base_areas, below_layer->lslices);
-                            floor_areas.insert(floor_areas.end(), bottom_interface.begin(), bottom_interface.end());
-                        }
+                ExPolygons bottom_clearance_areas;
+                if (!base_areas.empty() && (bottom_gap > 0. || bottom_interface_layers > 0)) {
+                    const coordf_t support_bottom_z = ts_layer->print_z - ts_layer->height;
+                    coordf_t clearance_padding = 0.;
+                    if (bottom_gap > 0.) {
+                        const bool base_on_bed = layer_nr == 0 && m_raft_layers == 0;
+                        const Flow flow = base_on_bed ? print->brim_flow() :
+                            Flow(clearance_extrusion_width, ts_layer->height, support_nozzle_diameter);
+                        // Fill links can follow the area boundary. Hollow branches have an inset perimeter.
+                        const coord_t inset_spacing = base_on_bed || with_infill ? 0 : flow.scaled_spacing();
+                        // Include the XY rounding of exported toolpaths.
+                        clearance_padding = 0.5 * (flow.scaled_width() - inset_spacing) + scale_(0.001);
                     }
-                    if (floor_areas.empty() == false) {
-                        //floor_areas = std::move(diff_ex(floor_areas, avoid_region_interface));
-                        //floor_areas = std::move(offset2_ex(floor_areas, contact_dist_scaled, -contact_dist_scaled));
-                        base_areas = std::move(diff_ex(base_areas, offset_ex(floor_areas, 10)));
+                    coordf_t       contact_z_cutoff = bottom_interface_layers == 0 ? support_bottom_z :
+                                                                                     -std::numeric_limits<coordf_t>::infinity();
+                    size_t         remaining_layers = bottom_interface_layers;
+                    // A surface has already used up its interface layers only if the
+                    // Nth preceding support layer could start at or above its contact Z.
+                    for (size_t previous = layer_nr; previous > 0 && remaining_layers > 0;) {
+                        const LayerHeightData& layer = m_ts_data->layer_heights[--previous];
+                        if (layer.height > EPSILON && --remaining_layers == 0)
+                            contact_z_cutoff = layer.print_z - layer.height;
                     }
-                }
-                if (bottom_gap_layers > 0 && m_ts_data->layer_heights[layer_nr].obj_layer_nr > bottom_gap_layers) {
-                    const Layer* below_layer = m_object->get_layer(m_ts_data->layer_heights[layer_nr].obj_layer_nr - bottom_gap_layers);
-                    ExPolygons bottom_gap_area = intersection_ex(floor_areas, below_layer->lslices);
-                    if (!bottom_gap_area.empty()) {
-                        floor_areas = std::move(diff_ex(floor_areas, bottom_gap_area));
+
+                    // Classify each footprint against the highest model surface beneath it.
+                    // A gap contains no support extrusion, while an interface replaces the base.
+                    ExPolygons classified;
+                    for (size_t model_layer_nr = obj_layer_nr + 1; model_layer_nr > 0;) {
+                        const Layer *model_layer = m_object->get_layer(--model_layer_nr);
+                        if (model_layer->print_z > ts_layer->print_z + EPSILON)
+                            continue;
+                        const coordf_t contact_z = model_layer->print_z + bottom_gap;
+                        if (contact_z <= contact_z_cutoff + EPSILON)
+                            break;
+
+                        // Allow for bead width only inside the gap. Printable bottom
+                        // interfaces follow the actual footprint of the model surface.
+                        const bool in_bottom_gap = contact_z > support_bottom_z + EPSILON;
+                        ExPolygons footprint = in_bottom_gap && clearance_padding > 0. ?
+                            intersection_ex(base_areas, offset_ex(model_layer->lslices, clearance_padding, jtRound, SCALED_EPSILON)) :
+                            intersection_ex(base_areas, model_layer->lslices);
+                        if (!classified.empty())
+                            footprint = diff_ex(footprint, classified);
+                        if (footprint.empty())
+                            continue;
+                        append(classified, footprint);
+                        if (in_bottom_gap)
+                            append(bottom_clearance_areas, std::move(footprint));
+                        else if (bottom_interface_layers > 0)
+                            append(floor_areas, std::move(footprint));
                     }
+                    ExPolygons excluded_base_areas = bottom_clearance_areas;
+                    append(excluded_base_areas, floor_areas);
+                    if (!excluded_base_areas.empty())
+                        base_areas = diff_ex(base_areas, union_ex(excluded_base_areas));
+                    floor_areas = union_ex(floor_areas);
                 }
                 auto &area_groups = ts_layer->area_groups;
                 for (auto& expoly : ts_layer->base_areas) {
@@ -2810,7 +2843,7 @@ void TreeSupport::draw_circles()
                     if (area_group.area == nullptr)
                         continue;
                     auto& expoly = area_group.area;
-                    erase_small_area_group_holes(*expoly, area_group_polys);
+                    erase_small_area_group_holes(*expoly, area_group_polys, bottom_clearance_areas);
 
                     if (layer_nr < brim_skirt_layers)
                         ts_layer->lslices.emplace_back(*expoly);

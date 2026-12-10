@@ -1,11 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/TreeSupport.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/filesystem.hpp>
@@ -53,6 +55,37 @@ void collect_role_footprint(const ExtrusionEntity& entity, ExtrusionRole role, P
 }
 
 } // namespace
+
+TEST_CASE("Tree support keeps small holes for bottom clearance", "[SupportMaterial][TreeSupport]")
+{
+    const auto rectangle = [](double min, double max) {
+        Polygon contour;
+        contour.points = {Point(scale_(min), scale_(min)), Point(scale_(max), scale_(min)), Point(scale_(max), scale_(max)),
+                          Point(scale_(min), scale_(max))};
+        return ExPolygon(std::move(contour));
+    };
+    const ExPolygons clearance{rectangle(4., 5.5)};
+    ExPolygons       base = diff_ex(ExPolygons{rectangle(0., 10.)}, clearance);
+    REQUIRE(base.size() == 1);
+    REQUIRE(base.front().holes.size() == 1);
+
+    SECTION("The bottom clearance remains empty")
+    {
+        erase_small_area_group_holes(base.front(), {&base.front()}, clearance);
+        CHECK(base.front().holes.size() == 1);
+        CHECK(intersection_ex(base, clearance).empty());
+    }
+    SECTION("An unrelated sliver is removed")
+    {
+        erase_small_area_group_holes(base.front(), {&base.front()}, {rectangle(7., 8.)});
+        CHECK(base.front().holes.empty());
+    }
+    SECTION("A hole occupied by another printable group is preserved")
+    {
+        erase_small_area_group_holes(base.front(), {&base.front(), &clearance.front()}, {});
+        CHECK(base.front().holes.size() == 1);
+    }
+}
 
 // The external curved-model project is deliberately opt-in; see the fixture's three
 // contact bands below. A cropped foot or a planar ramp does not retain this failure.

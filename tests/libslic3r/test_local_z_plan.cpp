@@ -579,6 +579,69 @@ TEST_CASE("A mixed patch that ends does not disturb the stack of the patches tha
     CHECK_THAT(cursor, Catch::Matchers::WithinAbs(1., .0011));
 }
 
+TEST_CASE("A gradient keeps its own layer height when a separate patch ends", "[LocalZ][LocalZPlan][Gradient]")
+{
+    LocalZTestSettings settings;
+    struct Pass
+    {
+        double top, height;
+        size_t tool;
+    };
+    const auto stacks = [](double nominal_height, bool subdivide, bool with_patch) {
+        Model model;
+        auto* object = add_mixed_cube(model, 3.);
+        if (with_patch) {
+            auto patch = make_cube(4., 4., 1.1);
+            patch.translate(20.f, 0.f, 0.f);
+            object->add_volume(patch);
+        }
+        auto config = local_z_config(true);
+        config.set("layer_height", nominal_height);
+        config.set("dithering_local_z_gradient_layer_height", .2);
+        config.set("dithering_local_z_mode", subdivide);
+        config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, .08);
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        auto* printed = print.get_object(0);
+        printed->slice();
+        const std::array<Point, 2>       probes{Point::new_scale(5., 5.) - printed->center_offset(),
+                                          Point::new_scale(22., 2.) - printed->center_offset()};
+        std::array<std::vector<Pass>, 2> result;
+        for (const SubLayerPlan& pass : printed->local_z_sublayer_plan()) {
+            if (!pass.split_interval)
+                continue;
+            for (size_t tool = 0; tool < pass.painted_masks_by_extruder.size(); ++tool) {
+                const auto& masks = pass.painted_masks_by_extruder[tool];
+                for (size_t i = 0; i < probes.size(); ++i)
+                    if (std::any_of(masks.begin(), masks.end(), [&](const ExPolygon& mask) { return mask.contains(probes[i]); }))
+                        result[i].push_back({pass.z_hi, pass.flow_height, tool});
+            }
+        }
+        return result;
+    };
+
+    const auto reference = stacks(.2, false, false)[0];
+    REQUIRE(reference.size() > 20);
+    for (bool subdivide : {false, true}) {
+        CAPTURE(subdivide);
+        const auto [body, patch] = stacks(.1, subdivide, true);
+        REQUIRE(body.size() == reference.size());
+        for (size_t i = 0; i < body.size(); ++i) {
+            CAPTURE(i);
+            CHECK(body[i].top == Approx(reference[i].top).margin(1e-5));
+            CHECK(body[i].height == Approx(reference[i].height).margin(1e-5));
+            CHECK(body[i].tool == reference[i].tool);
+        }
+        double cursor = .2; // The first layer is preserved.
+        for (const Pass& pass : patch) {
+            CHECK(pass.top - pass.height == Approx(cursor).margin(1e-5));
+            cursor = pass.top;
+        }
+        CHECK(cursor == Approx(1.1).margin(1e-5));
+    }
+}
+
 TEST_CASE("A flat face narrower than the nozzle does not square off the stack of a mixed filament", "[LocalZ][LocalZPlan][Remediation]")
 {
     LocalZTestSettings settings;

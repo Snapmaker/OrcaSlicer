@@ -259,8 +259,11 @@ Section "Main program" SecMain
     ; Identify an existing installation by either registration name and
     ; offer uninstall / overwrite / cancel. A missing uninstaller no longer blocks
     ; the install; it only skips the removal.
+    ; Soft update (/UPDATE from update.exe) must overwrite in place and never
+    ; ask to uninstall first — that prompt is only for interactive installs.
     Call FindExistingUninstaller
     StrCmp $SnapmakerIsUpgrade "1" 0 snap_no_existing_install
+    StrCmp $SoftUpdate "1" snap_no_existing_install 0
 
     StrCmp $LANGUAGE ${LANG_SIMPCHINESE} 0 snap_prompt_without_version_en
     MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "已安装 Snapmaker Orca。$\n$\n是否先卸载旧版本，再安装新版本？" /SD IDYES IDYES snap_uninstall_old IDNO snap_no_existing_install
@@ -342,6 +345,19 @@ Section "Main program" SecMain
     RMDir /r "$APPDATA\${PRODUCT_NAME}\web\flutter_web"
     SetShellVarContext all
     snap_upgrade_cleanup_done:
+
+    ; snapmaker_control may linger ~3s after Orca exits; force-kill before
+    ; overwriting resources\snapmaker_control_*.exe (soft update / upgrade).
+    DetailPrint "Stopping companion CLI processes..."
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_control_windows_x64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_control_windows_arm64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_connection_windows_x64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_connection_windows_arm64.exe'
+    Pop $0
+    Sleep 500
 
     SetRegView 32
     SetOutPath "$INSTDIR"
@@ -454,6 +470,14 @@ Section "Uninstall"
     nsExec::ExecToLog 'taskkill /F /IM snapmaker-orca.exe /T'
     Pop $0
     nsExec::ExecToLog 'taskkill /F /IM Snapmaker_Orca.exe /T'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_control_windows_x64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_control_windows_arm64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_connection_windows_x64.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /T /IM snapmaker_connection_windows_arm64.exe'
     Pop $0
     Sleep 500
 

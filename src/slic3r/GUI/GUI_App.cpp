@@ -5884,11 +5884,45 @@ bool GUI_App::start_windows_software_update()
         return false;
     }
 
+    // Prefer the CDN basename (e.g. win-x64_softUpgrade_2.6.6.exe) so each
+    // release lands as a distinct file. Fall back to a versioned local name.
     std::string filename = Http::get_filename_from_url(url);
-    if (filename.empty())
-        filename = "Snapmaker_Orca_Update.exe";
+    auto is_safe_basename = [](const std::string &name) {
+        return !name.empty() && name.find('/') == std::string::npos && name.find('\\') == std::string::npos &&
+               name != "." && name != "..";
+    };
+    if (!is_safe_basename(filename)) {
+        if (!version_info.version_str.empty())
+            filename = "Snapmaker_Orca_Update_" + version_info.version_str + ".exe";
+        else
+            filename = "Snapmaker_Orca_Update.exe";
+    }
     const boost::filesystem::path target_path = windows_updates_dir() / filename;
     const boost::filesystem::path tmp_path = windows_updates_dir() / (filename + ".part");
+
+    // Reuse a previously downloaded package when the hash still matches.
+    // Otherwise remove the stale target so Windows rename can replace it.
+    {
+        boost::system::error_code ignore;
+        boost::filesystem::remove(tmp_path, ignore);
+        if (boost::filesystem::exists(target_path)) {
+            std::string existing_hash_error;
+            if (verify_installer_hash(target_path, version_info.file_sha256, version_info.file_md5, existing_hash_error)) {
+                BOOST_LOG_TRIVIAL(info) << "reusing cached update package " << target_path.string();
+                std::string launch_error;
+                if (!launch_windows_soft_update(target_path, launch_error)) {
+                    MessageDialog(nullptr,
+                                  wxString::Format(_L("Failed to start the updater.\n%s\nThe package was saved under %%LOCALAPPDATA%%\\snapmaker_Orca\\updates"),
+                                                   from_u8(launch_error)),
+                                  _L("Software Update"), wxOK | wxICON_ERROR)
+                        .ShowModal();
+                    return false;
+                }
+                return true;
+            }
+            boost::filesystem::remove(target_path, ignore);
+        }
+    }
 
     wxProgressDialog progress(_L("Software Update"), _L("Downloading update package..."), 100, mainframe,
                               wxPD_APP_MODAL | wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_SMOOTH);
@@ -5923,9 +5957,12 @@ bool GUI_App::start_windows_software_update()
                 boost::nowide::ofstream file(tmp_path.string(), std::ios::binary | std::ios::trunc);
                 file.write(body.data(), static_cast<std::streamsize>(body.size()));
                 file.close();
-                boost::system::error_code rename_ec;
-                boost::filesystem::rename(tmp_path, target_path, rename_ec);
-                if (rename_ec)
+                // Windows rename() does not replace an existing destination.
+                boost::system::error_code replace_ec;
+                boost::filesystem::remove(target_path, replace_ec);
+                replace_ec.clear();
+                boost::filesystem::rename(tmp_path, target_path, replace_ec);
+                if (replace_ec)
                     result = -1;
             } catch (...) {
                 result = -1;
@@ -5952,6 +5989,8 @@ bool GUI_App::start_windows_software_update()
 
     std::string hash_error;
     if (!verify_installer_hash(target_path, version_info.file_sha256, version_info.file_md5, hash_error)) {
+        boost::system::error_code ignore;
+        boost::filesystem::remove(target_path, ignore);
         MessageDialog(nullptr,
                       wxString::Format(_L("Update package verification failed (%s).\nPlease try again later."), from_u8(hash_error)),
                       _L("Software Update"), wxOK | wxICON_ERROR)

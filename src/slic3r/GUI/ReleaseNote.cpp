@@ -27,6 +27,7 @@
 #include "Plater.hpp"
 #include "BitmapCache.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/Utils/WindowsSoftUpdate.hpp"
 #include "app_common/SentryWrapper.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -360,18 +361,22 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
 
     m_button_download->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &e) {
 #ifdef _WIN32
+        // Close the release-note dialog first, then show the download progress
+        // on the next event-loop tick (this dialog must already be destroyed).
         // Installed builds download + verify + hand off to update.exe; portable
-        // builds still open the download URL. Closing after handoff lets the
-        // updater replace files that the running process would lock.
-        const bool should_exit = wxGetApp().start_windows_software_update();
+        // builds still open the download URL in the browser.
+        wxGetApp().CallAfter([] {
+            const bool should_exit = wxGetApp().start_windows_software_update();
+            if (should_exit && wxGetApp().mainframe)
+                wxGetApp().mainframe->Close(true);
+        });
         wxGetApp().destroy_update_dialog();
-        if (should_exit && wxGetApp().mainframe)
-            wxGetApp().mainframe->Close(true);
 #else
         // Open the download page directly and destroy the dialog: Hide() on macOS
         // leaves a blank zombie window.
-        wxLaunchDefaultBrowser(getUrl());
+        const std::string url = getUrl();
         wxGetApp().destroy_update_dialog();
+        wxLaunchDefaultBrowser(url);
 #endif
     });
 
@@ -681,7 +686,12 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     // load), the watchdog falls back to the plain-text page instead of leaving an
     // empty note area.
     m_webview_fallback_timer.StartOnce(15000);
-    m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
+#ifdef _WIN32
+    if (is_windows_installed_build())
+        m_text_up_info->SetLabel(wxString::Format(_L("Click to download and install the new version: %s"), version));
+    else
+#endif
+        m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
     // If the shell page is already ready (title event seen), inject right away;
     // otherwise OnTitleChanged catches up once the page reports it is alive.
     inject_release_note();

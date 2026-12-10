@@ -887,12 +887,17 @@ std::string Http::url_decode(const std::string &str)
 
 std::string Http::get_filename_from_url(const std::string &url)
 {
-    int end_pos = url.find_first_of('?');
-	if (end_pos <= 0) return "";
-	std::string path_url = url.substr(0, end_pos);
-	int start_pos = path_url.find_last_of("/");
-	if (start_pos < 0) return "";
-	return path_url.substr(start_pos + 1, path_url.length() - start_pos - 1);
+    // Strip query / fragment, then take the last path segment.
+    // Previous code required a '?' and returned empty for plain CDN URLs
+    // (e.g. .../win-x64_softUpgrade_2.6.6.exe), forcing a fixed local name.
+    std::string path_url = url;
+    const auto cut = path_url.find_first_of("?#");
+    if (cut != std::string::npos)
+        path_url.resize(cut);
+    const auto start = path_url.find_last_of('/');
+    if (start == std::string::npos || start + 1 >= path_url.size())
+        return {};
+    return path_url.substr(start + 1);
 }
 
 std::ostream& operator<<(std::ostream &os, const Http::Progress &progress)

@@ -1,7 +1,8 @@
 // Standalone Windows soft-update helper. No wxWidgets.
-// Usage: update.exe "<path-to-installer.exe>"
-// Launches the installer with /UPDATE, maps exit codes to MessageBox prompts,
-// and starts snapmaker-orca.exe on success.
+// Usage: update.exe "<path-to-installer.exe>" [parent-pid]
+// Waits for the launching Orca process (and any leftover orca images) to exit,
+// then launches the installer with /UPDATE, maps exit codes to MessageBox
+// prompts, and starts snapmaker-orca.exe on success.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -9,6 +10,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 
 #include <cstdio>
 #include <string>
@@ -17,6 +19,30 @@ namespace {
 
 constexpr wchar_t kSoftUpdateFlag[] = L"/UPDATE";
 constexpr DWORD kErrorCancelled = 1223; // ERROR_CANCELLED
+constexpr DWORD kWaitForExitMs = 120000;
+constexpr DWORD kPostExitSettleMs = 500;
+
+bool is_image_running(const wchar_t *image_name)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    // Fail closed: if we cannot enumerate processes, assume the image may still
+    // be running so we wait/timeout instead of starting the installer early.
+    if (snap == INVALID_HANDLE_VALUE)
+        return true;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, image_name) == 0) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
 
 std::wstring updates_dir()
 {
@@ -44,6 +70,48 @@ void append_log(const std::wstring &line)
         return;
     fwprintf(fp, L"%s\n", line.c_str());
     fclose(fp);
+}
+
+bool companion_cli_running()
+{
+    // snapmaker_control keeps running ~3s after Orca exits on all platforms.
+    // Overwriting resources\snapmaker_control_*.exe while it is alive fails.
+    return is_image_running(L"snapmaker_control_windows_x64.exe") ||
+           is_image_running(L"snapmaker_control_windows_arm64.exe") ||
+           is_image_running(L"snapmaker_connection_windows_x64.exe") ||
+           is_image_running(L"snapmaker_connection_windows_arm64.exe");
+}
+
+bool wait_for_orca_to_exit(DWORD parent_pid)
+{
+    HANDLE parent = nullptr;
+    if (parent_pid != 0)
+        parent = OpenProcess(SYNCHRONIZE, FALSE, parent_pid);
+
+    bool clean_exit = false;
+    const DWORD start = GetTickCount();
+    for (;;) {
+        const bool parent_alive = parent && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT;
+        const bool orca_alive = is_image_running(L"snapmaker-orca.exe") ||
+                                is_image_running(L"Snapmaker_Orca.exe");
+        const bool companion_alive = companion_cli_running();
+        if (!parent_alive && !orca_alive && !companion_alive) {
+            clean_exit = true;
+            break;
+        }
+        if (GetTickCount() - start >= kWaitForExitMs) {
+            append_log(L"timed out waiting for Snapmaker Orca / control CLI to exit");
+            break;
+        }
+        Sleep(200);
+    }
+    if (parent)
+        CloseHandle(parent);
+    if (!clean_exit)
+        return false;
+    // Let file handles settle after process exit.
+    Sleep(kPostExitSettleMs);
+    return true;
 }
 
 void show_error(const wchar_t *title, const wchar_t *body)
@@ -213,13 +281,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv || argc < 2) {
-        show_error(L"Snapmaker Orca Update", L"Usage: update.exe \"<installer-path>\"");
+        show_error(L"Snapmaker Orca Update", L"Usage: update.exe \"<installer-path>\" [parent-pid]");
         if (argv)
             LocalFree(argv);
         return 1;
     }
 
     const std::wstring installer = trim_quotes(argv[1]);
+    DWORD parent_pid = 0;
+    if (argc >= 3)
+        parent_pid = wcstoul(argv[2], nullptr, 10);
     LocalFree(argv);
+
+    // Main app launches us then closes; do not start NSIS while files are locked.
+    if (!wait_for_orca_to_exit(parent_pid)) {
+        show_error(L"Snapmaker Orca Update",
+                   L"Update failed: Snapmaker Orca (or companion CLI) is still running.\n"
+                   L"Close the application, then run the installer again from:\n"
+                   L"%LOCALAPPDATA%\\snapmaker_Orca\\updates");
+        return 7;
+    }
     return run_installer(installer);
 }

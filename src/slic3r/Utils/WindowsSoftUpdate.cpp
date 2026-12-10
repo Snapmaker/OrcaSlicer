@@ -139,8 +139,9 @@ bool launch_windows_soft_update(const boost::filesystem::path &installer_path,
 
     const std::wstring updater = dst_update.wstring();
     const std::wstring package = installer_path.wstring();
-    // Quote the installer path for the updater argv.
-    std::wstring params = L"\"" + package + L"\"";
+    // Pass our PID so update.exe can wait until this process exits before
+    // starting the installer (avoids NSIS exit code 7: files still in use).
+    std::wstring params = L"\"" + package + L"\" " + std::to_wstring(GetCurrentProcessId());
 
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);

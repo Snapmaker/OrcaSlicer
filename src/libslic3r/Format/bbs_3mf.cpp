@@ -3977,10 +3977,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return false;
         }
         if (m_u1_conversion_active) {
-            U1InstanceBounds                                             summary{std::to_string(object_id), std::nullopt};
-            std::set<Id>                                                 visiting;
-            std::function<bool(const Id&, const Transform3d&, unsigned)> accumulate;
-            accumulate = [&](const Id& id, const Transform3d& world, unsigned depth) {
+            U1InstanceBounds summary{std::to_string(object_id), std::nullopt, {}};
+            std::set<Id>     visiting;
+            std::function<bool(const Id&, const Transform3d&, unsigned, std::optional<std::array<double, 5>>&)> accumulate;
+            accumulate = [&](const Id& id, const Transform3d& world, unsigned depth, std::optional<std::array<double, 5>>& target) {
                 if (depth > 64 || !visiting.insert(id).second) {
                     add_error("Cyclic or excessively nested model components");
                     return false;
@@ -3992,10 +3992,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 for (const auto& vertex : found->second.geometry.vertices) {
                     const Vec3d point = world * vertex.cast<double>();
-                    if (!summary.bounds) {
-                        summary.bounds = std::array<double, 5>{point.x(), point.y(), point.x(), point.y(), point.z()};
+                    if (!target) {
+                        target = std::array<double, 5>{point.x(), point.y(), point.x(), point.y(), point.z()};
                     } else {
-                        auto& bounds = *summary.bounds;
+                        auto& bounds = *target;
                         bounds[0]    = std::min(bounds[0], point.x());
                         bounds[1]    = std::min(bounds[1], point.y());
                         bounds[2]    = std::max(bounds[2], point.x());
@@ -4004,14 +4004,22 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     }
                 }
                 for (const auto& component : found->second.components) {
-                    if (!accumulate(component.object_id, world * component.transform, depth + 1)) {
+                    if (depth == 0) {
+                        std::optional<std::array<double, 5>> part_bounds;
+                        if (!accumulate(component.object_id, world * component.transform, depth + 1, part_bounds)) {
+                            return false;
+                        }
+                        if (part_bounds) {
+                            summary.parts.push_back({std::to_string(component.object_id.second), *part_bounds});
+                        }
+                    } else if (!accumulate(component.object_id, world * component.transform, depth + 1, target)) {
                         return false;
                     }
                 }
                 visiting.erase(id);
                 return true;
             };
-            if (!accumulate(Id{path, object_id}, transform, 0)) {
+            if (!accumulate(Id{path, object_id}, transform, 0, summary.bounds)) {
                 return false;
             }
             m_u1_instance_bounds.push_back(std::move(summary));

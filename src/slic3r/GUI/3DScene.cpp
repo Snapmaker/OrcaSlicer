@@ -1297,7 +1297,10 @@ GLVolumeWithIdAndZList volumes_to_render(const GLVolumePtrs&                  vo
     list.reserve(volumes.size());
 
     for (unsigned int i = 0; i < (unsigned int) volumes.size(); ++i) {
-        GLVolume* volume                = volumes[i];
+        GLVolume* volume = volumes[i];
+        if (!volume->is_active)
+            continue;
+
         bool      is_transparent        = volume->render_color.is_transparent();
         auto      tempGlwipeTowerVolume = dynamic_cast<GLWipeTowerVolume*>(volume);
         if (tempGlwipeTowerVolume) {

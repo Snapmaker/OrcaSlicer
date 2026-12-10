@@ -239,6 +239,27 @@ static void handle_newer_3mf_schema(wxWindow* parent,
               _L("Loading 3MF"));
 }
 
+// #111: opening a project saved for another printer model switches the printer without asking.
+// Ask first. Returns false when the user keeps the current printer, so only the geometry is loaded.
+static bool confirm_3mf_printer_switch(wxWindow* parent, const DynamicPrintConfig& config, const PresetBundle& preset_bundle)
+{
+    const Preset& current_printer = preset_bundle.printers.get_edited_preset();
+    const auto*   file_model      = config.option<ConfigOptionString>("printer_model");
+    const auto*   current_model   = current_printer.config.option<ConfigOptionString>("printer_model");
+    if (file_model == nullptr || current_model == nullptr || file_model->value.empty() || current_model->value.empty() ||
+        file_model->value == current_model->value)
+        return true;
+
+    const auto*    file_printer = config.option<ConfigOptionString>("printer_settings_id");
+    const wxString file_name    = from_u8(file_printer != nullptr && !file_printer->value.empty() ? file_printer->value : file_model->value);
+    MessageDialog  dlg(parent,
+                       wxString::Format(_L("This project was saved for \"%s\", but \"%s\" is selected.\n\n"
+                                           "Switch to the project's printer? Choose No to keep the current printer and load only the geometry."),
+                                        file_name, from_u8(current_printer.name)),
+                       _L("Different printer"), wxYES_NO | wxYES_DEFAULT | wxICON_QUESTION);
+    return dlg.ShowModal() == wxID_YES;
+}
+
 // Defensive UTF-8 translation helper.
 //
 // I18N::translate_utf8() (and the _u8L macro) returns std::string constructed
@@ -11782,6 +11803,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                    project_presets.size() % (en_3mf_file_type == En3mfType::From_BBS) % file_version.to_string();
 
                     handle_newer_3mf_schema(q, config_loaded);
+
+                    if (load_model && load_config && !silence && !(strategy & LoadStrategy::Restore) &&
+                        en_3mf_file_type == En3mfType::From_BBS &&
+                        !confirm_3mf_printer_switch(q, config_loaded, *wxGetApp().preset_bundle))
+                        load_config = false;
 
                     auto imported_string_count = [&config_loaded](const char *key) -> size_t {
                         if (const auto *opt = config_loaded.option<ConfigOptionStrings>(key))

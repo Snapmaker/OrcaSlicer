@@ -8351,7 +8351,7 @@ msgstr ""
 "Druckplatte SuperTack nicht unterstützt wird."
 
 msgid "Cool Plate"
-msgstr "Kalte Druckplatte"
+msgstr "Kaltplatte"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8362,7 +8362,7 @@ msgstr ""
 "unterstützt."
 
 msgid "Textured Cool Plate"
-msgstr "Strukturierte kalte Druckplatte"
+msgstr "Strukturierte Kaltplatte"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8373,7 +8373,7 @@ msgstr ""
 "Druckplatte nicht unterstützt wird."
 
 msgid "Engineering Plate"
-msgstr "Technische Druckplatte"
+msgstr "Engineering-Platte"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8396,7 +8396,7 @@ msgstr ""
 "Platte nicht unterstützt wird."
 
 msgid "Textured PEI Plate"
-msgstr "Texturierte PEI-Platte"
+msgstr "Strukturierte PEI-Platte"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8404,6 +8404,12 @@ msgid ""
 msgstr ""
 "Betttemperatur, wenn die texturierte PEI-Platte installiert ist. 0 bedeutet, "
 "dass das Filament nicht auf der texturierten PEI-Platte unterstützt wird."
+
+msgid "Smooth PEI Plate"
+msgstr "Glatte PEI-Platte"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafikeffekt-Platte (Kohlefaser)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrische Geschwindigkeitsbegrenzung"
@@ -10445,7 +10451,7 @@ msgid "Bed types supported by the printer."
 msgstr "Vom Drucker unterstützte Druckbettypen"
 
 msgid "Smooth Cool Plate"
-msgstr "Glatte kalte Druckplatte"
+msgstr "Glatte Kaltplatte"
 
 msgid "Smooth High Temp Plate"
 msgstr "Glatte Hochtemperatur-Druckplatte"

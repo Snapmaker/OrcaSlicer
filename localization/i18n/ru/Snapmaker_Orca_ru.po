@@ -8325,7 +8325,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Не нагреваемая пластина"
+msgstr "Холодная пластина"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8335,7 +8335,7 @@ msgstr ""
 "пластиковая нить не поддерживает печать на этой печатной пластине."
 
 msgid "Textured Cool Plate"
-msgstr "Не нагреваемая текстур. пластина Bambu"
+msgstr "Текстурированная холодная пластина"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8369,7 +8369,7 @@ msgstr ""
 "печатной пластине."
 
 msgid "Textured PEI Plate"
-msgstr "Текстурированная PEI пластина"
+msgstr "Текстурированная PEI-пластина"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8380,6 +8380,12 @@ msgstr ""
 "пластине."
 
 # ??? объёмной скорости
+msgid "Smooth PEI Plate"
+msgstr "Гладкая PEI-пластина"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Пластина с графическим эффектом (углеродное волокно)"
+
 msgid "Volumetric speed limitation"
 msgstr "Ограничение объёмного расхода"
 
@@ -10404,7 +10410,7 @@ msgid "Bed types supported by the printer."
 msgstr "Типы столов, поддерживаемые принтером."
 
 msgid "Smooth Cool Plate"
-msgstr "Не нагреваемая гладкая пластина Bambu"
+msgstr "Гладкая холодная пластина"
 
 msgid "Smooth High Temp Plate"
 msgstr "Высокотемп. гладкая пластина"

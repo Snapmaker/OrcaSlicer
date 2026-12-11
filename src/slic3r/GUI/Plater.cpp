@@ -581,25 +581,25 @@ static std::string filament_temp_mixing_error_text_slice_all(const std::vector<P
     return out;
 }
 
-/// \brief Compose error text for unsupported filaments on the Cool Steel Plate.
+/// \brief Compose error text for unsupported filaments on the Cool Plate.
 /// \param[in] unsupported_slots_1_based  Offending filament slots (1-based).
 /// \return Single-line string in the form
-///         "Cool Steel Plate is not recommended for printing [filaments]. ..."
+///         "Cool Plate is not recommended for printing [filaments]. ..."
 static std::string cold_plate_error_text(
     const std::vector<int>&  unsupported_slots_1_based)
 {
     return Slic3r::GUI::format(
-        _u8L("The Cool Steel Plate is not recommended for %1%. To continue printing, set the bed temperature above 0°C for this filament."),
+        _u8L("The Cool Plate is not recommended for %1%. To continue printing, set the bed temperature above 0°C for this filament."),
         format_filament_slot_list(unsupported_slots_1_based));
 }
 
-/// \brief Compose TPU serious-warning text for the Cool Steel Plate.
+/// \brief Compose TPU serious-warning text for the Cool Plate.
 /// \param[in] tpu_slots_1_based   TPU filament slots (1-based).
 static std::string cold_plate_serious_warning_text(
     const std::vector<int>&  tpu_slots_1_based)
 {
     return Slic3r::GUI::format(
-        _u8L("The Cool Steel Plate is not recommended for %1%. It may be hard to remove. Use a textured PEI plate or heat the bed."),
+        _u8L("The Cool Plate is not recommended for %1%. It may be hard to remove. Use a textured PEI plate or heat the bed."),
         format_filament_slot_list(tpu_slots_1_based));
 }
 
@@ -23744,8 +23744,8 @@ Plater::ColdPlateCompatResult Plater::get_cold_plate_compat_state(int plate_inde
         return result;
     }
 
-    // Early exit: only relevant under the Cool Steel Plate bed type.
-    // Cool Steel Plate reuses the Supertack bed-type enumerator (its config key
+    // Early exit: only relevant under the Cool Plate bed type.
+    // Cool Plate (U1 name of btSuperTack) reuses the Supertack bed-type enumerator (its config key
     // is "Supertack Plate" in s_keys_map_BedType), so compare against btSuperTack directly.
     const BedType curr_bed = wxGetApp().preset_bundle->project_config.opt_enum<BedType>("curr_bed_type");
     if (curr_bed != btSuperTack)

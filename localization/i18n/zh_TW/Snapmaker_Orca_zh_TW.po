@@ -7819,7 +7819,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "低溫列印板"
+msgstr "增穩低溫列印板"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -7827,7 +7827,7 @@ msgid ""
 msgstr "使用低溫列印板時，熱床設定溫度其值為 0 ，表示該線材不適用於低溫列印板"
 
 msgid "Textured Cool Plate"
-msgstr "低溫紋理列印板"
+msgstr "紋理低溫列印板"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -7836,7 +7836,7 @@ msgstr ""
 "使用紋理低溫列印板時，熱床設定溫度其值為 0 ，表示該線材不適用於低溫紋理列印板"
 
 msgid "Engineering Plate"
-msgstr "工程列印板"
+msgstr "工程材料列印板"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -7863,6 +7863,12 @@ msgid ""
 msgstr ""
 "使用紋理 PEI 列印板時，熱床設定溫度其值為 0 ，表示該線材不適用於紋理 PEI 列印"
 "板"
+
+msgid "Smooth PEI Plate"
+msgstr "光面 PEI 列印板"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "特效紋理列印板（碳纖維）"
 
 msgid "Volumetric speed limitation"
 msgstr "體積流量速度限制"
@@ -9693,7 +9699,7 @@ msgid "Bed types supported by the printer."
 msgstr "列印設備所支援的列印板類型"
 
 msgid "Smooth Cool Plate"
-msgstr "低溫平滑列印板"
+msgstr "光面低溫列印板"
 
 msgid "Smooth High Temp Plate"
 msgstr "高溫平滑列印板"

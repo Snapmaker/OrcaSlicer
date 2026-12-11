@@ -8255,7 +8255,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Bandeja Fría"
+msgstr "Placa fría"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8266,7 +8266,7 @@ msgstr ""
 "Bandeja Fría"
 
 msgid "Textured Cool Plate"
-msgstr "Bandeja Fría Texturizada"
+msgstr "Placa fría texturizada"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8277,7 +8277,7 @@ msgstr ""
 "texturizada"
 
 msgid "Engineering Plate"
-msgstr "Bandeja de Ingeniería"
+msgstr "Placa para materiales de ingeniería"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8300,7 +8300,7 @@ msgstr ""
 "impresión en la bandeja PEI lisa/bandeja de alta temperatura"
 
 msgid "Textured PEI Plate"
-msgstr "Bandeja PEI Texturizada"
+msgstr "Placa PEI texturizada"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8309,6 +8309,12 @@ msgstr ""
 "Temperatura de la cama cuando la Bandeja PEI Texturizada está instalada. El "
 "valor 0 significa que el filamento no es compatible para imprimir en la "
 "Bandeja PEI Texturizada"
+
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI lisa"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Placa con efecto gráfico (fibra de carbono)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitación de la velocidad volumétrica"
@@ -10298,7 +10304,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipos de cama que admite la impresora"
 
 msgid "Smooth Cool Plate"
-msgstr "Bandeja Fría Lisa"
+msgstr "Placa fría lisa"
 
 msgid "Smooth High Temp Plate"
 msgstr "Bandeja Lisa de Alta Temperatura"

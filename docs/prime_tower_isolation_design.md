@@ -107,13 +107,15 @@ Behaviour when `prime_tower_isolate_materials` is on:
   its own depth rule (section 3) instead, because the internal-ribs code
   copies first-layer depths to every layer and would extend a section to the
   top of the print after its material stops being used.
-- `prime_tower_brim_chamfer` and its max width (developer mode, hidden from
-  the tab on main) are honoured, per section (section 3).
+- `prime_tower_brim_chamfer` (developer mode, hidden from the tab on main)
+  is honoured, per section (section 3). Its max width setting is not read
+  by the block tower path on main (the width is fixed at 3 mm there) and is
+  not read here either.
 - `ConfigManipulation` greys out the framework and cone-angle controls and
-  the U1 tower interface controls while isolation is on. The wall type,
-  rib and brim controls stay editable.
+  hides the U1 tower interface controls while isolation is on. The wall
+  type, rib and brim controls stay editable.
 - `wipe_tower_filament`, if set, is still inserted into every tower layer
-  but no longer prints a wall. Its tooltip gains a sentence saying so.
+  but no longer prints a wall.
 - The option is hidden for Bambu printers, like `wipe_tower_no_sparse_layers`.
 
 Both keys invalidate `psWipeTower`. They are process settings and persist
@@ -173,8 +175,8 @@ isolation off.
 - **Per-section walls.** `finish_block` draws the section's own wall where
   the shared outer wall used to be: same X extent, one line below the
   section's interior and at its end. The shared outer perimeter in
-  `finish_layer_new` is skipped. Purge lines and sparse fill are inset by
-  one more line width so they stay inside the section wall. The entry gap
+  `finish_layer_new` is skipped. Purge lines and sparse fill keep their
+  stock positions, which lie inside the section wall. The entry gap
   (`wipe_tower_wall_gap`) is left at this layer's toolchange entry points
   that lie on the section's side walls, exactly as before.
 - **Rib walls.** The stock rib outline is the footprint rectangle plus a
@@ -302,7 +304,9 @@ exported G-code). Cases on the branch:
   extents, and every layer with a toolchange has tower extrusion to purge
   into.
 - **Regression.** Existing mixed-filament and print tests pass with
-  isolation off; the off path is untouched.
+  isolation off. The off path is untouched except that the block tower now
+  honours `prime_tower_brim_chamfer` (on by default, so the default output
+  does not change).
 
 Manual (Snapmaker U1): the PLA-with-PETG-supports model that fails today,
 sliced with isolation on and off against main's stock tower, tower

@@ -5869,17 +5869,23 @@ bool GUI_App::start_windows_software_update()
 {
     const std::string url = version_info.url;
     if (url.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "windows soft update failed: download URL is missing";
+        append_windows_update_log("main: failed: download URL is missing");
         MessageDialog(nullptr, _L("Download URL is missing."), _L("Software Update"), wxOK | wxICON_ERROR).ShowModal();
         return false;
     }
 
     if (!is_windows_installed_build()) {
+        BOOST_LOG_TRIVIAL(info) << "windows soft update: portable build, opening browser url=" << url;
+        append_windows_update_log("main: portable build, opening browser url=" + url);
         wxLaunchDefaultBrowser(from_u8(url));
         return false;
     }
 
     boost::system::error_code ec;
     if (!ensure_windows_updates_dir(ec)) {
+        BOOST_LOG_TRIVIAL(error) << "windows soft update failed: cannot create updates dir, ec=" << ec.message();
+        append_windows_update_log("main: failed: cannot create updates dir, ec=" + ec.message());
         MessageDialog(nullptr, _L("Failed to create the updates directory."), _L("Software Update"), wxOK | wxICON_ERROR).ShowModal();
         return false;
     }
@@ -5920,6 +5926,11 @@ bool GUI_App::start_windows_software_update()
                 }
                 return true;
             }
+            // verify_installer_hash already logged expected/actual into BOOST_LOG and update.log.
+            BOOST_LOG_TRIVIAL(warning) << "windows soft update: cached package rejected, re-download path="
+                                       << target_path.string() << ", reason=" << existing_hash_error;
+            append_windows_update_log("main: cached package rejected, re-download path=" + target_path.string() +
+                                      "; reason=" + existing_hash_error);
             boost::filesystem::remove(target_path, ignore);
         }
     }
@@ -5948,9 +5959,10 @@ bool GUI_App::start_windows_software_update()
                 err_msg = "cancelled";
             }
         })
-        .on_complete([&tmp_path, &target_path, &result](std::string body, unsigned status) {
+        .on_complete([&tmp_path, &target_path, &result, &err_msg](std::string body, unsigned status) {
             if (status < 200 || status >= 300) {
                 result = -1;
+                err_msg = "http status " + std::to_string(status);
                 return;
             }
             try {
@@ -5962,10 +5974,13 @@ bool GUI_App::start_windows_software_update()
                 boost::filesystem::remove(target_path, replace_ec);
                 replace_ec.clear();
                 boost::filesystem::rename(tmp_path, target_path, replace_ec);
-                if (replace_ec)
+                if (replace_ec) {
                     result = -1;
+                    err_msg = "rename failed: " + replace_ec.message();
+                }
             } catch (...) {
                 result = -1;
+                err_msg = "write package failed";
             }
         })
         .on_error([&result, &err_msg](std::string /*body*/, std::string error, unsigned /*status*/) {
@@ -5978,7 +5993,14 @@ bool GUI_App::start_windows_software_update()
     if (result < 0) {
         boost::system::error_code ignore;
         boost::filesystem::remove(tmp_path, ignore);
-        if (err_msg != "cancelled") {
+        if (err_msg == "cancelled") {
+            BOOST_LOG_TRIVIAL(info) << "windows soft update: download cancelled by user, url=" << url;
+            append_windows_update_log("main: download cancelled by user, url=" + url);
+        } else {
+            const std::string detail = "download error, url=" + url + ", target=" + target_path.string() +
+                                       ", error=" + err_msg;
+            BOOST_LOG_TRIVIAL(error) << "windows soft update failed: " << detail;
+            append_windows_update_log("main: failed: " + detail);
             MessageDialog(nullptr,
                           wxString::Format(_L("Failed to download the update package.\n%s"), from_u8(err_msg)),
                           _L("Software Update"), wxOK | wxICON_ERROR)
@@ -5991,6 +6013,7 @@ bool GUI_App::start_windows_software_update()
     if (!verify_installer_hash(target_path, version_info.file_sha256, version_info.file_md5, hash_error)) {
         boost::system::error_code ignore;
         boost::filesystem::remove(target_path, ignore);
+        // Detailed expected/actual already landed in BOOST_LOG and update.log inside verify_installer_hash.
         MessageDialog(nullptr,
                       wxString::Format(_L("Update package verification failed (%s).\nPlease try again later."), from_u8(hash_error)),
                       _L("Software Update"), wxOK | wxICON_ERROR)
@@ -6007,6 +6030,8 @@ bool GUI_App::start_windows_software_update()
             .ShowModal();
         return false;
     }
+    BOOST_LOG_TRIVIAL(info) << "windows soft update: handed off to update.exe, path=" << target_path.string()
+                            << ", version=" << version_info.version_str;
     return true;
 }
 #endif

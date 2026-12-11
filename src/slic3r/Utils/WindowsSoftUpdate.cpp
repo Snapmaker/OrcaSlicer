@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <cstdio>
 
 namespace Slic3r {
 namespace {
@@ -67,6 +68,23 @@ bool ensure_windows_updates_dir(boost::system::error_code &ec)
     return !ec;
 }
 
+void append_windows_update_log(const std::string &line)
+{
+    boost::system::error_code ec;
+    if (!ensure_windows_updates_dir(ec))
+        return;
+    const auto log_path = windows_updates_dir() / "update.log";
+    FILE *fp = nullptr;
+    if (_wfopen_s(&fp, log_path.wstring().c_str(), L"a") != 0 || !fp)
+        return;
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    fwprintf(fp, L"%04u-%02u-%02u %02u:%02u:%02u.%03u %s\n",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+             boost::nowide::widen(line).c_str());
+    fclose(fp);
+}
+
 bool verify_installer_hash(const boost::filesystem::path &file_path,
                            const std::string &expected_sha256,
                            const std::string &expected_md5,
@@ -76,33 +94,34 @@ bool verify_installer_hash(const boost::filesystem::path &file_path,
     const std::string want_sha = normalize_hex_digest(expected_sha256);
     const std::string want_md5 = normalize_hex_digest(expected_md5);
 
-    if (want_sha.empty() && want_md5.empty()) {
-        error_message = "missing file hash in update metadata";
+    auto fail = [&](const std::string &short_reason, const std::string &detail) {
+        error_message = short_reason;
+        const std::string full = "hash verify failed: " + short_reason + "; path=" + file_path.string() +
+                                 "; " + detail;
+        BOOST_LOG_TRIVIAL(error) << "windows soft update: " << full;
+        append_windows_update_log("main: " + full);
         return false;
-    }
+    };
+
+    if (want_sha.empty() && want_md5.empty())
+        return fail("missing file hash in update metadata", "expected_sha256 and expected_md5 are empty");
 
     if (!want_sha.empty()) {
         std::string actual;
-        if (!bbl_calc_sha256(file_path.string(), actual)) {
-            error_message = "failed to compute SHA-256";
-            return false;
-        }
-        if (normalize_hex_digest(actual) != want_sha) {
-            error_message = "SHA-256 mismatch";
-            return false;
-        }
+        if (!bbl_calc_sha256(file_path.string(), actual))
+            return fail("failed to compute SHA-256", "expected=" + want_sha);
+        const std::string got = normalize_hex_digest(actual);
+        if (got != want_sha)
+            return fail("SHA-256 mismatch", "expected=" + want_sha + "; actual=" + got);
         return true;
     }
 
     std::string actual_md5;
-    if (!bbl_calc_md5(file_path.string(), actual_md5)) {
-        error_message = "failed to compute MD5";
-        return false;
-    }
-    if (normalize_hex_digest(actual_md5) != want_md5) {
-        error_message = "MD5 mismatch";
-        return false;
-    }
+    if (!bbl_calc_md5(file_path.string(), actual_md5))
+        return fail("failed to compute MD5", "expected=" + want_md5);
+    const std::string got_md5 = normalize_hex_digest(actual_md5);
+    if (got_md5 != want_md5)
+        return fail("MD5 mismatch", "expected=" + want_md5 + "; actual=" + got_md5);
     return true;
 }
 
@@ -118,24 +137,26 @@ bool launch_windows_soft_update(const boost::filesystem::path &installer_path,
                                 std::string &error_message)
 {
     error_message.clear();
-    boost::system::error_code ec;
-    if (!ensure_windows_updates_dir(ec)) {
-        error_message = "cannot create updates directory";
+    auto fail = [&](const std::string &reason) {
+        error_message = reason;
+        BOOST_LOG_TRIVIAL(error) << "windows soft update: launch failed: " << reason
+                                 << "; installer=" << installer_path.string();
+        append_windows_update_log("main: launch failed: " + reason + "; installer=" + installer_path.string());
         return false;
-    }
+    };
+
+    boost::system::error_code ec;
+    if (!ensure_windows_updates_dir(ec))
+        return fail("cannot create updates directory: " + ec.message());
 
     const auto src_update = bundled_update_exe_path();
-    if (src_update.empty() || !boost::filesystem::exists(src_update)) {
-        error_message = "bundled update.exe not found";
-        return false;
-    }
+    if (src_update.empty() || !boost::filesystem::exists(src_update))
+        return fail("bundled update.exe not found");
 
     const auto dst_update = windows_updates_dir() / "update.exe";
     boost::filesystem::copy_file(src_update, dst_update, boost::filesystem::copy_option::overwrite_if_exists, ec);
-    if (ec) {
-        error_message = "failed to copy update.exe: " + ec.message();
-        return false;
-    }
+    if (ec)
+        return fail("failed to copy update.exe: " + ec.message());
 
     const std::wstring updater = dst_update.wstring();
     const std::wstring package = installer_path.wstring();
@@ -151,14 +172,15 @@ bool launch_windows_soft_update(const boost::filesystem::path &installer_path,
     sei.lpParameters = params.c_str();
     sei.nShow = SW_SHOWNORMAL;
 
-    if (!ShellExecuteExW(&sei)) {
-        error_message = "ShellExecuteEx failed, GetLastError=" + std::to_string(GetLastError());
-        return false;
-    }
+    if (!ShellExecuteExW(&sei))
+        return fail("ShellExecuteEx failed, GetLastError=" + std::to_string(GetLastError()));
     if (sei.hProcess)
         CloseHandle(sei.hProcess);
 
-    BOOST_LOG_TRIVIAL(info) << "launched soft update helper for " << installer_path.string();
+    const std::string ok = "launched update.exe for " + installer_path.string() +
+                           "; parent_pid=" + std::to_string(GetCurrentProcessId());
+    BOOST_LOG_TRIVIAL(info) << "windows soft update: " << ok;
+    append_windows_update_log("main: " + ok);
     return true;
 }
 

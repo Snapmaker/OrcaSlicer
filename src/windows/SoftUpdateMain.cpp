@@ -68,7 +68,11 @@ void append_log(const std::wstring &line)
     FILE *fp = nullptr;
     if (_wfopen_s(&fp, log_path.c_str(), L"a") != 0 || !fp)
         return;
-    fwprintf(fp, L"%s\n", line.c_str());
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    fwprintf(fp, L"%04u-%02u-%02u %02u:%02u:%02u.%03u %s\n",
+             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+             line.c_str());
     fclose(fp);
 }
 
@@ -182,7 +186,9 @@ int launch_orca(const std::wstring &install_dir)
 
 int run_installer(const std::wstring &installer)
 {
+    append_log(L"starting installer: " + installer);
     if (!file_exists(installer)) {
+        append_log(L"installer package not found: " + installer);
         show_error(L"Snapmaker Orca Update", L"Installer package was not found.");
         return 1;
     }
@@ -197,7 +203,8 @@ int run_installer(const std::wstring &installer)
 
     if (!ShellExecuteExW(&sei)) {
         const DWORD err = GetLastError();
-        append_log(L"ShellExecuteEx failed: " + std::to_wstring(err));
+        append_log(L"ShellExecuteEx(runas) failed: GetLastError=" + std::to_wstring(err) +
+                   L"; installer=" + installer);
         if (err == kErrorCancelled) {
             // System UAC cancel already showed UI; optional brief note.
             MessageBoxW(nullptr,
@@ -214,6 +221,7 @@ int run_installer(const std::wstring &installer)
     }
 
     if (!sei.hProcess) {
+        append_log(L"installer started without process handle: " + installer);
         show_error(L"Snapmaker Orca Update", L"Installer did not start.");
         return 1;
     }
@@ -223,20 +231,23 @@ int run_installer(const std::wstring &installer)
     GetExitCodeProcess(sei.hProcess, &exit_code);
     CloseHandle(sei.hProcess);
 
-    append_log(L"installer exit code: " + std::to_wstring(exit_code));
+    append_log(L"installer exit code: " + std::to_wstring(exit_code) + L"; installer=" + installer);
 
     if (exit_code == 0) {
         const std::wstring install_dir = read_install_location();
         if (install_dir.empty()) {
+            append_log(L"install finished but InstallLocation registry is empty");
             show_error(L"Snapmaker Orca Update",
                        L"Update finished, but the install location could not be read from the registry.\n"
                        L"Please start Snapmaker Orca from the Start Menu.");
             return 0;
         }
+        append_log(L"launching orca from: " + install_dir);
         return launch_orca(install_dir);
     }
 
     if (exit_code == 7) {
+        append_log(L"installer failed: files in use (exit 7)");
         show_error(L"Snapmaker Orca Update",
                    L"Update failed: Snapmaker Orca is still running and files are in use.\n"
                    L"Close the application, then run the installer again from:\n"
@@ -244,6 +255,7 @@ int run_installer(const std::wstring &installer)
         return 7;
     }
     if (exit_code == 8) {
+        append_log(L"installer failed: previous uninstall failed (exit 8)");
         show_error(L"Snapmaker Orca Update",
                    L"Update failed: the previous version could not be uninstalled.\n"
                    L"You can run the installer manually from:\n"
@@ -251,12 +263,14 @@ int run_installer(const std::wstring &installer)
         return 8;
     }
     if (exit_code == 9) {
+        append_log(L"installer failed: missing snapmaker-orca.exe in package (exit 9)");
         show_error(L"Snapmaker Orca Update",
                    L"Update failed: the installer package is missing the main executable.\n"
                    L"Please download the package again.");
         return 9;
     }
 
+    append_log(L"installer failed: unexpected exit code " + std::to_wstring(exit_code));
     wchar_t buf[320];
     swprintf_s(buf,
                L"Update failed with exit code %lu.\n"
@@ -293,13 +307,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         parent_pid = wcstoul(argv[2], nullptr, 10);
     LocalFree(argv);
 
+    append_log(L"update.exe started; installer=" + installer + L"; parent_pid=" + std::to_wstring(parent_pid));
     // Main app launches us then closes; do not start NSIS while files are locked.
     if (!wait_for_orca_to_exit(parent_pid)) {
+        append_log(L"abort before install: Orca or companion CLI still running after wait");
         show_error(L"Snapmaker Orca Update",
                    L"Update failed: Snapmaker Orca (or companion CLI) is still running.\n"
                    L"Close the application, then run the installer again from:\n"
                    L"%LOCALAPPDATA%\\snapmaker_Orca\\updates");
         return 7;
     }
+    append_log(L"processes cleared; launching installer");
     return run_installer(installer);
 }

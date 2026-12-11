@@ -470,8 +470,19 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         }
         else {
             // Orca: sparse infill lines whose ends are next to each other print as one path, without a travel between them.
-            if (params.extrusion_role == erInternalInfill && ! eec->no_sort)
-                join_close_ends(polylines, scale_(2. * this->spacing), params.can_reverse);
+            if (params.extrusion_role == erInternalInfill && ! eec->no_sort) {
+                // A straight join between two ends on either side of a notch would print outside the fill region.
+                // Only join ends whose connecting segment stays inside the filled boundary.
+                const ExPolygons boundary = offset_ex(surface->expolygon, float(scale_(this->overlap - 0.5 * this->spacing)));
+                auto inside = [&boundary](const Point &p, const Point &q) {
+                    const Point mid((p.x() + q.x()) / 2, (p.y() + q.y()) / 2);
+                    for (const ExPolygon &expoly : boundary)
+                        if (expoly.contains(mid))
+                            return true;
+                    return false;
+                };
+                join_close_ends(polylines, scale_(2. * this->spacing), params.can_reverse, inside);
+            }
             extrusion_entities_append_paths(
                 eec->entities, std::move(polylines),
                 params.extrusion_role,
@@ -3171,7 +3182,8 @@ void multiline_fill(Polylines& polylines, const FillParams& params, float spacin
     }
 }
 
-void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse)
+void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse,
+                     const std::function<bool(const Point &, const Point &)> &inside)
 {
     const size_t n = polylines.size();
     if (n < 2 || max_gap <= 0.)
@@ -3249,6 +3261,8 @@ void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse)
         const Vec2d dir = (q - p) / length;
         const Line  inner(Point((p + SCALED_EPSILON * dir).cast<coord_t>()), Point((q - SCALED_EPSILON * dir).cast<coord_t>()));
         if (! lines.get_lines().empty() && ! lines.intersections_with_line<false>(inner).empty())
+            return true;
+        if (inside && ! inside(end_point(a), end_point(b)))
             return true;
         const Vec2i64 c = cell_of(end_point(a));
         for (int64_t dx = -3; dx <= 3; ++ dx)

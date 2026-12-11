@@ -545,6 +545,41 @@ TEST_CASE("Infill lines that cannot reverse join only end to start", "[Fill]")
     }
 }
 
+TEST_CASE("Infill line ends are not joined when the segment leaves the fill region", "[Fill]")
+{
+    // A pair 1 mm apart. The predicate rejects joins whose connecting segment runs outside the filled boundary,
+    // as between two ends on either side of a notch.
+    const Point a(Point::new_scale(0., 0.)), b(Point::new_scale(1., 0.));
+    // The fill boundary with a notch between the ends: two slabs around the ends, nothing over the middle.
+    const ExPolygons notched{ExPolygon(Points{Point::new_scale(-1., -0.5), Point::new_scale(0.2, -0.5), Point::new_scale(0.2, 0.5), Point::new_scale(-1., 0.5)}),
+                             ExPolygon(Points{Point::new_scale(0.8, -0.5), Point::new_scale(11., -0.5), Point::new_scale(11., 0.5), Point::new_scale(0.8, 0.5)})};
+    auto notched_inside = [&notched](const Point &p, const Point &q) {
+        const Point mid((p.x() + q.x()) / 2, (p.y() + q.y()) / 2);
+        for (const ExPolygon &expoly : notched)
+            if (expoly.contains(mid))
+                return true;
+        return false;
+    };
+    SECTION("A join through the notch stays apart") {
+        Polylines lines { Polyline(a, Point::new_scale(10., 0.)), Polyline(b, Point::new_scale(20., 0.)) };
+        join_close_ends(lines, scale_(1.5), true, notched_inside);
+        CHECK(lines.size() == 2);
+    }
+    SECTION("A join inside the boundary proceeds") {
+        Polylines lines { Polyline(a, Point::new_scale(10., 0.)), Polyline(b, Point::new_scale(20., 0.)) };
+        const ExPolygons wide{ExPolygon(Points{Point::new_scale(-1., -1.), Point::new_scale(11., -1.), Point::new_scale(11., 1.), Point::new_scale(-1., 1.)})};
+        auto wide_inside = [&wide](const Point &p, const Point &q) {
+            const Point mid((p.x() + q.x()) / 2, (p.y() + q.y()) / 2);
+            for (const ExPolygon &expoly : wide)
+                if (expoly.contains(mid))
+                    return true;
+            return false;
+        };
+        join_close_ends(lines, scale_(1.5), true, wide_inside);
+        REQUIRE(lines.size() == 1);
+    }
+}
+
 TEST_CASE("TPMS infill lines do not end where the rings of the pattern start", "[Fill][Regression]")
 {
     // Marching squares patterns are closed rings, starting anywhere along their lines.

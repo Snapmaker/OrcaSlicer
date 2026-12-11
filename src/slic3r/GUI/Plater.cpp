@@ -11951,8 +11951,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     if (imported_physical_filaments == 0)
                         imported_physical_filaments = imported_float_count("nozzle_diameter");
 
-                    // Add extruders required by geometry-only imports.
-                    if (load_model && !load_config) {
+                    // 1. add extruder for prusa model if the number of existing extruders is not enough
+                    // 2. add extruder for BBS or Other model if only import geometry
+                    if (en_3mf_file_type == En3mfType::From_Prusa || (load_model && !load_config)) {
                         std::set<int> extruderIds;
                         for (ModelObject *o : model.objects) {
                             if (o->config.option("extruder")) extruderIds.insert(o->config.extruder());
@@ -12051,14 +12052,18 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
                     }
 
-                    std::string import_project_action = wxGetApp().app_config->get("import_project_action");
-                    LoadType load_type;
-                    if (import_project_action.empty())
-                        load_type = LoadType::Unknown;
-                    else
-                        load_type  = static_cast<LoadType>(std::stoi(import_project_action));
-
                     Semver app_version = *(Semver::parse(Snapmaker_VERSION));
+                    if (en_3mf_file_type == En3mfType::From_Prusa) {
+                        const bool should_notify = load_config && !(strategy & LoadStrategy::Restore) && !silence;
+                        // do not reset the model config
+                        load_config = false;
+                        if (should_notify && notification_manager != nullptr) {
+                            notification_manager->push_notification(
+                                NotificationType::Prusa3mfGeometryOnly,
+                                NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                _u8L("No configuration information was detected in this 3MF file; only geometry will be loaded."));
+                        }
+                    }
                     // else if (load_config && (file_version.maj() != app_version.maj())) {
                     //     // version mismatch, only load geometries
                     //     load_config = false;
@@ -12086,7 +12091,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     //     }
                     // }
                     // Orca: check if the project is created with Snapmaker Orca 2.2.0-alpha and use the sparse infill rotation template for non-safe infill patterns
-                    if (false) {
+                    else if (false) {
                         if (!config_loaded.opt_string("sparse_infill_rotate_template").empty()) {
                             const auto _sparse_infill_pattern =
                                 config_loaded.option<ConfigOptionEnum<InfillPattern>>("sparse_infill_pattern")->value;
@@ -13408,6 +13413,7 @@ void Plater::priv::reset(bool apply_presets_change)
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
     notification_manager->close_notification_of_type(NotificationType::U1ConversionFinished);
+    notification_manager->close_notification_of_type(NotificationType::Prusa3mfGeometryOnly);
     first_enter_assemble = true;
 
     m_converted_project_needs_save = false;

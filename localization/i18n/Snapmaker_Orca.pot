@@ -16770,6 +16770,10 @@ msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the prin
 msgstr ""
 
 #: src/slic3r/GUI/Plater.cpp
+msgid "No configuration information was detected in this 3MF file; only geometry will be loaded."
+msgstr ""
+
+#: src/slic3r/GUI/Plater.cpp
 #, boost-format
 msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
 msgstr ""

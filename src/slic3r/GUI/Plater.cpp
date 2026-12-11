@@ -12052,19 +12052,17 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
                     }
 
-                    std::string import_project_action = wxGetApp().app_config->get("import_project_action");
-                    LoadType load_type;
-                    if (import_project_action.empty())
-                        load_type = LoadType::Unknown;
-                    else
-                        load_type  = static_cast<LoadType>(std::stoi(import_project_action));
-
                     Semver app_version = *(Semver::parse(Snapmaker_VERSION));
                     if (en_3mf_file_type == En3mfType::From_Prusa) {
+                        const bool should_notify = load_config && !(strategy & LoadStrategy::Restore) && !silence;
                         // do not reset the model config
                         load_config = false;
-                        if (load_type != LoadType::LoadGeometry)
-                            show_info(q, _L("The 3mf is not supported by Snapmaker Orca, load geometry data only."), _L("Load 3mf"));
+                        if (should_notify && notification_manager != nullptr) {
+                            notification_manager->push_notification(
+                                NotificationType::Prusa3mfGeometryOnly,
+                                NotificationManager::NotificationLevel::ImportantNotificationLevel,
+                                _u8L("No configuration information was detected in this 3MF file; only geometry will be loaded."));
+                        }
                     }
                     // else if (load_config && (file_version.maj() != app_version.maj())) {
                     //     // version mismatch, only load geometries
@@ -13415,6 +13413,7 @@ void Plater::priv::reset(bool apply_presets_change)
     // the slicing warning sweep) and must not outlive the project it described.
     notification_manager->close_notification_of_type(NotificationType::NozzleHrcWarning);
     notification_manager->close_notification_of_type(NotificationType::U1ConversionFinished);
+    notification_manager->close_notification_of_type(NotificationType::Prusa3mfGeometryOnly);
     first_enter_assemble = true;
 
     m_converted_project_needs_save = false;

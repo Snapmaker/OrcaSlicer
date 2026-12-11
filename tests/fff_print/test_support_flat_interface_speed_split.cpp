@@ -13,6 +13,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "libslic3r/GCodeReader.hpp"
@@ -31,6 +32,19 @@ constexpr double MIDDLE_SPEED    = 45.;
 constexpr double TOP_SPEED       = 65.;
 constexpr double INTERFACE_SPEED = 80.;
 constexpr double SUPPORT_SPEED   = 150.;
+
+// Both G-code role tag formats must yield the same role name. Derive the
+// offset from the prefix so a FEATURE tag cannot leave a leading space.
+static bool read_feature_role(std::string_view raw, std::string_view& role)
+{
+    for (const std::string_view prefix : {std::string_view(";TYPE:"), std::string_view("; FEATURE: ")}) {
+        if (raw.rfind(prefix, 0) == 0) {
+            role = raw.substr(prefix.size());
+            return true;
+        }
+    }
+    return false;
+}
 
 // One extruding move of a support interface section.
 struct InterfaceMove {
@@ -56,14 +70,11 @@ static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode
         // Role tags: non BBL printers write ";TYPE:", BBL flavored ones "; FEATURE: ".
         // Interface assertions exclude transition paths. Tests can explicitly
         // include transitions to verify their independent speed remains untouched.
-        if (raw.rfind(";TYPE:", 0) == 0) {
-            in_transition = raw.substr(6) == "Support transition";
-            in_group = raw.substr(6) == "Support interface" || (include_transition && in_transition);
-        } else if (raw.rfind("; FEATURE: ", 0) == 0) {
-            in_transition = raw.substr(11) == "Support transition";
-            in_group = raw.substr(11) == "Support interface" || (include_transition && in_transition);
-        }
-        else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
+        std::string_view role;
+        if (read_feature_role(raw, role)) {
+            in_transition = role == "Support transition";
+            in_group      = role == "Support interface" || (include_transition && in_transition);
+        } else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
             current_f = line.f() / 60.0;
@@ -284,10 +295,9 @@ static std::map<std::string, double> feature_extrusion_totals(const std::string 
     Vec2d last_pos = Vec2d::Zero();
     parser.parse_buffer(gcode, [&out, &type, &last_pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string_view raw = line.raw();
-        if (raw.rfind(";TYPE:", 0) == 0)
-            type = std::string(raw.substr(6));
-        else if (raw.rfind("; FEATURE: ", 0) == 0)
-            type = std::string(raw.substr(10));
+        std::string_view       role;
+        if (read_feature_role(raw, role))
+            type = std::string(role);
         else if (raw.rfind("G1 ", 0) == 0 || raw.rfind("G0 ", 0) == 0) {
             const Vec2d new_pos(line.new_X(self), line.new_Y(self));
             if (line.extruding(self))
@@ -1269,10 +1279,9 @@ static std::map<int, double> transition_speed_lengths(const std::string &gcode)
     Vec2d last_pos = Vec2d::Zero();
     parser.parse_buffer(gcode, [&out, &in_transition, &f, &last_pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string_view raw = line.raw();
-        if (raw.rfind(";TYPE:", 0) == 0)
-            in_transition = raw.substr(6) == "Support transition";
-        else if (raw.rfind("; FEATURE: ", 0) == 0)
-            in_transition = raw.substr(11) == "Support transition";
+        std::string_view       role;
+        if (read_feature_role(raw, role))
+            in_transition = role == "Support transition";
         else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
@@ -1283,6 +1292,38 @@ static std::map<int, double> transition_speed_lengths(const std::string &gcode)
         last_pos = new_pos;
     });
     return out;
+}
+
+TEST_CASE("support role readers agree for TYPE and FEATURE tags", FLAT_TAG)
+{
+    for (const char* prefix : {";TYPE:", "; FEATURE: "}) {
+        for (const char* newline : {"\n", "\r\n"}) {
+            CAPTURE(prefix, std::strlen(newline));
+            const std::string eol   = newline;
+            const std::string gcode = "G90" + eol + "M82" + eol + "G92 E0" + eol + "G1 X0 Y0 Z1 F4800" + eol + prefix +
+                                      "Support interface" + eol + "G1 X10 Y0 E1 F3900" + eol + prefix + "Support transition" + eol +
+                                      "G1 X20 Y0 E2 F2220" + eol + prefix + "Support" + eol + "G1 X30 Y0 E3 F9000" + eol;
+
+            const auto totals = feature_extrusion_totals(gcode);
+            REQUIRE(totals.size() == 3);
+            for (const char* role : {"Support interface", "Support transition", "Support"}) {
+                REQUIRE(totals.count(role) == 1);
+                REQUIRE(std::abs(totals.at(role) - 10.) < 1e-6);
+            }
+
+            const auto interfaces = parse_interface_moves(gcode);
+            REQUIRE(interfaces.size() == 1);
+            REQUIRE_FALSE(interfaces.front().transition);
+            REQUIRE(std::abs(interfaces.front().f_mm_s - TOP_SPEED) < 1e-6);
+            const auto combined = parse_interface_moves(gcode, true);
+            REQUIRE(combined.size() == 2);
+            REQUIRE(combined.back().transition);
+            const auto transitions = transition_speed_lengths(gcode);
+            REQUIRE(transitions.size() == 1);
+            REQUIRE(transitions.count(37) == 1);
+            REQUIRE(std::abs(transitions.at(37) - 10.) < 1e-6);
+        }
+    }
 }
 
 // Directed trajectory refinement of ON against OFF, shared by the tree pipeline
@@ -1354,9 +1395,13 @@ TEST_CASE("tree styles: interlaced interface keeps its phase and trajectories", 
     struct StyleCfg { const char *style; };
     for (const auto &s : {StyleCfg{"default"}, StyleCfg{"tree_hybrid"}, StyleCfg{"tree_strong"}, StyleCfg{"tree_slim"}}) {
         DynamicPrintConfig cfg_off = split_config(3);
-        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}, {"support_top_interface_speed_split", false}});
+        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"},
+                                        {"support_style", s.style},
+                                        {"support_interface_pattern", "rectilinear_interlaced"},
+                                        {"support_top_interface_speed_split", false}});
         DynamicPrintConfig cfg_on = split_config(3);
-        cfg_on.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}});
+        cfg_on.set_deserialize_strict(
+            {{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear_interlaced"}});
         CAPTURE(s.style);
         require_refinement(Test::slice({ mesh }, cfg_off), Test::slice({ mesh }, cfg_on));
     }
@@ -1367,15 +1412,24 @@ TEST_CASE("tree styles: transition strips keep their role and material", FLAT_TA
     // The roof_1st_layer transition strips never participate in the split: their
     // speed histogram carries no split speed and their total length matches the
     // split-off baseline (role and extruder assignment unchanged).
-    TriangleMesh mesh = user_scenario_mesh();
+    // A narrow pedestal leaves printable transition strips under the plate.
+    // The multi-contact user fixture can generate none and cannot test this role.
+    const TriangleMesh mesh             = plate_on_pedestal(10., 4., 0.4, 8.);
+    constexpr double   transition_speed = 37.;
     for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid"),
                               std::make_pair("tree(auto)", "tree_strong"), std::make_pair("tree(auto)", "tree_slim")}) {
-        DynamicPrintConfig cfg = user_scenario_config(4);
-        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        DynamicPrintConfig cfg = split_config(3);
+        cfg.set_deserialize_strict({{"support_type", style.first},
+                                    {"support_style", style.second},
+                                    {"support_on_build_plate_only", false},
+                                    {"support_remove_small_overhang", false},
+                                    {"support_transition_speed", transition_speed}});
         std::string gcode = Test::slice({ mesh }, cfg);
         auto trans = transition_speed_lengths(gcode);
         CAPTURE(style.first, style.second);
+        REQUIRE(!trans.empty());
         for (const auto &f : trans) {
+            REQUIRE(f.first == int(transition_speed));
             REQUIRE(f.first != int(TOP_SPEED));
             REQUIRE(f.first != int(MIDDLE_SPEED));
             REQUIRE(f.first != int(FIRST_SPEED));
@@ -1431,7 +1485,9 @@ TEST_CASE("tree styles: build plate only pruning classifies by final role", FLAT
     // role: promoted areas are interface and classed, areas that stay transition
     // keep their own speed. The fixture may or may not trigger the promotion; in
     // either case the role assertions must hold.
-    TriangleMesh mesh = plate_on_pedestal(10.);
+    constexpr double   plate_z    = 10.;
+    constexpr double   pedestal_h = 8.;
+    const TriangleMesh mesh       = plate_on_pedestal(plate_z, 16., 6., pedestal_h);
     for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid")}) {
         DynamicPrintConfig cfg = split_config(3);
         cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_on_build_plate_only", true}});
@@ -1443,8 +1499,12 @@ TEST_CASE("tree styles: build plate only pruning classifies by final role", FLAT
             REQUIRE(f.first != int(MIDDLE_SPEED));
             REQUIRE(f.first != int(FIRST_SPEED));
         }
-        auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-        if (total_length(moves) > 20.)
-            check_contact_group(moves, -8., 8., -8., 8., 9.3, 10.05, "build plate only plate");
+        // Only final interface roles belong to the contact stack. Transition
+        // roles are checked separately above and must not enter its layer count.
+        const auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
+        REQUIRE(total_length(moves) > 20.);
+        // Inspect the whole gap above the pedestal. A fixed 9.3 mm lower bound
+        // truncates this fixture's valid First layer at 9.2 mm.
+        check_contact_group(moves, -8., 8., -8., 8., pedestal_h, plate_z + 0.05, "build plate only plate");
     }
 }

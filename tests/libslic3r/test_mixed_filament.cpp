@@ -3458,13 +3458,13 @@ TEST_CASE("Complete process configs keep feature-filament keys after deletion", 
         CHECK(config.opt_int("support_interface_filament") == 3);
     }
 
-    SECTION("one-based feature keys fall back to their own default")
+    SECTION("deleting the selected wall filament resets it to the defined default")
     {
         config.option<ConfigOptionInt>("wall_filament", true)->value = 1;
         const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 1, 0);
         remap_complete_config_feature_filament_ids(config, remap, 4);
         CHECK(config.has("wall_filament"));
-        CHECK(config.opt_int("wall_filament") == 1);
+        CHECK(config.opt_int("wall_filament") == 0);
     }
 }
 

@@ -187,7 +187,9 @@ void FillGyroid::_fill_surface_single(
     // Apply multiline offset if needed
     multiline_fill(polylines, params, spacing);
 
-	polylines = intersection_pl(polylines, expolygon);
+	polylines = intersection_pl(std::move(polylines), expolygon);
+    // Clipping also cuts a closed ring at its first point, anywhere along a line.
+    join_close_ends(polylines, SCALED_EPSILON, true);
 
     if (! polylines.empty()) {
 		// Remove very small bits, but be careful to not remove infill lines connecting thin walls!

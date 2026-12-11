@@ -1,12 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 
+#include <algorithm>
 #include <numeric>
 #include <sstream>
 
+#include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Fill/Fill.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SVG.hpp"
 #include "libslic3r/libslic3r.h"
@@ -475,4 +480,142 @@ bool test_if_solid_surface_filled(const ExPolygon& expolygon, double flow_spacin
 #endif
 
     return uncovered.empty(); // solid surface is fully filled
+}
+
+TEST_CASE("Infill lines whose ends are next to each other join into one path", "[Fill]")
+{
+    // An out-and-back pair 1 mm apart, as multiline infill leaves, and a line 19 mm away.
+    Polylines lines { Polyline(Point::new_scale(0., 0.), Point::new_scale(10., 0.)), Polyline(Point::new_scale(0., 1.), Point::new_scale(10., 1.)),
+                      Polyline(Point::new_scale(0., 20.), Point::new_scale(10., 20.)) };
+    join_close_ends(lines, scale_(1.5), true);
+
+    REQUIRE(lines.size() == 2);
+    const auto joined = std::find_if(lines.begin(), lines.end(), [](const Polyline &pl) { return pl.size() == 4; });
+    REQUIRE(joined != lines.end());
+    // Both lines plus the 1 mm between them, joined at one end only, as joining the other end too would close a loop.
+    CHECK_THAT(unscale<double>(joined->length()), Catch::Matchers::WithinAbs(21., 1e-6));
+    CHECK(joined->first_point() != joined->last_point());
+}
+
+TEST_CASE("Joined infill lines print each line once", "[Fill]")
+{
+    // The middle line comes first and both of its ends get joined, so the group has to be walked from an outer line.
+    Polylines lines { Polyline(Point::new_scale(0., 0.), Point::new_scale(10., 0.)), Polyline(Point::new_scale(0., 1.), Point::new_scale(10., 1.)),
+                      Polyline(Point::new_scale(10., -1.), Point::new_scale(0., -1.)) };
+    join_close_ends(lines, scale_(1.5), true);
+
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().size() == 6);
+    // Three 10 mm lines and two 1 mm joins.
+    CHECK_THAT(unscale<double>(lines.front().length()), Catch::Matchers::WithinAbs(32., 1e-6));
+}
+
+TEST_CASE("Infill line ends are not joined across another line", "[Fill]")
+{
+    // A pair 1 mm apart whose left ends have a third line running between them, which a join there would cross.
+    Polylines lines { Polyline(Point::new_scale(0., 0.), Point::new_scale(10., 0.)), Polyline(Point::new_scale(0., 1.), Point::new_scale(10., 1.)),
+                      Polyline(Point::new_scale(-5., 0.5), Point::new_scale(5., 0.5)) };
+    join_close_ends(lines, scale_(1.5), true);
+
+    REQUIRE(lines.size() == 2);
+    const auto joined = std::find_if(lines.begin(), lines.end(), [](const Polyline &pl) { return pl.size() == 4; });
+    REQUIRE(joined != lines.end());
+    // Joined on the right, where nothing is in between, so the left ends stay open.
+    CHECK(joined->first_point().x() == 0);
+    CHECK(joined->last_point().x() == 0);
+}
+
+TEST_CASE("Infill lines that cannot reverse join only end to start", "[Fill]")
+{
+    const Point a(Point::new_scale(0., 0.)), b(Point::new_scale(10., 0.)), c(Point::new_scale(10., 1.)), d(Point::new_scale(0., 1.));
+    SECTION("Ends that would need a reversal stay apart") {
+        Polylines lines { Polyline(a, b), Polyline(d, c) };
+        join_close_ends(lines, scale_(1.5), false);
+        CHECK(lines.size() == 2);
+    }
+    SECTION("The end of one line joins the start of the next, both kept in their direction") {
+        Polylines lines { Polyline(c, d), Polyline(a, b) };
+        join_close_ends(lines, scale_(1.5), false);
+        REQUIRE(lines.size() == 1);
+        const Points &points = lines.front().points;
+        REQUIRE(points.size() == 4);
+        auto position = [&points](const Point &p) { return std::find(points.begin(), points.end(), p) - points.begin(); };
+        CHECK(position(a) < position(b));
+        CHECK(position(c) < position(d));
+    }
+}
+
+TEST_CASE("Infill line ends are not joined when the segment leaves the fill region", "[Fill]")
+{
+    // A pair 1 mm apart. The predicate rejects joins whose connecting segment runs outside the filled boundary,
+    // as between two ends on either side of a notch.
+    const Point a(Point::new_scale(0., 0.)), b(Point::new_scale(1., 0.));
+    // The fill boundary with a notch between the ends: two slabs around the ends, nothing over the middle.
+    const ExPolygons notched{ExPolygon(Points{Point::new_scale(-1., -0.5), Point::new_scale(0.2, -0.5), Point::new_scale(0.2, 0.5), Point::new_scale(-1., 0.5)}),
+                             ExPolygon(Points{Point::new_scale(0.8, -0.5), Point::new_scale(11., -0.5), Point::new_scale(11., 0.5), Point::new_scale(0.8, 0.5)})};
+    auto notched_inside = [&notched](const Point &p, const Point &q) {
+        const Point mid((p.x() + q.x()) / 2, (p.y() + q.y()) / 2);
+        for (const ExPolygon &expoly : notched)
+            if (expoly.contains(mid))
+                return true;
+        return false;
+    };
+    SECTION("A join through the notch stays apart") {
+        Polylines lines { Polyline(a, Point::new_scale(10., 0.)), Polyline(b, Point::new_scale(20., 0.)) };
+        join_close_ends(lines, scale_(1.5), true, notched_inside);
+        CHECK(lines.size() == 2);
+    }
+    SECTION("A join inside the boundary proceeds") {
+        Polylines lines { Polyline(a, Point::new_scale(10., 0.)), Polyline(b, Point::new_scale(20., 0.)) };
+        const ExPolygons wide{ExPolygon(Points{Point::new_scale(-1., -1.), Point::new_scale(11., -1.), Point::new_scale(11., 1.), Point::new_scale(-1., 1.)})};
+        auto wide_inside = [&wide](const Point &p, const Point &q) {
+            const Point mid((p.x() + q.x()) / 2, (p.y() + q.y()) / 2);
+            for (const ExPolygon &expoly : wide)
+                if (expoly.contains(mid))
+                    return true;
+            return false;
+        };
+        join_close_ends(lines, scale_(1.5), true, wide_inside);
+        REQUIRE(lines.size() == 1);
+    }
+}
+
+TEST_CASE("TPMS infill lines do not end where the rings of the pattern start", "[Fill][Regression]")
+{
+    // Marching squares patterns are closed rings, starting anywhere along their lines.
+    const InfillPattern pattern = GENERATE(ipGyroid, ipTpmsD, ipTpmsFK);
+    const int multiline = GENERATE(1, 2);
+    CAPTURE(pattern, multiline);
+
+    // A 60 mm cube, filled with lines connected along the boundary of its 0.45 mm narrower section.
+    const double     spacing = 0.45;
+    const ExPolygons box{ExPolygon(Points{Point::new_scale(0., 0.), Point::new_scale(60., 0.), Point::new_scale(60., 60.), Point::new_scale(0., 60.)})};
+    const AABBTreeLines::LinesDistancer<Line> walls(to_lines(offset_ex(box, -float(scale_(0.5 * spacing)))));
+    auto on_wall = [&walls](const Point &point) { return walls.distance_from_lines<false>(point) < scale_(0.01); };
+
+    for (const double z : {5.1, 12.3, 20.1, 25.3, 28.7, 34.7, 40.1, 47.9, 54.9}) {
+        CAPTURE(z);
+        std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+        filler->spacing = spacing;
+        filler->angle   = float(PI / 4.);
+        filler->z       = z;
+
+        FillParams params;
+        params.density      = 0.3f;
+        params.multiline    = multiline;
+        params.layer_height = 0.2;
+        params.dont_adjust  = true;
+        Surface surface(stInternal, box.front());
+        const Polylines paths = filler->fill_surface(&surface, params);
+        REQUIRE_FALSE(paths.empty());
+
+        for (const Polyline &path : paths)
+            if (path.first_point() == path.last_point()) {
+                // An island of the pattern, away from the boundary. Running along it means a ring cut at its start.
+                CHECK(std::none_of(path.points.begin(), path.points.end(), on_wall));
+            } else {
+                CHECK(on_wall(path.first_point()));
+                CHECK(on_wall(path.last_point()));
+            }
+    }
 }

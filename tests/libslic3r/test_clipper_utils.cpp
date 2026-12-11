@@ -41,12 +41,12 @@ static ExPolygons start_at_min(ExPolygons expolygons)
 }
 
 SCENARIO("Various Clipper operations - xs/t/11_clipper.t", "[ClipperUtils]") {
-	// CCW oriented contour
-	Slic3r::Polygon   square{ { 200, 100 }, {200, 200}, {100, 200}, {100, 100} };
-	// CW oriented contour
-	Slic3r::Polygon   hole_in_square{ { 160, 140 }, { 140, 140 }, { 140, 160 }, { 160, 160 } };
-	Slic3r::ExPolygon square_with_hole(square, hole_in_square);
-	GIVEN("square_with_hole") {
+    // CCW oriented contour
+    Slic3r::Polygon   square{ { 200, 100 }, {200, 200}, {100, 200}, {100, 100} };
+    // CW oriented contour
+    Slic3r::Polygon   hole_in_square{ { 160, 140 }, { 140, 140 }, { 140, 160 }, { 160, 160 } };
+    Slic3r::ExPolygon square_with_hole(square, hole_in_square);
+    GIVEN("square_with_hole") {
         WHEN("offset") {
             Polygons result = Slic3r::offset(square_with_hole, 5.f);
             THEN("offset matches") {
@@ -157,48 +157,48 @@ SCENARIO("Various Clipper operations - xs/t/11_clipper.t", "[ClipperUtils]") {
 	}
 
 #if 0
-	{
-		# Clipper does not preserve polyline orientation
-		my $polyline = Slic3r::Polyline->new([50, 150], [300, 150]);
-		my $result = Slic3r::Geometry::Clipper::intersection_pl([$polyline], [$square]);
-		is scalar(@$result), 1, 'intersection_pl - correct number of result lines';
-		is_deeply $result->[0]->pp, [[100, 150], [200, 150]], 'clipped line orientation is preserved';
-	}
-	{
-		# Clipper does not preserve polyline orientation
-		my $polyline = Slic3r::Polyline->new([300, 150], [50, 150]);
-		my $result = Slic3r::Geometry::Clipper::intersection_pl([$polyline], [$square]);
-		is scalar(@$result), 1, 'intersection_pl - correct number of result lines';
-		is_deeply $result->[0]->pp, [[200, 150], [100, 150]], 'clipped line orientation is preserved';
-	}
-	{
-		# Disabled until Clipper bug #127 is fixed
-		my $subject = [
-			Slic3r::Polyline->new([-90000000, -100000000], [-90000000, 100000000]), # vertical
-				Slic3r::Polyline->new([-100000000, -10000000], [100000000, -10000000]), # horizontal
-				Slic3r::Polyline->new([-100000000, 0], [100000000, 0]), # horizontal
-				Slic3r::Polyline->new([-100000000, 10000000], [100000000, 10000000]), # horizontal
-		];
-		my $clip = Slic3r::Polygon->new(# a circular, convex, polygon
-			[99452190, 10452846], [97814760, 20791169], [95105652, 30901699], [91354546, 40673664], [86602540, 50000000],
-			[80901699, 58778525], [74314483, 66913061], [66913061, 74314483], [58778525, 80901699], [50000000, 86602540],
-			[40673664, 91354546], [30901699, 95105652], [20791169, 97814760], [10452846, 99452190], [0, 100000000],
-			[-10452846, 99452190], [-20791169, 97814760], [-30901699, 95105652], [-40673664, 91354546],
-			[-50000000, 86602540], [-58778525, 80901699], [-66913061, 74314483], [-74314483, 66913061],
-			[-80901699, 58778525], [-86602540, 50000000], [-91354546, 40673664], [-95105652, 30901699],
-			[-97814760, 20791169], [-99452190, 10452846], [-100000000, 0], [-99452190, -10452846],
-			[-97814760, -20791169], [-95105652, -30901699], [-91354546, -40673664], [-86602540, -50000000],
-			[-80901699, -58778525], [-74314483, -66913061], [-66913061, -74314483], [-58778525, -80901699],
-			[-50000000, -86602540], [-40673664, -91354546], [-30901699, -95105652], [-20791169, -97814760],
-			[-10452846, -99452190], [0, -100000000], [10452846, -99452190], [20791169, -97814760],
-			[30901699, -95105652], [40673664, -91354546], [50000000, -86602540], [58778525, -80901699],
-			[66913061, -74314483], [74314483, -66913061], [80901699, -58778525], [86602540, -50000000],
-			[91354546, -40673664], [95105652, -30901699], [97814760, -20791169], [99452190, -10452846], [100000000, 0]
-			);
-		my $result = Slic3r::Geometry::Clipper::intersection_pl($subject, [$clip]);
-		is scalar(@$result), scalar(@$subject), 'intersection_pl - expected number of polylines';
-		is sum(map scalar(@$_), @$result), scalar(@$subject) * 2, 'intersection_pl - expected number of points in polylines';
-	}
+    {
+        # Clipper does not preserve polyline orientation
+        my $polyline = Slic3r::Polyline->new([50, 150], [300, 150]);
+        my $result = Slic3r::Geometry::Clipper::intersection_pl([$polyline], [$square]);
+        is scalar(@$result), 1, 'intersection_pl - correct number of result lines';
+        is_deeply $result->[0]->pp, [[100, 150], [200, 150]], 'clipped line orientation is preserved';
+    }
+    {
+        # Clipper does not preserve polyline orientation
+        my $polyline = Slic3r::Polyline->new([300, 150], [50, 150]);
+        my $result = Slic3r::Geometry::Clipper::intersection_pl([$polyline], [$square]);
+        is scalar(@$result), 1, 'intersection_pl - correct number of result lines';
+        is_deeply $result->[0]->pp, [[200, 150], [100, 150]], 'clipped line orientation is preserved';
+    }
+    {
+        # Disabled until Clipper bug #127 is fixed
+        my $subject = [
+            Slic3r::Polyline->new([-90000000, -100000000], [-90000000, 100000000]), # vertical
+                Slic3r::Polyline->new([-100000000, -10000000], [100000000, -10000000]), # horizontal
+                Slic3r::Polyline->new([-100000000, 0], [100000000, 0]), # horizontal
+                Slic3r::Polyline->new([-100000000, 10000000], [100000000, 10000000]), # horizontal
+        ];
+        my $clip = Slic3r::Polygon->new(# a circular, convex, polygon
+            [99452190, 10452846], [97814760, 20791169], [95105652, 30901699], [91354546, 40673664], [86602540, 50000000],
+            [80901699, 58778525], [74314483, 66913061], [66913061, 74314483], [58778525, 80901699], [50000000, 86602540],
+            [40673664, 91354546], [30901699, 95105652], [20791169, 97814760], [10452846, 99452190], [0, 100000000],
+            [-10452846, 99452190], [-20791169, 97814760], [-30901699, 95105652], [-40673664, 91354546],
+            [-50000000, 86602540], [-58778525, 80901699], [-66913061, 74314483], [-74314483, 66913061],
+            [-80901699, 58778525], [-86602540, 50000000], [-91354546, 40673664], [-95105652, 30901699],
+            [-97814760, 20791169], [-99452190, 10452846], [-100000000, 0], [-99452190, -10452846],
+            [-97814760, -20791169], [-95105652, -30901699], [-91354546, -40673664], [-86602540, -50000000],
+            [-80901699, -58778525], [-74314483, -66913061], [-66913061, -74314483], [-58778525, -80901699],
+            [-50000000, -86602540], [-40673664, -91354546], [-30901699, -95105652], [-20791169, -97814760],
+            [-10452846, -99452190], [0, -100000000], [10452846, -99452190], [20791169, -97814760],
+            [30901699, -95105652], [40673664, -91354546], [50000000, -86602540], [58778525, -80901699],
+            [66913061, -74314483], [74314483, -66913061], [80901699, -58778525], [86602540, -50000000],
+            [91354546, -40673664], [95105652, -30901699], [97814760, -20791169], [99452190, -10452846], [100000000, 0]
+            );
+        my $result = Slic3r::Geometry::Clipper::intersection_pl($subject, [$clip]);
+        is scalar(@$result), scalar(@$subject), 'intersection_pl - expected number of polylines';
+        is sum(map scalar(@$_), @$result), scalar(@$subject) * 2, 'intersection_pl - expected number of points in polylines';
+    }
 #endif
 }
 
@@ -233,7 +233,7 @@ SCENARIO("Various Clipper operations - t/clipper.t", "[ClipperUtils]") {
             }
         }
         WHEN("diff_ex with another square") {
-			ExPolygons diff = Slic3r::diff_ex(Polygons{ square, square2 }, Polygons{ hole });
+            ExPolygons diff = Slic3r::diff_ex(Polygons{ square, square2 }, Polygons{ hole });
             THEN("difference of a cw from two ccw is a contour with one hole") {
                 REQUIRE(diff.size() == 1);
                 REQUIRE_THAT(diff.front().area(), WithinRel(ExPolygon({ {40, 40}, {0, 40}, {0, 0}, {40, 0} }, { {15, 25}, {25, 25}, {25, 15}, {15, 15} }).area(), 0.001));
@@ -260,22 +260,22 @@ TEST_CASE("Top level expolygons of an even-odd union", "[ClipperUtils]") {
     Polygon unitbox;
     const auto UNIT = coord_t(1. / SCALING_FACTOR);
     unitbox.points = { Vec2crd{0, 0}, Vec2crd{UNIT, 0}, Vec2crd{UNIT, UNIT}, Vec2crd{0, UNIT}};
-    
+
     Polygon box_frame = unitbox;
     box_frame.scale(20, 10);
-    
+
     Polygon hole_left = unitbox;
     hole_left.scale(8);
     hole_left.translate(UNIT, UNIT);
     hole_left.reverse();
-    
+
     Polygon hole_right = hole_left;
     hole_right.translate(UNIT * 10, 0);
-    
+
     Polygon inner_left = unitbox;
     inner_left.scale(4);
     inner_left.translate(UNIT * 3, UNIT * 3);
-    
+
     Polygon inner_right = inner_left;
     inner_right.translate(UNIT * 10, 0);
 
@@ -286,7 +286,7 @@ TEST_CASE("Top level expolygons of an even-odd union", "[ClipperUtils]") {
     double area_sum = box_frame.area() + hole_left.area() +
                       hole_right.area() + inner_left.area() +
                       inner_right.area();
-    
+
     REQUIRE(area_sum > 0);
 
     ExPolygons nested;

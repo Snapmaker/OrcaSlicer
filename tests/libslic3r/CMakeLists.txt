@@ -66,7 +66,10 @@ add_executable(${_TEST_NAME}_tests
 	test_split_painting.cpp
     test_assimp_texture_import.cpp
     ../libnest2d/printer_parts.cpp
-	)
+    )
+
+# MarchingSquares benchmarks use Catch2's BENCHMARK_ADVANCED.
+target_compile_definitions(${_TEST_NAME}_tests PRIVATE CATCH_CONFIG_ENABLE_BENCHMARKING)
 
 if (TARGET OpenVDB::openvdb)
     target_sources(${_TEST_NAME}_tests PRIVATE test_hollowing.cpp)

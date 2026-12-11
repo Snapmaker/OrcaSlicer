@@ -10,12 +10,15 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -31,6 +34,19 @@ constexpr double MIDDLE_SPEED    = 45.;
 constexpr double TOP_SPEED       = 65.;
 constexpr double INTERFACE_SPEED = 80.;
 constexpr double SUPPORT_SPEED   = 150.;
+
+// Both G-code role tag formats must yield the same role name. Derive the
+// offset from the prefix so a FEATURE tag cannot leave a leading space.
+static bool read_feature_role(std::string_view raw, std::string_view& role)
+{
+    for (const std::string_view prefix : {std::string_view(";TYPE:"), std::string_view("; FEATURE: ")}) {
+        if (raw.rfind(prefix, 0) == 0) {
+            role = raw.substr(prefix.size());
+            return true;
+        }
+    }
+    return false;
+}
 
 // One extruding move of a support interface section.
 struct InterfaceMove {
@@ -56,14 +72,11 @@ static std::vector<InterfaceMove> parse_interface_moves(const std::string &gcode
         // Role tags: non BBL printers write ";TYPE:", BBL flavored ones "; FEATURE: ".
         // Interface assertions exclude transition paths. Tests can explicitly
         // include transitions to verify their independent speed remains untouched.
-        if (raw.rfind(";TYPE:", 0) == 0) {
-            in_transition = raw.substr(6) == "Support transition";
-            in_group = raw.substr(6) == "Support interface" || (include_transition && in_transition);
-        } else if (raw.rfind("; FEATURE: ", 0) == 0) {
-            in_transition = raw.substr(11) == "Support transition";
-            in_group = raw.substr(11) == "Support interface" || (include_transition && in_transition);
-        }
-        else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
+        std::string_view role;
+        if (read_feature_role(raw, role)) {
+            in_transition = role == "Support transition";
+            in_group      = role == "Support interface" || (include_transition && in_transition);
+        } else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
             current_f = line.f() / 60.0;
@@ -284,10 +297,9 @@ static std::map<std::string, double> feature_extrusion_totals(const std::string 
     Vec2d last_pos = Vec2d::Zero();
     parser.parse_buffer(gcode, [&out, &type, &last_pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string_view raw = line.raw();
-        if (raw.rfind(";TYPE:", 0) == 0)
-            type = std::string(raw.substr(6));
-        else if (raw.rfind("; FEATURE: ", 0) == 0)
-            type = std::string(raw.substr(10));
+        std::string_view       role;
+        if (read_feature_role(raw, role))
+            type = std::string(role);
         else if (raw.rfind("G1 ", 0) == 0 || raw.rfind("G0 ", 0) == 0) {
             const Vec2d new_pos(line.new_X(self), line.new_Y(self));
             if (line.extruding(self))
@@ -591,12 +603,14 @@ TEST_CASE("flat contacts: zero gap maps actual interface layer counts for N vari
 }
 
 // A single extruding move with its start point, for the directed trajectory
-// comparison: the ON sequence must be a refinement of the OFF one.
+// comparison: segment boundaries may differ within the geometric tolerance.
 struct DirectedMove {
     Vec2d  start  = Vec2d::Zero();
     Vec2d  end    = Vec2d::Zero();
     double z      = 0.;
     double f_mm_s = 0.;
+    ExtrusionRole role   = erNone;
+    int           tool   = 0;
 };
 
 static std::vector<DirectedMove> parse_directed_moves(const std::string &gcode)
@@ -605,8 +619,21 @@ static std::vector<DirectedMove> parse_directed_moves(const std::string &gcode)
     GCodeReader parser;
     double f = 0., z = 0.;
     Vec2d  pos = Vec2d::Zero();
-    parser.parse_buffer(gcode, [&out, &f, &z, &pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+    ExtrusionRole             role = erNone;
+    int                       tool = 0;
+    parser.parse_buffer(gcode, [&out, &f, &z, &pos, &role, &tool](GCodeReader& self, const GCodeReader::GCodeLine& line) {
         const std::string_view raw = line.raw();
+        std::string_view       role_name;
+        if (read_feature_role(raw, role_name)) {
+            role = ExtrusionEntity::string_to_role(role_name);
+            return;
+        }
+        const std::string_view command = line.cmd();
+        if (command.size() > 1 && command.front() == 'T' &&
+            std::all_of(command.begin() + 1, command.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            tool = std::atoi(std::string(command.substr(1)).c_str());
+            return;
+        }
         if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
@@ -620,6 +647,8 @@ static std::vector<DirectedMove> parse_directed_moves(const std::string &gcode)
             m.end    = new_pos;
             m.z      = z;
             m.f_mm_s = f;
+            m.role   = role;
+            m.tool   = tool;
             out.push_back(m);
         }
         pos = new_pos;
@@ -627,12 +656,102 @@ static std::vector<DirectedMove> parse_directed_moves(const std::string &gcode)
     return out;
 }
 
+// Compare oriented continuous paths, not their individual G-code segments.
+// Identical slices can simplify a support curve at different vertices. Walking
+// both paths by the same arc length checks every segment boundary on either side
+// without requiring ON to be a strict subdivision of OFF. Keep the original
+// 0.02 mm tolerance, and also require matching path order, role, tool and Z.
+static std::string directed_trajectory_mismatch(const std::vector<DirectedMove>& off, const std::vector<DirectedMove>& on)
+{
+    constexpr double eps        = 0.02;
+    constexpr double zero       = 1e-9;
+    auto             same_group = [](const DirectedMove& a, const DirectedMove& b) {
+        return a.role == b.role && a.tool == b.tool && std::abs(a.z - b.z) < 1e-4;
+    };
+    auto path_end = [&](const std::vector<DirectedMove>& moves, size_t begin) {
+        size_t end = begin + 1;
+        while (end < moves.size() && same_group(moves[begin], moves[end]) && (moves[end - 1].end - moves[end].start).norm() < 1e-5)
+            ++end;
+        return end;
+    };
+    auto fail = [](const char* reason, size_t i, size_t j) {
+        return std::string(reason) + " (OFF move " + std::to_string(i) + ", ON move " + std::to_string(j) + ")";
+    };
+    size_t a = 0, b = 0;
+    while (a < off.size() && b < on.size()) {
+        const size_t ae = path_end(off, a), be = path_end(on, b);
+        if (!same_group(off[a], on[b]))
+            return fail("Role, tool or layer changed", a, b);
+        if ((off[a].start - on[b].start).norm() >= eps || (off[ae - 1].end - on[be - 1].end).norm() >= eps)
+            return fail("Path endpoints or order changed", a, b);
+        double al = 0., bl = 0.;
+        for (size_t i = a; i < ae; ++i)
+            al += (off[i].end - off[i].start).norm();
+        for (size_t j = b; j < be; ++j)
+            bl += (on[j].end - on[j].start).norm();
+        if (std::abs(al - bl) >= eps)
+            return fail("Extruded path length changed", a, b);
+        size_t i = a, j = b;
+        Vec2d  pa = off[a].start, pb = on[b].start;
+        while (i < ae && j < be) {
+            if ((pa - pb).norm() >= eps)
+                return fail("Trajectory deviated", i, j);
+            const double ra = (off[i].end - pa).norm(), rb = (on[j].end - pb).norm();
+            if (ra <= zero) {
+                ++i;
+                if (i < ae)
+                    pa = off[i].start;
+                continue;
+            }
+            if (rb <= zero) {
+                ++j;
+                if (j < be)
+                    pb = on[j].start;
+                continue;
+            }
+            const Vec2d da = (off[i].end - pa) / ra, db = (on[j].end - pb) / rb;
+            if (ra > eps && rb > eps && da.dot(db) <= 0.)
+                return fail("Extrusion direction reversed", i, j);
+            const double step = std::min(ra, rb);
+            pa += step * da;
+            pb += step * db;
+            if ((pa - pb).norm() >= eps)
+                return fail("Trajectory deviated", i, j);
+            if (step >= ra - zero) {
+                pa = off[i].end;
+                ++i;
+                if (i < ae)
+                    pa = off[i].start;
+            }
+            if (step >= rb - zero) {
+                pb = on[j].end;
+                ++j;
+                if (j < be)
+                    pb = on[j].start;
+            }
+        }
+        // The shorter path may finish slightly earlier because of simplification.
+        // Its partner's remaining vertices must still lie within the same tolerance.
+        for (; i < ae; ++i)
+            if ((off[i].end - on[be - 1].end).norm() >= eps)
+                return fail("Unmatched trajectory tail", i, be - 1);
+        for (; j < be; ++j)
+            if ((on[j].end - off[ae - 1].end).norm() >= eps)
+                return fail("Unmatched trajectory tail", ae - 1, j);
+        a = ae;
+        b = be;
+    }
+    if (a != off.size() || b != on.size())
+        return fail("Missing or additional extrusion paths", a, b);
+    return {};
+}
+
 TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT_TAG)
 {
     // The split is not allowed to regroup or regenerate the support toolpaths: the
-    // ON move sequence must be a refinement of the OFF sequence, where every OFF
-    // move is either kept as is or subdivided into collinear pieces that together
-    // cover it exactly, in the same order, with no extra moves anywhere.
+    // ON/OFF paths must retain their geometry and direction in the same order.
+    // Curve simplification may place segment endpoints differently; it must not
+    // change roles, tools, layers, path lengths or geometry beyond the tolerance.
     // Keep the model gap-fill scheduler deterministic for the paired slices.
     // Print::process() initializes the pool with an arena-width barrier. Complete
     // that one-time initialization before limiting workers, including when CTest
@@ -655,36 +774,9 @@ TEST_CASE("split keeps the directed toolpath trajectories (labeling only)", FLAT
         CAPTURE(gap, s.type, s.style, off_moves.size(), on_moves.size());
         REQUIRE(off_moves.size() > 1000);
 
-        const double eps = 0.02;
-        size_t j = 0;
-        for (size_t i = 0; i < off_moves.size(); ++ i) {
-            const DirectedMove &m = off_moves[i];
-            Vec2d p = m.start;
-            bool matched = false;
-            while (j < on_moves.size()) {
-                const DirectedMove &n = on_moves[j];
-                CAPTURE(i, j, p.x(), p.y(), n.start.x(), n.start.y(), m.z, n.z, m.f_mm_s, n.f_mm_s);
-                REQUIRE((n.start - p).norm() < eps);
-                const double remaining = (m.end - p).norm();
-                const double dn        = (n.end - n.start).norm();
-                REQUIRE(dn <= remaining + eps);
-                if (remaining > eps && dn > eps) {
-                    const Vec2d d1 = (m.end - m.start).normalized();
-                    const Vec2d d2 = (n.end - n.start).normalized();
-                    REQUIRE(std::abs(d1.x() * d2.y() - d1.y() * d2.x()) < 0.05);
-                    REQUIRE(d1.dot(d2) > 0.98);
-                }
-                p = n.end;
-                ++ j;
-                if ((m.end - p).norm() < eps) {
-                    matched = true;
-                    break;
-                }
-            }
-            CAPTURE(i, m.end.x(), m.end.y(), matched);
-            REQUIRE(matched);
-        }
-        REQUIRE(j == on_moves.size());
+        const std::string mismatch = directed_trajectory_mismatch(off_moves, on_moves);
+        INFO(mismatch);
+        REQUIRE(mismatch.empty());
     }
 }
 
@@ -1269,10 +1361,9 @@ static std::map<int, double> transition_speed_lengths(const std::string &gcode)
     Vec2d last_pos = Vec2d::Zero();
     parser.parse_buffer(gcode, [&out, &in_transition, &f, &last_pos](GCodeReader &self, const GCodeReader::GCodeLine &line) {
         const std::string_view raw = line.raw();
-        if (raw.rfind(";TYPE:", 0) == 0)
-            in_transition = raw.substr(6) == "Support transition";
-        else if (raw.rfind("; FEATURE: ", 0) == 0)
-            in_transition = raw.substr(11) == "Support transition";
+        std::string_view       role;
+        if (read_feature_role(raw, role))
+            in_transition = role == "Support transition";
         else if (raw.rfind("G1 ", 0) != 0 && raw.rfind("G0 ", 0) != 0)
             return;
         if (line.has_f())
@@ -1285,41 +1376,15 @@ static std::map<int, double> transition_speed_lengths(const std::string &gcode)
     return out;
 }
 
-// Directed trajectory refinement of ON against OFF, shared by the tree pipeline
-// parity tests below. Asserts that the ON move sequence covers every OFF move in
-// order with collinear sub pieces, so the split changed nothing but the speeds.
+// Check complete directed paths while allowing equivalent curve segmentation.
 static void require_refinement(const std::string &off_gcode, const std::string &on_gcode)
 {
-    auto off_moves = parse_directed_moves(off_gcode);
-    auto on_moves  = parse_directed_moves(on_gcode);
+    const auto off_moves = parse_directed_moves(off_gcode);
+    const auto on_moves  = parse_directed_moves(on_gcode);
     REQUIRE(off_moves.size() > 1000);
-    const double eps = 0.02;
-    size_t j = 0;
-    for (size_t i = 0; i < off_moves.size(); ++ i) {
-        const DirectedMove &m = off_moves[i];
-        Vec2d p = m.start;
-        bool matched = false;
-        while (j < on_moves.size()) {
-            const DirectedMove &n = on_moves[j];
-            CAPTURE(i, j, p.x(), p.y(), n.start.x(), n.start.y());
-            REQUIRE((n.start - p).norm() < eps);
-            const double remaining = (m.end - p).norm();
-            const double dn        = (n.end - n.start).norm();
-            REQUIRE(dn <= remaining + eps);
-            if (remaining > eps && dn > eps) {
-                const Vec2d d1 = (m.end - m.start).normalized();
-                const Vec2d d2 = (n.end - n.start).normalized();
-                REQUIRE(std::abs(d1.x() * d2.y() - d1.y() * d2.x()) < 0.05);
-                REQUIRE(d1.dot(d2) > 0.98);
-            }
-            p = n.end;
-            ++ j;
-            if ((m.end - p).norm() < eps) { matched = true; break; }
-        }
-        CAPTURE(i, m.end.x(), m.end.y(), matched);
-        REQUIRE(matched);
-    }
-    REQUIRE(j == on_moves.size());
+    const std::string mismatch = directed_trajectory_mismatch(off_moves, on_moves);
+    INFO(mismatch);
+    REQUIRE(mismatch.empty());
 }
 
 TEST_CASE("tree styles: roof generation follows the original pipeline", FLAT_TAG)
@@ -1346,7 +1411,7 @@ TEST_CASE("tree styles: interlaced interface keeps its phase and trajectories", 
 {
     // The RoofType area groups carry the original interface_id; the interlaced
     // pattern alternates per layer through it. With the split enabled the roof
-    // paths must stay a refinement of the split-off baseline, which pins the
+    // paths must stay equivalent to the split-off baseline, which pins the
     // per layer fill phase and order.
     name_tbb_thread_pool_threads_set_locale();
     tbb::global_control single_thread(tbb::global_control::max_allowed_parallelism, 1);
@@ -1354,9 +1419,13 @@ TEST_CASE("tree styles: interlaced interface keeps its phase and trajectories", 
     struct StyleCfg { const char *style; };
     for (const auto &s : {StyleCfg{"default"}, StyleCfg{"tree_hybrid"}, StyleCfg{"tree_strong"}, StyleCfg{"tree_slim"}}) {
         DynamicPrintConfig cfg_off = split_config(3);
-        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}, {"support_top_interface_speed_split", false}});
+        cfg_off.set_deserialize_strict({{"support_type", "tree(auto)"},
+                                        {"support_style", s.style},
+                                        {"support_interface_pattern", "rectilinear_interlaced"},
+                                        {"support_top_interface_speed_split", false}});
         DynamicPrintConfig cfg_on = split_config(3);
-        cfg_on.set_deserialize_strict({{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear-interlaced"}});
+        cfg_on.set_deserialize_strict(
+            {{"support_type", "tree(auto)"}, {"support_style", s.style}, {"support_interface_pattern", "rectilinear_interlaced"}});
         CAPTURE(s.style);
         require_refinement(Test::slice({ mesh }, cfg_off), Test::slice({ mesh }, cfg_on));
     }
@@ -1367,15 +1436,24 @@ TEST_CASE("tree styles: transition strips keep their role and material", FLAT_TA
     // The roof_1st_layer transition strips never participate in the split: their
     // speed histogram carries no split speed and their total length matches the
     // split-off baseline (role and extruder assignment unchanged).
-    TriangleMesh mesh = user_scenario_mesh();
+    // A narrow pedestal leaves printable transition strips under the plate.
+    // The multi-contact user fixture can generate none and cannot test this role.
+    const TriangleMesh mesh             = plate_on_pedestal(10., 4., 0.4, 8.);
+    constexpr double   transition_speed = 37.;
     for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid"),
                               std::make_pair("tree(auto)", "tree_strong"), std::make_pair("tree(auto)", "tree_slim")}) {
-        DynamicPrintConfig cfg = user_scenario_config(4);
-        cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}});
+        DynamicPrintConfig cfg = split_config(3);
+        cfg.set_deserialize_strict({{"support_type", style.first},
+                                    {"support_style", style.second},
+                                    {"support_on_build_plate_only", false},
+                                    {"support_remove_small_overhang", false},
+                                    {"support_transition_speed", transition_speed}});
         std::string gcode = Test::slice({ mesh }, cfg);
         auto trans = transition_speed_lengths(gcode);
         CAPTURE(style.first, style.second);
+        REQUIRE(!trans.empty());
         for (const auto &f : trans) {
+            REQUIRE(f.first == int(transition_speed));
             REQUIRE(f.first != int(TOP_SPEED));
             REQUIRE(f.first != int(MIDDLE_SPEED));
             REQUIRE(f.first != int(FIRST_SPEED));
@@ -1431,7 +1509,9 @@ TEST_CASE("tree styles: build plate only pruning classifies by final role", FLAT
     // role: promoted areas are interface and classed, areas that stay transition
     // keep their own speed. The fixture may or may not trigger the promotion; in
     // either case the role assertions must hold.
-    TriangleMesh mesh = plate_on_pedestal(10.);
+    constexpr double   plate_z    = 10.;
+    constexpr double   pedestal_h = 8.;
+    const TriangleMesh mesh       = plate_on_pedestal(plate_z, 16., 6., pedestal_h);
     for (const auto &style : {std::make_pair("tree(auto)", "default"), std::make_pair("tree(auto)", "tree_hybrid")}) {
         DynamicPrintConfig cfg = split_config(3);
         cfg.set_deserialize_strict({{"support_type", style.first}, {"support_style", style.second}, {"support_on_build_plate_only", true}});
@@ -1443,8 +1523,12 @@ TEST_CASE("tree styles: build plate only pruning classifies by final role", FLAT
             REQUIRE(f.first != int(MIDDLE_SPEED));
             REQUIRE(f.first != int(FIRST_SPEED));
         }
-        auto moves = parse_interface_moves(gcode, /*include_transition=*/true);
-        if (total_length(moves) > 20.)
-            check_contact_group(moves, -8., 8., -8., 8., 9.3, 10.05, "build plate only plate");
+        // Only final interface roles belong to the contact stack. Transition
+        // roles are checked separately above and must not enter its layer count.
+        const auto moves = parse_interface_moves(gcode, /*include_transition=*/false);
+        REQUIRE(total_length(moves) > 20.);
+        // Inspect the whole gap above the pedestal. A fixed 9.3 mm lower bound
+        // truncates this fixture's valid First layer at 9.2 mm.
+        check_contact_group(moves, -8., 8., -8., 8., pedestal_h, plate_z + 0.05, "build plate only plate");
     }
 }

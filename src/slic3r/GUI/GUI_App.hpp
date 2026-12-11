@@ -689,10 +689,12 @@ private:
     void            set_skip_version(bool skip = true);
     void            no_new_version();
 #ifdef _WIN32
-    // Installed build: download installer, verify hash, hand off to update.exe, then exit.
+    // Installed build: download installer, verify hash, then Ready-to-Install / hand off to update.exe.
     // Portable build: open the download URL in the browser.
-    // Returns true when the caller should close the application (handoff started).
-    bool            start_windows_software_update();
+    // force_upgrade: Ready dialog has only Install and Relaunch (no Later); closing it keeps the
+    // package and returns false so the force-upgrade caller can still exit the app.
+    // Returns true when update.exe handoff started (caller should close).
+    bool            start_windows_software_update(bool force_upgrade = false);
 #endif
     static std::string format_display_version();
     std::string     format_IP(const std::string& ip);

@@ -2971,8 +2971,10 @@ bool GUI_App::on_init_inner()
                  case wxID_YES:
 #ifdef _WIN32
                      // Keep hashes from version_info for verification during download.
+                     // Force dialog refuse/close already exits above; after Download, share the
+                     // same download→Ready flow (Install only, no Later). Always exit afterward.
                      (void)download_url;
-                     wxGetApp().start_windows_software_update();
+                     wxGetApp().start_windows_software_update(/*force_upgrade=*/true);
 #else
                      wxLaunchDefaultBrowser(download_url);
 #endif
@@ -5865,7 +5867,64 @@ void GUI_App::enter_force_upgrade()
 }
 
 #ifdef _WIN32
-bool GUI_App::start_windows_software_update()
+namespace {
+
+// After the package is verified, show Ready to Install then hand off to update.exe.
+// Normal: Install and Relaunch / Later (Later keeps package, returns false, app stays).
+// Force: Install and Relaunch only; closing the dialog keeps package and returns false
+// (force caller still exits the app).
+bool confirm_and_launch_windows_soft_update(const boost::filesystem::path &target_path,
+                                            const std::string &version_str,
+                                            bool force_upgrade)
+{
+    if (force_upgrade) {
+        MessageDialog ready(wxGetApp().mainframe,
+                            wxString::Format(_L("Ready to install version %s.\n\n"
+                                                "Snapmaker Orca will exit and install the update."),
+                                             from_u8(version_str)),
+                            _L("Updating Snapmaker Orca"),
+                            wxOK | wxICON_INFORMATION);
+        ready.SetOKLabel(_L("Install and Relaunch"));
+        if (ready.ShowModal() != wxID_OK) {
+            BOOST_LOG_TRIVIAL(info) << "windows soft update: force Ready dialog closed, package kept at "
+                                    << target_path.string();
+            append_windows_update_log("main: force Ready dialog closed; package kept at " + target_path.string());
+            return false;
+        }
+    } else {
+        MessageDialog ready(wxGetApp().mainframe,
+                            wxString::Format(_L("Ready to install version %s.\n\n"
+                                                "Snapmaker Orca will exit and install the update."),
+                                             from_u8(version_str)),
+                            _L("Updating Snapmaker Orca"),
+                            wxYES_NO | wxYES_DEFAULT | wxICON_INFORMATION);
+        ready.SetYesNoLabels(_L("Install and Relaunch"), _L("Later"));
+        if (ready.ShowModal() != wxID_YES) {
+            BOOST_LOG_TRIVIAL(info) << "windows soft update: user deferred install, package kept at "
+                                    << target_path.string();
+            append_windows_update_log("main: user deferred install; package kept at " + target_path.string());
+            return false;
+        }
+    }
+
+    std::string launch_error;
+    if (!launch_windows_soft_update(target_path, launch_error)) {
+        MessageDialog(nullptr,
+                      wxString::Format(_L("Failed to start the updater.\n%s\nThe package was saved under %%LOCALAPPDATA%%\\snapmaker_Orca\\updates"),
+                                       from_u8(launch_error)),
+                      _L("Software Update"), wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+    BOOST_LOG_TRIVIAL(info) << "windows soft update: handed off to update.exe, path=" << target_path.string()
+                            << ", version=" << version_str
+                            << ", force=" << (force_upgrade ? "yes" : "no");
+    return true;
+}
+
+} // namespace
+
+bool GUI_App::start_windows_software_update(bool force_upgrade)
 {
     const std::string url = version_info.url;
     if (url.empty()) {
@@ -5915,16 +5974,8 @@ bool GUI_App::start_windows_software_update()
             std::string existing_hash_error;
             if (verify_installer_hash(target_path, version_info.file_sha256, version_info.file_md5, existing_hash_error)) {
                 BOOST_LOG_TRIVIAL(info) << "reusing cached update package " << target_path.string();
-                std::string launch_error;
-                if (!launch_windows_soft_update(target_path, launch_error)) {
-                    MessageDialog(nullptr,
-                                  wxString::Format(_L("Failed to start the updater.\n%s\nThe package was saved under %%LOCALAPPDATA%%\\snapmaker_Orca\\updates"),
-                                                   from_u8(launch_error)),
-                                  _L("Software Update"), wxOK | wxICON_ERROR)
-                        .ShowModal();
-                    return false;
-                }
-                return true;
+                append_windows_update_log("main: skip download, cached package hash ok: " + target_path.string());
+                return confirm_and_launch_windows_soft_update(target_path, version_info.version_str, force_upgrade);
             }
             // verify_installer_hash already logged expected/actual into BOOST_LOG and update.log.
             BOOST_LOG_TRIVIAL(warning) << "windows soft update: cached package rejected, re-download path="
@@ -6021,18 +6072,8 @@ bool GUI_App::start_windows_software_update()
         return false;
     }
 
-    std::string launch_error;
-    if (!launch_windows_soft_update(target_path, launch_error)) {
-        MessageDialog(nullptr,
-                      wxString::Format(_L("Failed to start the updater.\n%s\nThe package was saved under %%LOCALAPPDATA%%\\snapmaker_Orca\\updates"),
-                                       from_u8(launch_error)),
-                      _L("Software Update"), wxOK | wxICON_ERROR)
-            .ShowModal();
-        return false;
-    }
-    BOOST_LOG_TRIVIAL(info) << "windows soft update: handed off to update.exe, path=" << target_path.string()
-                            << ", version=" << version_info.version_str;
-    return true;
+    append_windows_update_log("main: download verified, prompting install: " + target_path.string());
+    return confirm_and_launch_windows_soft_update(target_path, version_info.version_str, force_upgrade);
 }
 #endif
 

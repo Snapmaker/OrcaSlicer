@@ -23,6 +23,9 @@ struct ColoredLine
 
 using ColoredLines = std::vector<ColoredLine>;
 
+// Partition the closed, multicolored contours of one slice into regions indexed by paint state.
+std::vector<ExPolygons> segment_painted_contours(const std::vector<ColoredLines>& contours, size_t num_facets_states);
+
 enum class IncludeTopAndBottomLayers {
     Yes,
     No

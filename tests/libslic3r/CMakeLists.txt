@@ -14,7 +14,9 @@ add_executable(${_TEST_NAME}_tests
     slicing/test_local_z_clipper.cpp
     slicing/test_local_z_clip_replay.cpp
     slicing/test_painted_outline_cache.cpp
+    slicing/test_painted_outline_contacts.cpp
     slicing/test_painted_projection.cpp
+    slicing/test_painted_segmentation.cpp
 	test_custom_gcode.cpp
 	test_gcode_layer_count.cpp
 	test_gcode_string.cpp

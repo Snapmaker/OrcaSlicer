@@ -415,6 +415,8 @@ set(lisbslic3r_sources
     ShortestPath.hpp
     Slicing/LayerGeometryBatch.hpp
     Slicing/PaintedLayerOutlineCache.hpp
+    Slicing/PaintedOutlineContacts.cpp
+    Slicing/PaintedOutlineContacts.hpp
     SLA/AGGRaster.hpp
     SLA/BoostAdapter.hpp
     SLA/Clustering.cpp

@@ -1172,7 +1172,11 @@ public:
         return extrude_arc_explicit(arc, f, false, limit_flow);
     }
 
-    void generate_path(Polylines& pls, float feedrate, float retract_length, float retract_speed, bool used_fillet)
+    // Extrudes the polylines in order. By default the list is entered at the segment nearest the
+    // nozzle and wrapped round at the end (a closed wall gets its seam there); with start_at_closest
+    // false it is extruded from its first segment, after a retracted travel if that is not where
+    // the nozzle is.
+    void generate_path(Polylines& pls, float feedrate, float retract_length, float retract_speed, bool used_fillet, bool start_at_closest = true)
     {
         auto get_closet_idx = [this](std::vector<Segment>& corners) -> int {
             Vec2f anchor{this->m_current_pos.x(), this->m_current_pos.y()};
@@ -1221,9 +1225,15 @@ public:
             }
         }
 
-        int index_of_closest = get_closet_idx(segments);
+        int index_of_closest = start_at_closest ? get_closet_idx(segments) : 0;
         int i                = index_of_closest;
-        travel(segments[i].start); // travel to the closest points
+        if (start_at_closest)
+            travel(segments[i].start); // travel to the closest points
+        else if ((segments[i].start - Vec2f(m_current_pos.x(), m_current_pos.y())).norm() > EPSILON) {
+            retract(retract_length, retract_speed);
+            travel(segments[i].start, 600.);
+            retract(-retract_length, retract_speed);
+        }
         segments[i].is_arc ? extrude_arc(segments[i].arcsegment, feedrate) : extrude(segments[i].end, feedrate);
         do {
             i = (i + 1) % segments.size();
@@ -1473,6 +1483,8 @@ WipeTower2::WipeTower2(const PrintConfig&                     config,
     , m_extra_rib_length(config.wipe_tower_extra_rib_length)
     , m_wall_type((int) config.wipe_tower_wall_type)
     , m_use_rib_wall(config.wipe_tower_wall_type == WipeTowerWallType::wtwRib)
+    , m_isolate_materials(config.prime_tower_isolate_materials.value)
+    , m_min_section_depth(float(config.prime_tower_min_section_depth.value))
     , m_wall_filament(config.wipe_tower_filament)
     , m_enable_tower_interface_features(config.enable_tower_interface_features)
     , m_enable_tower_interface_cooldown_during_tower(config.enable_tower_interface_cooldown_during_tower)
@@ -2831,6 +2843,15 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_new(bool extrude_perimeter,
     }*/
     m_current_layer_finished = true;
 
+    if (isolation_active()) {
+        // Material isolation: there is no shared outer wall, fill or brim. Each section's wall,
+        // brim and fill are printed by finish_block() with that section's own material. This
+        // function then only records the first-layer rib offset and the layer bookkeeping.
+        extrude_perimeter = false;
+        extrude_fill      = false;
+        extrude_fill_wall = false;
+    }
+
     WipeTowerWriter2 writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting, m_printer_model);
     writer.set_extrusion_flow(m_extrusion_flow)
         .set_z(m_z_pos)
@@ -2877,7 +2898,15 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_new(bool extrude_perimeter,
         fill_boxes.emplace_back(Vec2f(m_perimeter_width, fill_start_y), m_wipe_tower_width - 2 * m_perimeter_width, fill_depth);
     }
 
-    writer.set_initial_position((m_left_to_right ? fill_boxes.front().ru : fill_boxes.front().lu), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
+    if (isolation_active()) {
+        // This pass prints nothing under isolation, but its start position is still used. The fill
+        // box above is sized for a single block from the current tool's section origin, which
+        // lands past the brim whenever that section is not the first one. Start at the tower
+        // corner instead.
+        writer.set_initial_position(Vec2f(0.f, 0.f), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
+    }
+    else
+        writer.set_initial_position((m_left_to_right ? fill_boxes.front().ru : fill_boxes.front().lu), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
 
     bool solid_infill = (m_layer_info + 1 == m_plan.end()) ? false :
         std::any_of((m_layer_info + 1)->tool_changes.begin(), (m_layer_info + 1)->tool_changes.end(),
@@ -2972,13 +3001,23 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_new(bool extrude_perimeter,
         shift_polyline.translate(0, scaled(m_y_shift));
         m_outer_wall[m_z_pos].push_back(shift_polyline);
     }
+    if (isolation_active() && is_first_layer())
+        isolation_set_rib_offset(outer_wall);
 
     // How many perimeters shall the brim have?
     int loops_num = (m_wipe_tower_brim_width + spacing / 2.f) / spacing;
     const float max_chamfer_width = 3.f;
-    if (!first_layer) {
+    if (isolation_active()) {
+        // Material isolation: each section prints its own brim and chamfer (WipeTowerIsolation.cpp).
+        loops_num = 0;
+    }
+    else if (!first_layer) {
+        if (!m_prime_tower_brim_chamfer) {
+            // Brim chamfer disabled: brim on the first layer only.
+            loops_num = 0;
+        }
         // stop print chamfer if depth changes
-        if (m_layer_info->depth != m_plan.front().depth) {
+        else if (m_layer_info->depth != m_plan.front().depth) {
             loops_num = 0;
         }
         else {
@@ -3165,11 +3204,15 @@ void WipeTower2::plan_local_z_reserve(float z_par, float layer_height_par, size_
 
 void WipeTower2::plan_tower_new()
 {
+    if (m_isolate_materials)
+        isolation_plan_wall_type(); // material isolation: cone falls back to rectangle, no framework (WipeTowerIsolation.cpp)
+
     if (m_use_rib_wall) {
         // recalculate wipe_tower_with and layer's depth
         generate_wipe_tower_blocks(false);
         float max_depth = std::accumulate(m_wipe_tower_blocks.begin(), m_wipe_tower_blocks.end(), 0.f,
             [](float a, const auto& t) { return a + t.depth; }) + m_perimeter_width;
+        max_depth += isolation_extra_depth(); // material isolation: spacing between sections
         float square_width = align_ceil(std::sqrt(std::fabs(max_depth * m_wipe_tower_width)), m_perimeter_width);
         m_wipe_tower_width = square_width;
 
@@ -3604,6 +3647,17 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
             if (need_insert_solid_infill) {
                 wall_idx = m_current_tool;
             }
+            else if (isolation_active()) {
+                // Material isolation: each active section is printed by the current tool. finish_layer_new()
+                // then prints no wall or brim (the sections draw their own) and only does the layer
+                // bookkeeping; its result is kept only if it holds G-code.
+                std::vector<WipeTower::ToolChangeResult> tcrs = isolation_finish_sparse_sections(layer.extruder_fill);
+                WipeTower::ToolChangeResult brim_tcr = finish_layer_new(false, false, false);
+                if (is_valid_gcode(brim_tcr.gcode))
+                    tcrs.emplace_back(brim_tcr);
+                for (size_t i = 0; i < tcrs.size(); ++i)
+                    finish_layer_tcr = i == 0 ? tcrs[i] : merge_tcr(finish_layer_tcr, tcrs[i]);
+            }
             else {
                 finish_layer_tcr = finish_layer_new(true, layer.extruder_fill);
                 std::for_each(m_wipe_tower_blocks.begin(), m_wipe_tower_blocks.end(), [this](WipeTowerBlock& block) {
@@ -3644,7 +3698,12 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
 
             for (WipeTowerBlock& block : m_wipe_tower_blocks) {
                 block.finish_depth[m_cur_layer_id] = block.start_depth + block.depth;
-                if (block.cur_depth + EPSILON >= block.start_depth + block.layer_depths[m_cur_layer_id] - m_perimeter_width) {
+                if (isolation_active()) {
+                    // Material isolation: a section's wall is drawn by finish_block, so every active section is finished.
+                    if (block.layer_depths[m_cur_layer_id] <= WT_EPSILON)
+                        continue;
+                }
+                else if (block.cur_depth + EPSILON >= block.start_depth + block.layer_depths[m_cur_layer_id] - m_perimeter_width) {
                     continue;
                 }
                 int id = std::find_if(m_wipe_tower_blocks.begin(), m_wipe_tower_blocks.end(), [&](const WipeTowerBlock& b) { return &b == &block; }) - m_wipe_tower_blocks.begin();
@@ -3658,6 +3717,9 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
                 else if (block.last_nozzle_change_id != -1) {
                     finish_layer_filament = block.last_nozzle_change_id;
                 }
+
+                if (isolation_active()) // material isolation: only the section's own category may finish it
+                    finish_layer_filament = isolation_finish_filament(block, layer, finish_layer_filament, effective_wall_idx);
 
                 if (!layer.tool_changes.empty()) {
                     WipeTowerBlock* last_layer_finish_block = get_block_by_category(get_filament_category(layer.tool_changes.front().old_tool), false);
@@ -3746,6 +3808,13 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
 std::vector<std::pair<float, float>> WipeTower2::get_z_and_depth_pairs() const
 {
     std::vector<std::pair<float, float>> out = {{0.f, m_wipe_tower_depth}};
+    // The pairs describe a single Y interval centred on the tower. Under isolation a section nearer
+    // y=0 can end while a farther one continues, so the sections still printing are not centred;
+    // keep the full footprint up to the top of the tower instead of a misplaced smaller box.
+    if (isolation_active()) {
+        out.emplace_back(m_wipe_tower_height, 0.f);
+        return out;
+    }
     for (const WipeTowerInfo& wti : m_plan) {
         assert(wti.depth < wti.depth + WT_EPSILON);
         if (wti.depth < out.back().second - WT_EPSILON)
@@ -4204,6 +4273,13 @@ void WipeTower2::generate_wipe_tower_blocks(bool add_solid_flag)
         }
     }
 
+    if (isolation_active()) {
+        // Material isolation: sections keep full depth with spacing between them, and never
+        // stack dissimilar materials, so the Contact/Solid interface layers are not needed.
+        isolation_layout_blocks();
+        add_solid_flag = false;
+    }
+
     if (m_tower_framework) {
         for (int layer_id = 1; layer_id < m_plan.size(); ++layer_id) {
             m_plan[layer_id].depth = 0;
@@ -4287,7 +4363,12 @@ void WipeTower2::update_all_layer_depth(float wipe_tower_depth)
         block.start_depth = start_depth;
         start_depth += block.depth;
         m_wipe_tower_depth += block.depth;
+        // Material isolation: room for this section's top wall, the next one's bottom wall, and the air gap.
+        start_depth += section_spacing();
+        m_wipe_tower_depth += section_spacing();
     }
+    if (!m_wipe_tower_blocks.empty())
+        m_wipe_tower_depth -= section_spacing(); // no spacing after the last section
     if (m_wipe_tower_depth > 0)
         m_wipe_tower_depth += start_offset;
 }
@@ -4542,6 +4623,16 @@ WipeTower::ToolChangeResult WipeTower2::finish_block(const WipeTowerBlock& block
     WipeTower::box_coordinates wt_box(Vec2f(0.f, 0.f), m_wipe_tower_width, m_layer_info->depth + m_perimeter_width);
     wt_box = align_perimeter(wt_box);
 
+    if (isolation_active()) {
+        // Material isolation: this section's own wall replaces the shared outer wall.
+        Polylines brim_paths;
+        Polylines wall_paths = isolation_section_wall(block, wt_box, brim_paths);
+        writer.generate_path(wall_paths, feedrate, m_filpar[filament_id].retract_length, m_filpar[filament_id].retract_speed * 60.f, m_used_fillet);
+        if (!brim_paths.empty()) // after the whole wall, and from the brim's own start so its flow stays in one piece
+            writer.generate_path(brim_paths, feedrate, m_filpar[filament_id].retract_length, m_filpar[filament_id].retract_speed * 60.f, m_used_fillet, false);
+        finish_rect_wipe_path.clear();
+    }
+
     // Now prepare future wipe. box contains rectangle that was extruded last (ccw).
     Vec2f target = (writer.pos() == wt_box.ld ? wt_box.rd : (writer.pos() == wt_box.rd ? wt_box.ru : (writer.pos() == wt_box.ru ? wt_box.lu : wt_box.ld)));
 
@@ -4567,6 +4658,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_block(const WipeTowerBlock& block
 WipeTower::ToolChangeResult WipeTower2::finish_block_solid(const WipeTowerBlock& block, 
     int filament_id, bool extrude_fill, WipeTowerLayerType layer_type)
 {
+    assert(!isolation_active()); // material isolation assigns no Contact/Solid layer types
     float layer_height = m_layer_height;
     float e_flow = m_extrusion_flow;
     if (m_cur_layer_id > 1 && block.layers_type[m_cur_layer_id - 1] == WipeTowerLayerType::Normal && m_extrusion_flow < extrusion_flow(0.2)) {

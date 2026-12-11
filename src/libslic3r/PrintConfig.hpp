@@ -1535,6 +1535,8 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,               wipe_tower_fillet_wall))
     ((ConfigOptionBool,               wipe_tower_wall_gap))
     ((ConfigOptionBool,               prime_tower_enable_framework))
+    ((ConfigOptionBool,               prime_tower_isolate_materials))
+    ((ConfigOptionFloat,              prime_tower_min_section_depth))
     ((ConfigOptionInt,                wipe_tower_filament))
     ((ConfigOptionFloats,             wiping_volumes_extruders))
     ((ConfigOptionInts,       idle_temperature))
@@ -1947,6 +1949,13 @@ private:
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);
 bool is_XL_printer(const PrintConfig &cfg);
+
+// Adhesiveness category of a filament. Filaments beyond the end of the category list are category 0.
+inline int filament_category(const PrintConfig &cfg, size_t filament_id)
+{
+    const auto &categories = cfg.filament_adhesiveness_category.values;
+    return filament_id < categories.size() ? categories[filament_id] : 0;
+}
 
 Points get_bed_shape(const DynamicPrintConfig &cfg);
 Points get_bed_shape(const PrintConfig &cfg);

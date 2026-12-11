@@ -517,6 +517,24 @@ PrintConfigDef::PrintConfigDef()
     assign_printer_technology_to_unknown(this->options, ptFFF);
     this->init_sla_params();
     assign_printer_technology_to_unknown(this->options, ptSLA);
+
+    // Generic enum vector defaults are built with brace initialisation, which cannot know the
+    // definition's enum map. Attach it now so configs assembled from bare defaults (tests, CLI)
+    // serialize names instead of numbers.
+    for (auto &kvp : this->options) {
+        ConfigOptionDef &def = kvp.second;
+        if (def.type != coEnums || !def.default_value || def.enum_keys_map == nullptr)
+            continue;
+        if (dynamic_cast<const ConfigOptionEnumsGeneric *>(def.default_value.get()) != nullptr) {
+            auto *fixed = static_cast<ConfigOptionEnumsGeneric *>(def.default_value->clone());
+            fixed->keys_map = def.enum_keys_map;
+            def.set_default_value(fixed);
+        } else if (dynamic_cast<const ConfigOptionEnumsGenericNullable *>(def.default_value.get()) != nullptr) {
+            auto *fixed = static_cast<ConfigOptionEnumsGenericNullable *>(def.default_value->clone());
+            fixed->keys_map = def.enum_keys_map;
+            def.set_default_value(fixed);
+        }
+    }
 }
 
 void PrintConfigDef::init_common_params()
@@ -6435,6 +6453,24 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Enable internal ribs to increase the stability of the prime tower.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("prime_tower_isolate_materials", coBool);
+    def->label = L("Isolate materials in prime tower");
+    def->tooltip = L("Give each filament adhesiveness category its own walled section of the prime tower, with its own brim, "
+                     "printed only by filaments of that category, so dissimilar materials never touch. "
+                     "Adds a toolchange on layers that would otherwise not use a material. "
+                     "Rib walls brace the front and back sections; cone walls are printed as rectangle walls.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("prime_tower_min_section_depth", coFloat);
+    def->label = L("Minimum section depth");
+    def->tooltip = L("Minimum depth of each material section when materials are isolated. "
+                     "Prevents lightly used materials from producing a thin, unstable column.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(10.));
 
     def = this->add("wiping_volumes_extruders", coFloats);
     def->label = L("Purging volumes - load/unload volumes");

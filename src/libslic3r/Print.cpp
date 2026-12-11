@@ -828,6 +828,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_fillet_wall"
             || opt_key == "wipe_tower_wall_gap"
             || opt_key == "prime_tower_enable_framework"
+            || opt_key == "prime_tower_isolate_materials"
+            || opt_key == "prime_tower_min_section_depth"
             || opt_key == "wipe_tower_filament"
             || opt_key == "wiping_volumes_extruders"
             || opt_key == "dithering_local_z_infill"
@@ -1729,6 +1731,19 @@ StringObjectException Print::validate(StringObjectException *warning, Polygons* 
                     warning->opt_key = "nozzle_diameter";
                     break;
                 }
+        }
+
+        if (m_config.prime_tower_isolate_materials && warning != nullptr && warning->string.empty()) {
+            std::set<int> categories;
+            for (unsigned int extruder : extruders)
+                categories.insert(filament_category(m_config, extruder));
+            if (categories.size() < 2) {
+                warning->string  = L("Isolate materials in prime tower has no effect: all filaments in use share the same adhesiveness category.");
+                warning->opt_key = "prime_tower_isolate_materials";
+            } else if (m_config.wipe_tower_wall_type == WipeTowerWallType::wtwCone) {
+                warning->string  = L("Cone prime tower walls are not supported with isolated materials; rectangle walls are used instead.");
+                warning->opt_key = "wipe_tower_wall_type";
+            }
         }
 
         if (! m_config.use_relative_e_distances)
@@ -3483,6 +3498,7 @@ void Print::_make_wipe_tower()
         m_wipe_tower_data.height            = wipe_tower.get_wipe_tower_height();
         m_wipe_tower_data.bbx               = wipe_tower.get_bbx();
         m_wipe_tower_data.rib_offset = wipe_tower.get_rib_offset();
+        m_wipe_tower_data.sections          = wipe_tower.get_sections();
 
         // Unload the current filament over the purge tower.
         coordf_t layer_height = m_objects.front()->config().layer_height.value;

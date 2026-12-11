@@ -189,6 +189,10 @@ public:
     };
 
     const std::map<float, Polylines>& get_outer_wall() const { return m_outer_wall; }
+
+    // Material isolation: each adhesiveness category owns a walled section of the tower.
+    struct Section { int category; float y_start; float y_end; }; // tower-local Y range of the interior
+    std::vector<Section> get_sections() const;
     float get_layer_height() const { return m_layer_height; }
     float get_rib_length() const { return m_rib_length; }
     float get_rib_width() const { return m_rib_width; }
@@ -232,6 +236,15 @@ private:
     WipeTowerBlock* m_cur_block{ nullptr };
     std::vector<int> m_filament_categories; // adhesiveness categories
     bool m_tower_framework = false; // internal support rib
+    bool  m_isolate_materials = false; // each category gets its own walled section
+    float m_min_section_depth = 0.f;   // minimum interior depth of a section (mm)
+    // Isolation only changes the tower when there is more than one section; with a single
+    // category the tower is printed exactly as without isolation.
+    bool isolation_active() const { return m_isolate_materials && m_wipe_tower_blocks.size() > 1; }
+    // Isolation: Y distance between two neighbouring section interiors: their two wall lines plus
+    // one line of air, or plus one brim line of each section when the tower has a brim
+    // (WipeTowerIsolation.cpp). Depends on m_perimeter_width, which set_extruder() sets.
+    float section_spacing() const { return isolation_active() ? (m_wipe_tower_brim_width > 0.f ? 4.f : 3.f) * m_perimeter_width : 0.f; }
     bool m_enable_tower_interface_features = false;
     bool m_enable_tower_interface_cooldown_during_tower = false;
     size_t m_cur_layer_id;
@@ -482,6 +495,16 @@ private:
     WipeTower::ToolChangeResult finish_block(const WipeTowerBlock& block, int filament_id, bool extrude_fill);
 
     WipeTower::ToolChangeResult finish_block_solid(const WipeTowerBlock& block, int filament_id, bool extrude_fill, WipeTowerLayerType layer_type);
+
+    // Material isolation (WipeTowerIsolation.cpp).
+    void isolation_plan_wall_type();
+    float isolation_extra_depth() const;
+    void isolation_layout_blocks();
+    void isolation_set_rib_offset(const Polygon& outer_wall);
+    std::vector<WipeTower::ToolChangeResult> isolation_finish_sparse_sections(bool extrude_fill);
+    int isolation_finish_filament(const WipeTowerBlock& block, const WipeTowerInfo& layer, int candidate, int fallback);
+    Polylines isolation_section_wall(const WipeTowerBlock& block, WipeTower::box_coordinates& wall_box, Polylines& brim_paths);
+    void isolation_section_brim(const WipeTowerBlock& block, const Polygon& outline, Polylines& paths);
 
 };
 

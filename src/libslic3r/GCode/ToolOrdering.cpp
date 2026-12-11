@@ -410,6 +410,8 @@ bool ToolOrdering::insert_wipe_tower_extruder()
             }
         }  
     }
+    // Material isolation: each active category needs its own filament on every tower layer (WipeTowerIsolation.cpp).
+    changed |= insert_isolation_extruders();
     return changed;
 }
 

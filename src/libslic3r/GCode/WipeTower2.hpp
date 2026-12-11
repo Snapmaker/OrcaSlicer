@@ -193,7 +193,6 @@ public:
     // Material isolation: each adhesiveness category owns a walled section of the tower.
     struct Section { int category; float y_start; float y_end; }; // tower-local Y range of the interior
     std::vector<Section> get_sections() const;
-    bool isolate_materials() const { return m_isolate_materials; }
     float get_layer_height() const { return m_layer_height; }
     float get_rib_length() const { return m_rib_length; }
     float get_rib_width() const { return m_rib_width; }
@@ -242,10 +241,9 @@ private:
     // Isolation only changes the tower when there is more than one section; with a single
     // category the tower is printed exactly as without isolation.
     bool isolation_active() const { return m_isolate_materials && m_wipe_tower_blocks.size() > 1; }
-    // Isolation: Y distance between two neighbouring section interiors = their two wall lines
-    // plus one line of clear air. Depends on m_perimeter_width, which set_extruder() sets.
-    // Interior-to-interior spacing between sections: two wall lines plus one line of air, or
-    // plus one brim line of each section when the tower has a brim (WipeTowerIsolation.cpp).
+    // Isolation: Y distance between two neighbouring section interiors: their two wall lines plus
+    // one line of air, or plus one brim line of each section when the tower has a brim
+    // (WipeTowerIsolation.cpp). Depends on m_perimeter_width, which set_extruder() sets.
     float section_spacing() const { return isolation_active() ? (m_wipe_tower_brim_width > 0.f ? 4.f : 3.f) * m_perimeter_width : 0.f; }
     bool m_enable_tower_interface_features = false;
     bool m_enable_tower_interface_cooldown_during_tower = false;

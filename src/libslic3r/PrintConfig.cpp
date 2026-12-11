@@ -6435,9 +6435,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wipe tower");
     def->category = L("Extruders");
     def->tooltip = L("The extruder to use when printing perimeter of the wipe tower. "
-                     "Set to 0 to use the one that is available (non-soluble would be preferred). "
-                     "When materials are isolated in the prime tower, this filament is still added to every layer "
-                     "but each section prints its own wall.");
+                     "Set to 0 to use the one that is available (non-soluble would be preferred).");
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionInt(0));

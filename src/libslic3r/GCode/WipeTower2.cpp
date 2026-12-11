@@ -2899,9 +2899,10 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer_new(bool extrude_perimeter,
     }
 
     if (isolation_active()) {
-        // Brim-only pass: the fill box above is sized for a single block from the current tool's
-        // section origin, which lands past the brim whenever that section is not the first one.
-        // Start at the tower corner instead; the brim loop then begins at its nearest corner.
+        // This pass prints nothing under isolation, but its start position is still used. The fill
+        // box above is sized for a single block from the current tool's section origin, which
+        // lands past the brim whenever that section is not the first one. Start at the tower
+        // corner instead.
         writer.set_initial_position(Vec2f(0.f, 0.f), m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
     }
     else
@@ -3647,7 +3648,9 @@ void WipeTower2::generate_new(std::vector<std::vector<WipeTower::ToolChangeResul
                 wall_idx = m_current_tool;
             }
             else if (isolation_active()) {
-                // Material isolation: each active section is printed by the current tool, then the brim loops.
+                // Material isolation: each active section is printed by the current tool. finish_layer_new()
+                // then prints no wall or brim (the sections draw their own) and only does the layer
+                // bookkeeping; its result is kept only if it holds G-code.
                 std::vector<WipeTower::ToolChangeResult> tcrs = isolation_finish_sparse_sections(layer.extruder_fill);
                 WipeTower::ToolChangeResult brim_tcr = finish_layer_new(false, false, false);
                 if (is_valid_gcode(brim_tcr.gcode))

@@ -7,7 +7,6 @@
 
 #include "libslic3r.h"
 #include "ClipperUtils.hpp"
-#include "ExtrusionEntity.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
@@ -17,9 +16,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <limits>
 #include <map>
 #include <set>
+
+#include <boost/log/trivial.hpp>
 
 namespace Slic3r {
 
@@ -105,7 +105,7 @@ void WipeTower2::isolation_layout_blocks()
 
 // Called from generate_new() on a sparse layer (no toolchange). Only the current tool's category
 // can be active here, so every active section (its wall and fill) is printed with the current
-// tool. Returns one result per active section; the caller merges them and appends the brim pass.
+// tool. Returns one result per active section; the caller merges them.
 std::vector<WipeTower::ToolChangeResult> WipeTower2::isolation_finish_sparse_sections(bool extrude_fill)
 {
     std::vector<WipeTower::ToolChangeResult> out;
@@ -115,6 +115,10 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::isolation_finish_sparse_sec
             continue;
         }
         assert(block.filament_adhesiveness_category == get_filament_category(m_current_tool));
+        if (block.filament_adhesiveness_category != get_filament_category(m_current_tool))
+            BOOST_LOG_TRIVIAL(error) << "WipeTower2 isolation: layer " << m_cur_layer_id << " has no toolchange, but the section of category "
+                                     << block.filament_adhesiveness_category << " is active and is printed by filament " << m_current_tool
+                                     << " of another category";
         out.emplace_back(finish_block(block, m_current_tool, extrude_fill));
         block.finish_depth[m_cur_layer_id] = block.cur_depth;
     }
@@ -137,8 +141,11 @@ int WipeTower2::isolation_finish_filament(const WipeTowerBlock& block, const Wip
         }
     }
     assert(filament != -1 && "isolation: no filament of the section's category on this layer");
-    if (filament == -1)
+    if (filament == -1) {
+        BOOST_LOG_TRIVIAL(error) << "WipeTower2 isolation: no filament of category " << block.filament_adhesiveness_category
+                                 << " on layer " << m_cur_layer_id << ", its section is printed by filament " << fallback;
         filament = fallback; // keep the output valid in release builds
+    }
     return filament;
 }
 
@@ -178,7 +185,7 @@ Polylines WipeTower2::isolation_section_wall(const WipeTowerBlock& block, WipeTo
         }
     }
     std::vector<Vec2f> skip_points;
-    if (m_use_gap_wall && m_cur_layer_id >= 0 && size_t(m_cur_layer_id) < m_wall_skip_points.size()) {
+    if (m_use_gap_wall && m_cur_layer_id < m_wall_skip_points.size()) {
         for (const Vec2f& pt : m_wall_skip_points[m_cur_layer_id])
             if (pt.y() >= wall_box.ld.y() - WT_EPSILON && pt.y() <= wall_box.lu.y() + WT_EPSILON)
                 skip_points.push_back(pt);
@@ -193,15 +200,15 @@ Polylines WipeTower2::isolation_section_wall(const WipeTowerBlock& block, WipeTo
 }
 
 // Called from isolation_section_wall(). Each section has its own brim, printed by its own
-// material right after its wall (as its own path list, so the wall is finished first): the loops the stock tower would draw around the whole footprint
-// (first-layer brim, then the chamfer that tapers it into the wall over the next few layers when
-// prime_tower_brim_chamfer is on) are drawn around this section's outline. The sections are spaced
-// so that the innermost loop goes all the way around (see section_spacing()). The outer loops
-// cannot: on a side shared with a neighbour they are clipped at the innermost loop's gap-side
-// line, and that line is extended outwards past the footprint as far as the outermost loop (a
-// bar, printed before them so each loop starts and ends on it like on a wall). So every cut loop
-// ends on this section's own material, the two neighbours' bars run parallel, and no loose end
-// faces the other material.
+// material right after its wall (as its own path list, so the wall is finished first). The loops
+// the stock tower would draw around the whole footprint (first-layer brim, then the chamfer that
+// tapers it into the wall over the next few layers when prime_tower_brim_chamfer is on) are drawn
+// around this section's outline. The sections are spaced so that the innermost loop goes all the
+// way around (see section_spacing()). The outer loops cannot: on a side shared with a neighbour
+// they are clipped at the innermost loop's gap-side line, and that line is extended outwards past
+// the footprint as far as the outermost loop (a bar). Every cut loop starts and ends on a bar, so
+// it ends on this section's own material, the two neighbours' bars run parallel, and no loose end
+// faces the other material. The order the loops and bars are printed in is described below.
 void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polygon& outline, Polylines& paths)
 {
     const float spacing   = m_perimeter_width - m_layer_height * float(1. - M_PI_4);
@@ -220,17 +227,14 @@ void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polyg
     }
     if (loops_num <= 0)
         return;
+    if (first_layer) // actual brim width, for the skirt and the preview box (as finish_layer_new does)
+        m_wipe_tower_brim_width_real = loops_num * spacing + spacing / 2.f;
 
     auto record = [this, &paths](Polyline part) {
         Polyline recorded = part;
         recorded.translate(0, scaled(m_y_shift));
         m_outer_wall[m_z_pos].push_back(recorded);
         paths.push_back(std::move(part));
-    };
-    auto closed_polyline = [](const Polygon& poly) {
-        Polyline pl = to_polyline(poly);
-        pl.points.push_back(pl.points.front());
-        return pl;
     };
 
     // The innermost loop goes all the way around. Its gap-side lines (at the outline's x extent,
@@ -241,7 +245,7 @@ void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polyg
     const float far   = m_wipe_tower_brim_width + m_rib_length + m_wipe_tower_width + m_wipe_tower_depth;
     Polygon ring = offset(outline, scaled(spacing)).front();
     if (loops_num == 1) {
-        record(closed_polyline(ring));
+        record(to_polyline(ring));
         return;
     }
     const BoundingBox ring_bbox = get_extents(ring);
@@ -257,7 +261,7 @@ void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polyg
     const coord_t eps = scaled(0.01f);
     auto clipped_loop = [&](int k) {
         Polygon loop = offset(outline, scaled(spacing * float(k))).front();
-        Polylines pieces = intersection_pl(Polylines{closed_polyline(loop)}, band);
+        Polylines pieces = intersection_pl(Polylines{to_polyline(loop)}, band);
         for (bool joined = true; joined;) {
             joined = false;
             for (size_t i = 0; i < pieces.size() && !joined; ++i)
@@ -318,7 +322,7 @@ void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polyg
             auto at = std::find_if(ring.points.begin(), ring.points.end(), [&](const Point& p) { return (p - corner).cwiseAbs().maxCoeff() <= eps; });
             if (at != ring.points.end()) {
                 std::rotate(ring.points.begin(), at, ring.points.end());
-                flow = closed_polyline(ring); // ends back at the corner
+                flow = to_polyline(ring); // closed: ends back at the corner
                 ring_pending = false;
             }
         }
@@ -337,9 +341,7 @@ void WipeTower2::isolation_section_brim(const WipeTowerBlock& block, const Polyg
         record(std::move(flow));
     }
     if (ring_pending) // no strip starts at a ring corner (cannot happen with a rectangular gap side)
-        record(closed_polyline(ring));
-    if (first_layer) // actual brim width, for the skirt and the preview box (as finish_layer_new does)
-        m_wipe_tower_brim_width_real = loops_num * spacing + spacing / 2.f;
+        record(to_polyline(ring));
 }
 
 // Called from finish_layer_new() on the first layer. The stock tower records how far the rib

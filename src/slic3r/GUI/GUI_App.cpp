@@ -5877,6 +5877,8 @@ bool confirm_and_launch_windows_soft_update(const boost::filesystem::path &targe
                                             const std::string &version_str,
                                             bool force_upgrade)
 {
+    // MessageDialog has no SetOKLabel/SetYesNoLabels (those are on RichMessageDialog);
+    // use MsgDialog::SetButtonLabel instead.
     if (force_upgrade) {
         MessageDialog ready(wxGetApp().mainframe,
                             wxString::Format(_L("Ready to install version %s.\n\n"
@@ -5884,7 +5886,7 @@ bool confirm_and_launch_windows_soft_update(const boost::filesystem::path &targe
                                              from_u8(version_str)),
                             _L("Updating Snapmaker Orca"),
                             wxOK | wxICON_INFORMATION);
-        ready.SetOKLabel(_L("Install and Relaunch"));
+        ready.SetButtonLabel(wxID_OK, _L("Install and Relaunch"), true);
         if (ready.ShowModal() != wxID_OK) {
             BOOST_LOG_TRIVIAL(info) << "windows soft update: force Ready dialog closed, package kept at "
                                     << target_path.string();
@@ -5898,7 +5900,8 @@ bool confirm_and_launch_windows_soft_update(const boost::filesystem::path &targe
                                              from_u8(version_str)),
                             _L("Updating Snapmaker Orca"),
                             wxYES_NO | wxYES_DEFAULT | wxICON_INFORMATION);
-        ready.SetYesNoLabels(_L("Install and Relaunch"), _L("Later"));
+        ready.SetButtonLabel(wxID_YES, _L("Install and Relaunch"), true);
+        ready.SetButtonLabel(wxID_NO, _L("Later"));
         if (ready.ShowModal() != wxID_YES) {
             BOOST_LOG_TRIVIAL(info) << "windows soft update: user deferred install, package kept at "
                                     << target_path.string();

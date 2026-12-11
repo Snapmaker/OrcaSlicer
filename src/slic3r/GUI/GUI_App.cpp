@@ -2923,9 +2923,11 @@ bool GUI_App::on_init_inner()
                     destroy_update_dialog();
                     create_update_dialog();
                     m_updateDialog->update_version_info(extmsg, version_info.version_str);
-                    if (evt.GetInt() != 0) {
-                        m_updateDialog->m_button_skip_version->Hide();
-                    }
+                    // Normal upgrade dialog keeps Download / Skip this Version / Cancel.
+                    // Force upgrade uses DownloadDialog, not UpdateVersionDialog.
+                    if (m_updateDialog->m_button_skip_version)
+                        m_updateDialog->m_button_skip_version->Show(true);
+                    m_updateDialog->Layout();
                     m_updateDialog->Show();
 #ifndef __WXOSX__
                     // On macOS Show() already attaches the dialog as a child window

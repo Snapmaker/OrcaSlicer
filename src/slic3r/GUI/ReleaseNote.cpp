@@ -27,7 +27,6 @@
 #include "Plater.hpp"
 #include "BitmapCache.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
-#include "slic3r/Utils/WindowsSoftUpdate.hpp"
 #include "app_common/SentryWrapper.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -686,15 +685,13 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     // load), the watchdog falls back to the plain-text page instead of leaving an
     // empty note area.
     m_webview_fallback_timer.StartOnce(15000);
-#ifdef _WIN32
-    if (is_windows_installed_build())
-        m_text_up_info->SetLabel(wxString::Format(_L("Click to download and install the new version: %s"), version));
-    else
-#endif
-        m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
+    m_text_up_info->SetLabel(wxString::Format(_L("Click to download new version in default browser: %s"), version));
     // If the shell page is already ready (title event seen), inject right away;
     // otherwise OnTitleChanged catches up once the page reports it is alive.
     inject_release_note();
+
+    if (m_button_skip_version)
+        m_button_skip_version->Show(true);
 
     wxGetApp().UpdateDlgDarkUI(this);
     Layout();

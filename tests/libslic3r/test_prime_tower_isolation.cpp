@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "test_utils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -364,7 +366,7 @@ TEST_CASE("Isolated sections are only extruded by their own category", "[PrimeTo
                 // Either in its own section (plus wall and innermost brim line) or outside the whole footprint (brim loops).
                 const bool in_own = e.pos.y() >= own.y_start - wall_tol && e.pos.y() <= own.y_end + wall_tol;
                 // Beyond the footprint in y, or past its x edges (the outer brim loops run down the
-                // sides and are cut at the gap midline, so their ends lie level with the gap).
+                // sides and are cut at the innermost loop's gap-side line, so their ends lie level with the gap).
                 const bool outside_footprint = e.pos.y() < footprint_min - brim_tol || e.pos.y() > footprint_max + brim_tol ||
                                                e.pos.x() < -brim_tol || e.pos.x() > width + brim_tol;
                 const bool placed_in_own_or_brim = in_own || outside_footprint;
@@ -455,11 +457,11 @@ TEST_CASE("Isolation with a single category warns and leaves the tower unchanged
     add_gap_objects(model);
     DynamicPrintConfig on = two_material_config(true);
     on.option<ConfigOptionInts>("filament_adhesiveness_category")->values = {100, 100};
-    SECTION("rectangle walls") { on.set_deserialize_strict("wipe_tower_wall_type", "rectangle"); }
-    SECTION("rib walls and framework stay in effect") {
-        on.set_deserialize_strict("wipe_tower_wall_type", "rib");
+    const bool rib = GENERATE(false, true); // rib walls and the framework stay in effect with a single category
+    CAPTURE(rib);
+    on.set_deserialize_strict("wipe_tower_wall_type", rib ? "rib" : "rectangle");
+    if (rib)
         on.set("prime_tower_enable_framework", true);
-    }
     DynamicPrintConfig off = on;
     off.set("prime_tower_isolate_materials", false);
 
@@ -612,8 +614,9 @@ TEST_CASE("Isolated section walls keep a clear gap when the section depth is not
     add_gap_objects(model);
     DynamicPrintConfig config = two_material_config(true);
     config.set("prime_tower_min_section_depth", 20.3); // above the purge-driven depth, not a multiple of the 0.5 mm line width
-    SECTION("rectangle walls") { config.set_deserialize_strict("wipe_tower_wall_type", "rectangle"); }
-    SECTION("rib walls") { config.set_deserialize_strict("wipe_tower_wall_type", "rib"); }
+    const bool rib = GENERATE(false, true);
+    CAPTURE(rib);
+    config.set_deserialize_strict("wipe_tower_wall_type", rib ? "rib" : "rectangle");
     Print print;
     print.set_status_silent();
     print.apply(model, config);
@@ -702,8 +705,9 @@ TEST_CASE("Isolated tower never starts a pass outside its brim", "[PrimeTowerIso
     Model model;
     add_gap_objects(model);
     DynamicPrintConfig config = two_material_config(true);
-    SECTION("rectangle walls") { config.set_deserialize_strict("wipe_tower_wall_type", "rectangle"); }
-    SECTION("rib walls: the box includes the fins") { config.set_deserialize_strict("wipe_tower_wall_type", "rib"); }
+    const bool rib = GENERATE(false, true); // with rib walls the box includes the fins
+    CAPTURE(rib);
+    config.set_deserialize_strict("wipe_tower_wall_type", rib ? "rib" : "rectangle");
     Print print;
     print.set_status_silent();
     print.apply(model, config);
@@ -910,10 +914,11 @@ static BeyondFootprint beyond_footprint(const Print& print, const WipeTowerData&
 
 TEST_CASE("Each isolated section prints its own brim in its own material", "[PrimeTowerIsolation]")
 {
-    // The brim is per section: the whole-tower brim loops are clipped at the midline of the gap
-    // between sections, so the front section's brim is printed by its own category and the back
-    // section's by its own. The sections are spaced so that the innermost loop of each goes all
-    // the way around: in the gap there is one brim line of each category on layer 1.
+    // The brim is per section: each section's loops are drawn around its own outline, so the front
+    // section's brim is printed by its own category and the back section's by its own. The
+    // sections are spaced so that the innermost loop of each goes all the way around (the outer
+    // loops are cut at that loop's gap-side line): in the gap there is one brim line of each
+    // category on layer 1.
     Model model;
     add_gap_objects(model);
     Print print;
@@ -1093,9 +1098,8 @@ TEST_CASE("Isolated section brim chamfer follows the flag, per section", "[Prime
     Model model;
     add_gap_objects(model);
     DynamicPrintConfig config = two_material_config(true);
-    bool chamfer = true;
-    SECTION("flag on") { chamfer = true; }
-    SECTION("flag off") { chamfer = false; }
+    const bool chamfer = GENERATE(true, false);
+    CAPTURE(chamfer);
     config.set("prime_tower_brim_chamfer", chamfer);
     Print print;
     print.set_status_silent();
@@ -1129,9 +1133,10 @@ TEST_CASE("Isolated sections are spaced for two brim lines when the tower has a 
     Model model;
     add_gap_objects(model);
     DynamicPrintConfig config = two_material_config(true);
-    float lines = 0.f;
-    SECTION("with brim: four line widths") { config.set("prime_tower_brim_width", 3.); lines = 4.f; }
-    SECTION("without brim: three line widths") { config.set("prime_tower_brim_width", 0.); lines = 3.f; }
+    const bool with_brim = GENERATE(true, false);
+    CAPTURE(with_brim);
+    config.set("prime_tower_brim_width", with_brim ? 3. : 0.);
+    const float lines = with_brim ? 4.f : 3.f;
     Print print;
     print.set_status_silent();
     print.apply(model, config);
@@ -1153,9 +1158,8 @@ TEST_CASE("Stock tower honours the brim chamfer flag", "[PrimeTowerIsolation]")
     add_gap_objects(model);
     DynamicPrintConfig config = two_material_config(false);
     config.set_deserialize_strict("wipe_tower_wall_type", "rectangle");
-    bool chamfer = true;
-    SECTION("flag on: chamfer loops above the first layer") { chamfer = true; }
-    SECTION("flag off: brim on the first layer only") { chamfer = false; }
+    const bool chamfer = GENERATE(true, false); // on: chamfer loops above the first layer; off: brim on the first layer only
+    CAPTURE(chamfer);
     config.set("prime_tower_brim_chamfer", chamfer);
     Print print;
     print.set_status_silent();
@@ -1383,11 +1387,26 @@ TEST_CASE("Cone walls fall back to rectangle walls under isolation with a warnin
 {
     // The cone is a skirt printed on every layer by that layer's tool, so it would stack
     // categories like the shared wall did. There is no per-section equivalent, so it is not
-    // printed; validate() says so.
+    // printed; validate() says so. The cone only shows where its radius (tan(angle / 2) times the
+    // height left above the layer) exceeds half the tower depth, so the tower here is 12 mm tall
+    // and shallow (wide, with a small minimum section depth) with the widest angle: the stock
+    // tower draws the cone, the isolated tower must not.
+    using Catch::Matchers::ContainsSubstring;
     Model model;
-    add_gap_objects(model);
-    DynamicPrintConfig config = two_material_config(true);
+    for (int extruder : {1, 2}) {
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 12.));
+        object->add_instance();
+        object->config.set("extruder", extruder);
+        object->instances.front()->set_offset(Vec3d(20. + 30. * extruder, 50., 0.));
+    }
+    const bool isolate = GENERATE(false, true);
+    CAPTURE(isolate);
+    DynamicPrintConfig config = two_material_config(isolate);
     config.set_deserialize_strict("wipe_tower_wall_type", "cone");
+    config.set("wipe_tower_cone_angle", 90.);
+    config.set("prime_tower_width", 60.);
+    config.set("prime_tower_min_section_depth", 2.);
     config.set("prime_tower_brim_chamfer", false); // so that nothing but a cone could lie beyond the footprint above layer 1
     Print print;
     print.set_status_silent();
@@ -1396,13 +1415,201 @@ TEST_CASE("Cone walls fall back to rectangle walls under isolation with a warnin
     const StringObjectException err = print.validate(&warning);
     CAPTURE(err.string, warning.string);
     CHECK(err.string.empty());
-    CHECK(warning.string.find("one") != std::string::npos); // "Cone"/"cone"
-    CHECK(warning.opt_key == "wipe_tower_wall_type");
+    if (isolate) {
+        CHECK_THAT(warning.string, ContainsSubstring("Cone prime tower walls"));
+        CHECK(warning.opt_key == "wipe_tower_wall_type");
+    } else
+        CHECK(warning.opt_key != "wipe_tower_wall_type");
     print.process();
     const WipeTowerData& data = print.wipe_tower_data();
     REQUIRE(data.sections.size() == 2);
-    const FinCount fins = count_fins(print, data);
-    CAPTURE(fins.front, fins.back);
-    CHECK(fins.front == 0);
-    CHECK(fins.back == 0);
+    REQUIRE(data.tool_changes.size() > 2);
+
+    // Extrusions well beyond the footprint in y above the first layer can only be the cone.
+    float y_min = std::numeric_limits<float>::max(), y_max = std::numeric_limits<float>::lowest();
+    for (const WipeTower2::Section& s : data.sections) {
+        y_min = std::min(y_min, s.y_start);
+        y_max = std::max(y_max, s.y_end);
+    }
+    size_t cone_points = 0;
+    for (size_t li = 1; li < data.tool_changes.size(); ++li)
+        for (const WipeTower::ToolChangeResult& tcr : data.tool_changes[li])
+            for (const WipeTower::Extrusion& e : tcr.extrusions)
+                if (e.width > 0.f && (e.pos.y() < y_min - 2.f || e.pos.y() > y_max + 2.f))
+                    ++cone_points;
+    CAPTURE(y_min, y_max, cone_points);
+    if (isolate)
+        CHECK(cone_points == 0);
+    else
+        CHECK(cone_points > 0);
+}
+
+namespace {
+// Three physical filaments in three categories: 0 = 100, 1 = 300, 2 = 500. The tower then has a
+// middle section, which owns no corner of the footprint: with rib walls it gets no fins, and
+// its outer brim loops are cut on both sides.
+static DynamicPrintConfig three_material_config(const char* wall_type)
+{
+    DynamicPrintConfig config = two_material_config(true);
+    config.set_num_extruders(3);
+    config.set_num_filaments(3);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#0000FF", "#00FF00"};
+    config.option<ConfigOptionInts>("filament_adhesiveness_category")->values = {100, 300, 500};
+    config.set_deserialize_strict("wipe_tower_wall_type", wall_type);
+    return config;
+}
+} // namespace
+
+TEST_CASE("Three isolated sections each print only their own material", "[PrimeTowerIsolation]")
+{
+    const bool rib = GENERATE(false, true);
+    CAPTURE(rib);
+    // The two gap objects (categories 100 and 300, see add_gap_objects) plus a third cube
+    // in category 500 that is used on every layer.
+    Model model;
+    add_gap_objects(model);
+    ModelObject* third = model.add_object();
+    third->add_volume(make_cube(10., 10., 4.));
+    third->add_instance();
+    third->config.set("extruder", 3);
+    third->instances.front()->set_offset(Vec3d(110., 50., 0.));
+
+    Print print;
+    print.set_status_silent();
+    print.apply(model, three_material_config(rib ? "rib" : "rectangle"));
+    print.process();
+
+    const WipeTowerData& data = print.wipe_tower_data();
+    REQUIRE(data.sections.size() == 3);
+    REQUIRE(data.tool_changes.size() > GAP_LAST);
+    std::vector<WipeTower2::Section> sections = data.sections;
+    std::sort(sections.begin(), sections.end(), [](const auto& a, const auto& b) { return a.y_start < b.y_start; });
+    for (size_t i = 0; i + 1 < sections.size(); ++i) {
+        CAPTURE(i, sections[i].y_end, sections[i + 1].y_start);
+        CHECK(sections[i].y_end < sections[i + 1].y_start);
+    }
+    const WipeTower2::Section& middle = sections[1];
+    const float pw = tower_line_width(print);
+
+    // Every layer: nothing of another category inside a section's interior, and the
+    // category 300 section (whose object has a gap) is still printed on the gap layers.
+    size_t wrong_in_interior = 0;
+    std::vector<size_t> layers_printed(sections.size(), 0);
+    size_t gap_layers_with_300 = 0;
+    for (size_t li = 0; li < data.tool_changes.size(); ++li) {
+        std::vector<size_t> own_points(sections.size(), 0);
+        for (const WipeTower::ToolChangeResult& tcr : data.tool_changes[li]) {
+            for (const WipeTower::Extrusion& e : tcr.extrusions) {
+                if (e.width <= 0.f)
+                    continue; // travel
+                const int category = category_of(print, e.tool);
+                for (size_t si = 0; si < sections.size(); ++si) {
+                    if (e.pos.y() <= sections[si].y_start + 0.01f || e.pos.y() >= sections[si].y_end - 0.01f)
+                        continue;
+                    if (sections[si].category == category)
+                        ++own_points[si];
+                    else
+                        ++wrong_in_interior;
+                }
+            }
+        }
+        for (size_t si = 0; si < sections.size(); ++si) {
+            if (own_points[si] == 0)
+                continue;
+            ++layers_printed[si];
+            if (sections[si].category == 300 && li >= GAP_FIRST && li <= GAP_LAST)
+                ++gap_layers_with_300;
+        }
+    }
+    CAPTURE(layers_printed[0], layers_printed[1], layers_printed[2], data.tool_changes.size());
+    CHECK(wrong_in_interior == 0);
+    CHECK(layers_printed[0] > GAP_LAST);
+    CHECK(layers_printed[1] > GAP_LAST);
+    CHECK(layers_printed[2] > GAP_LAST);
+    CHECK(gap_layers_with_300 == GAP_LAST - GAP_FIRST + 1);
+
+    // The interior's x extent, from the middle section's purge and fill lines on a layer
+    // above the brim chamfer.
+    float x_min = std::numeric_limits<float>::max(), x_max = std::numeric_limits<float>::lowest();
+    for (const WipeTower::ToolChangeResult& tcr : data.tool_changes[GAP_LAST]) {
+        for (const WipeTower::Extrusion& e : tcr.extrusions) {
+            if (e.width <= 0.f || e.pos.y() <= middle.y_start + 1.f || e.pos.y() >= middle.y_end - 1.f)
+                continue;
+            x_min = std::min(x_min, e.pos.x());
+            x_max = std::max(x_max, e.pos.x());
+        }
+    }
+    REQUIRE(x_min < x_max);
+
+    // Layer 1, the brim. The middle section's outer loops run down both sides of the tower
+    // (beyond the wall and the innermost loop) in its own material, and no other section's
+    // side lines reach alongside it.
+    size_t middle_left = 0, middle_right = 0, other_alongside_middle = 0;
+    const auto layers = segments_per_layer(data);
+    for (const WallSegment& seg : layers[0]) {
+        const float y0 = std::min(seg.a.y(), seg.b.y()), y1 = std::max(seg.a.y(), seg.b.y());
+        const bool  vertical = std::abs(seg.a.x() - seg.b.x()) < 0.01f;
+        const bool  left     = seg.a.x() < x_min - 2.5f * pw;
+        const bool  right    = seg.a.x() > x_max + 2.5f * pw;
+        if (!vertical || y1 - y0 < 1.f || y0 >= middle.y_end - pw || y1 <= middle.y_start + pw)
+            continue;
+        if (!left && !right)
+            continue;
+        if (category_of(print, seg.tool) != middle.category)
+            ++other_alongside_middle;
+        else if (left)
+            ++middle_left;
+        else
+            ++middle_right;
+    }
+    CAPTURE(x_min, x_max, middle.category, middle.y_start, middle.y_end);
+    CHECK(middle_left > 0);
+    CHECK(middle_right > 0);
+    CHECK(other_alongside_middle == 0);
+
+    // Layer 1, both gaps: each holds only its two neighbours' lines, each neighbour's on
+    // its own side of the gap's midline.
+    size_t gap_points = 0, gap_misplaced = 0;
+    for (const WipeTower::ToolChangeResult& tcr : data.tool_changes[0]) {
+        for (const WipeTower::Extrusion& e : tcr.extrusions) {
+            if (e.width <= 0.f)
+                continue;
+            const int category = category_of(print, e.tool);
+            for (size_t i = 0; i + 1 < sections.size(); ++i) {
+                const float low = sections[i].y_end + 0.01f, high = sections[i + 1].y_start - 0.01f;
+                if (e.pos.y() <= low || e.pos.y() >= high)
+                    continue;
+                ++gap_points;
+                const float mid   = (low + high) / 2.f;
+                const bool  below = category == sections[i].category && e.pos.y() < mid + 0.05f;
+                const bool  above = category == sections[i + 1].category && e.pos.y() > mid - 0.05f;
+                if (!below && !above)
+                    ++gap_misplaced;
+            }
+        }
+    }
+    CHECK(gap_points > 0);
+    CHECK(gap_misplaced == 0);
+}
+
+TEST_CASE("An isolated tower with a one-loop brim reports the stock brim width", "[PrimeTowerIsolation]")
+{
+    // The reported width feeds the skirt and the preview box. A brim narrow enough for a single
+    // loop leaves the section brim code early; it must still report its width.
+    Model model;
+    add_gap_objects(model);
+    float brim_width[2] = {0.f, 0.f};
+    for (const bool isolate : {false, true}) {
+        DynamicPrintConfig config = two_material_config(isolate);
+        config.set("prime_tower_brim_width", 0.5); // one loop at the 0.5 mm tower line width
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        print.process();
+        brim_width[isolate ? 1 : 0] = print.wipe_tower_data().brim_width;
+    }
+    CAPTURE(brim_width[0], brim_width[1]);
+    CHECK(brim_width[0] > 0.f);
+    CHECK_THAT(brim_width[1], WithinAbs(brim_width[0], 1e-4));
 }

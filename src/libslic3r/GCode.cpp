@@ -1504,7 +1504,15 @@ GCodeString WipeTowerIntegration::tool_change(GCode& gcodegen, int extruder_id, 
         if (gcodegen.config().wipe_tower_no_sparse_layers.value && m_layer_idx >= 0 && size_t(m_layer_idx) < m_tool_changes.size() &&
             !m_tool_changes[m_layer_idx].empty()) {
             const float tower_layer_height = m_tool_changes[m_layer_idx].front().layer_height;
-            tower_z                        = (m_last_wipe_tower_print_z > EPSILON) ? m_last_wipe_tower_print_z : tower_layer_height;
+            // Local-Z (mixed-color sub-layer) toolchanges belong to THIS nominal layer's tower layer.
+            // Phase-b emits them before the layer's compacted tower Z is committed (end of phase-b
+            // or first nominal emission), so use the value that will be committed: last printed
+            // tower Z + one nominal layer height. Layers without planned local-z content keep the
+            // old semantics and print at the last committed tower Z.
+            const bool has_local_z_toolchanges = size_t(m_layer_idx) < m_local_z_tool_changes.size() &&
+                                                 !m_local_z_tool_changes[size_t(m_layer_idx)].empty();
+            tower_z = has_local_z_toolchanges ? m_last_wipe_tower_print_z + tower_layer_height
+                                              : (m_last_wipe_tower_print_z > EPSILON ? m_last_wipe_tower_print_z : tower_layer_height);
         }
         const double toolchange_print_z = tower_z - gcodegen.config().z_offset.value;
 
@@ -1818,6 +1826,19 @@ GCodeString WipeTowerIntegration::finish_local_z_toolchanges(GCode& gcodegen, do
 
     size_t&     local_z_tool_change_idx    = m_local_z_tool_change_idx[size_t(m_layer_idx)];
     const auto& layer_local_z_tool_changes = m_local_z_tool_changes[size_t(m_layer_idx)];
+
+    // A nominal layer carrying local-z (mixed-color sub-layer) toolchanges is never sparse:
+    // its tower layer must print and the compacted tower Z must advance exactly once. Phase-b
+    // runs before the nominal channel, so the trailing emission here commits the advance and
+    // prints the nominal tower layer (the finish entry carrying wall/fill) at that Z.
+    double tower_z = local_z_nominal_layer_z;
+    bool   commit_compacted_z = false;
+    if (gcodegen.config().wipe_tower_no_sparse_layers.value && !layer_local_z_tool_changes.empty() &&
+        m_layer_idx < (int) m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
+        tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
+        commit_compacted_z = true;
+    }
+
     while (local_z_tool_change_idx < layer_local_z_tool_changes.size()) {
         const WipeTower::ToolChangeResult& local_z_tcr = layer_local_z_tool_changes[local_z_tool_change_idx];
         const int current_tool = gcodegen.writer().extruder() != nullptr ? int(gcodegen.writer().extruder()->id()) : -1;
@@ -1836,8 +1857,28 @@ GCodeString WipeTowerIntegration::finish_local_z_toolchanges(GCode& gcodegen, do
         BOOST_LOG_TRIVIAL(debug) << "Emitting trailing preplanned Local-Z wipe tower transition"
                                  << " layer_idx=" << m_layer_idx << " local_z_tool_change_idx=" << (local_z_tool_change_idx - 1)
                                  << " initial_tool=" << local_z_tcr.initial_tool << " new_tool=" << local_z_tcr.new_tool;
-        gcode += gcodegen.is_BBL_Printer() ? append_tcr(gcodegen, local_z_tcr, int(local_z_tcr.new_tool), local_z_nominal_layer_z) :
-                                             append_tcr2(gcodegen, local_z_tcr, int(local_z_tcr.new_tool), local_z_nominal_layer_z);
+        gcode += gcodegen.is_BBL_Printer() ? append_tcr(gcodegen, local_z_tcr, int(local_z_tcr.new_tool), tower_z) :
+                                             append_tcr2(gcodegen, local_z_tcr, int(local_z_tcr.new_tool), tower_z);
+    }
+
+    if (commit_compacted_z && m_tool_change_idx == 0 && !(m_enable_timelapse_print && m_is_first_print)) {
+        const auto& nominal_tool_changes = m_tool_changes[m_layer_idx];
+        // Only the finish-only entry (initial == new) is consumed here. Layers that also carry
+        // real nominal toolchanges keep entry[0] for the nominal channel: it merges the wall into
+        // the first real transition and commits the same Z at the nominal advance point.
+        if (nominal_tool_changes.size() == 1 &&
+            nominal_tool_changes.front().initial_tool == nominal_tool_changes.front().new_tool) {
+            const WipeTower::ToolChangeResult& wall_tcr = nominal_tool_changes.front();
+            // Consuming entry[0] invalidates the nominal advance condition (m_tool_change_idx == 0)
+            // so the compacted Z is committed exactly once per nominal layer.
+            ++ m_tool_change_idx;
+            gcode += gcodegen.is_BBL_Printer() ? append_tcr(gcodegen, wall_tcr, int(wall_tcr.new_tool), tower_z) :
+                                                 append_tcr2(gcodegen, wall_tcr, int(wall_tcr.new_tool), tower_z);
+            m_last_wipe_tower_print_z = tower_z;
+            BOOST_LOG_TRIVIAL(debug) << "Local-Z layer printed compacted wipe tower layer"
+                                     << " layer_idx=" << m_layer_idx << " tower_z=" << tower_z
+                                     << " layer_height=" << wall_tcr.layer_height;
+        }
     }
     return gcode;
 }

@@ -45,12 +45,13 @@ private:
         int                   combo_index{-1};
         Section               section{Section::Other};
         FilamentSortItem      sort_item;
+        std::string           user_group_key; // user rows only: user_filament_group_key() for the active grouping
         bool                  header{false};
     };
 
     /** @brief Rebuilds the popup items and rows from the current preset collection. */
     void rebuild_popup_rows();
-    /** @brief Sorts one section's rows with @p sorter, leaving its headers in place. */
+    /** @brief Sorts one section's rows by user group key and then with @p sorter, leaving its headers in place. */
     void sort_section_rows(Section section, const FilamentSorter *sorter);
     /** @brief Sorts the system rows by vendor priority and then by the configured filament order. */
     void sort_system_rows();
@@ -82,8 +83,10 @@ private:
     std::string preset_vendor(const Preset *preset) const;
     /** @brief Returns the product key that the configured order matches for @p preset. */
     std::string preset_filament_product(const Preset *preset) const;
-    /** @brief Returns the group label that @p vendor belongs to within @p section. */
-    wxString popup_group(Section section, const std::string &vendor) const;
+    /** @brief Returns the popup group label of a row in @p section: by @p vendor for system rows, and
+     *         by @p user_group_key under the "group_filament_presets" @p grouping for user rows. */
+    wxString popup_group(Section section, const std::string &vendor, const std::string &user_group_key,
+                         UserFilamentGrouping grouping) const;
     /** @brief Reports whether @p row is a real system preset row rather than a header or an auxiliary row. */
     bool is_system_row(const PopupRow &row) const;
 

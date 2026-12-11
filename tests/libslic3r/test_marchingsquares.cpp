@@ -1,6 +1,7 @@
 #define NOMINMAX
 
-#include <catch2/catch.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/benchmark/catch_benchmark.hpp>
 #include <test_utils.hpp>
 
 #include <fstream>
@@ -489,7 +490,7 @@ static constexpr float  gsizef = 100.0; // grid size in mm (box volume side leng
 static constexpr float  wsizef = 0.50;  // grid window size in mm (roughly line segment length).
 static constexpr float  psizef = 0.01;  // raster pixel size in mm (roughly point accuracy).
 static constexpr float  isoval = 0.0;   // iso value threshold to use.
-static constexpr size_t wsize  = std::round(wsizef / psizef);
+static inline const long wsize  = long(std::round(wsizef / psizef));
 
 static float period = 10.0;            // gyroid "wavelength" in mm (2x line spacing).
 static float freq   = 2 * PI / period; // gyroid frequency in waves per mm.
@@ -557,7 +558,9 @@ void benchmark_gyroid(float period)
     INFO("grid size: " << marchsq::gsizef << "mm\nlayer height: " << marchsq::layerf << "mm\n");
     INFO("window size: " << marchsq::wsizef << "mm\npoint size: " << marchsq::psizef << "mm\n");
     INFO("gyroid period: " << marchsq::period << "mm\n");
-    BENCHMARK("indexed", i) { return marchsq::get_gyroids(i); };
+    BENCHMARK_ADVANCED("indexed")(Catch::Benchmark::Chronometer meter) {
+        meter.measure([](int i) { return marchsq::get_gyroids(size_t(i)); });
+    };
     INFO("output avg rings/layer: " << float(marchsq::ring_n) / float(marchsq::layer_n) << "\n");
     INFO("output avg points/layer: " << float(marchsq::point_n) / float(marchsq::layer_n) << "\n");
     INFO("output avg gets/layer: " << float(marchsq::get_n) / float(marchsq::layer_n) << "\n");

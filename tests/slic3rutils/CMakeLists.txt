@@ -119,3 +119,13 @@ target_link_libraries(${_FILAMENT_SORT_TEST_NAME}_tests PRIVATE
     ${wxWidgets_LIBRARIES})
 set_property(TARGET ${_FILAMENT_SORT_TEST_NAME}_tests PROPERTY FOLDER "tests")
 catch_discover_tests(${_FILAMENT_SORT_TEST_NAME}_tests TEST_PREFIX "${_FILAMENT_SORT_TEST_NAME}: " EXTRA_ARGS ${CATCH_EXTRA_ARGS})
+
+# HostAddress is plain standard C++ (no wx, Boost or sockets), so its suite builds on its own.
+set(_HOST_ADDRESS_TEST_NAME host_address)
+add_executable(${_HOST_ADDRESS_TEST_NAME}_tests
+    HostAddress_test.cpp
+    ${PROJECT_SOURCE_DIR}/src/slic3r/Utils/HostAddress.cpp)
+target_include_directories(${_HOST_ADDRESS_TEST_NAME}_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(${_HOST_ADDRESS_TEST_NAME}_tests PRIVATE Catch2::Catch2WithMain)
+set_property(TARGET ${_HOST_ADDRESS_TEST_NAME}_tests PROPERTY FOLDER "tests")
+catch_discover_tests(${_HOST_ADDRESS_TEST_NAME}_tests TEST_PREFIX "${_HOST_ADDRESS_TEST_NAME}: " EXTRA_ARGS ${CATCH_EXTRA_ARGS})

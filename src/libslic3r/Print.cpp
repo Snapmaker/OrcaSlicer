@@ -511,6 +511,177 @@ static float effective_wipe_tower_volume(const PrintConfig& config, size_t extru
                             static_cast<unsigned int>(extruder_id)));
 }
 
+// Marks extrusions of the dedicated objects to absorb the prime of the toolchange old_extruder -> new_extruder.
+// Returns the part of the prime volume the objects could not absorb on this layer.
+static float prime_into_objects(const Print &print, LayerTools &layer_tools, unsigned int old_extruder, unsigned int new_extruder)
+{
+    const float prime     = float(print.config().prime_volume.value);
+    const float remaining = layer_tools.wiping_extrusions().mark_wiping_extrusions(print, old_extruder, new_extruder, prime, true);
+    BOOST_LOG_TRIVIAL(debug) << "Prime into objects: print_z=" << layer_tools.print_z << " T" << old_extruder << "->T" << new_extruder
+                             << " into_objects=" << (prime - remaining) << "mm3 remaining=" << remaining << "mm3";
+    return remaining;
+}
+
+using PrimeIntoObjectsWarning = std::pair<std::string, PrintStateBase::SlicingNotificationType>;
+
+// True if a dedicated purge object has a layer at print_z (purge objects with other layer heights miss most layers).
+static bool purge_object_layer_at(const Print &print, coordf_t print_z)
+{
+    for (const PrintObject *object : print.objects())
+        if (object->config().flush_into_objects.value && object->get_layer_at_printz(print_z, EPSILON) != nullptr)
+            return true;
+    return false;
+}
+
+// Same layer settings: same layer height and the same variable layer height profile.
+static bool same_layer_settings(const PrintObject &a, const PrintObject &b)
+{
+    return a.config().layer_height.value == b.config().layer_height.value &&
+           a.model_object()->layer_height_profile.get() == b.model_object()->layer_height_profile.get();
+}
+
+// The other objects' common layer settings, or nullptr if they differ (or there are none).
+static const PrintObject *model_layer_settings(const Print &print)
+{
+    const PrintObject *model_object = nullptr;
+    for (const PrintObject *object : print.objects()) {
+        if (object->config().flush_into_objects.value)
+            continue;
+        if (model_object == nullptr)
+            model_object = object;
+        else if (!same_layer_settings(*model_object, *object))
+            return nullptr;
+    }
+    return model_object;
+}
+
+// True if every purge object already has the layer settings of the model.
+static bool purge_layers_match_model(const Print &print, const PrintObject &model_object)
+{
+    for (const PrintObject *object : print.objects())
+        if (object->config().flush_into_objects.value && !same_layer_settings(*object, model_object))
+            return false;
+    return true;
+}
+
+// Purge objects printed with soluble or support filament are never used for priming (see mark_wiping_extrusions()).
+static std::vector<std::string> purge_objects_with_soluble_filament(const Print &print)
+{
+    const PrintConfig       &config = print.config();
+    std::vector<std::string> names;
+    for (const PrintObject *object : print.objects()) {
+        if (!object->config().flush_into_objects.value)
+            continue;
+        for (unsigned int extruder : object->object_extruders())
+            if ((extruder < config.filament_soluble.size() && config.filament_soluble.get_at(extruder)) ||
+                (extruder < config.filament_is_support.size() && config.filament_is_support.get_at(extruder))) {
+                names.emplace_back(object->model_object()->name);
+                break;
+            }
+    }
+    return names;
+}
+
+// Without a prime tower: replay the toolchanges in the order GCode will emit them (each layer rotated to start with the
+// current extruder, like GCode::process_layer) and prime each one into the dedicated objects.
+// Returns slicing warnings for toolchanges that cannot be fully primed.
+static std::vector<PrimeIntoObjectsWarning> prime_into_objects_without_tower(const Print &print, ToolOrdering &tool_ordering)
+{
+    coordf_t purge_top_z = 0.;
+    for (const PrintObject *object : print.objects())
+        if (object->config().flush_into_objects.value && !object->layers().empty())
+            purge_top_z = std::max(purge_top_z, object->layers().back()->print_z);
+    size_t misaligned_toolchanges = 0;
+
+    const float prime                = float(print.config().prime_volume.value);
+    size_t      short_toolchanges    = 0;
+    size_t      above_toolchanges    = 0;
+    size_t      local_z_toolchanges  = 0;
+    float       max_missing          = 0.f;
+    coordf_t    max_missing_z        = 0.;
+    coordf_t    first_above_z        = -1.;
+    unsigned int current_extruder_id = tool_ordering.first_extruder();
+    for (LayerTools &layer_tools : tool_ordering.layer_tools()) {
+        if (layer_tools.extruders.empty())
+            continue;
+        for (unsigned int extruder_id : rotate_extruders_to_start_with(layer_tools.extruders, current_extruder_id)) {
+            if (extruder_id == current_extruder_id)
+                continue;
+            if (current_extruder_id != (unsigned int) -1) {
+                if (layer_tools.has_local_z_subdivision) {
+                    ++local_z_toolchanges; // is_overriddable() refuses these layers
+                } else if (layer_tools.print_z > purge_top_z + EPSILON) {
+                    if (above_toolchanges++ == 0)
+                        first_above_z = layer_tools.print_z;
+                } else if (!purge_object_layer_at(print, layer_tools.print_z)) {
+                    ++misaligned_toolchanges; // the purge objects have no layer at this height (other layer height)
+                } else {
+                    const float remaining = prime_into_objects(print, layer_tools, current_extruder_id, extruder_id);
+                    if (remaining > EPSILON) {
+                        ++short_toolchanges;
+                        if (remaining > max_missing) {
+                            max_missing   = remaining;
+                            max_missing_z = layer_tools.print_z;
+                        }
+                    }
+                }
+            }
+            current_extruder_id = extruder_id;
+        }
+        layer_tools.wiping_extrusions().ensure_perimeters_infills_order(print);
+    }
+
+    const PrintStateBase::SlicingNotificationType default_id = PrintStateBase::SlicingDefaultNotification;
+    std::vector<PrimeIntoObjectsWarning> warnings;
+    if (misaligned_toolchanges > 0) {
+        const PrintObject *model_object = model_layer_settings(print);
+        if (model_object != nullptr && purge_layers_match_model(print, *model_object))
+            // Same layer settings, yet the model has layers the purge objects lack (e.g. extra layers of mixed colors):
+            // matching the layers again would change nothing.
+            warnings.emplace_back(Slic3r::format(
+                L("Prime into objects: %1% toolchanges have no prime because the model has extra layers (for example from "
+                  "mixed colors) at heights where the objects marked \"Flush into this object\" have no layer. "
+                  "Enable the prime tower for this model."),
+                misaligned_toolchanges), default_id);
+        else if (model_object != nullptr)
+            // The GUI adds a "Match layers to the model" link to this warning (message id SlicingPurgeLayersMismatch).
+            warnings.emplace_back(Slic3r::format(
+                L("Prime into objects: %1% toolchanges have no prime because the objects marked \"Flush into this object\" "
+                  "have another layer height or variable layer height than the model, so they have no layer at those heights."),
+                misaligned_toolchanges), PrintStateBase::SlicingPurgeLayersMismatch);
+        else
+            warnings.emplace_back(Slic3r::format(
+                L("Prime into objects: %1% toolchanges have no prime because the objects marked \"Flush into this object\" "
+                  "have another layer height or variable layer height than the model. The other objects have different layer "
+                  "settings too: give the purge objects the same layer height and variable layer height as the model."),
+                misaligned_toolchanges), default_id);
+    }
+    for (const std::string &name : purge_objects_with_soluble_filament(print))
+        warnings.emplace_back(Slic3r::format(
+            L("Prime into objects: \"%1%\" is printed with a soluble or support filament and never receives prime. "
+              "Use another filament for it."),
+            name), default_id);
+    if (above_toolchanges > 0)
+        warnings.emplace_back(Slic3r::format(
+            L("Prime into objects: %1% toolchanges above the objects marked \"Flush into this object\" (from Z %2$.2f mm) "
+              "have no prime. Make the purge object taller or enable the prime tower."),
+            above_toolchanges, first_above_z), default_id);
+    if (short_toolchanges > 0)
+        warnings.emplace_back(Slic3r::format(
+            L("Prime into objects: %1% toolchanges could not be fully primed into the objects marked \"Flush into this object\" "
+              "(up to %2$.1f of %3$.1f mm3 missing at Z %4$.2f mm). Use a larger purge object, several purge objects, "
+              "a higher infill density on them, or enable the prime tower."),
+            short_toolchanges, max_missing, prime, max_missing_z), default_id);
+    if (local_z_toolchanges > 0)
+        warnings.emplace_back(Slic3r::format(
+            L("Prime into objects: %1% toolchanges on Local-Z layers (Subdivide Mix Layer or gradient mixed colors) have no prime. "
+              "Enable the prime tower for this model."),
+            local_z_toolchanges), default_id);
+    BOOST_LOG_TRIVIAL(info) << "Prime into objects without tower: short=" << short_toolchanges << " above=" << above_toolchanges
+                            << " local_z=" << local_z_toolchanges << " misaligned=" << misaligned_toolchanges;
+    return warnings;
+}
+
 // Return the effective wipe tower volume as the maximum across all filaments.
 // Used for tower depth estimation where we need to account for the worst case.
 static float effective_max_wipe_tower_volume(const PrintConfig& config)
@@ -803,6 +974,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "wipe_tower_no_sparse_layers"
             || opt_key == "flush_volumes_matrix"
             || opt_key == "prime_volume"
+            || opt_key == "prime_into_objects"
             || opt_key == "prime_tower_brim_chamfer"
             || opt_key == "prime_tower_brim_chamfer_max_width"
             || opt_key == "flush_into_infill"
@@ -2637,6 +2809,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         	m_tool_ordering = ToolOrdering(*this, -1, false);
             if (m_tool_ordering.empty() || m_tool_ordering.last_extruder() == unsigned(-1))
                 throw Slic3r::SlicingError("The print is empty. The model is not printable with current print settings.");
+            // Snapmaker: without a prime tower, the whole prime of each toolchange goes into the dedicated objects.
+            if (prime_into_objects_enabled(*this))
+                for (const auto &[warning, message_id] : prime_into_objects_without_tower(*this, m_tool_ordering))
+                    this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, warning, message_id);
         }
         this->set_done(psWipeTower);
     }
@@ -3399,6 +3575,7 @@ void Print::_make_wipe_tower()
         // Lets go through the wipe tower layers and determine pairs of extruder changes for each
         // to pass to wipe_tower (so that it can use it for planning the layout of the tower)
         {
+            const bool prime_into_objects_on = prime_into_objects_enabled(*this);
             unsigned int current_extruder_id = m_wipe_tower_data.tool_ordering.all_extruders().back();
             for (auto &layer_tools : m_wipe_tower_data.tool_ordering.layer_tools()) { // for all layers
                 if (!layer_tools.has_wipe_tower)
@@ -3448,6 +3625,11 @@ void Print::_make_wipe_tower()
 
                             // add back the minimal amount toforce on the wipe tower:
                             volume_to_wipe += (float) get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower, ConfigFlowDomain::Filament, extruder_id);
+                        } else if (prime_into_objects_on && extruder_id != current_extruder_id) {
+                            // Snapmaker: the dedicated objects absorb the prime, the tower keeps the rest but at least the minimal purge.
+                            const float remaining = prime_into_objects(*this, layer_tools, current_extruder_id, extruder_id);
+                            volume_to_wipe = std::max(remaining, (float) get_value_at(m_config, m_config.filament_minimal_purge_on_wipe_tower,
+                                                                                       ConfigFlowDomain::Filament, extruder_id));
                         }
 
                         // request a toolchange at the wipe tower with at least volume_to_wipe purging amount

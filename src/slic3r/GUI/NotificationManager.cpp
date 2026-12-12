@@ -950,6 +950,9 @@ void NotificationManager::PopNotification::update(const NotificationData& n)
 
 void NotificationManager::PopNotification::append(const std::string& append_str)
 {
+	// Snapmaker: every warning update re-sends all current warnings of the step; don't show the same text twice.
+	if (m_text1.find(append_str) != std::string::npos)
+		return;
 	m_text1            = m_text1 + "\n" + append_str;
 	//m_hypertext      = n.hypertext;
 	//m_text2          = n.text2;
@@ -1920,6 +1923,19 @@ void NotificationManager::push_slicing_warning_notification(const std::string& t
 	if (push_notification_data(std::move(notification), 0)) {
 		m_pop_notifications.back()->set_gray(gray);
 	}
+}
+void NotificationManager::push_slicing_warning_notification_with_action(const std::string& text, const std::string& hypertext,
+                                                                        std::function<bool(wxEvtHandler*)> callback, ObjectID oid,
+                                                                        int warning_step, int warning_msg_id)
+{
+	NotificationData data { NotificationType::SlicingWarning, NotificationLevel::WarningNotificationLevel, 0, _u8L("Warning:") + "\n" + text, hypertext, callback };
+	data.sub_msg_id = warning_msg_id;
+	data.ori_text = text;
+
+	auto notification = std::make_unique<NotificationManager::ObjectIDNotification>(data, m_id_provider, m_evt_handler);
+	notification->object_id = oid;
+	notification->warning_step = warning_step;
+	push_notification_data(std::move(notification), 0);
 }
 void NotificationManager::push_plater_error_notification(const std::string& text)
 {

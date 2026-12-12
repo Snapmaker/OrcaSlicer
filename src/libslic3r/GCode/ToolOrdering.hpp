@@ -19,6 +19,11 @@ class LayerTools;
 namespace CustomGCode { struct Item; }
 class PrintRegion;
 
+// Snapmaker "Prime into objects" (toolchangers, not BBL, not SEMM) with at least one object marked "Flush into this object".
+// The marked objects then never require their own filament: what is not primed into them is printed with a filament
+// the model already uses on that layer (or the last one used, above the model).
+bool prime_into_objects_enabled(const Print &print);
+
 // Object of this class holds information about whether an extrusion is printed immediately
 // after a toolchange (as part of infill/perimeter wiping) or not. One extrusion can be a part
 // of several copies - this has to be taken into account.
@@ -38,8 +43,10 @@ public:
     int get_support_interface_extruder_overrides(const PrintObject* object);
 
     // This function goes through all infill entities, decides which ones will be used for wiping and
-    // marks them by the extruder id. Returns volume that remains to be wiped on the wipe tower:
-    float mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe);
+    // marks them by the extruder id. Returns volume that remains to be wiped on the wipe tower.
+    // With dedicated_objects_only, only objects marked "Flush into this object" are used (no infill or support of other objects):
+    float mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe,
+                                 bool dedicated_objects_only = false);
 
     void ensure_perimeters_infills_order(const Print& print);
 

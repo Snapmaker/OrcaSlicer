@@ -1849,6 +1849,13 @@ WipeTower::ToolChangeResult WipeTower2::tool_change_new(const WipeTowerInfo::Too
         result.new_tool = int(new_tool);
         result.print_z = m_z_pos;
         result.layer_height = m_layer_height;
+        // ToolChangeResult does not initialize these members; leaving them unset made G-code export read garbage
+        // (e.g. "float_to_string_decimal_point conversion failed"). Stay at the tower origin with no time spent.
+        result.priming               = false;
+        result.elapsed_time          = 0.f;
+        result.start_pos             = Vec2f::Zero();
+        result.end_pos               = Vec2f::Zero();
+        result.tool_change_start_pos = Vec2f::Zero();
         return result;
     }
     m_cur_block = block;

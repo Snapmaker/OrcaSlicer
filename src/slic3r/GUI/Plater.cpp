@@ -15244,6 +15244,13 @@ void Plater::priv::on_slicing_update(SlicingStatusEvent &evt)
                 if (evt.status.message_type == PrintStateBase::SlicingNotificationType::SlicingReplaceInitEmptyLayers || evt.status.message_type == PrintStateBase::SlicingNotificationType::SlicingEmptyGcodeLayers) {
                     notif_level = NotificationManager::NotificationLevel::SeriousWarningNotificationLevel;
                 }
+                if (warning.message_id == PrintStateBase::SlicingPurgeLayersMismatch) {
+                    // Snapmaker: purge objects with other layer heights than the model get a one-click fix.
+                    notification_manager->push_slicing_warning_notification_with_action(
+                        warning.message, _u8L("Match layers to the model"),
+                        [](wxEvtHandler*) { wxGetApp().plater()->match_purge_object_layers(); return true; },
+                        object_id, warning_step, warning.message_id);
+                } else
                 notification_manager->push_slicing_warning_notification(warning.message, false, model_object, object_id, warning_step, warning.message_id, notif_level);
                 add_warning(warning, object_id.id);
             }
@@ -23792,6 +23799,52 @@ void Plater::changed_object(int obj_idx)
     if (object == nullptr)
         return;
     changed_object(*object);
+}
+
+void Plater::match_purge_object_layers()
+{
+    const DynamicPrintConfig &global_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    auto is_purge_object = [&global_config](const ModelObject *object) {
+        if (const ConfigOption *option = object->config.option("flush_into_objects"))
+            return option->getBool();
+        return global_config.has("flush_into_objects") && global_config.opt_bool("flush_into_objects");
+    };
+
+    // The model: the tallest object that is not a purge object.
+    const ModelObject *model_object = nullptr;
+    double             model_height = -1.;
+    for (const ModelObject *object : p->model.objects) {
+        if (is_purge_object(object) || object->instances.empty())
+            continue;
+        const double height = object->instance_bounding_box(0).size().z();
+        if (height > model_height) {
+            model_height = height;
+            model_object = object;
+        }
+    }
+    if (model_object == nullptr)
+        return;
+
+    this->take_snapshot(_u8L("Match purge object layers to the model"));
+    std::vector<size_t> changed;
+    for (size_t idx = 0; idx < p->model.objects.size(); ++idx) {
+        ModelObject *object = p->model.objects[idx];
+        if (!is_purge_object(object))
+            continue;
+        if (model_object->layer_height_profile.empty())
+            object->layer_height_profile.clear();
+        else
+            object->layer_height_profile.set(model_object->layer_height_profile.get());
+        if (const ConfigOption *layer_height = model_object->config.option("layer_height"))
+            object->config.set_key_value("layer_height", layer_height->clone());
+        else
+            object->config.erase("layer_height");
+        wxGetApp().obj_list()->update_info_items(idx);
+        changed.push_back(idx);
+    }
+    if (!changed.empty())
+        this->changed_objects(changed);
+    p->schedule_background_process();
 }
 
 void Plater::changed_objects(const std::vector<size_t>& object_idxs)

@@ -501,6 +501,19 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
     this->collect_extruder_statistics(prime_multi_material);
 
     this->mark_skirt_layers(print.config(), max_layer_height);
+
+    // Prime into objects: the brim of a purge object belongs to its first-layer wall filament, which is no longer on
+    // the layer (see collect_extruders()). Give it the first filament of that layer so the brim is generated and printed.
+    if (prime_into_objects_enabled(print))
+        for (const PrintObject *object : print.objects()) {
+            if (!object->config().flush_into_objects.value || object->layers().empty())
+                continue;
+            const LayerTools &first_layer = this->tools_for_layer(object->layers().front()->print_z);
+            std::vector<int> &brim_extruders = const_cast<PrintObject*>(object)->object_first_layer_wall_extruders;
+            if (!first_layer.extruders.empty() &&
+                (brim_extruders.empty() || !first_layer.has_extruder(unsigned(brim_extruders.front() - 1))))
+                brim_extruders = { int(first_layer.extruders.front()) + 1 };
+        }
 }
 
 void ToolOrdering::update_mixed_layer_height_settings()
@@ -698,6 +711,9 @@ void ToolOrdering::collect_local_z_layers(const PrintObject& object)
     const auto& plans     = object.local_z_sublayer_plan();
     if (intervals.empty() || plans.empty())
         return;
+    // Prime into objects: purge objects are printed with the model's filaments, without their own Local-Z passes.
+    if (object.config().flush_into_objects.value && object.print() != nullptr && prime_into_objects_enabled(*object.print()))
+        return;
 
     for (const Layer* layer : object.layers()) {
         const auto interval = std::find_if(intervals.begin(), intervals.end(),
@@ -714,8 +730,27 @@ void ToolOrdering::collect_local_z_layers(const PrintObject& object)
 }
 
 // Collect extruders reuqired to print layers.
+// Snapmaker: "Prime into objects" is for multi-extruder printers (toolchangers) only. The prime of each toolchange
+// goes into the objects marked "Flush into this object"; SEMM keeps its own purge logic and BBL printers are untouched.
+bool prime_into_objects_enabled(const Print &print)
+{
+    const PrintConfig &config = print.config();
+    if (!config.prime_into_objects.value || config.single_extruder_multi_material.value || print.is_BBL_printer())
+        return false;
+    for (const PrintObject *object : print.objects())
+        if (object->config().flush_into_objects.value)
+            return true;
+    return false;
+}
+
 void ToolOrdering::collect_extruders(const PrintObject &object, const std::vector<std::pair<double, unsigned int>> &per_layer_extruder_switches)
 {
+    // Prime into objects: a purge object never adds its own filament to a layer. GCode prints what was not primed into
+    // it with the last filament of the layer, and a layer with only purge objects gets the "don't care" extruder
+    // (the last filament used).
+    const bool purge_object_follows_model = m_print_object_ptr == nullptr && object.config().flush_into_objects.value &&
+                                            object.print() != nullptr && prime_into_objects_enabled(*object.print());
+
     for (LayerTools &layer_tools : m_layer_tools) {
         layer_tools.mixed_mgr                = m_mixed_mgr;
         layer_tools.num_physical             = m_num_physical;
@@ -751,6 +786,9 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
 
         // Store the current extruder override (set to zero if no overriden), so that layer_tools.wiping_extrusions().is_overridable_and_mark() will use it.
         layer_tools.extruder_override = extruder_override;
+
+        const size_t layer_extruders_before   = layer_tools.extruders.size();
+        const bool   preserve_order_before    = layer_tools.preserve_extruder_order;
 
         // What extruders are required to print this object layer?
         for (const LayerRegion *layerm : layer->regions()) {
@@ -840,6 +878,10 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
             }
             if (has_solid_infill || has_sparse_infill)
                 layer_tools.has_object = true;
+        }
+        if (purge_object_follows_model) {
+            layer_tools.extruders.resize(layer_extruders_before);
+            layer_tools.preserve_extruder_order = preserve_order_before;
         }
         layerCount++;
     }
@@ -1533,7 +1575,8 @@ bool WipingExtrusions::is_support_overriddable(const ExtrusionRole role, const P
 
 // Following function iterates through all extrusions on the layer, remembers those that could be used for wiping after toolchange
 // and returns volume that is left to be wiped on the wipe tower.
-float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe)
+float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe,
+                                               bool dedicated_objects_only)
 {
     const LayerTools& lt = *m_layer_tools;
     const float min_infill_volume = 0.f; // ignore infill with smaller volume than this
@@ -1572,6 +1615,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
         }
 
         const PrintObject* object = object_list[i];
+        if (dedicated_objects_only && !object->config().flush_into_objects)
+            continue;
 
         // Finds this layer:
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
@@ -1628,7 +1673,7 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
             }
 
             // BBS
-            if (object->config().flush_into_support) {
+            if (object->config().flush_into_support && !dedicated_objects_only) {
                 auto& object_config = object->config();
                 const SupportLayer* this_support_layer = object->get_support_layer_at_printz(lt.print_z, EPSILON);
 

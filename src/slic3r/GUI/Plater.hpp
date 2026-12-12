@@ -533,6 +533,9 @@ public:
 
     void changed_object(ModelObject &object);
     void changed_object(int obj_idx);
+    // Snapmaker: give the objects marked "Flush into this object" the layer height and variable layer height of the model
+    // (the tallest other object), so they have a layer at every toolchange height ("Prime into objects").
+    void match_purge_object_layers();
     void changed_objects(const std::vector<size_t>& object_idxs);
     void schedule_background_process(bool schedule = true);
     bool is_background_process_update_scheduled() const;

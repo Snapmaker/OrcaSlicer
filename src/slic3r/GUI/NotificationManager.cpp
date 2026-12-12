@@ -950,6 +950,9 @@ void NotificationManager::PopNotification::update(const NotificationData& n)
 
 void NotificationManager::PopNotification::append(const std::string& append_str)
 {
+	// Snapmaker: every warning update re-sends all current warnings of the step; don't show the same text twice.
+	if (m_text1.find(append_str) != std::string::npos)
+		return;
 	m_text1            = m_text1 + "\n" + append_str;
 	//m_hypertext      = n.hypertext;
 	//m_text2          = n.text2;

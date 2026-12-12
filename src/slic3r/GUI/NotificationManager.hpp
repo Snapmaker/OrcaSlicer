@@ -215,6 +215,9 @@ public:
     void push_slicing_error_notification(const std::string &text, std::vector<ModelObject const *> objs);
 	// Creates Slicing Warning notification with a custom text and no fade out.
     void push_slicing_warning_notification(const std::string &text, bool gray, ModelObject const *obj, ObjectID oid, int warning_step, int warning_msg_id, NotificationLevel level = NotificationLevel::WarningNotificationLevel);
+    // Snapmaker: slicing warning with an action link (e.g. "Match layers to the model").
+    void push_slicing_warning_notification_with_action(const std::string &text, const std::string &hypertext, std::function<bool(wxEvtHandler*)> callback,
+                                                       ObjectID oid, int warning_step, int warning_msg_id);
 	// marks slicing errors as gray
 	void set_all_slicing_errors_gray(bool g);
 	// marks slicing warings as gray

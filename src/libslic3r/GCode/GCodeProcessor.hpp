@@ -85,6 +85,8 @@ class Print;
 
         std::array<Mode, static_cast<size_t>(ETimeMode::Count)> modes;
         unsigned int                                        total_filamentchanges;
+        // Snapmaker: objects marked "Flush into this object" were printed; their filament is in wipe_tower_volumes_per_extruder.
+        bool                                                has_purge_objects{false};
 
         PrintEstimatedStatistics() { reset(); }
 
@@ -101,6 +103,7 @@ class Print;
             flush_per_filament.clear();
             used_filaments_per_role.clear();
             total_filamentchanges = 0;
+            has_purge_objects     = false;
         }
     };
 
@@ -287,6 +290,10 @@ class Print;
         //Orca: layer total key inside machine statistics lines (e.g. SET_PRINT_STATS_INFO)
         static const std::string Total_Layer_Tag;
     public:
+        // Snapmaker: extrusions of objects marked "Flush into this object" (purge objects)
+        static const std::string Purge_Object_Start_Tag;
+        static const std::string Purge_Object_End_Tag;
+
         enum class ETags : unsigned char
         {
             Role,
@@ -698,6 +705,7 @@ class Print;
         bool m_wiping;
         bool m_flushing;
         bool m_wipe_tower;
+        bool m_purge_object{false}; // Snapmaker: inside an object marked "Flush into this object"
         float m_remaining_volume;
         bool m_manual_filament_change;
 

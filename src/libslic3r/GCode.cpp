@@ -5532,6 +5532,8 @@ LayerResult GCode::process_layer(const Print& print,
     // Group extrusions by an extruder, then by an object, an island and a region.
     std::map<unsigned int, std::vector<ObjectByExtruder>> by_extruder;
     bool is_anything_overridden = const_cast<LayerTools&>(layer_tools).wiping_extrusions().is_anything_overridden();
+    // Prime into objects: purge objects follow the model's filaments (no own Local-Z passes, no own color patterns).
+    const bool purge_objects_follow_model = prime_into_objects_enabled(print);
     const double nozzle_0_mm = m_config.nozzle_diameter.values.empty() ? 0.4 : m_config.nozzle_diameter.get_at(0);
     const double pointillism_pixel_size_cfg = std::max(0.0, double(m_config.mixed_filament_pointillism_pixel_size.value));
     const double pointillism_segment_len_mm = pointillism_pixel_size_cfg > EPSILON ?
@@ -5659,6 +5661,8 @@ LayerResult GCode::process_layer(const Print& print,
 
             const PrintObject* print_object = layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
             if (print_object == nullptr)
+                continue;
+            if (purge_objects_follow_model && print_object->config().flush_into_objects.value)
                 continue;
 
             const size_t layer_id = size_t(layer_to_print.object_layer->id());
@@ -5802,6 +5806,8 @@ LayerResult GCode::process_layer(const Print& print,
                 continue;
             const PrintObject* print_object = layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer_to_print.object();
             if (print_object == nullptr)
+                continue;
+            if (purge_objects_follow_model && print_object->config().flush_into_objects.value)
                 continue;
             const size_t layer_id = size_t(layer_to_print.object_layer->id());
             const auto& intervals = print_object->local_z_intervals();
@@ -6093,8 +6099,10 @@ LayerResult GCode::process_layer(const Print& print,
                         }
 
                         const unsigned int configured_filament_id = configured_filament_id_1based(entity_type, *filtered_extrusions, region);
+                        const bool purge_object_entity =
+                            purge_objects_follow_model && layer_to_print.object()->config().flush_into_objects.value;
                         const std::vector<unsigned int>* pointillism_sequence =
-                            is_anything_overridden ? nullptr : pointillism_sequence_for_filament(configured_filament_id);
+                            (is_anything_overridden || purge_object_entity) ? nullptr : pointillism_sequence_for_filament(configured_filament_id);
                         if (pointillism_sequence != nullptr) {
                             std::vector<std::unique_ptr<ExtrusionEntityCollection>> split_by_extruder;
                             PointillismPathSplitStats split_stats;
@@ -6137,7 +6145,7 @@ LayerResult GCode::process_layer(const Print& print,
 
                         // This extrusion is part of certain Region, which tells us which extruder should be used for it:
                         int correct_extruder_id = configured_extruder_id(entity_type, *filtered_extrusions, region);
-                        if (!is_anything_overridden &&
+                        if (!is_anything_overridden && !purge_object_entity &&
                             entity_type == ObjectByExtruder::Island::Region::PERIMETERS &&
                             layer_tools.mixed_mgr != nullptr &&
                             layer_tools.num_physical > 0 &&
@@ -6916,6 +6924,10 @@ LayerResult GCode::process_layer(const Print& print,
                     gcode += std::string("; printing object ") + instance_to_print.print_object.model_object()->name +
                              " id:" + std::to_string(instance_to_print.print_object.get_id()) + " copy " + std::to_string(inst.id) + "\n";
                 }
+                // Prime into objects: the marked objects are purge, report their filament with the prime tower.
+                const bool is_purge_object = purge_objects_follow_model && instance_to_print.print_object.config().flush_into_objects.value;
+                if (is_purge_object)
+                    gcode += ";" + GCodeProcessor::Purge_Object_Start_Tag + "\n";
                 // exclude objects
                 if (m_enable_exclude_object) {
                     if (is_BBL_Printer()) {
@@ -7073,6 +7085,8 @@ LayerResult GCode::process_layer(const Print& print,
                     gcode += this->extrude_infill(print, by_region_specific, true);
                 }
 
+                if (is_purge_object)
+                    gcode += ";" + GCodeProcessor::Purge_Object_End_Tag + "\n";
                 if (this->config().gcode_label_objects) {
                     gcode += std::string("; stop printing object ") + instance_to_print.print_object.model_object()->name +
                              " id:" + std::to_string(instance_to_print.print_object.get_id()) + " copy " + std::to_string(inst.id) + "\n";

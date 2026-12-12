@@ -1022,6 +1022,16 @@ void MenuFactory::append_menu_items_flush_options(wxMenu* menu)
         auto option = global_config.option("enable_prime_tower");
         return option ? option->getBool() : false;
     };
+    // Snapmaker: "Prime into objects" uses objects marked "Flush into this object" also without the prime tower
+    // (same rule as ConfigManipulation::toggle_print_fff_options).
+    auto can_flush_into_object = [&global_config, can_flush]() {
+        if (can_flush())
+            return true;
+        PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+        const ConfigOption *prime_into_objects = global_config.option("prime_into_objects");
+        return prime_into_objects != nullptr && prime_into_objects->getBool() && !preset_bundle->is_bbl_vendor() &&
+               !preset_bundle->printers.get_edited_preset().config.opt_bool("single_extruder_multi_material");
+    };
     append_menu_check_item(flush_options_menu, wxID_ANY, _L("Flush into objects' infill"), "",
         [&select_object_config, &global_config](wxCommandEvent&) {
             const ConfigOption* option = select_object_config.option(FREQ_SETTINGS_BUNDLE_FFF["Flush options"][0]);
@@ -1047,7 +1057,7 @@ void MenuFactory::append_menu_items_flush_options(wxMenu* menu)
             }
             select_object_config.set_key_value(FREQ_SETTINGS_BUNDLE_FFF["Flush options"][1], new ConfigOptionBool(!option->getBool()));
             wxGetApp().obj_settings()->UpdateAndShow(true);
-        }, menu, can_flush,
+        }, menu, can_flush_into_object,
         [&select_object_config, &global_config]() {
             const ConfigOption* option = select_object_config.option(FREQ_SETTINGS_BUNDLE_FFF["Flush options"][1]);
             if (!option) {

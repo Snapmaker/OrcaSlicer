@@ -6298,6 +6298,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(45.));
 
+    def = this->add("prime_into_objects", coBool);
+    def->label = L("Prime into objects");
+    def->tooltip = L("Multi-extruder printers (toolchangers) only. After each tool change, the prime volume is extruded into "
+                     "objects marked with \"Flush into this object\" instead of on the prime tower. "
+                     "The prime tower then only receives what the objects cannot absorb, but at least the minimal purge on the prime tower. "
+                     "With the prime tower disabled, the whole prime goes into those objects. "
+                     "Those objects never cause a tool change of their own: their own filament is ignored, and what is not primed "
+                     "into them is printed with a filament the model already uses on that layer.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("wipe_tower_x", coFloats);
     //def->label = L("Position X");
     //def->tooltip = L("X coordinate of the left front corner of a wipe tower.");
@@ -6465,7 +6476,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Flush into this object");
     def->tooltip = L("This object will be used to purge the nozzle after a filament change to save filament and decrease the print time. "
         "Colors of the objects will be mixed as a result. "
-        "It will not take effect unless the prime tower is enabled.");
+        "It will not take effect unless the prime tower or \"Prime into objects\" is enabled.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wipe_tower_bridging", coFloat);

@@ -869,10 +869,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
 
     toggle_line("single_extruder_multi_material_priming", !bSEMM && have_prime_tower && !is_BBL_Printer);
 
-    toggle_line("prime_volume",have_prime_tower && (!purge_in_primetower || !bSEMM));
+    // Snapmaker: prime into "Flush into this object" objects, multi-extruder (toolchanger) printers only.
+    // It also works without the prime tower, then the whole prime_volume goes into those objects.
+    const bool can_prime_into_objects = !bSEMM && !is_BBL_Printer;
+    const bool prime_into_objects     = can_prime_into_objects && config->has("prime_into_objects") && config->opt_bool("prime_into_objects");
+    toggle_line("prime_volume", (have_prime_tower && (!purge_in_primetower || !bSEMM)) || prime_into_objects);
+    toggle_line("prime_into_objects", can_prime_into_objects);
 
-    for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
+    for (auto el : {"flush_into_infill", "flush_into_support"})
         toggle_field(el, have_prime_tower);
+    toggle_field("flush_into_objects", have_prime_tower || prime_into_objects);
 
     bool have_avoid_crossing_perimeters = config->opt_bool("reduce_crossing_wall");
     toggle_line("max_travel_detour_distance", have_avoid_crossing_perimeters);

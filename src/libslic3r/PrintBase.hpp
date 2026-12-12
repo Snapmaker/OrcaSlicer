@@ -65,7 +65,8 @@ public:
         SlicingReplaceInitEmptyLayers,
         SlicingNeedSupportOn,
         SlicingEmptyGcodeLayers,
-        SlicingGcodeOverlap
+        SlicingGcodeOverlap,
+        SlicingPurgeLayersMismatch // Snapmaker: purge objects ("Flush into this object") have other layer heights than the model
     };
 
     typedef size_t TimeStamp;

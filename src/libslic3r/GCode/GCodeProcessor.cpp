@@ -101,6 +101,10 @@ const std::string GCodeProcessor::Flush_End_Tag = " FLUSH_END";
 //Orca: External device purge tag
 const std::string GCodeProcessor::External_Purge_Tag = " EXTERNAL_PURGE";
 
+//Snapmaker: purge object (Flush into this object) tags
+const std::string GCodeProcessor::Purge_Object_Start_Tag = " PURGE_OBJECT_START";
+const std::string GCodeProcessor::Purge_Object_End_Tag   = " PURGE_OBJECT_END";
+
 //Orca: machine statistics command carrying the layer total (Klipper's SET_PRINT_STATS_INFO)
 const std::string GCodeProcessor::Set_Print_Stats_Info_Tag = "SET_PRINT_STATS_INFO";
 
@@ -1151,6 +1155,7 @@ void GCodeProcessor::reset()
     m_wiping = false;
     m_flushing = false;
     m_wipe_tower = false;
+    m_purge_object = false;
     m_remaining_volume = 0.f;
     // BBS: arc move related data
     m_move_path_type = EMovePathType::Noop_move;
@@ -2036,6 +2041,19 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
 
+    // Snapmaker: purge objects ("Flush into this object") are reported with the prime tower
+    if (boost::starts_with(comment, GCodeProcessor::Purge_Object_Start_Tag)) {
+        m_used_filaments.process_model_cache(this);
+        m_purge_object                              = true;
+        m_result.print_statistics.has_purge_objects = true;
+        return;
+    }
+    if (boost::starts_with(comment, GCodeProcessor::Purge_Object_End_Tag)) {
+        m_purge_object = false;
+        m_used_filaments.process_wipe_tower_cache(this);
+        return;
+    }
+
     //BBS: flush start tag
     if (boost::starts_with(comment, GCodeProcessor::Flush_Start_Tag)) {
         m_flushing = true;
@@ -2780,7 +2798,7 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
 
         if(m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role ==ExtrusionRole::erSupportTransition)
             m_used_filaments.increase_support_caches(volume_extruded_filament);
-        else if (m_extrusion_role==ExtrusionRole::erWipeTower) {
+        else if (m_extrusion_role==ExtrusionRole::erWipeTower || m_purge_object) {
             m_used_filaments.increase_wipe_tower_caches(volume_extruded_filament);
         }
         else {
@@ -3259,7 +3277,7 @@ void  GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line)
 
         if(m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role ==ExtrusionRole::erSupportTransition)
             m_used_filaments.increase_support_caches(volume_extruded_filament);
-        else if (m_extrusion_role == ExtrusionRole::erWipeTower) {
+        else if (m_extrusion_role == ExtrusionRole::erWipeTower || m_purge_object) {
             //BBS: save wipe tower volume to the cache
             m_used_filaments.increase_wipe_tower_caches(volume_extruded_filament);
         }

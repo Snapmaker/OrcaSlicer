@@ -4520,6 +4520,9 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
     std::map<int, double> wipe_tower_volume_of_extruders_all_plates; // map<extruder_idx, flushed volume>
     std::map<int, double> support_volume_of_extruders_all_plates; // map<extruder_idx, flushed volume>
     std::set<int> all_extruder_ids;
+    // Snapmaker: purge objects ("Flush into this object") are counted in the tower column
+    bool        has_purge_objects = false;
+    std::string tower_label;
     std::vector<double> model_used_filaments_m_all_plates;
     std::vector<double> model_used_filaments_g_all_plates;
     std::vector<double> flushed_filaments_m_all_plates;
@@ -4622,6 +4625,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                 continue;
 
             auto plate_print_statistics = plate->get_slice_result()->print_statistics;
+            has_purge_objects |= plate_print_statistics.has_purge_objects;
             for (const auto& [extruder_id, model_volume] : plate_print_statistics.model_volumes_per_extruder) {
                 model_volume_of_extruders_all_plates[extruder_id] += model_volume;
             }
@@ -4707,8 +4711,9 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         if (displayed_columns & ColumnData::Flushed) {
             title_columns.push_back({ _u8L("Flushed"), {buff} });
         }
+        tower_label = has_purge_objects ? _u8L("Tower/Purge") : _u8L("Tower");
         if (displayed_columns & ColumnData::WipeTower) {
-            title_columns.push_back({ _u8L("Tower"), {buff} });
+            title_columns.push_back({ tower_label, {buff} });
         }
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), {buff} });
@@ -4759,7 +4764,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                 }
                 if (displayed_columns & ColumnData::WipeTower) {
                     ::sprintf(buf, imperial_units ? "%.2f in\n%.2f oz" : "%.2f m\n%.2f g", wipe_tower_used_filaments_m_all_plates[i], wipe_tower_used_filaments_g_all_plates[i] / unit_conver);
-                    columns_offsets.push_back({ buf, offsets[_u8L("Tower")] });
+                    columns_offsets.push_back({ buf, offsets[tower_label] });
                     column_sum_m += wipe_tower_used_filaments_m_all_plates[i];
                     column_sum_g += wipe_tower_used_filaments_g_all_plates[i];
                 }
@@ -4833,6 +4838,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     };
 
     const PrintEstimatedStatistics::Mode& time_mode = m_print_statistics.modes[static_cast<size_t>(m_time_estimate_mode)];
+    // Snapmaker: purge objects ("Flush into this object") are counted in the tower column
+    const std::string tower_label = m_print_statistics.has_purge_objects ? _u8L("Tower/Purge") : _u8L("Tower");
     //BBS
     /*bool show_estimated_time = time_mode.time > 0.0f && (m_view_type == EViewType::FeatureType ||
         (m_view_type == EViewType::ColorPrint && !time_mode.custom_gcode_times.empty()));*/
@@ -5359,7 +5366,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             title_columns.push_back({ _u8L("Flushed"), total_filaments });
         }
         if (displayed_columns & ColumnData::WipeTower) {
-            title_columns.push_back({ _u8L("Tower"), total_filaments });
+            title_columns.push_back({ tower_label, total_filaments });
         }
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), total_filaments });
@@ -5541,7 +5548,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 }
                 if (displayed_columns & ColumnData::WipeTower) {
                     ::sprintf(buf, imperial_units ? "%.2f in\n%.2f oz" : "%.2f m\n%.2f g", wipe_tower_used_filaments_m[i], wipe_tower_used_filaments_g[i] / unit_conver);
-                    columns_offsets.push_back({ buf, color_print_offsets[_u8L("Tower")] });
+                    columns_offsets.push_back({ buf, color_print_offsets[tower_label] });
                     column_sum_m += wipe_tower_used_filaments_m[i];
                     column_sum_g += wipe_tower_used_filaments_g[i];
                 }
@@ -5594,7 +5601,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             }
             if (displayed_columns & ColumnData::WipeTower) {
                 ::sprintf(buf, imperial_units ? "%.2f in\n%.2f oz" : "%.2f m\n%.2f g", total_wipe_tower_used_filament_m, total_wipe_tower_used_filament_g / unit_conver);
-                columns_offsets.push_back({ buf, color_print_offsets[_u8L("Tower")] });
+                columns_offsets.push_back({ buf, color_print_offsets[tower_label] });
             }
             if ((displayed_columns & ~ColumnData::Model) > 0) {
                 ::sprintf(buf, imperial_units ? "%.2f in\n%.2f oz" : "%.2f m\n%.2f g", total_model_used_filament_m + total_support_used_filament_m + total_flushed_filament_m + total_wipe_tower_used_filament_m, 

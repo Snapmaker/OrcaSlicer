@@ -1,6 +1,7 @@
 // Implementation of Moonraker printer host communication
 #include "MoonRaker.hpp"
 #include "MQTT.hpp"
+#include "HostAddress.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -748,6 +749,17 @@ std::string Moonraker::make_url_8080(const std::string& path) const
 {
     auto& wcp_loger = GUI::WCP_Logger::getInstance();    
     wcp_loger.add_log("Building port 8080 URL, path: " + path, false, "", "Moonraker_Mqtt", "info");
+    // Hosts the helper understands (IPv4, IPv6 with or without brackets, DNS
+    // names, any scheme and port) are rebuilt with port 8080; cutting at the
+    // first ':' below would truncate an IPv6 literal.
+    const HostAddress::Endpoint endpoint = HostAddress::parse(m_host);
+    if (endpoint.valid()) {
+        const std::string scheme = endpoint.scheme.empty() ? "http" : endpoint.scheme;
+        std::string       result = scheme + "://" + HostAddress::format_authority(endpoint.host, 8080) + "/" + path;
+        wcp_loger.add_log("Port 8080 URL built: " + result, false, "", "Moonraker_Mqtt", "info");
+        return result;
+    }
+
     size_t pos = m_host.find(":");
     std::string target_host = m_host;
     if (pos != std::string::npos && pos != std::string("http:").length() - 1 && std::string("https:").length() - 1) {
@@ -781,6 +793,14 @@ std::string Moonraker::make_url(const std::string& path) const
             return (boost::format("%1%/%2%") % m_host % path).str();
         }
     } else {
+        // 1884 and 8883 are the printer's MQTT ports; HTTP goes to the default
+        // port. Match the parsed port rather than the substrings, which also
+        // matched ":18840" and cannot see the port behind an IPv6 literal.
+        const HostAddress::Endpoint endpoint = HostAddress::parse(m_host);
+        if (endpoint.valid()) {
+            const int port = (endpoint.port == 1884 || endpoint.port == 8883) ? -1 : endpoint.port;
+            return (boost::format("http://%1%%2%/%3%") % HostAddress::format_authority(endpoint.host, port) % endpoint.path % path).str();
+        }
         if (m_host.find(":1884") != std::string::npos) {
             std::string http_host = m_host.substr(0, m_host.find(":1884"));
             return (boost::format("http://%1%/%2%") % http_host % path).str();
@@ -899,9 +919,12 @@ Moonraker_Mqtt::Moonraker_Mqtt(DynamicPrintConfig* config, bool change_engine) :
         // get_mqtt_client_tls()) — the same invariant connect() / disconnect()
         // / set_engine() follow. Destroying under the lock deadlocks and also
         // blocks every reader for the full teardown duration.
+        std::string mqtt_url = "mqtt://" + host_info;
+        if (const HostAddress::Endpoint endpoint = HostAddress::parse(host_info); endpoint.valid())
+            mqtt_url = HostAddress::make_url("mqtt", endpoint.host, endpoint.port);
         std::shared_ptr<MqttClient> new_client;
         try {
-            new_client = MqttClient::create("mqtt://" + host_info, local_ip, "", "", true);
+            new_client = MqttClient::create(mqtt_url, local_ip, "", "", true);
         } catch (const std::exception& e) {
             BOOST_LOG_TRIVIAL(error) << "[Moonraker_Mqtt] failed to create MQTT client: " << e.what();
         }
@@ -1247,14 +1270,22 @@ bool Moonraker_Mqtt::connect(wxString& msg, const nlohmann::json& params) {
 
     // Create new MQTTS connection
     std::string host_ip = m_host;
-    size_t      pos     = host_ip.find(":");
-    if (pos != std::string::npos) {
-        host_ip = host_ip.substr(0, pos);
+    std::string mqtts_url;
+    if (const HostAddress::Endpoint endpoint = HostAddress::parse(m_host); endpoint.valid()) {
+        // Drops any scheme and port from print_host and brackets IPv6.
+        host_ip   = endpoint.host;
+        mqtts_url = HostAddress::make_url("mqtts", endpoint.host, m_port);
+    } else {
+        size_t pos = host_ip.find(":");
+        if (pos != std::string::npos)
+            host_ip = host_ip.substr(0, pos);
+        mqtts_url = "mqtts://" + host_ip + ":" + std::to_string(m_port);
+    }
+    if (host_ip != m_host) {
         BOOST_LOG_TRIVIAL(warning) << "[Moonraker_Mqtt] extracted host IP: " << host_ip;
         wcp_loger.add_log("extracted host IP: " + host_ip, false, "", "Moonraker_Mqtt", "info");
     }
-    
-    std::string mqtts_url = "mqtts://" + host_ip + ":" + std::to_string(m_port);
+
     BOOST_LOG_TRIVIAL(info) << "[Moonraker_Mqtt] creating MQTTS client, URL: " << mqtts_url << ", client ID: " << m_client_id;
     wcp_loger.add_log("creating MQTTS client, URL: " + mqtts_url + ", client ID: " + m_client_id, false, "", "Moonraker_Mqtt", "info");
     std::shared_ptr<MqttClient> new_client;

@@ -38,6 +38,7 @@
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/HostAddress.hpp"
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include "NetworkTestDialog.hpp"
@@ -3718,7 +3719,7 @@ void SSWCP_MachineConnect_Instance::sw_get_pin_code()
                 // auto-reconnect checker and its lifetime is unsafe). The
                 // static holder keeps it alive until the response arrives and
                 // is released on the UI thread (see the callback below).
-                std::shared_ptr<MqttClient> mqtt_client = MqttClient::create("mqtt://" + ip + ":" + std::to_string(port), "Snapmaker Orca");
+                std::shared_ptr<MqttClient> mqtt_client = MqttClient::create(HostAddress::make_url("mqtt", ip, port), "Snapmaker Orca");
                 m_pin_client                           = mqtt_client;
                 std::weak_ptr<MqttClient> weak_client  = mqtt_client;
                 std::string connect_msg = "";
@@ -3847,7 +3848,7 @@ void SSWCP_MachineConnect_Instance::sw_test_connect() {
             // todo : add cin-type
             //            
             p_config->option<ConfigOptionEnum<PrintHostType>>("host_type")->value = type;            
-            p_config->set("print_host", ip + (port == -1 ? "" : std::to_string(port)));
+            p_config->set("print_host", HostAddress::with_port(ip, port));
             std::shared_ptr<PrintHost> host(PrintHost::get_print_host(&wxGetApp().preset_bundle->printers.get_edited_preset().config));
 
             if (!host) {                

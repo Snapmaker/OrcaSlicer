@@ -2,10 +2,12 @@
 
 #include "slic3r/GUI/FilamentSort.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
+#include <string>
 #include <vector>
 
 using namespace Slic3r::GUI;
@@ -312,4 +314,56 @@ TEST_CASE("the shipped allow-list parses and orders the Snapmaker products", "[G
     // A shipped product proves the vendor key matched; an unknown one proves the name fallback.
     CHECK(order.rank("Snapmaker", "PLA SnapSpeed") != std::numeric_limits<size_t>::max());
     CHECK(order.rank("Snapmaker", "Not A Shipped Product") == std::numeric_limits<size_t>::max());
+}
+
+TEST_CASE("user_filament_grouping_from_config reads upstream's group_filament_presets values", "[GUI][FilamentSort]")
+{
+    CHECK(user_filament_grouping_from_config("0") == UserFilamentGrouping::All);
+    CHECK(user_filament_grouping_from_config("1") == UserFilamentGrouping::None);
+    CHECK(user_filament_grouping_from_config("2") == UserFilamentGrouping::ByType);
+    CHECK(user_filament_grouping_from_config("3") == UserFilamentGrouping::ByVendor);
+    CHECK(user_filament_grouping_from_config("") == UserFilamentGrouping::All);
+    CHECK(user_filament_grouping_from_config("4") == UserFilamentGrouping::All);
+    CHECK(user_filament_grouping_from_config("by_vendor") == UserFilamentGrouping::All);
+}
+
+TEST_CASE("user_filament_group_key picks the vendor or type for the active grouping", "[GUI][FilamentSort]")
+{
+    SECTION("All and None never group")
+    {
+        CHECK(user_filament_group_key(UserFilamentGrouping::All, "Elegoo", "PLA").empty());
+        CHECK(user_filament_group_key(UserFilamentGrouping::None, "Elegoo", "PLA").empty());
+    }
+
+    SECTION("By vendor trims, canonicalises and treats the placeholder as missing")
+    {
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "Elegoo", "PLA") == "Elegoo");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "  Elegoo ", "PLA") == "Elegoo");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "snapmaker", "PLA") == "Snapmaker");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "GENERIC", "PLA") == "Generic");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "(Undefined)", "PLA").empty());
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByVendor, "   ", "PLA").empty());
+    }
+
+    SECTION("By type uses the trimmed filament type")
+    {
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByType, "Elegoo", "PETG") == "PETG");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByType, "Elegoo", " TPU ") == "TPU");
+        CHECK(user_filament_group_key(UserFilamentGrouping::ByType, "Elegoo", "").empty());
+    }
+}
+
+TEST_CASE("user_filament_group_less orders keys case-insensitively with Unspecified last", "[GUI][FilamentSort]")
+{
+    CHECK(user_filament_group_less("Bambu", "elegoo"));
+    CHECK_FALSE(user_filament_group_less("elegoo", "Bambu"));
+    CHECK(user_filament_group_less("Zyltech", ""));
+    CHECK_FALSE(user_filament_group_less("", "Zyltech"));
+    CHECK_FALSE(user_filament_group_less("", ""));
+    CHECK_FALSE(user_filament_group_less("PLA", "pla"));
+    CHECK_FALSE(user_filament_group_less("pla", "PLA"));
+
+    std::vector<std::string> keys{"", "sunlu", "Elegoo", "", "Bambu"};
+    std::stable_sort(keys.begin(), keys.end(), user_filament_group_less);
+    CHECK(keys == std::vector<std::string>{"Bambu", "Elegoo", "sunlu", "", ""});
 }

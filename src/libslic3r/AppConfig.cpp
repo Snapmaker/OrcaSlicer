@@ -327,6 +327,12 @@ void AppConfig::set_defaults()
         set_bool("remember_printer_config", true);
     }
 
+    // Upstream OrcaSlicer's key and values: All "0" / None "1" / By type "2" / By vendor "3".
+    // Upstream defaults to None; "0" keeps the single "Custom" submenu the filament popup has always shown.
+    if (get("group_filament_presets").empty()) {
+        set("group_filament_presets", "0");
+    }
+
     if (get("auto_calculate_when_filament_change").empty()){
         set_bool("auto_calculate_when_filament_change", true);
     }

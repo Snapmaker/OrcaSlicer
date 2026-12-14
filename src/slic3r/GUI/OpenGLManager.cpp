@@ -27,16 +27,12 @@
 #include "../Utils/MacDarkMode.hpp"
 #endif // __APPLE__
 
-// wxGLCanvas should use GLX (deps/wxWidgets: wxUSE_GLCANVAS_EGL=OFF): with EGL, NVIDIA refuses the window
-// surface of the X11 canvas window, the context is current without a surface and the 3D canvas stays blank.
-// A system wxWidgets (or a Flatpak runtime one) may still be built with EGL; that only warns, at build time
-// and at startup (init_gl).
-// (GLEW is built for GLX in deps/GLEW; it does not expose its backend to this file, so only wx is checked.)
-#if defined(__linux__) && defined(wxUSE_GLCANVAS_EGL) && wxUSE_GLCANVAS_EGL
-#warning "wxWidgets was built with wxGLCanvas EGL support: the EGL canvas may fail to present on some drivers (e.g. NVIDIA), leaving the 3D canvas blank; rebuild it with -DwxUSE_GLCANVAS_EGL=OFF (deps/wxWidgets/wxWidgets.cmake)"
-static constexpr bool s_wx_glcanvas_egl = true;
+// Dual-backend wxGTK selects GLX in GUI_App::OnInit. Older builds expose only the CMake switch.
+#if defined(__linux__) && !defined(wxHAS_GLX) && (defined(wxHAS_EGL) || (defined(wxUSE_GLCANVAS_EGL) && wxUSE_GLCANVAS_EGL))
+#warning "EGL-only wxWidgets cannot use the bundled GLX GLEW. Rebuild wxWidgets with -DwxUSE_GLCANVAS_EGL=OFF."
+static constexpr bool s_wx_glcanvas_egl_only = true;
 #else
-static constexpr bool s_wx_glcanvas_egl = false;
+static constexpr bool s_wx_glcanvas_egl_only = false;
 #endif
 
 namespace Slic3r {
@@ -265,11 +261,15 @@ OpenGLManager::~OpenGLManager()
 bool OpenGLManager::init_gl(bool popup_error)
 {
     if (!m_gl_initialized) {
-        if (s_wx_glcanvas_egl)
-            BOOST_LOG_TRIVIAL(warning) << "wxGLCanvas was built with EGL support: the EGL canvas may fail to present on some drivers (e.g. NVIDIA), leaving the 3D canvas blank; rebuild wxWidgets with -DwxUSE_GLCANVAS_EGL=OFF";
+        if (s_wx_glcanvas_egl_only)
+            BOOST_LOG_TRIVIAL(warning) << "EGL-only wxWidgets detected. The bundled GLEW requires a GLX canvas.";
         GLenum result = glewInit();
         if (result != GLEW_OK) {
-            BOOST_LOG_TRIVIAL(error) << "Unable to init glew library";
+            BOOST_LOG_TRIVIAL(error) << "Unable to initialize GLEW (error " << result << ")";
+#if defined(__linux__) && defined(GLEW_ERROR_NO_GLX_DISPLAY)
+            if (result == GLEW_ERROR_NO_GLX_DISPLAY)
+                BOOST_LOG_TRIVIAL(error) << "No current GLX display. Check that wxWidgets and GLEW both use GLX.";
+#endif
             return false;
         }
 	//BOOST_LOG_TRIVIAL(info) << "glewInit Success."<< std::endl;

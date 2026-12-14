@@ -107,7 +107,16 @@ if (SLIC3R_GUI)
         # FindwxWidgets uses find_program(... ONLY_CMAKE_FIND_ROOT_PATH), so wx-config is not
         # discovered under CMAKE_PREFIX_PATH/bin unless we set wxWidgets_CONFIG_EXECUTABLE.
         # Bundled deps wx is GTK3 + static (see deps/wxWidgets/wxWidgets.cmake + build_linux.sh).
-        if (wxWidgets_CONFIG_EXECUTABLE AND NOT EXISTS "${wxWidgets_CONFIG_EXECUTABLE}")
+        if (FLATPAK)
+            # The source archive may contain a host build using a different GL backend.
+            # Both manifests install their shared, GLX-enabled wxWidgets under /app.
+            # Before CMP0125, find_program can prefer an untyped cache entry.
+            unset(wxWidgets_CONFIG_EXECUTABLE CACHE)
+            set(wxWidgets_CONFIG_EXECUTABLE "/app/bin/wx-config")
+            if (NOT EXISTS "${wxWidgets_CONFIG_EXECUTABLE}")
+                message(FATAL_ERROR "Flatpak requires /app/bin/wx-config from the orca_wxwidgets module")
+            endif ()
+        elseif (wxWidgets_CONFIG_EXECUTABLE AND NOT EXISTS "${wxWidgets_CONFIG_EXECUTABLE}")
             unset(wxWidgets_CONFIG_EXECUTABLE CACHE)
         endif ()
         if (NOT wxWidgets_CONFIG_EXECUTABLE AND NOT DEFINED ENV{WX_CONFIG})
@@ -205,7 +214,9 @@ if (SLIC3R_GUI)
         endif ()
 
         # Orca dependency wx is static; match wx-config selection to avoid empty --libs.
-        if (wxWidgets_CONFIG_EXECUTABLE)
+        if (FLATPAK)
+            set(wxWidgets_USE_STATIC OFF)
+        elseif (wxWidgets_CONFIG_EXECUTABLE)
             if (NOT DEFINED SNAPMAKER_ORCA_TOP_SOURCE_DIR)
                 get_filename_component(SNAPMAKER_ORCA_TOP_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
             endif ()
@@ -262,11 +273,12 @@ if (SLIC3R_GUI)
                 endif ()
             endforeach ()
         endforeach ()
-        if (DEFINED SNAPMAKER_ORCA_TOP_SOURCE_DIR AND EXISTS "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/lib")
-            list(APPEND CMAKE_LIBRARY_PATH "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/lib")
-        endif ()
-        if (DEFINED SNAPMAKER_ORCA_TOP_SOURCE_DIR AND EXISTS "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/lib64")
-            list(APPEND CMAKE_LIBRARY_PATH "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/lib64")
+        if (NOT FLATPAK AND DEFINED SNAPMAKER_ORCA_TOP_SOURCE_DIR)
+            foreach (_wx_sub lib lib64)
+                if (EXISTS "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/${_wx_sub}")
+                    list(APPEND CMAKE_LIBRARY_PATH "${SNAPMAKER_ORCA_TOP_SOURCE_DIR}/deps/build/destdir/usr/local/${_wx_sub}")
+                endif ()
+            endforeach ()
         endif ()
         # wx-config often emits -L/usr/lib/x86_64-linux-gnu; FindwxWidgets still uses find_library()
         # with short names — ensure typical distro multiarch dirs are on CMAKE_LIBRARY_PATH.

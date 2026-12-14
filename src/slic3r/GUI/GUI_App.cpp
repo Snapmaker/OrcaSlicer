@@ -2466,6 +2466,11 @@ public:
 
 bool GUI_App::OnInit()
 {
+#if defined(__linux__) && defined(__WXGTK__) && wxCHECK_VERSION(3, 3, 2) && defined(wxHAS_GLX) && defined(wxHAS_EGL)
+    // Select the backend used by bundled GLEW before wx probes any GL attributes.
+    wxGLCanvas::PreferGLX();
+#endif
+
     // Install the appearance seam before any widget is created.
     static GuiAppAppearance s_ui_appearance;
     Slic3r::GUI::set_ui_appearance(&s_ui_appearance);

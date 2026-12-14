@@ -5558,6 +5558,7 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
                 fileMd5    = defaultObj.value("file_md5", "");
                 fileSha256 = defaultObj.value("file_sha256", "");
                 version_info.url         = defaultObj.value("file_url", "");
+                version_info.portable_url = defaultObj.value("portable_url", "");
                 version_info.file_md5    = fileMd5;
                 version_info.file_sha256 = fileSha256;
                 version_info.file_size   = fileSize;
@@ -5787,10 +5788,11 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
             version_info.description = str_field(fullObj, "file_describe");
 
             if (platformType == "win") {
-                version_info.url         = str_field(defaultObj, "file_url");
-                version_info.file_md5    = str_field(defaultObj, "file_md5");
-                version_info.file_sha256 = str_field(defaultObj, "file_sha256");
-                version_info.file_size   = 0;
+                version_info.url          = str_field(defaultObj, "file_url");
+                version_info.portable_url = str_field(defaultObj, "portable_url");
+                version_info.file_md5     = str_field(defaultObj, "file_md5");
+                version_info.file_sha256  = str_field(defaultObj, "file_sha256");
+                version_info.file_size    = 0;
                 try {
                     if (defaultObj.contains("file_size") && defaultObj["file_size"].is_number_integer())
                         version_info.file_size = defaultObj["file_size"].get<int>();
@@ -5940,9 +5942,18 @@ bool GUI_App::start_windows_software_update(bool force_upgrade)
     }
 
     if (!is_windows_installed_build()) {
-        BOOST_LOG_TRIVIAL(info) << "windows soft update: portable build, opening browser url=" << url;
-        append_windows_update_log("main: portable build, opening browser url=" + url);
-        wxLaunchDefaultBrowser(from_u8(url));
+        // Portable (no Uninstall.exe beside the exe): open the zip URL in the browser.
+        // Prefer portable_url from version JSON; fall back to file_url until the server fills it.
+        const std::string browser_url = !version_info.portable_url.empty() ? version_info.portable_url : url;
+        if (browser_url.empty()) {
+            BOOST_LOG_TRIVIAL(error) << "windows soft update failed: portable build but no portable_url/file_url";
+            append_windows_update_log("main: failed: portable build missing download url");
+            MessageDialog(nullptr, _L("Download URL is missing."), _L("Software Update"), wxOK | wxICON_ERROR).ShowModal();
+            return false;
+        }
+        BOOST_LOG_TRIVIAL(info) << "windows soft update: portable build, opening browser url=" << browser_url;
+        append_windows_update_log("main: portable build, opening browser url=" + browser_url);
+        wxLaunchDefaultBrowser(from_u8(browser_url));
         return false;
     }
 

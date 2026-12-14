@@ -184,7 +184,8 @@ public:
     std::string version_str;
     std::string version_name;
     std::string description;
-    std::string url;
+    std::string url;           // Windows installer (file_url); used by installed soft-upgrade
+    std::string portable_url;  // Windows portable zip URL; browser download when no Uninstall.exe
     std::string file_md5;
     std::string file_sha256;
     int         file_size{0};

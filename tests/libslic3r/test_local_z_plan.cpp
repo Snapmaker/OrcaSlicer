@@ -7,6 +7,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/LocalZ/LocalZHeight.hpp"
 #include "libslic3r/LocalZ/LocalZPassOrder.hpp"
+#include "libslic3r/LocalZ/LocalZPlanner.hpp"
 #include "libslic3r/Slicing.hpp"
 
 #include <boost/filesystem.hpp>
@@ -639,6 +640,48 @@ TEST_CASE("A gradient keeps its own layer height when a separate patch ends", "[
             cursor = pass.top;
         }
         CHECK(cursor == Approx(1.1).margin(1e-5));
+    }
+}
+
+TEST_CASE("Local-Z island overlap agrees with polygon clipping at gaps and contacts", "[LocalZ][LocalZPlan][Gradient]")
+{
+    // Use scaled coordinates so a one-unit overlap exercises Clipper's rounding boundary.
+    const auto box = [](int x0, int y0, int x1, int y1) { return ExPolygon{Point(x0, y0), Point(x1, y0), Point(x1, y1), Point(x0, y1)}; };
+    const ExPolygon solid = box(0, 0, 1000, 1000);
+    ExPolygon       ring  = solid;
+    ring.holes.emplace_back(box(100, 100, 900, 900).contour);
+    ring.holes.back().reverse();
+    const ExPolygon concave{Point(0, 0), Point(1000, 0), Point(1000, 100), Point(100, 100), Point(100, 1000), Point(0, 1000)};
+
+    const auto check = [](const ExPolygons& masks, const ExPolygon& island) {
+        CHECK(local_z_island_overlaps(masks, island) == !intersection_ex(masks, island).empty());
+    };
+    check({}, solid);
+    check({solid}, ExPolygon{});
+    check({solid}, solid);
+    check({ring}, ring);
+    check({ring}, box(100, 100, 900, 900)); // Fills the hole, touching its boundary only.
+    check({box(200, 200, 800, 800)}, ring);
+    check({concave}, box(200, 200, 800, 800)); // Inside the bounding box but outside the material.
+    check({box(110, -100, 120, 1100)}, solid); // Crosses the island away from its center and corners.
+    check({box(-1500, 0, -1000, 500), solid}, box(300, 300, 500, 500));
+    for (int delta : {-1, 0, 1}) {
+        CAPTURE(delta);
+        const int edge = 1000 + delta;
+        check({solid}, box(edge, 0, 2000, 1000));
+        check({solid}, box(0, edge, 1000, 2000));
+        check({solid}, box(edge, edge, 2000, 2000));
+        check({ring}, box(100 + delta, 200, 800, 800));
+        check({box(-1500, 0, -1000, 500), concave}, box(100 + delta, 200, 800, 800));
+    }
+
+    // A hollow island moves across both arms of a concave patch.
+    for (int x = -1100; x <= 1100; x += 50) {
+        CAPTURE(x);
+        ExPolygon shifted = ring;
+        shifted.translate(x, -x / 2);
+        check({shifted}, concave);
+        check({concave}, shifted);
     }
 }
 

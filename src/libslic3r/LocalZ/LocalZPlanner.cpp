@@ -8,10 +8,12 @@
 #include "../Print.hpp"
 #include "../Slicing.hpp"
 #include "../Layer.hpp"
+#include "../BoundingBox.hpp"
 #include "../ClipperUtils.hpp"
 #include "../I18N.hpp"
 #include <boost/log/trivial.hpp>
 #include <tbb/parallel_for.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -1304,6 +1306,35 @@ struct LocalZIndependentRowFootprint
     const ExPolygons& open_masks() const { return closed.empty() ? masks : open; }
 };
 
+bool local_z_island_overlaps(const ExPolygons& masks, const ExPolygon& island)
+{
+    const Points& points = island.contour.points;
+    if (masks.empty() || points.size() < 3)
+        return false;
+
+    // A point strictly inside both regions proves an area overlap. Stay clear of edges and holes
+    // by two scaled units to leave room for Clipper's integer rounding.
+    const auto shared_interior = [&](const Point& p) {
+        const auto inside = [&](const ExPolygon& mask) { return mask.contains(p, false) && !mask.on_boundary(p, 2.); };
+        return inside(island) && std::any_of(masks.begin(), masks.end(), inside);
+    };
+
+    const BoundingBox bounds = get_extents(island);
+    const Point       center = lerp(bounds.min, bounds.max, 0.5);
+    if (shared_interior(center))
+        return true;
+
+    // The center may lie outside a curved or hollow patch. Sample near four contour vertices,
+    // moving a small fraction toward the center to avoid testing the boundary itself.
+    constexpr size_t samples = 4;
+    for (size_t i = 0; i < samples; ++i)
+        if (shared_interior(lerp(points[i * points.size() / samples], center, 1. / 16.)))
+            return true;
+
+    // Missed probes say nothing about thin overlaps, touching edges or a real gap.
+    return !intersection_ex(masks, island).empty();
+}
+
 static std::vector<LocalZIslandStart> local_z_island_starts(const LocalZIndependentRowFootprint& previous,
                                                             const ExPolygons&                    islands,
                                                             const Layer&                         layer,
@@ -1321,7 +1352,7 @@ static std::vector<LocalZIslandStart> local_z_island_starts(const LocalZIndepend
         if (pending != previous.starts.end())
             starts.push_back({island, pending->bottom});
         // A change of paint on existing material is handled by the colour-zone takeover logic below.
-        else if (lagging && intersection_ex(layer.lower_layer->lslices, island).empty())
+        else if (lagging && !local_z_island_overlaps(layer.lower_layer->lslices, island))
             starts.push_back({island, bottom});
     }
     return starts;
@@ -1904,7 +1935,7 @@ static void build_local_z_plan(PrintObject&                                print
                 return ending;
 
             for (const ExPolygon& island : here[c])
-                if (intersection_ex(above[c], island).empty()) {
+                if (!local_z_island_overlaps(above[c], island)) {
                     if (!by_island)
                         return ending;
                     ended.emplace_back(island);

@@ -1444,6 +1444,12 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Oc
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.multiline         = surface_fill.params.multiline;
+        // Orca: Match make_fills() by passing the sparse extrusion role when regenerating
+        // anchors. On this baseline FillPlanePath aligns by density, so the role does not
+        // change the anchor origin yet; keep the copy so anchors and printed infill share
+        // the same FillParams semantics, and so a future port of the upstream role-based
+        // alignment (align == erInternalInfill) works unchanged.
+        params.extrusion_role            = surface_fill.params.extrusion_role;
 
         for (ExPolygon &expoly : surface_fill.expolygons) {
             // Spacing is modified by the filler to indicate adjustments. Reset it for each expolygon.

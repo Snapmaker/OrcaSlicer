@@ -1418,6 +1418,11 @@ bool PrintObject::invalidate_state_by_config_options(
             // slicing from the wall filament, not during perimeter generation.
             if (opt_key == "wall_filament" && (had_local_z_plan || uses_local_z(old_config) || uses_local_z(new_config)))
                 steps.emplace_back(posSlice);
+            // MMU segmentation builds the painted zone assignment (self-extruder
+            // exemption) from this region's wall_filament, so force a reslice on
+            // painted objects, or stale zones double-print walls after a revert.
+            if (opt_key == "wall_filament" && this->is_mm_painted())
+                steps.emplace_back(posSlice);
         } else if (opt_key == "bridge_flow" || opt_key == "internal_bridge_flow") {
             if (m_config.support_top_z_distance > 0. || (has_support() && m_config.support_type == stNormalAuto)) {
                 // Zero-gap normal support also depends on bridge flow and height.

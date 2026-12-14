@@ -87,17 +87,23 @@ namespace Emboss
         }
 
         bool operator==(const FontFile &other) const {
-            if (data->size() != other.data->size())
+            if (infos.size() != other.infos.size())
                 return false;
-            //if(*data != *other.data) return false;
-            for (size_t i = 0; i < infos.size(); i++) 
+            // Compare the font bytes themselves, not just their size: a
+            // different font file can share size and metrics, and callers
+            // (the italic fallback in WxFontUtils) rely on this to skip
+            // only a truly identical font.
+            if (*data != *other.data)
+                return false;
+            for (size_t i = 0; i < infos.size(); i++)
                 if (infos[i].ascent != other.infos[i].ascent ||
                     // GH #1009: these were "==", so identical fonts were NEVER
                     // equal (equal descent/linegap made the condition true and
                     // returned false). The synthetic bold/skew fallback, which
                     // relies on detecting an identical font file, could never fire.
                     infos[i].descent != other.infos[i].descent ||
-                    infos[i].linegap != other.infos[i].linegap)
+                    infos[i].linegap != other.infos[i].linegap ||
+                    infos[i].unit_per_em != other.infos[i].unit_per_em)
                     return false;
             return true;
         }

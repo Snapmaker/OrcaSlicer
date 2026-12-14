@@ -5918,6 +5918,7 @@ void GUI_App::query_gateway_current_device()
                                        return;
                                    }
                                    if (!current_device->connected || current_device->serial_number.empty()) {
+                                       BOOST_LOG_TRIVIAL(info) << "[gateway][device-status] no connected device";
                                        clear_gateway_device();
                                        auto_connect_last_gateway_device();
                                        return;
@@ -5964,9 +5965,11 @@ void GUI_App::auto_connect_last_gateway_device()
 {
     if (!m_gateway_service || m_is_closing || m_gateway_auto_connect_attempted)
         return;
-    if (app_config == nullptr || !app_config->get_bool(GATEWAY_AUTO_CONNECT_KEY))
-        return;
     m_gateway_auto_connect_attempted = true;
+    if (app_config == nullptr || !app_config->get_bool(GATEWAY_AUTO_CONNECT_KEY)) {
+        BOOST_LOG_TRIVIAL(info) << "[gateway][auto-connect] skipped: turned off in Preferences";
+        return;
+    }
 
     m_gateway_service->request("query.device.list", nlohmann::json::object(), [this](Gateway::GatewayError error, const nlohmann::json& result) {
         if (m_is_closing || !m_gateway_service || gateway_device_connected())

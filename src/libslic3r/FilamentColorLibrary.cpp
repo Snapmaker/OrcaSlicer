@@ -659,7 +659,8 @@ bool FilamentColorLibrary::LoadIndex()
             // update can assign or move one without a new build. An id this build does
             // not know is kept as is: the predictor then treats the material as
             // uncalibrated instead of guessing a record from its color.
-            colorItem.fullSpectrumMaterialId = TrimCopy(JsonString(colorJson, "full_spectrum_material_id"));
+            const auto materialId            = TrimCopy(JsonString(colorJson, "full_spectrum_material_id"));
+            colorItem.fullSpectrumMaterialId = full_spectrum_ks_canonical_material_id(materialId);
             if (!colorItem.fullSpectrumMaterialId.empty() &&
                 !full_spectrum_ks_profile_has_material(colorItem.fullSpectrumMaterialId))
                 BOOST_LOG_TRIVIAL(warning) << "Official filament color " << colorItem.sku

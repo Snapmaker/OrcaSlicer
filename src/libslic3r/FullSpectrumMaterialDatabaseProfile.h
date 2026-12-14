@@ -27,10 +27,10 @@ static constexpr std::array<int, SPECTRUM_SIZE> WAVELENGTH_NM = {{
 }};
 
 static constexpr std::array<const char*, MATERIAL_COUNT> MATERIAL_ID = {{
-    "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_1__td_6.4",
-    "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_2__td_5",
-    "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_3__td_9.7",
-    "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_4__td_6.8",
+    "cmyg:cyan",
+    "cmyg:magenta",
+    "cmyg:yellow",
+    "cmyg:gray",
     "panchromasnapseed_w6_1_c5_8_m5_2_y4_5_sc46_lh0p08_sd10_00a0cc_c34c7e_ffb717_e4e5e1_20260625_164811_523__slot_1__td_5.8",
     "panchromasnapseed_w6_1_c5_8_m5_2_y4_5_sc46_lh0p08_sd10_00a0cc_c34c7e_ffb717_e4e5e1_20260625_164811_523__slot_2__td_5.2",
     "panchromasnapseed_w6_1_c5_8_m5_2_y4_5_sc46_lh0p08_sd10_00a0cc_c34c7e_ffb717_e4e5e1_20260625_164811_523__slot_3__td_4.5",
@@ -43,10 +43,10 @@ static constexpr std::array<const char*, MATERIAL_COUNT> MATERIAL_ID = {{
     "jayoredflashbluesnapwhitepanyellow_sc121_lh0p08_sd10p7_b93c41_0050a3_e9bf00_e3e4e0_20260701_202638_026__slot_1__td_4.8",
     "jayoredflashbluesnapwhitepanyellow_sc121_lh0p08_sd10p7_b93c41_0050a3_e9bf00_e3e4e0_20260701_202638_026__slot_3__td_9.7",
     "jayoredflashbluesnapwhitepanyellow_sc121_lh0p08_sd10p7_b93c41_0050a3_e9bf00_e3e4e0_20260701_202638_026__slot_4__td_6.1",
-    "cymw_v3_20261021_lh0p2_sce_black__slot_1__td_7.8",
-    "cymw_v3_20261021_lh0p2_sce_black__slot_2__td_7.1",
-    "cymw_v3_20261021_lh0p2_sce_black__slot_3__td_13.3",
-    "cymw_v3_20261021_lh0p2_sce_black__slot_4__td_9.3"
+    "cmyw:magenta",
+    "cmyw:cyan",
+    "cmyw:yellow",
+    "cmyw:white"
 }};
 
 static constexpr std::array<double, MATERIAL_COUNT> MATERIAL_TD_MM = {{

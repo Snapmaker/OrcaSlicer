@@ -245,6 +245,34 @@ TEST_CASE("KM/K-S profile groups the records that were measured together", "[Mix
     CHECK_FALSE(full_spectrum_ks_profile_material_group(""));
 }
 
+TEST_CASE("Short Full Spectrum IDs preserve the original records and SKU aliases", "[MixedFilament][FullSpectrumKS][Identity]")
+{
+    const std::string cmyg_prefix = "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266";
+    const std::pair<std::string, std::string> aliases[] = {
+        {CYAN_MATERIAL_ID, "cmyg:cyan"},
+        {MAGENTA_MATERIAL_ID, "cmyg:magenta"},
+        {cmyg_prefix + "__slot_3__td_9.7", "cmyg:yellow"},
+        {cmyg_prefix + "__slot_4__td_6.8", "cmyg:gray"},
+        {CYMW_V3_MATERIAL_IDS[0], "cmyw:magenta"},
+        {CYMW_V3_MATERIAL_IDS[1], "cmyw:cyan"},
+        {CYMW_V3_MATERIAL_IDS[2], "cmyw:yellow"},
+        {CYMW_V3_MATERIAL_IDS[3], "cmyw:white"},
+        {"snapmaker:34267", "cmyg:cyan"},
+        {"snapmaker:34268", "cmyg:magenta"},
+        {"snapmaker:34269", "cmyg:yellow"},
+        {"snapmaker:34265", "cmyg:gray"},
+    };
+    for (const auto& [legacy, canonical] : aliases) {
+        CAPTURE(legacy, canonical);
+        CHECK(full_spectrum_ks_canonical_material_id(legacy) == canonical);
+        CHECK(full_spectrum_ks_canonical_material_id(canonical) == canonical);
+        REQUIRE(full_spectrum_ks_profile_has_material(canonical));
+        CHECK(full_spectrum_ks_profile_material_group(legacy) == full_spectrum_ks_profile_material_group(canonical));
+    }
+    CHECK_FALSE(full_spectrum_ks_profile_has_material("cmyw:gray"));
+    CHECK_FALSE(full_spectrum_ks_profile_has_material("cmyg:white"));
+}
+
 TEST_CASE("CYMW V3 calibration retains all 35 validated mixture predictions", "[MixedFilament][Color][FullSpectrumKS][CYMW]")
 {
     // Pinned from the independently run progressive benchmark before promoting
@@ -274,6 +302,9 @@ TEST_CASE("CYMW V3 calibration retains all 35 validated mixture predictions", "[
         }
         CHECK(full_spectrum_ks_blend_color_multi(identified) == expected);
         std::reverse(identified.begin(), identified.end());
+        CHECK(full_spectrum_ks_blend_color_multi(identified) == expected);
+        for (auto& input : identified)
+            input.material_id = std::string(full_spectrum_ks_canonical_material_id(*input.material_id));
         CHECK(full_spectrum_ks_blend_color_multi(identified) == expected);
         for (auto& input : inferred)
             input.td_mm.reset();

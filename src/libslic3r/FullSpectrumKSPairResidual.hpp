@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,9 @@ std::optional<std::string> full_spectrum_ks_blend_color(const std::string       
                                                         const std::optional<double> &td_b_mm);
 
 bool full_spectrum_ks_profile_matches_color(const std::string &hex);
+
+// Map legacy IDs to the same calibration record. Other IDs pass through as a view of the input.
+std::string_view full_spectrum_ks_canonical_material_id(std::string_view id);
 
 // True when the embedded database has a record for this material id.
 bool full_spectrum_ks_profile_has_material(const std::string &material_id);

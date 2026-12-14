@@ -2,6 +2,7 @@
 
 #include "PresetBundle.hpp"
 #include "FilamentColorLibrary.hpp"
+#include "FullSpectrumKSPairResidual.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
@@ -3933,7 +3934,7 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                     // Drop only the calibration supplied by the previous catalog swatch.
                     if (physical_tds[i] == source.library_td)
                         physical_tds[i] = 0.0;
-                    if (physical_material_ids[i] == source.library_material_id)
+                    if (full_spectrum_ks_canonical_material_id(physical_material_ids[i]) == source.library_material_id)
                         physical_material_ids[i].clear();
                 }
                 source        = {};

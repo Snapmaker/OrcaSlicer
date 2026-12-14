@@ -6670,8 +6670,6 @@ namespace {
 // One family holding the CMYG and the CMYW bundle: each has a cyan, a magenta and a yellow.
 static std::vector<FilamentColorInfo> two_bundle_library(bool with_white)
 {
-    const std::string cmyg = "panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_";
-    const std::string cmyw = "cymw_v3_20261021_lh0p2_sce_black__slot_";
     const auto bundle_item = [](const std::string &hex, const std::string &en_name, const std::string &material_id) {
         FilamentColorItem item = palette_item(hex, en_name, en_name);
         item.fullSpectrumMaterialId = material_id;
@@ -6679,16 +6677,16 @@ static std::vector<FilamentColorInfo> two_bundle_library(bool with_white)
     };
 
     std::vector<FilamentColorItem> colors = {
-        bundle_item("#008BB3", "Semi-Translucent Cyan", cmyg + "1__td_6.4"),
-        bundle_item("#AD4A76", "Semi-Translucent Magenta", cmyg + "2__td_5"),
-        bundle_item("#EBBE00", "Semi-Translucent Yellow", cmyg + "3__td_9.7"),
-        bundle_item("#7B7F80", "Semi-Translucent Gray", cmyg + "4__td_6.8"),
-        bundle_item("#008FC0", "Semi-Translucent Cyan", cmyw + "2__td_7.1"),
-        bundle_item("#DA548F", "Semi-Translucent Magenta", cmyw + "1__td_7.8"),
-        bundle_item("#D9B500", "Semi-Translucent Yellow", cmyw + "3__td_13.3"),
+        bundle_item("#008BB3", "Semi-Translucent Cyan", "cmyg:cyan"),
+        bundle_item("#AD4A76", "Semi-Translucent Magenta", "cmyg:magenta"),
+        bundle_item("#EBBE00", "Semi-Translucent Yellow", "cmyg:yellow"),
+        bundle_item("#7B7F80", "Semi-Translucent Gray", "cmyg:gray"),
+        bundle_item("#008FC0", "Semi-Translucent Cyan", "cmyw:cyan"),
+        bundle_item("#DA548F", "Semi-Translucent Magenta", "cmyw:magenta"),
+        bundle_item("#D9B500", "Semi-Translucent Yellow", "cmyw:yellow"),
     };
     if (with_white)
-        colors.push_back(bundle_item("#E2E5E0", "Semi-Translucent White", cmyw + "4__td_9.3"));
+        colors.push_back(bundle_item("#E2E5E0", "Semi-Translucent White", "cmyw:white"));
     return {palette_family("Snapmaker PLA Full Spectrum @U1", "PLA Full Spectrum", std::move(colors))};
 }
 
@@ -6710,7 +6708,7 @@ TEST_CASE("Full Spectrum palette default selections stay inside the bundle that 
     const auto palette = BuildFullSpectrumPalette(two_bundle_library(true));
     REQUIRE(palette.size() == 8);
     CHECK(palette[0].hex == "#008BB3");
-    CHECK(palette[0].material_id.find("panchroma_") == 0);
+    CHECK(palette[0].material_id == "cmyg:cyan");
 
     CHECK(default_selection_colors(two_bundle_library(true)) ==
           std::vector<std::string>{"#008FC0", "#DA548F", "#D9B500", "#E2E5E0"});

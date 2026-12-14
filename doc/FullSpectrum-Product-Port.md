@@ -46,16 +46,18 @@ The Full Spectrum picker shows **Official Filaments** with gray (34265), white (
 
 Pending product approval, `filaments_colours.json` sets `"visible": false` on those three CMYG colors (34262–34264) and on both bundles. This hides the **Calibrated Colors** section. Removing the five flags restores both rows and all eight choices. The table includes the hidden records.
 
-| Bundle | Material | SKU | TD | Swatch | Calibration record |
-| --- | --- | --- | --- | --- | --- |
-| White (CMYW) | Cyan | 34267 | 7.1 mm | `#008FC0` | CYMW V3, slot 2 |
-| White (CMYW) | Magenta | 34268 | 7.8 mm | `#DA548F` | CYMW V3, slot 1 |
-| White (CMYW) | Yellow | 34269 | 13.3 mm | `#D9B500` | CYMW V3, slot 3 |
-| White (CMYW) | White | 34266 | 9.3 mm | `#E2E5E0` | CYMW V3, slot 4 |
-| Grey (CMYG) | Cyan | 34262 | 6.4 mm | `#008BB3` | Panchroma CMYG, slot 1 |
-| Grey (CMYG) | Magenta | 34263 | 5.0 mm | `#AD4A76` | Panchroma CMYG, slot 2 |
-| Grey (CMYG) | Yellow | 34264 | 9.7 mm | `#EBBE00` | Panchroma CMYG, slot 3 |
-| Grey (CMYG) | Gray | 34265 | 7.65 mm | `#7B7F80` | Panchroma CMYG, slot 4 |
+| Bundle | Material | SKU | TD | Swatch | Material ID | Calibration record |
+| --- | --- | --- | --- | --- | --- | --- |
+| White (CMYW) | Cyan | 34267 | 7.1 mm | `#008FC0` | `cmyw:cyan` | CYMW V3, slot 2 |
+| White (CMYW) | Magenta | 34268 | 7.8 mm | `#DA548F` | `cmyw:magenta` | CYMW V3, slot 1 |
+| White (CMYW) | Yellow | 34269 | 13.3 mm | `#D9B500` | `cmyw:yellow` | CYMW V3, slot 3 |
+| White (CMYW) | White | 34266 | 9.3 mm | `#E2E5E0` | `cmyw:white` | CYMW V3, slot 4 |
+| Grey (CMYG) | Cyan | 34262 | 6.4 mm | `#008BB3` | `cmyg:cyan` | Panchroma CMYG, slot 1 |
+| Grey (CMYG) | Magenta | 34263 | 5.0 mm | `#AD4A76` | `cmyg:magenta` | Panchroma CMYG, slot 2 |
+| Grey (CMYG) | Yellow | 34264 | 9.7 mm | `#EBBE00` | `cmyg:yellow` | Panchroma CMYG, slot 3 |
+| Grey (CMYG) | Gray | 34265 | 7.65 mm | `#7B7F80` | `cmyg:gray` | Panchroma CMYG, slot 4 |
+
+Use lowercase `family:color` IDs for these records. Each ID identifies one calibration, independently of the SKU, swatch, TD and measurement filename. Give a new calibration a distinct ID so saved projects keep their original predictions. Older catalogs and projects can still use the filename-based IDs. Deploy the slicer with short-ID support before distributing the updated catalog to clients.
 
 Each bundle has its own cyan, magenta and yellow, under the same color names. A project slot is told apart by its swatch, so each swatch belongs to one SKU. The TDs are the measured values of the records, except gray, which is set to 7.65 mm against a measured 6.8 mm. The recommended color match starts from the bundle that has all four of cyan, magenta, yellow and white, so its defaults are the white bundle and never a mix of the two.
 

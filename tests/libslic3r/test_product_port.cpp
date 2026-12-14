@@ -424,7 +424,7 @@ TEST_CASE("Product color library offers five official Full Spectrum colors and r
     const auto cyan = sku_color("34267");
     REQUIRE(cyan != filament.colors.end());
     REQUIRE(cyan->tdValue > 0.);
-    REQUIRE_FALSE(cyan->fullSpectrumMaterialId.empty());
+    REQUIRE(cyan->fullSpectrumMaterialId == "cmyw:cyan");
     PresetBundle presets;
     auto         preset = presets.filaments.default_preset().config;
     presets.filaments.load_preset("", filament.filamentName, preset, false);
@@ -510,8 +510,8 @@ TEST_CASE("Product color library takes calibration identity, TD, swatches and bu
         }
     } temporary;
 
-    const std::string record = "cymw_v3_20261021_lh0p2_sce_black__slot_4__td_9.3";
-    REQUIRE(full_spectrum_ks_profile_has_material(record));
+    const std::string legacy_id = "cymw_v3_20261021_lh0p2_sce_black__slot_4__td_9.3";
+    REQUIRE(full_spectrum_ks_profile_has_material(legacy_id));
 
     // The first color reuses a filament id and SKU that the loader used to special-case.
     const auto directory = temporary.root / "profiles" / "Snapmaker" / "filament";
@@ -526,7 +526,7 @@ TEST_CASE("Product color library takes calibration identity, TD, swatches and bu
                 << R"( "filament_color": [)"
                 << R"({"sku": "34267", "TD": 1.25, "filament_color": ["#123456"]},)"
                 << R"({"sku": "calibrated", "TD": 3.5, "filament_color": ["#abcdef"],)"
-                << R"( "legacy_filament_color": ["#fedcba", "not a color"], "full_spectrum_material_id": ")" << record << R"("},)"
+                << R"( "legacy_filament_color": ["#fedcba", "not a color"], "full_spectrum_material_id": ")" << legacy_id << R"("},)"
                 << R"({"sku": "newer", "TD": 4.5, "filament_color": ["#0A0B0C"], "full_spectrum_material_id": "newer:record"})"
                 << "]}]}";
     }
@@ -547,7 +547,7 @@ TEST_CASE("Product color library takes calibration identity, TD, swatches and bu
     const auto& calibrated = filament.colors[1];
     CHECK_THAT(calibrated.tdValue, WithinAbs(3.5, 1e-9));
     CHECK(calibrated.colorData.PrimaryColor() == "#ABCDEF");
-    CHECK(calibrated.fullSpectrumMaterialId == record);
+    CHECK(calibrated.fullSpectrumMaterialId == "cmyw:white");
     CHECK(calibrated.legacyPrimaryColors == std::vector<std::string>{"#FEDCBA"});
 
     // A record this build lacks stays on the color, so it is not predicted from another record.
@@ -578,7 +578,7 @@ TEST_CASE("Product color library takes calibration identity, TD, swatches and bu
     presets.update_multi_material_filament_presets();
     CHECK(config.option<ConfigOptionStrings>("filament_colour")->values.front() == "#ABCDEF");
     CHECK_THAT(config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front(), WithinAbs(3.5, 1e-9));
-    CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == record);
+    CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == "cmyw:white");
 }
 
 TEST_CASE("Product painting projection tools select only their screen regions", "[ProductPort][TriangleSelector]")

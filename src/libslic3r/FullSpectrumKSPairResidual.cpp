@@ -94,23 +94,14 @@ static bool is_generic_ui_color(const std::string &normalized)
     }) != generic_colors.end();
 }
 
-static std::optional<size_t> material_index_for_id(const std::optional<std::string> &material_id)
+static std::optional<size_t> material_index_for_id(std::string_view id)
 {
-    if (!material_id || material_id->empty())
+    if (id.empty())
         return std::nullopt;
 
-    // Aliases stored in projects saved before filaments_colours.json named the
-    // calibration record of each SKU. The catalog now carries MATERIAL_IDs;
-    // these only keep such projects readable.
-    static constexpr std::array<const char *, 4> bundle_ids {{
-        "snapmaker:34267", "snapmaker:34268", "snapmaker:34269", "snapmaker:34265"
-    }};
-    for (size_t material = 0; material < bundle_ids.size(); ++material) {
-        if (*material_id == bundle_ids[material])
-            return material;
-    }
+    id = full_spectrum_ks_canonical_material_id(id);
     for (size_t material = 0; material < MaterialDatabaseData::MATERIAL_COUNT; ++material) {
-        if (*material_id == MaterialDatabaseData::MATERIAL_ID[material])
+        if (id == MaterialDatabaseData::MATERIAL_ID[material])
             return material;
     }
     return std::nullopt;
@@ -127,7 +118,7 @@ static std::optional<size_t> material_index_for_color(const std::string &hex,
     if (material_id && !material_id->empty()) {
         // A supplied ID is an explicit identity contract. Unknown/stale IDs
         // must fail closed instead of silently regaining a color-only match.
-        return material_index_for_id(material_id);
+        return material_index_for_id(*material_id);
     }
 
     const bool valid_td = td_mm && std::isfinite(*td_mm) && *td_mm > EPSILON;
@@ -530,6 +521,31 @@ bool full_spectrum_ks_inputs_are_calibrated(const std::vector<FullSpectrumKSPair
 bool full_spectrum_ks_profile_matches_color(const std::string &hex)
 {
     return material_index_for_color(hex).has_value();
+}
+
+std::string_view full_spectrum_ks_canonical_material_id(std::string_view id)
+{
+    // Older projects used SKU aliases for the original CMYG records. Their meaning
+    // stays fixed even when a catalog assigns those SKUs to a different bundle.
+    static constexpr std::pair<std::string_view, std::string_view> aliases[] = {
+        {"snapmaker:34267", "cmyg:cyan"},
+        {"snapmaker:34268", "cmyg:magenta"},
+        {"snapmaker:34269", "cmyg:yellow"},
+        {"snapmaker:34265", "cmyg:gray"},
+        // Calibration filenames used by earlier catalogs and texture imports.
+        {"panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_1__td_6.4", "cmyg:cyan"},
+        {"panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_2__td_5", "cmyg:magenta"},
+        {"panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_3__td_9.7", "cmyg:yellow"},
+        {"panchroma_g6_8y9_7m5_0c6_4_sc185_lh0p08_sd10p8_008bb3_ad4a76_ebbe00_7b7f80_20260612_192835_266__slot_4__td_6.8", "cmyg:gray"},
+        {"cymw_v3_20261021_lh0p2_sce_black__slot_4__td_9.3", "cmyw:white"},
+        {"cymw_v3_20261021_lh0p2_sce_black__slot_2__td_7.1", "cmyw:cyan"},
+        {"cymw_v3_20261021_lh0p2_sce_black__slot_1__td_7.8", "cmyw:magenta"},
+        {"cymw_v3_20261021_lh0p2_sce_black__slot_3__td_13.3", "cmyw:yellow"},
+    };
+    for (const auto& [legacy, canonical] : aliases)
+        if (id == legacy)
+            return canonical;
+    return id;
 }
 
 bool full_spectrum_ks_profile_has_material(const std::string &material_id)

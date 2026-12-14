@@ -1281,6 +1281,13 @@ static std::vector<LocalZRow> prepare_local_z_rows(const Print& print, const Loc
     return rows;
 }
 
+// The bottom of the next pass on an island above a gap, until it joins the row's cadence.
+struct LocalZIslandStart
+{
+    ExPolygon mask;
+    double    bottom;
+};
+
 // What one independent Local-Z row printed on a layer, for the rows that take its place on the next layer.
 struct LocalZIndependentRowFootprint
 {
@@ -1292,9 +1299,33 @@ struct LocalZIndependentRowFootprint
     ExPolygons closed;
     // The other islands, if some are closed.
     ExPolygons open;
+    std::vector<LocalZIslandStart> starts;
 
     const ExPolygons& open_masks() const { return closed.empty() ? masks : open; }
 };
+
+static std::vector<LocalZIslandStart> local_z_island_starts(const LocalZIndependentRowFootprint& previous,
+                                                            const ExPolygons&                    islands,
+                                                            const Layer&                         layer,
+                                                            const double                         row_cursor)
+{
+    std::vector<LocalZIslandStart> starts;
+    const double                   bottom  = layer.print_z - layer.height;
+    const bool                     lagging = row_cursor < bottom - EPSILON;
+    if (!layer.lower_layer || (previous.starts.empty() && (!lagging || islands == previous.masks)))
+        return starts;
+
+    for (const ExPolygon& island : islands) {
+        const auto pending = std::find_if(previous.starts.begin(), previous.starts.end(),
+                                          [&](const LocalZIslandStart& start) { return !intersection_ex(start.mask, island).empty(); });
+        if (pending != previous.starts.end())
+            starts.push_back({island, pending->bottom});
+        // A change of paint on existing material is handled by the colour-zone takeover logic below.
+        else if (lagging && intersection_ex(layer.lower_layer->lslices, island).empty())
+            starts.push_back({island, bottom});
+    }
+    return starts;
+}
 
 // Independent Local-Z rows each advance their own Z cursor, which may lag below the bottom of the current layer.
 // This is the area such a row covers on the current layer and did not own on the previous one, where it belonged to
@@ -2081,6 +2112,8 @@ static void build_local_z_plan(PrintObject&                                print
                 row_resume_z[row_idx] = state.z_cursor;
                 row_lag[row_idx]      = std::max(0., interval.z_lo - state.z_cursor);
 
+                auto starts = local_z_island_starts(previous_row_footprints[row_idx], row_state_masks[row_idx], layer, state.z_cursor);
+
                 // The islands that end on this layer while the row continues on others are closed at the top of
                 // this layer. The others keep the cadence.
                 ExPolygons closing_masks, open_masks;
@@ -2123,6 +2156,54 @@ static void build_local_z_plan(PrintObject&                                print
                     return independent_plans.size() - 1;
                 };
 
+                // A short first pass combined with the next one can exceed the nozzle maximum.
+                // Emit each part on the nominal layer that contains its top.
+                auto append_island_start = [&](const RowPass& pass, double bottom, const ExPolygons& masks) {
+                    std::vector<LocalZIndependentDirectPass> parts;
+                    append_local_z_independent_component_height(parts, pass.extruder_id, pass.z_hi - bottom, print_cfg);
+                    for (const auto& part : parts) {
+                        if (bottom + part.height > interval.z_hi + EPSILON)
+                            break;
+                        if (part.height < nozzle_min_layer_heights[part.extruder_id - 1] - EPSILON)
+                            height_limits_violated = true;
+                        bottom += part.height;
+                        append_independent_pass({bottom, part.height, part.extruder_id}, masks);
+                    }
+                    return bottom;
+                };
+
+                // Start disconnected islands at their own bottom, then join the row at a common pass top.
+                // If only a sliver fits, carry its height into the next pass on that island alone.
+                auto append_row_pass = [&](const RowPass& pass, const ExPolygons& masks) {
+                    if (starts.empty())
+                        return append_independent_pass(pass, masks);
+
+                    ExPolygons                   continuing;
+                    std::map<double, ExPolygons> first_passes;
+                    const double                 minimum = nozzle_min_layer_heights[pass.extruder_id - 1];
+                    for (const ExPolygon& island : masks) {
+                        const auto it = std::find_if(starts.begin(), starts.end(),
+                                                     [&](const LocalZIslandStart& start) { return start.mask == island; });
+                        if (it == starts.end()) {
+                            continuing.emplace_back(island);
+                            continue;
+                        }
+                        const double height = pass.z_hi - it->bottom;
+                        if (height < minimum - EPSILON) {
+                            const bool ends = pass.z_hi >= state.z_end - EPSILON ||
+                                              (pass.z_hi >= interval.z_hi - EPSILON &&
+                                               std::find(closing_masks.begin(), closing_masks.end(), island) != closing_masks.end());
+                            if (!ends)
+                                continue;
+                        }
+                        first_passes[it->bottom].emplace_back(std::move(it->mask));
+                        starts.erase(it);
+                    }
+                    for (const auto& [bottom, first_masks] : first_passes)
+                        append_island_start(pass, bottom, first_masks);
+                    return append_independent_pass(pass, continuing);
+                };
+
                 auto current_cadence_pass = [&](IndependentCadenceState& stack) -> const LocalZIndependentDirectPass* {
                     if (!gradient_row)
                         return direct_cadence.empty() ? nullptr : &direct_cadence[stack.cadence_index % direct_cadence.size()];
@@ -2149,7 +2230,7 @@ static void build_local_z_plan(PrintObject&                                print
                     return stack.gradient_cadence.empty() ? nullptr : &stack.gradient_cadence.front();
                 };
 
-                auto plan_passes = [&](IndependentCadenceState& stack, std::vector<RowPass>& passes) {
+                auto plan_passes = [&](IndependentCadenceState& stack, std::vector<RowPass>& passes) -> std::optional<RowPass> {
                     while (stack.z_cursor < interval.z_hi - EPSILON) {
                         const LocalZIndependentDirectPass* cadence_pass = current_cadence_pass(stack);
                         if (cadence_pass == nullptr)
@@ -2184,7 +2265,7 @@ static void build_local_z_plan(PrintObject&                                print
                         }
                         const double next_z = stack.z_cursor + height;
                         if (next_z > interval.z_hi + EPSILON)
-                            break;
+                            return RowPass{next_z, height, cadence_pass->extruder_id};
 
                         passes.push_back({std::min(next_z, interval.z_hi), height, cadence_pass->extruder_id});
                         stack.z_cursor      = next_z;
@@ -2194,6 +2275,7 @@ static void build_local_z_plan(PrintObject&                                print
                         else
                             ++stack.cadence_index;
                     }
+                    return std::nullopt;
                 };
 
                 // Finish disappearing islands at this layer top using their own copy of the pending cycle.
@@ -2203,7 +2285,7 @@ static void build_local_z_plan(PrintObject&                                print
                     closing.z_end                   = interval.z_hi;
                     plan_passes(closing, closing_passes);
                 }
-                plan_passes(state, row_passes);
+                const auto next_pass = plan_passes(state, row_passes);
 
                 // Passes that both stacks have in common are printed over all islands at once.
                 size_t shared = row_passes.size();
@@ -2216,7 +2298,7 @@ static void build_local_z_plan(PrintObject&                                print
                         ++shared;
                 }
                 for (size_t i = 0; i < shared; ++i) {
-                    const size_t plan_idx = append_independent_pass(row_passes[i], row_state_masks[row_idx]);
+                    const size_t plan_idx = append_row_pass(row_passes[i], row_state_masks[row_idx]);
                     if (row_first_plan[row_idx] == size_t(-1))
                         row_first_plan[row_idx] = plan_idx;
                 }
@@ -2229,7 +2311,7 @@ static void build_local_z_plan(PrintObject&                                print
                 std::stable_sort(own_passes.begin(), own_passes.end(),
                                  [](const auto& lhs, const auto& rhs) { return lhs.first.z_hi < rhs.first.z_hi; });
                 for (const auto& [pass, closes] : own_passes) {
-                    const size_t plan_idx = append_independent_pass(pass, closes ? closing_masks : open_masks);
+                    const size_t plan_idx = append_row_pass(pass, closes ? closing_masks : open_masks);
                     // With no pass in common, each stack starts with a pass of its own where the row resumed.
                     if (closes && shared > 0)
                         continue;
@@ -2238,11 +2320,17 @@ static void build_local_z_plan(PrintObject&                                print
                         first = plan_idx;
                 }
 
+                // The row is still waiting, but the first part of a split start may already be due.
+                if (next_pass)
+                    for (LocalZIslandStart& start : starts)
+                        if (next_pass->z_hi - start.bottom > nozzle_max_layer_heights[next_pass->extruder_id - 1] + EPSILON)
+                            start.bottom = append_island_start(*next_pass, start.bottom, ExPolygons{start.mask});
+
                 if (interval.z_hi >= state.z_end - EPSILON)
                     state.active = false;
 
                 row_footprints[row_idx] = {std::move(row_state_masks[row_idx]), state.z_cursor, std::move(closing_masks),
-                                           std::move(open_masks)};
+                                           std::move(open_masks), std::move(starts)};
             }
 
             // A row that resumes below this layer's bottom would be printed into whatever it covers now and did not

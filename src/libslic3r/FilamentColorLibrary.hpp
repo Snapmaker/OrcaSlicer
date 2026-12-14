@@ -64,6 +64,9 @@ struct FilamentColorInfo
     std::string type;
     std::vector<FilamentColorItem> colors;
     std::vector<FilamentColorBundle> bundles; // "bundles": a color is in at most one
+    std::vector<FilamentColorItem>   hiddenColors; // Available to saved projects, excluded from pickers and recommendations.
+
+    const FilamentColorItem* FindProjectColor(const std::string& normalizedHex) const;
 };
 
 // Number of color slots in the recommended-mode (Full Spectrum) palette card —

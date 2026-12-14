@@ -42,7 +42,11 @@ The port does not add component bias, image mapping, perimeter modulation, the s
 | Interior solid-color width | 3% per color for new gradients; edited in the gradient selector |
 | Surface-only painting / extra painted walls | Off / 0 |
 
-| Bundle | Material | SKU | TD | Picker color | Calibration record |
+The Full Spectrum picker shows **Official Filaments** with gray (34265), white (34266), cyan (34267), magenta (34268) and yellow (34269). The recommended palette offers the same five colors. The CMYG cyan, magenta and yellow remain available for matching saved projects.
+
+Pending product approval, `filaments_colours.json` sets `"visible": false` on those three CMYG colors (34262–34264) and on both bundles. This hides the **Calibrated Colors** section. Removing the five flags restores both rows and all eight choices. The table includes the hidden records.
+
+| Bundle | Material | SKU | TD | Swatch | Calibration record |
 | --- | --- | --- | --- | --- | --- |
 | White (CMYW) | Cyan | 34267 | 7.1 mm | `#008FC0` | CYMW V3, slot 2 |
 | White (CMYW) | Magenta | 34268 | 7.8 mm | `#DA548F` | CYMW V3, slot 1 |
@@ -62,7 +66,7 @@ This mapping is data in `filaments_colours.json`, not code. Each color of a fila
 - `legacy_filament_color`: swatches it had in earlier catalogs, still recognized when a saved project uses one;
 - `full_spectrum_material_id`: the `MATERIAL_ID` of the record it uses in the embedded calibration database.
 
-The filament itself can list `bundles`, each with a `bundle_name` per language and its `skus` in display order. The color picker shows a bundle's calibrated colors in a row under the bundle's name, in place of the grid of official colors, and names a selected color with its bundle. The bundle names are English only for now, as they were in the picker.
+The filament can list `bundles`, each with a localized `bundle_name` and `skus` in display order. Both colors and bundles default to visible. Hiding a bundle leaves its visible colors in the official grid. Hiding a color keeps its calibration and earlier swatches available to saved projects. Setting `enabled` to false on a color disables loading it entirely.
 
 A profile update can change any of these without a new build. The spectra and residuals themselves remain compiled in, so a newly measured material still needs one. An id the build does not know leaves that color uncalibrated; it is not matched to another record by color.
 

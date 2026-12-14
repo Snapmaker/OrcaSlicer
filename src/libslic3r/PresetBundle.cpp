@@ -3944,22 +3944,16 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                         physical_tds[i] = td->values.front();
                     FilamentColorInfo library_filament;
                     if (FilamentColorLibrary::Instance().FindFilamentByName(selected_filament_name, library_filament)) {
-                        for (const auto& item : library_filament.colors) {
-                            if (item.colorData.colors.size() == 1 &&
-                                (item.colorData.PrimaryColor() == selected_color ||
-                                 std::find(item.legacyPrimaryColors.begin(), item.legacyPrimaryColors.end(), selected_color) !=
-                                     item.legacyPrimaryColors.end())) {
-                                if (!item.fullSpectrumMaterialId.empty())
-                                    color_opt->values[i] = item.colorData.PrimaryColor();
-                                source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);
-                                source.library_material_id = item.fullSpectrumMaterialId;
-                                source.library_td          = item.tdValue;
-                                if (std::isfinite(item.tdValue) && item.tdValue > 0.)
-                                    physical_tds[i] = item.tdValue;
-                                if (!item.fullSpectrumMaterialId.empty())
-                                    physical_material_ids[i] = item.fullSpectrumMaterialId;
-                                break;
+                        if (const auto* item = library_filament.FindProjectColor(selected_color)) {
+                            if (!item->fullSpectrumMaterialId.empty()) {
+                                color_opt->values[i]     = item->colorData.PrimaryColor();
+                                physical_material_ids[i] = item->fullSpectrumMaterialId;
                             }
+                            source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);
+                            source.library_material_id = item->fullSpectrumMaterialId;
+                            source.library_td          = item->tdValue;
+                            if (std::isfinite(item->tdValue) && item->tdValue > 0.)
+                                physical_tds[i] = item->tdValue;
                         }
                     }
                 }

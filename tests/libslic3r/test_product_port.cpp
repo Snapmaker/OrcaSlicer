@@ -398,7 +398,7 @@ TEST_CASE("Local-Z prime towers emit every planned layer and extrusion", "[Produ
     }
 }
 
-TEST_CASE("Product color library identifies the shipping bundle and its TD values", "[ProductPort][FullSpectrumKS]")
+TEST_CASE("Product color library offers five official Full Spectrum colors and retains CMYG calibration", "[ProductPort][FullSpectrumKS]")
 {
     struct RestoreResources
     {
@@ -414,6 +414,9 @@ TEST_CASE("Product color library identifies the shipping bundle and its TD value
     library.Reload();
     FilamentColorInfo filament;
     REQUIRE(library.FindFilamentById("14170311270", filament));
+    // With no visible bundles the picker puts all five swatches in Official Filaments.
+    REQUIRE(filament.bundles.empty());
+    REQUIRE(filament.colors.size() == 5);
     const auto sku_color = [&filament](const std::string& sku) {
         return std::find_if(filament.colors.begin(), filament.colors.end(), [&sku](const auto& item) { return item.sku == sku; });
     };
@@ -444,8 +447,7 @@ TEST_CASE("Product color library identifies the shipping bundle and its TD value
     presets.update_multi_material_filament_presets();
     CHECK(config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front() == Approx(7.25));
     CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == "custom:red");
-    // Every color of the shipped filament names a record this build can predict with.
-    for (const std::string sku : {"34262", "34263", "34264", "34265", "34266", "34267", "34268", "34269"}) {
+    for (const std::string sku : {"34265", "34266", "34267", "34268", "34269"}) {
         CAPTURE(sku);
         const auto found = sku_color(sku);
         REQUIRE(found != filament.colors.end());
@@ -453,32 +455,39 @@ TEST_CASE("Product color library identifies the shipping bundle and its TD value
         CHECK(full_spectrum_ks_profile_has_material(found->fullSpectrumMaterialId));
     }
 
-    // Every color is in one bundle, and a bundle is made of colors that were measured together.
-    std::set<std::string> bundle_skus;
-    for (const FilamentColorBundle& color_bundle : filament.bundles) {
-        REQUIRE(color_bundle.names.count("en") == 1);
-        CAPTURE(color_bundle.names.at("en"));
-        const auto measured_with = full_spectrum_ks_profile_material_group(sku_color(color_bundle.skus.front())->fullSpectrumMaterialId);
-        REQUIRE(measured_with);
-        for (const std::string& sku : color_bundle.skus) {
-            bundle_skus.insert(sku);
-            CHECK(full_spectrum_ks_profile_material_group(sku_color(sku)->fullSpectrumMaterialId) == measured_with);
-        }
+    // Saved CMYG slots still resolve by measured and legacy swatch, even when hidden.
+    const auto gray_group = full_spectrum_ks_profile_material_group(sku_color("34265")->fullSpectrumMaterialId);
+    REQUIRE(gray_group);
+    std::set<std::string> hidden_skus;
+    for (const auto& hidden : filament.hiddenColors) {
+        CAPTURE(hidden.sku);
+        hidden_skus.insert(hidden.sku);
+        REQUIRE_FALSE(hidden.legacyPrimaryColors.empty());
+        CHECK(filament.FindProjectColor(hidden.colorData.PrimaryColor()) == &hidden);
+        CHECK(filament.FindProjectColor(hidden.legacyPrimaryColors.front()) == &hidden);
+        CHECK(full_spectrum_ks_profile_material_group(hidden.fullSpectrumMaterialId) == gray_group);
+        config.option<ConfigOptionStrings>("filament_colour")->values.front() = hidden.legacyPrimaryColors.front();
+        presets.update_multi_material_filament_presets();
+        CHECK(config.option<ConfigOptionStrings>("filament_colour")->values.front() == hidden.colorData.PrimaryColor());
+        CHECK(config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values.front() == hidden.fullSpectrumMaterialId);
+        CHECK_THAT(config.option<ConfigOptionFloats>("filament_transmission_distance")->values.front(), WithinAbs(hidden.tdValue, 1e-9));
     }
-    CHECK(bundle_skus.size() == filament.colors.size());
+    CHECK(hidden_skus == std::set<std::string>{"34262", "34263", "34264"});
 
-    // The filament holds two bundles with the same color names. Each swatch belongs to one
-    // SKU, or a project color could not tell the bundles apart, and the recommended
-    // defaults come from a single bundle.
+    // Recommendations offer the same five swatches and default to the four CMYW records.
     std::set<std::string> swatches;
     for (const auto& item : filament.colors)
         swatches.insert(item.colorData.PrimaryColor());
     CHECK(swatches.size() == filament.colors.size());
     const auto palette  = BuildFullSpectrumPalette({filament});
+    REQUIRE(palette.size() == swatches.size());
+    for (const auto& entry : palette)
+        CHECK(swatches.erase(entry.hex) == 1);
     const auto defaults = DefaultFullSpectrumSelections(palette, filament.filamentName);
     REQUIRE(defaults.size() == 4);
     const auto measured_together = full_spectrum_ks_profile_material_group(palette[size_t(defaults.front())].material_id);
     REQUIRE(measured_together);
+    CHECK(measured_together != gray_group);
     for (const int index : defaults) {
         CAPTURE(palette[size_t(index)].hex);
         CHECK(full_spectrum_ks_profile_material_group(palette[size_t(index)].material_id) == measured_together);
@@ -510,7 +519,8 @@ TEST_CASE("Product color library takes calibration identity, TD, swatches and bu
     {
         std::ofstream catalog((directory / "filaments_colours.json").string());
         catalog << R"({"filaments": [{"filament_id": "14170311270", "filament_name": "Catalog Test @U1",)"
-                << R"( "bundles": [{"bundle_name": {"en": "First bundle", "zh_CN": "bundle one"}, "skus": ["newer", "missing", "34267"]},)"
+                << R"( "bundles": [{"visible": false, "skus": ["34267", "calibrated"]},)"
+                << R"( {"bundle_name": {"en": "First bundle", "zh_CN": "bundle one"}, "skus": ["newer", "missing", "34267"]},)"
                 << R"( {"bundle_name": {"en": "Second bundle"}, "skus": ["34267", "calibrated"]},)"
                 << R"( {"bundle_name": {"en": "Empty bundle"}, "skus": ["missing"]}],)"
                 << R"( "filament_color": [)"

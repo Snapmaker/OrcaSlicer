@@ -496,6 +496,20 @@ std::vector<int> DefaultFullSpectrumSelections(const std::vector<FullSpectrumPal
     return selection;
 }
 
+const FilamentColorItem* FilamentColorInfo::FindProjectColor(const std::string& normalizedHex) const
+{
+    for (const auto* items : {&colors, &hiddenColors}) {
+        for (const auto& item : *items) {
+            if (item.colorData.colors.size() != 1)
+                continue;
+            const auto& legacy = item.legacyPrimaryColors;
+            if (item.colorData.PrimaryColor() == normalizedHex || std::find(legacy.begin(), legacy.end(), normalizedHex) != legacy.end())
+                return &item;
+        }
+    }
+    return nullptr;
+}
+
 FilamentColorLibrary& FilamentColorLibrary::Instance()
 {
     static FilamentColorLibrary library;
@@ -700,11 +714,11 @@ bool FilamentColorLibrary::LoadIndex()
             }
 
             skus.emplace(colorItem.sku);
-            filament.colors.emplace_back(std::move(colorItem));
+            auto& colors = JsonBool(colorJson, "visible", true) ? filament.colors : filament.hiddenColors;
+            colors.emplace_back(std::move(colorItem));
         }
 
-        if (filament.colors.empty())
-        {
+        if (filament.colors.empty() && filament.hiddenColors.empty()) {
             BOOST_LOG_TRIVIAL(warning) << "Skip official filament without valid colors: " << filament.filamentId;
             continue;
         }
@@ -717,7 +731,7 @@ bool FilamentColorLibrary::LoadIndex()
             std::unordered_set<std::string> bundleSkus;
             for (const nlohmann::json& bundleJson : *bundlesIt)
             {
-                if (!bundleJson.is_object())
+                if (!bundleJson.is_object() || !JsonBool(bundleJson, "visible", true))
                     continue;
 
                 FilamentColorBundle bundle;

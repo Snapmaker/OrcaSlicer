@@ -27,14 +27,6 @@
 #include "../Utils/MacDarkMode.hpp"
 #endif // __APPLE__
 
-// Dual-backend wxGTK selects GLX in GUI_App::OnInit. Older builds expose only the CMake switch.
-#if defined(__linux__) && !defined(wxHAS_GLX) && (defined(wxHAS_EGL) || (defined(wxUSE_GLCANVAS_EGL) && wxUSE_GLCANVAS_EGL))
-#warning "EGL-only wxWidgets cannot use the bundled GLX GLEW. Rebuild wxWidgets with -DwxUSE_GLCANVAS_EGL=OFF."
-static constexpr bool s_wx_glcanvas_egl_only = true;
-#else
-static constexpr bool s_wx_glcanvas_egl_only = false;
-#endif
-
 namespace Slic3r {
 namespace GUI {
 
@@ -261,8 +253,6 @@ OpenGLManager::~OpenGLManager()
 bool OpenGLManager::init_gl(bool popup_error)
 {
     if (!m_gl_initialized) {
-        if (s_wx_glcanvas_egl_only)
-            BOOST_LOG_TRIVIAL(warning) << "EGL-only wxWidgets detected. The bundled GLEW requires a GLX canvas.";
         GLenum result = glewInit();
         if (result != GLEW_OK) {
             BOOST_LOG_TRIVIAL(error) << "Unable to initialize GLEW (error " << result << ")";

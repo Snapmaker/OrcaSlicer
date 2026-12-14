@@ -2467,8 +2467,12 @@ public:
 bool GUI_App::OnInit()
 {
 #if defined(__linux__) && defined(__WXGTK__) && wxCHECK_VERSION(3, 3, 2) && defined(wxHAS_GLX) && defined(wxHAS_EGL)
-    // Select the backend used by bundled GLEW before wx probes any GL attributes.
+    // Match the linked GLEW before wx caches the backend on the first GL probe.
+    #if defined(ORCA_GLEW_USE_GLX)
     wxGLCanvas::PreferGLX();
+    #elif defined(ORCA_GLEW_USE_EGL) && wxUSE_SYSTEM_OPTIONS
+    wxSystemOptions::SetOption("opengl.egl", 1);
+    #endif
 #endif
 
     // Install the appearance seam before any widget is created.

@@ -1834,7 +1834,7 @@ GCodeString WipeTowerIntegration::finish_local_z_toolchanges(GCode& gcodegen, do
     double tower_z = local_z_nominal_layer_z;
     bool   commit_compacted_z = false;
     if (gcodegen.config().wipe_tower_no_sparse_layers.value && !layer_local_z_tool_changes.empty() &&
-        m_layer_idx < (int) m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
+        size_t(m_layer_idx) < m_tool_changes.size() && !m_tool_changes[m_layer_idx].empty()) {
         tower_z = m_last_wipe_tower_print_z + m_tool_changes[m_layer_idx].front().layer_height;
         commit_compacted_z = true;
     }

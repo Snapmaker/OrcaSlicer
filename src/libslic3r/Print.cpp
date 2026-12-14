@@ -1505,7 +1505,8 @@ void Print::validate_compacted_wipe_tower_clearance() const
     if (! m_config.wipe_tower_no_sparse_layers || m_config.print_sequence != PrintSequence::ByLayer)
         return;
 
-    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = m_wipe_tower_data.tool_changes;
+    const std::vector<std::vector<WipeTower::ToolChangeResult>>& tool_changes = m_wipe_tower_data.tool_changes;
+    const std::vector<std::vector<WipeTower::ToolChangeResult>>& local_z_tool_changes = m_wipe_tower_data.local_z_tool_changes;
     if (tool_changes.empty() || m_objects.empty())
         return;
 
@@ -1516,10 +1517,19 @@ void Print::validate_compacted_wipe_tower_clearance() const
     auto layer_is_sparse = [&bbl_printer](const std::vector<WipeTower::ToolChangeResult> &layer, size_t layer_idx) {
         return WipeTowerIntegration::no_sparse_layer_skipped(layer, int(layer_idx), bbl_printer);
     };
+    // A nominal layer carrying local-z (mixed-color sub-layer) toolchanges is never sparse: its
+    // tower layer must print and the compacted tower Z advances exactly once (the emitter's
+    // finish_local_z_toolchanges() commits the advance, or the nominal channel does at its own
+    // advance point when the layer also carries real nominal toolchanges).
+    auto layer_prints_tower = [&tool_changes, &local_z_tool_changes, &layer_is_sparse](size_t i) {
+        if (!tool_changes[i].empty() && !layer_is_sparse(tool_changes[i], i))
+            return true;
+        return i < local_z_tool_changes.size() && !local_z_tool_changes[i].empty() && !tool_changes[i].empty();
+    };
     std::vector<float> tower_z(tool_changes.size(), float(m_config.z_offset.value));
     float last = float(m_config.z_offset.value);
     for (size_t i = 0; i < tool_changes.size(); ++i) {
-        if (! tool_changes[i].empty() && ! layer_is_sparse(tool_changes[i], i))
+        if (layer_prints_tower(i))
             last += tool_changes[i].front().layer_height;
         tower_z[i] = last;
     }
@@ -1539,21 +1549,28 @@ void Print::validate_compacted_wipe_tower_clearance() const
     };
 
     Points tower_pts;
+    auto collect_tower_extrusions = [&to_bed, &tower_pts](const WipeTower::ToolChangeResult &tcr) {
+        for (size_t j = 0; j < tcr.extrusions.size(); ++j) {
+            // A zero width marks a travel end-point. Keep it only when it opens a real
+            // extrusion, so the hull covers the deposited material and nothing else; travels
+            // reach a bit further out than the walls do.
+            const WipeTower::Extrusion &e = tcr.extrusions[j];
+            if (e.width == 0.f && (j + 1 == tcr.extrusions.size() || tcr.extrusions[j + 1].width == 0.f))
+                continue;
+            const Vec2d p = to_bed(Vec2d(e.pos.x(), e.pos.y()));
+            tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
+        }
+    };
     for (size_t i = 0; i < tool_changes.size(); ++i) {
-        const std::vector<WipeTower::ToolChangeResult> &layer = tool_changes[i];
-        if (layer.empty() || layer_is_sparse(layer, i))
+        if (!layer_prints_tower(i))
             continue;
-        for (const WipeTower::ToolChangeResult &tcr : layer)
-            for (size_t j = 0; j < tcr.extrusions.size(); ++j) {
-                // A zero width marks a travel end-point. Keep it only when it opens a real
-                // extrusion, so the hull covers the deposited material and nothing else; travels
-                // reach a bit further out than the walls do.
-                const WipeTower::Extrusion &e = tcr.extrusions[j];
-                if (e.width == 0.f && (j + 1 == tcr.extrusions.size() || tcr.extrusions[j + 1].width == 0.f))
-                    continue;
-                const Vec2d p = to_bed(Vec2d(e.pos.x(), e.pos.y()));
-                tower_pts.emplace_back(scale_(p.x()), scale_(p.y()));
-            }
+        for (const WipeTower::ToolChangeResult &tcr : tool_changes[i])
+            collect_tower_extrusions(tcr);
+        // Local-z layers also deposit the tower wall / fill entry and their preplanned
+        // sub-layer transitions, so their extrusions belong to the footprint as well.
+        if (i < local_z_tool_changes.size() && !local_z_tool_changes[i].empty())
+            for (const WipeTower::ToolChangeResult &tcr : local_z_tool_changes[i])
+                collect_tower_extrusions(tcr);
     }
     if (tower_pts.empty())
         return;
@@ -1574,7 +1591,7 @@ void Print::validate_compacted_wipe_tower_clearance() const
             // what selects the horizontal tier, the nozzle cone being out of the head body's reach.
             double max_rise = 0.;
             for (size_t i = 0; i < tool_changes.size(); ++i) {
-                if (tool_changes[i].empty() || layer_is_sparse(tool_changes[i], i))
+                if (tool_changes[i].empty() || !layer_prints_tower(i))
                     continue;
                 // Nothing above the current layer exists yet, so a tall object only counts up to it.
                 const double rise = std::min(object_top, double(tool_changes[i].front().print_z)) - tower_z[i];

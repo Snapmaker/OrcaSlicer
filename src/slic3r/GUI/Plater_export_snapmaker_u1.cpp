@@ -139,6 +139,22 @@ const Preset* find_u1_print_preset(const PresetBundle& bundle, const Preset& u1_
     return best;
 }
 
+/// Keys of the per-filament vector options: the filament preset options, plus project-level
+/// "filament_*" vectors that are not preset options (filament_ids, filament_multi_colors,
+/// filament_colour_mode, filament_volume_type, ...) but still have one entry per filament.
+std::vector<std::string> per_filament_keys(const DynamicPrintConfig& cfg, size_t src_count)
+{
+    std::vector<std::string> keys = Preset::filament_options();
+    for (const std::string& key : cfg.keys()) {
+        if (!boost::starts_with(key, "filament_") || std::find(keys.begin(), keys.end(), key) != keys.end())
+            continue;
+        const auto* vec = dynamic_cast<const ConfigOptionVectorBase*>(cfg.option(key));
+        if (vec != nullptr && vec->size() == src_count)
+            keys.push_back(key);
+    }
+    return keys;
+}
+
 /// Rebuild every per-filament vector option so it has exactly TARGET_FILAMENTS entries,
 /// taking values from the chosen U1 preset of each slot and falling back to the source
 /// filament the slot was mapped from.
@@ -147,7 +163,7 @@ void remap_filament_options(DynamicPrintConfig&               cfg,
                             const std::vector<size_t>&        src_index_per_slot,
                             const std::vector<const Preset*>& preset_per_slot)
 {
-    for (const std::string& key : Preset::filament_options()) {
+    for (const std::string& key : per_filament_keys(cfg, src_count)) {
         auto* dst = dynamic_cast<ConfigOptionVectorBase*>(cfg.option(key));
         if (dst == nullptr || dst->size() != src_count)
             continue;
@@ -328,6 +344,8 @@ void Plater::export_snapmaker_u1()
     remap_filament_options(u1_cfg, src_count, src_index_per_slot, preset_per_slot);
     remap_flush_matrix(u1_cfg, src_count, src_index_per_slot);
     u1_cfg.option<ConfigOptionStrings>("filament_colour", true)->values      = new_colors;
+    if (auto* multi = u1_cfg.option<ConfigOptionStrings>("filament_multi_colors"); multi != nullptr)
+        multi->values = new_colors; // single-colour slots: same as filament_colour
     u1_cfg.option<ConfigOptionStrings>("filament_type", true)->values        = new_types;
     u1_cfg.option<ConfigOptionStrings>("filament_settings_id", true)->values = new_settings_ids;
 

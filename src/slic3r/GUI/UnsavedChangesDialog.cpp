@@ -2416,6 +2416,19 @@ void DiffPresetDialog::on_dpi_changed(const wxRect&)
 
 void DiffPresetDialog::on_sys_color_changed()
 {
+#ifndef __WINDOWS__
+    // The OS appearance flip reaches this dialog only through its own
+    // wxEVT_SYS_COLOUR_CHANGED (bound by the DPIAware base): the top level
+    // walk in update_ui_from_settings() is Windows-only and never visits
+    // a foreign top level window there.
+    wxGetApp().init_label_colours();
+    wxGetApp().UpdateDlgDarkUI(this);
+    // Item text colours are baked into the cell markup when GetValue() runs
+    // (def_text_color() reads m_color_label_default) and the view renders
+    // the cached strings: re-fill the tree or every row keeps the previous
+    // mode's colours.
+    update_tree();
+#endif
 #ifdef _WIN32
     wxGetApp().UpdateAllStaticTextDarkUI(this);
     wxGetApp().UpdateDarkUI(m_show_all_presets);

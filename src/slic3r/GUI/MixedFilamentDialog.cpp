@@ -36,6 +36,10 @@ static constexpr int SWATCH_SIZE  = 16;
 static constexpr int PREVIEW_SIZE = 140;
 static constexpr int STRIP_HEIGHT = 24;
 
+// Pending product approval, keep Ratio recommendations to a single grid of 50/50 pairs.
+// Enable to restore the extra pair ratio, three-material mixes and group headings together.
+static constexpr bool GROUPED_RATIO_RECOMMENDATIONS = false;
+
 // The gradient stop editor is switched off until the product team confirms it: the stop bar
 // with its filament and position fields, three- and four-filament gradients, the Layered /
 // Blended preview, the grouped gradient recommendations and the "Switch" entries in the
@@ -3020,10 +3024,11 @@ void MixedFilamentDialog::build_swatch_grid()
         for (int i = 0; i < n; ++i) {
             for (int j = i + 1; j < n; ++j) {
                 add_mix(i, j, 0, {50, 50});
-                add_mix(i, j, 0, {66, 34});
+                if (GROUPED_RATIO_RECOMMENDATIONS)
+                    add_mix(i, j, 0, {66, 34});
             }
         }
-        const int triple_count = std::min(n, kMaxSwatchFilaments);
+        const int triple_count = GROUPED_RATIO_RECOMMENDATIONS ? std::min(n, kMaxSwatchFilaments) : 0;
         for (int i = 0; i < triple_count; ++i) {
             for (int j = i + 1; j < triple_count; ++j) {
                 for (int k = j + 1; k < triple_count; ++k) {
@@ -3111,8 +3116,9 @@ void MixedFilamentDialog::build_swatch_grid()
     m_swatch_min_weights.clear();
     std::vector<MixedSwatchGrid::Group> groups;
     int                                 group_count = 0;
-    const bool                          grouped     = m_current_mode == MODE_RATIO ||
-                                                      (GRADIENT_STOP_EDITOR_UI && m_current_mode == MODE_GRADIENT);
+
+    const bool grouped = (GROUPED_RATIO_RECOMMENDATIONS && m_current_mode == MODE_RATIO) ||
+                         (GRADIENT_STOP_EDITOR_UI && m_current_mode == MODE_GRADIENT);
     if (!grouped)
         groups.emplace_back();
 

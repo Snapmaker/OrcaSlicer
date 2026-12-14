@@ -3692,7 +3692,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
     if (activate_chamber_temp_control && max_chamber_temp > 0)
         file.write(m_writer.set_chamber_temperature(0, false)); // close chamber_temperature
 
-    if (activate_air_filtration) {
+    // Orca: only emit the completion exhaust fan command when the printer supports air filtration
+    if (m_config.support_air_filtration && activate_air_filtration) {
         int complete_print_exhaust_fan_speed = 0;
         for (const auto& extruder : m_writer.extruders())
             if (m_config.activate_air_filtration.get_at(extruder.id()))

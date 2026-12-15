@@ -3108,14 +3108,15 @@ public:
                             float radius_world,
                             const Transform3d& trafo_,
                             const TriangleSelector::ClippingPlane& clipping_plane_,
-                            const std::array<const Vec3f, 3>& vertices)
+                            const std::array<const Vec3f, 3>& vertices, bool require_surface_match)
         : TriangleSelector::SinglePointCursor(center_, source_, radius_world, trafo_, clipping_plane_)
         , barycentric_(vertices[0], vertices[1], vertices[2])
+        , m_require_surface_match(require_surface_match)
     {}
     ~TriangleCursor() override = default;
 
     static std::unique_ptr<Cursor> build_cursor(const TriangleSelector& source_selector, const TriangleSelector::Triangle& tri,
-                                              const Vec3f& norm)
+                                              const Vec3f& norm, bool require_surface_match)
     {
         const Vec3f& pv0 = source_selector.m_vertices[tri.verts_idxs[0]].v;
         const Vec3f& pv1 = source_selector.m_vertices[tri.verts_idxs[1]].v;
@@ -3129,12 +3130,13 @@ public:
                                       point_to_line_dist(center, pv1, pv2)), 0.1f);
 
         return std::make_unique<TriangleCursor>(center, center + norm, radius, Transform3d::Identity(), TriangleSelector::ClippingPlane(),
-                                                std::array<const Vec3f, 3>{pv0, pv1, pv2});
+                                                std::array<const Vec3f, 3>{pv0, pv1, pv2}, require_surface_match);
     }
 
     bool is_mesh_point_inside(const Vec3f& point) const override
     {
-        return barycentric_.is_point_inside_triangle(point);
+        return (!m_require_surface_match || std::abs((point - center).dot(dir)) <= tolerance) &&
+               barycentric_.is_point_inside_triangle(point);
     }
 
     bool is_edge_inside_cursor(const TriangleSelector::Triangle& tr, const std::vector<TriangleSelector::Vertex>& vertices) const override
@@ -3214,6 +3216,7 @@ public:
 
 private:
     const Barycentric barycentric_;
+    const bool m_require_surface_match;
     static const double facet_angle_limit;
 
     static float point_to_line_dist(const Vec3f& p, const Vec3f& a, const Vec3f& b)
@@ -3232,7 +3235,8 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     const indexed_triangle_set& target_its,
     const Transform3d& target_transform,
     const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
-    const Transform3d& source_transform)
+    const Transform3d& source_transform,
+    bool require_surface_match)
 {
     TriangleSelector::TriangleSplittingData result;
     if (source_painting.bitstream.empty())
@@ -3339,9 +3343,17 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
             const Vec3f& tb     = target_mesh.its.vertices[face(1)];
             const Vec3f& tc     = target_mesh.its.vertices[face(2)];
 
+            // AABB overlap and barycentric coordinates alone also accept a
+            // parallel face displaced along its normal after a rotation.
+            if (require_surface_match &&
+                (std::abs((ta - pv0).dot(norm_a)) > TriangleCursor::tolerance ||
+                 std::abs((tb - pv0).dot(norm_a)) > TriangleCursor::tolerance ||
+                 std::abs((tc - pv0).dot(norm_a)) > TriangleCursor::tolerance))
+                return true;
+
             if (TriangleCursor::check_normal(norm_b, -norm_a) && check_overlap(pv0, pv1, pv2, ta, tb, tc)) {
                 // Paint this face
-                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri, norm_a), tri.get_state(),
+                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri, norm_a, require_surface_match), tri.get_state(),
                                              Transform3d::Identity(), true, 0.f, true);
             }
             return true; // continue traversal

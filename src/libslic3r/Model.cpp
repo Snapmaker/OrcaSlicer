@@ -2272,13 +2272,8 @@ std::optional<TriangleSelector::SavedPainting> ModelVolume::save_painting(bool i
         sp.seam      = seam_facets.get_data();
         sp.mmu       = mmu_segmentation_facets.get_data();
         sp.fuzzy     = fuzzy_skin_facets.get_data();
-        if (include_base_color) {
-            TriangleSelector colors(mesh());
-            colors.deserialize(sp.mmu, false);
-            // Zero means inherit the default filament, whose effective index is 1.
-            colors.fill_unpainted(static_cast<EnforcerBlockerType>(std::max(1, extruder_id())));
-            sp.mmu = colors.serialize();
-        }
+        if (include_base_color)
+            sp.base_filament = std::max(1, extruder_id());
         return sp;
     }
 
@@ -2312,6 +2307,61 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
     remap_one(saved->seam,      seam_facets);
     remap_one(saved->mmu,       mmu_segmentation_facets);
     remap_one(saved->fuzzy,     fuzzy_skin_facets);
+}
+
+void ModelVolume::restore_boolean_painting(
+    const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
+    const std::vector<Transform3d>& instance_transforms)
+{
+    reset_extra_facets();
+    const auto first = std::find_if(operands.begin(), operands.end(), [](const auto& operand) {
+        return operand && operand->base_filament > 0;
+    });
+    if (first == operands.end())
+        return;
+
+    // New cut surfaces have no positive source surface to project from. They
+    // inherit the first positive operand's color, including single-positive cuts.
+    const int default_filament = (*first)->base_filament;
+    if (std::max(1, extruder_id()) != default_filament)
+        config.set_key_value("extruder", new ConfigOptionInt(default_filament));
+
+    const Transform3d target_transform = Geometry::translation_transform(mesh().get_init_shift());
+    auto remap_one = [&](const TriangleSelector::SavedPainting& operand,
+                         const TriangleSelector::TriangleSplittingData& data, FacetsAnnotation& target) {
+        if (data.bitstream.empty())
+            return;
+        for (const Transform3d& instance : instance_transforms) {
+            auto mapped = TriangleSelector::remap_painting(
+                operand.mesh.its, data, mesh().its, target_transform,
+                std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{
+                    std::cref(target.get_data())},
+                instance * operand.mesh_transform, true);
+            if (!mapped.bitstream.empty())
+                target.set_data(std::move(mapped));
+        }
+    };
+
+    // Leave the common base color implicit. A same-color, unpainted union must
+    // remain unpainted and follow later object filament changes / XY compensation.
+    // No painting tree or spatial index is built for these redundant base passes.
+    for (const auto& operand : operands) {
+        if (!operand || operand->base_filament <= 0 || operand->base_filament == default_filament)
+            continue;
+        TriangleSelector base(operand->mesh);
+        base.fill_unpainted(static_cast<EnforcerBlockerType>(operand->base_filament));
+        remap_one(*operand, base.serialize(), mmu_segmentation_facets);
+    }
+    // Base passes can never overwrite explicit paint from another operand.
+    // Transforms are passed separately so multiple instances share mesh snapshots.
+    for (const auto& operand : operands) {
+        if (!operand)
+            continue;
+        remap_one(*operand, operand->mmu, mmu_segmentation_facets);
+        remap_one(*operand, operand->supported, supported_facets);
+        remap_one(*operand, operand->seam, seam_facets);
+        remap_one(*operand, operand->fuzzy, fuzzy_skin_facets);
+    }
 }
 
 static void invalidate_translations(ModelObject* object, const ModelInstance* src_instance)

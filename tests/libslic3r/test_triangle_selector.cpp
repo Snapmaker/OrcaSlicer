@@ -1,12 +1,14 @@
 #include <tbb/task_arena.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleMeshSlicer.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/MeshBoolean.hpp"
 
 using namespace Slic3r;
@@ -412,7 +414,9 @@ TEST_CASE("Boolean snapshots include base filament without changing painted subd
         CHECK(before.indices == after.indices);
         CHECK(before.vertices == after.vertices);
     }
-    CHECK_FALSE(restored.get_facets(EnforcerBlockerType::Extruder3).indices.empty());
+    CHECK(snapshot->base_filament == 3);
+    CHECK(snapshot->mmu == original_data);
+    CHECK(restored.get_facets(EnforcerBlockerType::Extruder3).indices.empty());
     CHECK(volume->mmu_segmentation_facets.get_data() == original_data);
 }
 
@@ -446,15 +450,190 @@ TEST_CASE("Boolean union keeps both operands base colors after recentering", "[M
             MeshBoolean::mcut::make_boolean(ma, mb, results, "UNION");
             REQUIRE(results.size() == 1);
             auto* result = object->add_volume(std::move(results.front()));
-            result->restore_painting(sa, true);
-            result->restore_painting(sb, true);
+            result->restore_boolean_painting({sa, sb});
             TriangleSelector paint(result->mesh());
             paint.deserialize(result->mmu_segmentation_facets.get_data());
+            paint.fill_unpainted(static_cast<EnforcerBlockerType>(result->extruder_id()));
             for (auto state : {EnforcerBlockerType::Extruder2, EnforcerBlockerType::Extruder3}) {
                 const auto facets = paint.get_facets(state);
                 REQUIRE_FALSE(facets.indices.empty());
-                CHECK(paint_region_stats(facets).area > 100.);
+                TriangleMesh placed(facets);
+                placed.transform(result->get_matrix());
+                const auto stats = paint_region_stats(placed.its);
+                CHECK_THAT(stats.area, Catch::Matchers::WithinAbs(4800., 5.));
+                const bool first = state == EnforcerBlockerType::Extruder2;
+                const Vec3d original_center = first ? Vec3d(96., 84., 28.) : Vec3d(112., 92., 36.);
+                const Vec3d removed_moment = first ?
+                    (576. * Vec3d(112., 88., 32.) + 384. * Vec3d(104., 100., 32.) + 384. * Vec3d(104., 88., 44.)) :
+                    (576. * Vec3d(96., 88., 32.) + 384. * Vec3d(104., 76., 32.) + 384. * Vec3d(104., 88., 20.));
+                const Vec3d expected_center = (6144. * original_center - removed_moment) / 4800.;
+                CHECK_THAT((stats.centroid - expected_center).norm(), Catch::Matchers::WithinAbs(0., 0.1));
             }
         }
     }
+}
+
+
+namespace {
+std::vector<TriangleMesh> boolean_result(const TriangleSelector::SavedPainting& a,
+                                         const TriangleSelector::SavedPainting& b, const char* operation)
+{
+    TriangleMesh ma = a.mesh, mb = b.mesh;
+    ma.transform(a.mesh_transform, true);
+    mb.transform(b.mesh_transform, true);
+    std::vector<TriangleMesh> results;
+    MeshBoolean::mcut::make_boolean(ma, mb, results, operation);
+    return results;
+}
+}
+
+TEST_CASE("Boolean base colors cannot overwrite the exposed painted step after rotation", "[MeshBoolean][MR819]")
+{
+    for (bool reverse : {false, true})
+        for (bool painted : {false, true}) {
+            DYNAMIC_SECTION("Reverse " << reverse << ", painted " << painted)
+            {
+                Model model;
+                auto* object = model.add_object();
+                auto* a = object->add_volume(make_cube(20., 20., 20.), false);
+                auto* b = object->add_volume(make_cube(40., 40., 28.), false);
+                a->config.set_key_value("extruder", new ConfigOptionInt(1));
+                b->config.set_key_value("extruder", new ConfigOptionInt(2));
+                if (painted) {
+                    TriangleSelector colors(a->mesh());
+                    for (size_t i = 0; i < a->mesh().its.indices.size(); ++i) {
+                        const auto& face = a->mesh().its.indices[i];
+                        if (a->mesh().its.vertices[face[0]].z() == 20.f &&
+                            a->mesh().its.vertices[face[1]].z() == 20.f &&
+                            a->mesh().its.vertices[face[2]].z() == 20.f)
+                            colors.set_facet(int(i), EnforcerBlockerType::Extruder3);
+                    }
+                    a->mmu_segmentation_facets.set_data(colors.serialize());
+                }
+                auto sa = a->save_painting(true), sb = b->save_painting(true);
+                REQUIRE(sa);
+                REQUIRE(sb);
+                Transform3d rotation = Transform3d::Identity();
+                rotation.linear() = Eigen::AngleAxisd(Geometry::deg2rad(45.), Vec3d::UnitX()).toRotationMatrix();
+                Transform3d offset = Transform3d::Identity();
+                offset.translation() = Vec3d(-8., -12., -10.);
+                sa->transform(rotation);
+                sb->transform(rotation * offset);
+                auto results = boolean_result(*sa, *sb, "UNION");
+                REQUIRE(results.size() == 1);
+                auto* result = object->add_volume(std::move(results.front()));
+                if (reverse)
+                    result->restore_boolean_painting({sb, sa});
+                else
+                    result->restore_boolean_painting({sa, sb});
+                TriangleSelector colors(result->mesh());
+                colors.deserialize(result->mmu_segmentation_facets.get_data());
+                colors.fill_unpainted(static_cast<EnforcerBlockerType>(std::max(1, result->extruder_id())));
+                const auto state = painted ? EnforcerBlockerType::Extruder3 : EnforcerBlockerType::Extruder1;
+                TriangleMesh region(colors.get_facets(state));
+                region.transform(rotation.inverse() * result->get_matrix());
+                // Inspect the original exposed top, not just total color area.
+                indexed_triangle_set top;
+                top.vertices = region.its.vertices;
+                for (const auto& face : region.its.indices)
+                    if (std::abs(top.vertices[face[0]].z() - 20.f) < 0.02f &&
+                        std::abs(top.vertices[face[1]].z() - 20.f) < 0.02f &&
+                        std::abs(top.vertices[face[2]].z() - 20.f) < 0.02f)
+                        top.indices.push_back(face);
+                const auto stats = paint_region_stats(top);
+                CHECK_THAT(stats.area, Catch::Matchers::WithinAbs(400., 4.));
+                CHECK_THAT((stats.centroid - Vec3d(10., 10., 20.)).norm(), Catch::Matchers::WithinAbs(0., 0.1));
+            }
+        }
+}
+
+TEST_CASE("Same-color unpainted union remains inherited after an object filament change", "[MeshBoolean][MR819]")
+{
+    Model model;
+    auto* object = model.add_object();
+    object->config.set_key_value("extruder", new ConfigOptionInt(1));
+    auto* a = object->add_volume(make_cube(32., 32., 32.), false);
+    auto* b = object->add_volume(make_cube(32., 32., 32.), false);
+    auto sa = a->save_painting(true), sb = b->save_painting(true);
+    REQUIRE(sa);
+    REQUIRE(sb);
+    Transform3d offset = Transform3d::Identity();
+    offset.translation() = Vec3d(16., 8., 8.);
+    sb->transform(offset);
+    auto results = boolean_result(*sa, *sb, "UNION");
+    REQUIRE(results.size() == 1);
+    auto* result = object->add_volume(std::move(results.front()));
+    result->restore_boolean_painting({sa, sb});
+    CHECK_FALSE(result->is_mm_painted());
+    CHECK(result->mmu_segmentation_facets.empty());
+    object->config.set_key_value("extruder", new ConfigOptionInt(2));
+    result->config.erase("extruder"); // Same behavior as changing the object filament in the UI.
+    CHECK(result->get_extruders() == std::vector<int>{2});
+}
+
+TEST_CASE("Single positive operand supplies the color of newly cut hole walls", "[MeshBoolean][MR819]")
+{
+    Model model;
+    auto* object = model.add_object();
+    object->config.set_key_value("extruder", new ConfigOptionInt(1));
+    auto* positive = object->add_volume(make_cube(20., 20., 20.), false);
+    positive->config.set_key_value("extruder", new ConfigOptionInt(2));
+    auto saved = positive->save_painting(true);
+    REQUIRE(saved);
+    TriangleSelector::SavedPainting negative;
+    negative.mesh = make_cube(8., 8., 30.);
+    negative.mesh_transform.translation() = Vec3d(6., 6., -5.);
+    auto results = boolean_result(*saved, negative, "A_NOT_B");
+    REQUIRE(results.size() == 1);
+    auto* result = object->add_volume(std::move(results.front()));
+    result->restore_boolean_painting({saved});
+    CHECK(result->extruder_id() == 2);
+    CHECK_FALSE(result->is_mm_painted());
+    CHECK(result->get_extruders() == std::vector<int>{2});
+    indexed_triangle_set hole;
+    TriangleMesh placed(result->mesh());
+    placed.transform(result->get_matrix());
+    hole.vertices = placed.its.vertices;
+    for (const auto& face : placed.its.indices) {
+        const Vec3f center = (hole.vertices[face[0]] + hole.vertices[face[1]] + hole.vertices[face[2]]) / 3.f;
+        if (center.x() > 5.99f && center.x() < 14.01f && center.y() > 5.99f && center.y() < 14.01f &&
+            center.z() > 0.01f && center.z() < 19.99f)
+            hole.indices.push_back(face);
+    }
+    CHECK_THAT(paint_region_stats(hole).area, Catch::Matchers::WithinAbs(640., 4.));
+}
+
+TEST_CASE("Boolean surface matching rejects a parallel tilted surface", "[TriangleSelector][MR819]")
+{
+    indexed_triangle_set its;
+    its.vertices = {Vec3f(0.f, 0.f, 0.f), Vec3f(20.f, 0.f, 0.f), Vec3f(0.f, 20.f, 0.f)};
+    its.indices = {stl_triangle_vertex_indices(0, 1, 2)};
+    TriangleMesh source(its);
+    TriangleSelector colors(source);
+    colors.set_facet(0, EnforcerBlockerType::Extruder3);
+    const auto data = colors.serialize();
+    Transform3d rotation = Transform3d::Identity();
+    rotation.linear() = Eigen::AngleAxisd(Geometry::deg2rad(45.), Vec3d::UnitX()).toRotationMatrix();
+    TriangleMesh target = source;
+    target.translate(0.f, 0.f, 2.f);
+    target.transform(rotation);
+    TriangleSelector existing(target);
+    existing.set_facet(0, EnforcerBlockerType::Extruder2);
+    const auto before = existing.serialize();
+    const auto mapped = TriangleSelector::remap_painting(
+        source.its, data, target.its, Transform3d::Identity(), std::cref(before), rotation, true);
+    TriangleSelector restored(target);
+    restored.deserialize(mapped);
+    CHECK(restored.get_facets(EnforcerBlockerType::Extruder3).indices.empty());
+    CHECK_THAT(paint_region_stats(restored.get_facets(EnforcerBlockerType::Extruder2)).area,
+               Catch::Matchers::WithinAbs(200., 0.01));
+
+    target = source;
+    target.transform(rotation);
+    const auto coincident = TriangleSelector::remap_painting(
+        source.its, data, target.its, Transform3d::Identity(), {}, rotation, true);
+    TriangleSelector on_surface(target);
+    on_surface.deserialize(coincident);
+    CHECK_THAT(paint_region_stats(on_surface.get_facets(EnforcerBlockerType::Extruder3)).area,
+               Catch::Matchers::WithinAbs(200., 0.01));
 }

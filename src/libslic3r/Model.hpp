@@ -902,12 +902,16 @@ public:
     // Save painting data before reset_extra_facets() discards it.
     // Used for replacing mesh without losing painting data.
     // Only for model parts (not modifiers/connectors).
-    // Include the inherited filament on unpainted faces when merging operands
-    // into a single volume, where their separate configs will no longer exist.
+    // Boolean snapshots record inherited filament separately from explicit paint.
     std::optional<TriangleSelector::SavedPainting> save_painting(bool include_base_color = false) const;
 
     // Remap painting data from previous saved source to this mesh
     void restore_painting(const std::optional<TriangleSelector::SavedPainting>& saved, bool keep_existing_paint = false);
+    // Shared by both Boolean UI entry points. Choose a default filament, project
+    // other base colors first, then explicit annotations, onto coincident surfaces.
+    void restore_boolean_painting(
+        const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
+        const std::vector<Transform3d>& instance_transforms = {Transform3d::Identity()});
 
     // BBS: quick access for volume extruders, 1 based
     mutable std::vector<int> mmuseg_extruders;

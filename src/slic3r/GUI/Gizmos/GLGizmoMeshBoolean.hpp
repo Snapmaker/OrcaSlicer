@@ -35,7 +35,7 @@ struct VolumeInfo {
         ar(volume_idx, trafo);
     }
 
-    std::optional<TriangleSelector::SavedPainting> save_painting() const;
+    std::optional<TriangleSelector::SavedPainting> save_painting(bool include_base_color = false) const;
 };
 class GLGizmoMeshBoolean : public GLGizmoBase
 {

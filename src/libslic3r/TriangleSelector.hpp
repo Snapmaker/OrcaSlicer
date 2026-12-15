@@ -539,6 +539,8 @@ public:
 
     // Set facet of the mesh to a given state. Only works for original triangles.
     void set_facet(int facet_idx, EnforcerBlockerType state);
+    // Fill only unpainted leaves, preserving existing subdivided color boundaries.
+    void fill_unpainted(EnforcerBlockerType state);
 
     // Clear everything and make the tree empty.
     void reset();
@@ -581,6 +583,8 @@ public:
         TriangleSplittingData seam;
         TriangleSplittingData mmu;
         TriangleSplittingData fuzzy;
+        // Boolean operands keep inherited color separate from explicit painting.
+        int base_filament = 0;
 
         // Preserve the mesh indices used by all four paint trees.
         void transform(const Transform3d& trafo) { mesh_transform = trafo * mesh_transform; }
@@ -596,7 +600,8 @@ public:
         const indexed_triangle_set& target_its,
         const Transform3d& target_transform,
         const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
-        const Transform3d& source_transform = Transform3d::Identity());
+        const Transform3d& source_transform = Transform3d::Identity(),
+        bool require_surface_match = false);
 
 protected:
     enum class MutationKind : uint8_t

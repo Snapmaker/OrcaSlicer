@@ -3228,8 +3228,8 @@ void ObjectList::boolean()
         // Save painting of all the positive parts
         saved_paintings.reserve(object->volumes.size());
         for (const ModelVolume* vol : object->volumes) {
-            if (vol && vol->mesh_ptr() && vol->is_model_part() && vol->is_any_painted()) {
-                saved_paintings.emplace_back(vol->save_painting());
+            if (vol && vol->mesh_ptr() && vol->is_model_part()) {
+                saved_paintings.emplace_back(vol->save_painting(true));
                 if (saved_paintings.back()) {
                     saved_paintings.back()->transform(vol->get_matrix());
                 }
@@ -3248,26 +3248,14 @@ void ObjectList::boolean()
         new_object->add_instance();
     ModelVolume* new_volume = new_object->add_volume(mesh);
 
-    // Remap paint
+    // Use the same instance space as combine_mesh_fff, without duplicating
+    // each source mesh and painting tree for every instance.
     if (keep_painting) {
-        for (auto& saved_painting : saved_paintings) {
-            if (saved_painting) {
-                // For each original painted volume, we need to apply to each instance
-                // because we merged all instances into one in `combine_mesh_fff`
-
-                // Each instance starts from the same volume transform.
-                const Transform3d volume_transform = saved_painting->mesh_transform;
-
-                for (const ModelInstance* i : object->instances) {
-                    // Then for each instance, we apply the paint at the given instance place
-                    saved_painting->mesh_transform = i->get_matrix() * volume_transform;
-
-                    // Then paint it
-                    new_volume->restore_painting(saved_painting, true);
-                }
-
-            }
-        }
+        std::vector<Transform3d> instance_transforms;
+        instance_transforms.reserve(object->instances.size());
+        for (const ModelInstance* instance : object->instances)
+            instance_transforms.emplace_back(instance->get_matrix());
+        new_volume->restore_boolean_painting(saved_paintings, instance_transforms);
     }
 
     // BBS: ensure on bed but no need to ensure locate in the center around origin

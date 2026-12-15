@@ -6,8 +6,11 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
+#include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing/PaintedOutlineContacts.hpp"
+#include "libslic3r/format.hpp"
 
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
@@ -266,6 +269,38 @@ TEST_CASE("Paint segmentation rejects a Voronoi diagram that rotation could not 
     const CrossingHoles& holes    = GENERATE(from_range(std::begin(crossing_holes), std::end(crossing_holes)));
     const auto           contours = paint_plate(plate_with(holes));
     CHECK_THROWS_AS(segment_painted_contours(contours, 3), SlicingError);
+}
+
+TEST_CASE("Paint segmentation errors identify the failing object and include raft layers", "[PaintSegmentation][Voronoi]")
+{
+    const int raft_layers = GENERATE(0, 3);
+    Model     model;
+    for (int i = 0; i < 2; ++i) {
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 2.));
+        object->add_instance()->set_offset(Vec3d(20. * i, 0., 0.));
+        object->ensure_on_bed();
+    }
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set("raft_layers", raft_layers);
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    REQUIRE(print.objects().size() == 2);
+    PrintObject* target = print.get_object(1);
+    target->slice();
+    REQUIRE(target->layer_count() > 0);
+    const Layer* layer = target->get_layer(0);
+
+    try {
+        segment_painted_contours(paint_plate(plate_with(crossing_holes[0])), 3, layer);
+        FAIL("Expected an invalid Voronoi diagram");
+    } catch (const SlicingError& error) {
+        // Match the lookup used by the slicing error notification's Jump to action.
+        CHECK(print.get_object(ObjectID(error.objectId())) == target);
+        const std::string message = error.what();
+        CHECK(message.find(format("Layer %1% (Z = %2% mm)", raft_layers + 1, layer->print_z)) != std::string::npos);
+    }
 }
 
 TEST_CASE("Holes crossing by a fraction of a nanometre keep the painted colors apart", "[PaintSegmentation][PaintOutlineContacts][Voronoi]")

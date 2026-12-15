@@ -8049,11 +8049,13 @@ void GCode::_extrude(GCodeString &gcode, const ExtrusionPath& path, std::string_
         comment += " point";
         this->travel_to(gcode, path.first_point(), path.role(), comment,
                         sloped == nullptr ? DBL_MAX : get_sloped_z(sloped->slope_begin.z_ratio));
-        m_need_change_layer_lift_z = false;
         // Orca: ensure Z matches planned layer height
-        if (_last_pos_undefined && !slope_need_z_travel) {
-            gcode += this->writer().travel_to_z(m_nominal_z, "ensure Z matches planned layer height", true);
+        if (!slope_need_z_travel && (_last_pos_undefined || m_need_change_layer_lift_z)) {
+            const std::string z_sync_comment = _last_pos_undefined ?
+                "ensure Z matches planned layer height" : ""; // no comment for normal layer-Z lift
+            gcode += this->writer().travel_to_z(m_nominal_z, z_sync_comment, true);
         }
+        m_need_change_layer_lift_z = false;
     }
 
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start

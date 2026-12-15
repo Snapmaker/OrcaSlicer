@@ -36,8 +36,8 @@ static constexpr int SWATCH_SIZE  = 16;
 static constexpr int PREVIEW_SIZE = 140;
 static constexpr int STRIP_HEIGHT = 24;
 
-// Pending product approval, keep Ratio recommendations to a single grid of 50/50 pairs.
-// Enable to restore the extra pair ratio, three-material mixes and group headings together.
+// Pending product approval, show only mixes matching the number of rows in Ratio.
+// Enable to show both groups together, including the extra pair ratio and group headings.
 static constexpr bool GROUPED_RATIO_RECOMMENDATIONS = false;
 
 // The gradient stop editor is switched off until the product team confirms it: the stop bar
@@ -3021,22 +3021,27 @@ void MixedFilamentDialog::build_swatch_grid()
             c.color = parse_mixed_color(blend_mixed_components(ids, weights, display_context));
             candidates.push_back(c);
         };
-        for (int i = 0; i < n; ++i) {
-            for (int j = i + 1; j < n; ++j) {
-                add_mix(i, j, 0, {50, 50});
-                if (GROUPED_RATIO_RECOMMENDATIONS)
-                    add_mix(i, j, 0, {66, 34});
+        const bool three_rows = m_filament_rows.size() == 3;
+        if (GROUPED_RATIO_RECOMMENDATIONS || !three_rows) {
+            for (int i = 0; i < n; ++i) {
+                for (int j = i + 1; j < n; ++j) {
+                    add_mix(i, j, 0, {50, 50});
+                    if (GROUPED_RATIO_RECOMMENDATIONS)
+                        add_mix(i, j, 0, {66, 34});
+                }
             }
         }
-        const int triple_count = GROUPED_RATIO_RECOMMENDATIONS ? std::min(n, kMaxSwatchFilaments) : 0;
-        for (int i = 0; i < triple_count; ++i) {
-            for (int j = i + 1; j < triple_count; ++j) {
-                for (int k = j + 1; k < triple_count; ++k) {
-                    add_mix(i, j, k, {33, 33, 34});
-                    for (int dominant = 0; dominant < 3; ++dominant) {
-                        std::vector<int> weights = {25, 25, 25};
-                        weights[dominant]        = 50;
-                        add_mix(i, j, k, weights);
+        if (GROUPED_RATIO_RECOMMENDATIONS || three_rows) {
+            const int triple_count = std::min(n, kMaxSwatchFilaments);
+            for (int i = 0; i < triple_count; ++i) {
+                for (int j = i + 1; j < triple_count; ++j) {
+                    for (int k = j + 1; k < triple_count; ++k) {
+                        add_mix(i, j, k, {33, 33, 34});
+                        for (int dominant = 0; dominant < 3; ++dominant) {
+                            std::vector<int> weights = {25, 25, 25};
+                            weights[dominant]        = 50;
+                            add_mix(i, j, k, weights);
+                        }
                     }
                 }
             }

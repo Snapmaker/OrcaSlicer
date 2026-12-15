@@ -1,8 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/MixedFilament.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/GCodeReader.hpp"
 
 #include "test_data.hpp"
@@ -93,6 +95,92 @@ static void init_multi_extruder_print(Print& print, const std::string& adhesiven
         // Extruder 1 is never used, so tool changes only ever involve extruders 2 and 3.
         object->config.set("extruder", i + 2);
     }
+
+    print.set_status_silent();
+    print.is_BBL_printer() = false; // make sure the WipeTower2 code path is taken
+    print.apply(model, config);
+    const StringObjectException validation = print.validate();
+    INFO("validate() error: " << validation.string);
+    REQUIRE(validation.string.empty());
+}
+
+// The mixed-filament definition is written by hand below, so the manager's auto
+// generation must stay off while the test runs (it would otherwise rewrite the
+// definition at apply time). The processor's BBL tagging is restored as well.
+struct MixedFilamentSettingsGuard
+{
+    bool auto_generate = MixedFilamentManager::auto_generate_enabled();
+    bool bbl_tags = GCodeProcessor::s_IsBBLPrinter;
+    MixedFilamentSettingsGuard() { MixedFilamentManager::set_auto_generate_enabled(false); }
+    ~MixedFilamentSettingsGuard()
+    {
+        MixedFilamentManager::set_auto_generate_enabled(auto_generate);
+        GCodeProcessor::s_IsBBLPrinter = bbl_tags;
+    }
+};
+
+// A cube whose upper half is painted with the mixed channel of extruder 5 (components
+// extruders 1 and 3, both adhesiveness category 0) on a base of extruder 1, plus a short
+// cube on extruder 2 (category 1). The wipe tower therefore gets one block per category,
+// while the mixed region's local-z tool changes only ever consume the category-0 block.
+// Layers above the short cube carry local-z changes without a nominal tool change, which
+// drives WipeTower2::generate_new through the finish_layer_new(true, layer.extruder_fill)
+// call whose multi-block fill boxes used to ignore the depth already consumed by the wipes.
+static void init_mixed_local_z_multi_block_print(Print& print)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    for (const auto& key : config.keys()) {
+        if (config.option(key)->type() != coEnums)
+            continue;
+        auto* option = config.def()->get(key)->create_default_option();
+        option->set(config.option(key));
+        config.set_key_value(key, option);
+    }
+    config.set_num_extruders(4);
+    config.set_num_filaments(4);
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75, 1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#00FF00", "#0000FF", "#FFFF00"};
+    config.set_deserialize_strict({
+        { "flush_volumes_matrix", "0,140,140,140,140,0,140,140,140,140,0,140,140,140,140,0" },
+        { "filament_adhesiveness_category", "0,1,0,1" },
+        { "enable_prime_tower", true },
+        { "machine_start_gcode", "" },
+        // Relative-E Marlin flavor requires G92 E0 at each layer (Print::validate),
+        // while the wipe tower itself requires relative addressing.
+        { "layer_change_gcode", "G92 E0" }
+        });
+    config.set("mixed_filament_definitions", "1,3,1,1,50,0,g,w,m2,z0,xa0,xb0,d0,o0,u101,cm0");
+    config.set("dithering_local_z_mode", true);
+    config.set("dithering_local_z_whole_objects", false);
+    config.set("dithering_local_z_infill", true);
+    config.set("layer_height", 0.2);
+    config.set("initial_layer_print_height", 0.2);
+    config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, 0.04);
+
+    Model model;
+    ModelObject* mixed_object = model.add_object();
+    mixed_object->name = "mixed_cube.stl";
+    mixed_object->add_volume(make_cube(10., 10., 2.));
+    // The upper half of the object is painted with the mixed channel (extruder 5),
+    // which drives the local-z sub-layer subdivision; the lower half stays on the
+    // object's base extruder 1.
+    TriangleMesh upper_mesh = make_cube(10., 10., 2.);
+    upper_mesh.translate(0., 0., 2.);
+    ModelVolume* mixed_volume = mixed_object->add_volume(std::move(upper_mesh));
+    TriangleSelector mixed_selector(mixed_volume->mesh());
+    for (size_t triangle = 0; triangle < mixed_volume->mesh().its.indices.size(); ++ triangle)
+        mixed_selector.set_facet(int(triangle), static_cast<EnforcerBlockerType>(5));
+    mixed_volume->mmu_segmentation_facets.set(mixed_selector);
+    mixed_object->add_instance();
+    mixed_object->ensure_on_bed();
+    mixed_object->config.set("extruder", 1);
+    ModelObject* category_object = model.add_object();
+    category_object->name = "category_cube.stl";
+    category_object->add_volume(make_cube(10., 10., 2.));
+    category_object->add_instance();
+    category_object->instances[0]->set_offset(Vec3d(30., 0., 0.));
+    category_object->ensure_on_bed();
+    category_object->config.set("extruder", 2);
 
     print.set_status_silent();
     print.is_BBL_printer() = false; // make sure the WipeTower2 code path is taken
@@ -275,6 +363,140 @@ SCENARIO("Wipe tower toolchanges print and return at the logical layer height", 
                 REQUIRE(extrusions > 100);
                 REQUIRE(wrong_height == 0);
                 REQUIRE(z_dips == 0);
+            }
+        }
+    }
+}
+
+// Regression test for the mixed local-z prime tower interference: with more than one
+// adhesiveness-category block in the tower, finish_layer_new's multi-block fill boxes
+// were computed from the static block geometry and ignored cur_depth, so the sparse
+// grid printed over the area the local-z tool-change wipes had already covered at the
+// same Z (cross-tool path interference). The fill must start below the wipes, and a
+// block whose layer budget is consumed must not be filled at all.
+SCENARIO("Mixed local-z tower fill stays below the wipes", "[WipeTower][MixedLocalZ]")
+{
+    Test::MixedFilamentSettingsGuard settings_guard;
+
+    GIVEN("4 extruders in 2 adhesiveness categories, a mixed-painted cube, a short cube on extruder 2")
+    {
+        Print print;
+        Test::init_mixed_local_z_multi_block_print(print);
+
+        WHEN("the print is sliced")
+        {
+            REQUIRE_NOTHROW(print.process());
+
+            THEN("the multi-block finish fill never overlaps the local-z wipes")
+            {
+                const WipeTowerData& wtd = print.wipe_tower_data();
+                const auto& tool_changes = wtd.tool_changes;
+                const auto& local_z_tool_changes = wtd.local_z_tool_changes;
+                REQUIRE(tool_changes.size() > 1);
+                REQUIRE(local_z_tool_changes.size() == tool_changes.size());
+
+                // Extruding y extents (width > 0) of one tool-change result.
+                auto wipe_y_range = [](const WipeTower::ToolChangeResult& tcr) {
+                    float y0 = std::numeric_limits<float>::max();
+                    float y1 = -y0;
+                    for (const auto& extrusion : tcr.extrusions) {
+                        if (extrusion.width <= 0.f)
+                            continue;
+                        y0 = std::min(y0, extrusion.pos.y());
+                        y1 = std::max(y1, extrusion.pos.y());
+                    }
+                    return y0 > y1 ? std::make_pair(-1.f, -1.f) : std::make_pair(y0, y1);
+                };
+                // y extents of the "; CP EMPTY GRID" section of an entry's gcode: the
+                // sparse ribs span the whole fill box, so this bounds the area the
+                // finish fill claims.
+                auto grid_y_range = [](const WipeTower::ToolChangeResult& tcr) {
+                    std::istringstream gcode(tcr.gcode);
+                    std::string line;
+                    bool in_grid = false;
+                    float y0 = std::numeric_limits<float>::max();
+                    float y1 = -y0;
+                    while (std::getline(gcode, line)) {
+                        if (line.find("CP EMPTY GRID START") != std::string::npos) {
+                            in_grid = true;
+                            continue;
+                        }
+                        if (line.find("CP EMPTY GRID END") != std::string::npos)
+                            in_grid = false;
+                        if (!in_grid || line.compare(0, 2, "G1") != 0)
+                            continue;
+                        const size_t y_pos = line.find(" Y");
+                        if (y_pos == std::string::npos)
+                            continue;
+                        const float y = std::atof(line.c_str() + y_pos + 2);
+                        y0 = std::min(y0, y);
+                        y1 = std::max(y1, y);
+                    }
+                    return y0 > y1 ? std::make_pair(-1.f, -1.f) : std::make_pair(y0, y1);
+                };
+
+                // Layers with local-z changes but without a real nominal tool change
+                // take the finish_layer_new(true, extrude_fill) path under test.
+                int local_z_only_layers = 0;
+                for (size_t i = 0; i < tool_changes.size(); ++ i) {
+                    if (local_z_tool_changes[i].empty())
+                        continue;
+                    bool real_nominal_change = false;
+                    for (const auto& tcr : tool_changes[i])
+                        if (tcr.initial_tool != tcr.new_tool)
+                            real_nominal_change = true;
+                    if (!real_nominal_change)
+                        ++ local_z_only_layers;
+                }
+                REQUIRE(local_z_only_layers > 0);
+
+                // A nominal tool change involving tool 1 (the second adhesiveness
+                // category) must exist, otherwise the tower would have a single block
+                // and the multi-block fill path would not be exercised at all.
+                bool category_change = false;
+                for (const auto& layer : tool_changes)
+                    for (const auto& tcr : layer)
+                        if (tcr.initial_tool == 1 || tcr.new_tool == 1)
+                            category_change = true;
+                REQUIRE(category_change);
+
+                int mixed_layers = 0;
+                int layers_with_grid = 0;
+                float worst_overlap = 0.f;
+                for (size_t i = 0; i < tool_changes.size(); ++ i) {
+                    if (local_z_tool_changes[i].empty())
+                        continue;
+                    ++ mixed_layers;
+                    float wipe_top = std::numeric_limits<float>::max();
+                    float wipe_bottom = -wipe_top;
+                    for (const auto& tcr : local_z_tool_changes[i]) {
+                        const auto wipe = wipe_y_range(tcr);
+                        if (wipe.first < 0.f)
+                            continue;
+                        wipe_top = std::min(wipe_top, wipe.first);
+                        wipe_bottom = std::max(wipe_bottom, wipe.second);
+                    }
+                    if (wipe_top > wipe_bottom)
+                        continue;
+                    for (const auto& tcr : tool_changes[i]) {
+                        const auto grid = grid_y_range(tcr);
+                        if (grid.first < 0.f)
+                            continue;
+                        ++ layers_with_grid;
+                        const float overlap = std::min(grid.second, wipe_bottom) - std::max(grid.first, wipe_top);
+                        if (overlap > worst_overlap)
+                            worst_overlap = overlap;
+                        INFO("layer " << i << ": grid y [" << grid.first << ", " << grid.second
+                             << "] vs local-z wipes y [" << wipe_top << ", " << wipe_bottom
+                             << "], overlap " << overlap);
+                        // The fill starts at cur_depth, at or below the last wipe;
+                        // allow half an extrusion width for the touching boundary.
+                        CHECK(overlap <= 0.5f);
+                    }
+                }
+                REQUIRE(mixed_layers > 0);
+                // The finish still fills the remaining depth below the wipes somewhere.
+                REQUIRE(layers_with_grid > 0);
             }
         }
     }

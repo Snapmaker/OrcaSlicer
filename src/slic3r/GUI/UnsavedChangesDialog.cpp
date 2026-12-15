@@ -768,15 +768,27 @@ std::vector<std::string> DiffViewCtrl::selected_options()
     return ret;
 }
 
-// Un-tick the rows whose pure option keys are absent from opt_keys. Every
-// ChangeValue goes through item_value_changed(), so the transfer-button state
-// follows the restored set.
+// Collect the raw option keys of the ticked rows (with the "#index" suffix
+// deep_diff produces for per-extruder rows) and un-tick the rows whose key is
+// absent from opt_keys. Every ChangeValue goes through item_value_changed(),
+// so the transfer-button state follows the restored set.
+std::vector<std::string> DiffViewCtrl::selected_raw_keys()
+{
+    std::vector<std::string> ret;
+
+    for (auto item : m_items_map)
+        if (model->IsEnabledItem(item.first))
+            ret.emplace_back(item.second.opt_key);
+
+    return ret;
+}
+
 void DiffViewCtrl::restore_selection(const std::vector<std::string>& opt_keys)
 {
     const std::set<std::string> keys(opt_keys.begin(), opt_keys.end());
 
     for (auto item : m_items_map)
-        if (model->IsEnabledItem(item.first) && !keys.count(get_pure_opt_key(item.second.opt_key)))
+        if (model->IsEnabledItem(item.first) && !keys.count(item.second.opt_key))
             model->ChangeValue(wxVariant(false), item.first, DiffModel::colToggle);
 }
 
@@ -2442,7 +2454,7 @@ void DiffPresetDialog::on_sys_color_changed()
     // previous mode's colours. The baking exists on this platform only, and
     // the re-fill resets the per-option checkboxes, so keep the saved set.
 #if defined(SUPPORTS_MARKUP) && !defined(__APPLE__)
-    const std::vector<std::string> transfer_selection = m_tree->selected_options();
+    const std::vector<std::string> transfer_selection = m_tree->selected_raw_keys();
     update_tree();
     m_tree->restore_selection(transfer_selection);
 #endif

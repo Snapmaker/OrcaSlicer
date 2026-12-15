@@ -8228,7 +8228,7 @@ msgstr ""
 "не підтримує друк на Холодному столі"
 
 msgid "Textured Cool Plate"
-msgstr "Текстурована Холодна Пластина"
+msgstr "Текстурована холодна пластина"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8238,7 +8238,7 @@ msgstr ""
 "філамент не підтримує друк на Холодній Пластині SuperTack"
 
 msgid "Engineering Plate"
-msgstr "Інженерна Пластина"
+msgstr "Інженерна пластина"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8260,7 +8260,7 @@ msgstr ""
 "пластині / Високотемпературній пластині"
 
 msgid "Textured PEI Plate"
-msgstr "Текстурована PEI пластина"
+msgstr "Текстурована PEI-пластина"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8268,6 +8268,12 @@ msgid ""
 msgstr ""
 "Температура шару під час встановлення пластини Текстурована PEI пластина. "
 "Значення 0 означає Філамент не підтримує друк на Текстурованій PEI пластині"
+
+msgid "Smooth PEI Plate"
+msgstr "Гладка PEI-пластина"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Пластина з графічним ефектом (вуглеволокно)"
 
 msgid "Volumetric speed limitation"
 msgstr "Об'ємне обмеження швидкості"
@@ -10245,7 +10251,7 @@ msgid "Bed types supported by the printer."
 msgstr "Типи ліжок, які підтримує принтер"
 
 msgid "Smooth Cool Plate"
-msgstr "Гладка Холодна Пластина"
+msgstr "Гладка холодна пластина"
 
 msgid "Smooth High Temp Plate"
 msgstr "Гладка Високотемпературна Пластина"

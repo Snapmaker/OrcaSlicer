@@ -8192,7 +8192,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool Plate / PLA Plate"
+msgstr "Płyta chłodząca"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8202,7 +8202,7 @@ msgstr ""
 "filament nie jest przystosowany do druku na Cool Plate"
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Teksturowana płyta chłodząca"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8212,7 +8212,7 @@ msgstr ""
 "filament nie jest przystosowany do druku na Textured Cool Plate"
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Płyta inżynieryjna"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8234,7 +8234,7 @@ msgstr ""
 "Plate/High Temp Plate"
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Teksturowana płyta PEI"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8242,6 +8242,12 @@ msgid ""
 msgstr ""
 "Temperatura stołu, gdy zainstalowana jest Textured PEI Plate. Wartość 0 "
 "oznacza, że filament nie jest przystosowany do druku na Textured PEI Plate"
+
+msgid "Smooth PEI Plate"
+msgstr "Gładka płyta PEI"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Płyta z efektem graficznym (włókno węglowe)"
 
 msgid "Volumetric speed limitation"
 msgstr "Ograniczenie prędkości przepływu"
@@ -10238,7 +10244,7 @@ msgid "Bed types supported by the printer."
 msgstr "Rodzaje płyt roboczych obsługiwanych przez drukarkę"
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Gładka płyta chłodząca"
 
 msgid "Smooth High Temp Plate"
 msgstr "Smooth High Temp Plate"

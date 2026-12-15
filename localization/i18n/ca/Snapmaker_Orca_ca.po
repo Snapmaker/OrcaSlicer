@@ -8238,7 +8238,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Base Freda"
+msgstr "Placa freda"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8248,7 +8248,7 @@ msgstr ""
 "que el filament no admet imprimir a la Base Freda"
 
 msgid "Textured Cool Plate"
-msgstr "Placa Freda Texturitzada"
+msgstr "Placa freda texturitzada"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8259,7 +8259,7 @@ msgstr ""
 "Texturitzada"
 
 msgid "Engineering Plate"
-msgstr "Base d'Enginyeria"
+msgstr "Placa d'enginyeria"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8281,7 +8281,7 @@ msgstr ""
 "Base PEI Llisa/Base d'Alta Temperatura"
 
 msgid "Textured PEI Plate"
-msgstr "Base PEI amb Textura"
+msgstr "Placa PEI texturitzada"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8289,6 +8289,12 @@ msgid ""
 msgstr ""
 "Temperatura del llit quan s'instal·la la placa PEI amb Textura. El valor 0 "
 "significa que el filament no admet imprimir a la placa PEI amb Textura"
+
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI llisa"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Placa amb efecte gràfic (fibra de carboni)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitació de la velocitat volumètrica"
@@ -10287,7 +10293,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipus de llit suportats per la impressora"
 
 msgid "Smooth Cool Plate"
-msgstr "Placa Freda Llisa"
+msgstr "Placa freda llisa"
 
 msgid "Smooth High Temp Plate"
 msgstr "Placa Llisa d'Alta Temperatura"

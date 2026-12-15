@@ -7919,7 +7919,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr ""
+msgstr "Hideg lap"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -7929,7 +7929,7 @@ msgstr ""
 "filament nem támogatja a Cool Plate-re történő nyomtatást"
 
 msgid "Textured Cool Plate"
-msgstr ""
+msgstr "Texturált hideg lap"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -7937,7 +7937,7 @@ msgid ""
 msgstr ""
 
 msgid "Engineering Plate"
-msgstr ""
+msgstr "Mérnöki lap"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -7959,7 +7959,7 @@ msgstr ""
 "Temperature tálcára történő nyomtatást"
 
 msgid "Textured PEI Plate"
-msgstr ""
+msgstr "Texturált PEI-lap"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -7968,6 +7968,12 @@ msgstr ""
 "Asztalhőmérséklet a texturált PEI tálca használatával. A 0 érték azt "
 "jelenti, hogy a filament nem támogatja a High Temp Plate-re történő "
 "nyomtatást"
+
+msgid "Smooth PEI Plate"
+msgstr "Sima PEI-lap"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafikus effektusú lap (szénszál)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrikus sebességhatár"
@@ -9846,7 +9852,7 @@ msgid "Bed types supported by the printer."
 msgstr "Nyomtató által támogatott asztaltípusok"
 
 msgid "Smooth Cool Plate"
-msgstr ""
+msgstr "Sima hideg lap"
 
 msgid "Smooth High Temp Plate"
 msgstr ""

@@ -7919,7 +7919,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Kall platta"
+msgstr "Kall byggplatta"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -7929,7 +7929,7 @@ msgstr ""
 "betyder att filamentet inte stöder utskrift på Cool Plate."
 
 msgid "Textured Cool Plate"
-msgstr ""
+msgstr "Texturerad kylplatta"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -7937,7 +7937,7 @@ msgid ""
 msgstr ""
 
 msgid "Engineering Plate"
-msgstr ""
+msgstr "Teknisk platta"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -7967,6 +7967,12 @@ msgid ""
 msgstr ""
 "Byggplattans temperatur när texturerad PEI-platta är installerad. 0 betyder "
 "att filamentet inte stöds på den texturerade PEI-plattan"
+
+msgid "Smooth PEI Plate"
+msgstr "Slät PEI-platta"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Platta med grafisk effekt (kolfiber)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrisk hastighets begränsning"
@@ -9810,7 +9816,7 @@ msgid "Bed types supported by the printer."
 msgstr "Byggplattans typ stöds av skrivaren"
 
 msgid "Smooth Cool Plate"
-msgstr ""
+msgstr "Slät kylplatta"
 
 msgid "Smooth High Temp Plate"
 msgstr ""

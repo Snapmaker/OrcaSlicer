@@ -228,6 +228,8 @@ public:
 
     std::vector<std::string> options(Preset::Type type, bool selected);
     std::vector<std::string> selected_options();
+    std::vector<std::string> selected_raw_keys();
+    void        restore_selection(const std::vector<std::string>& opt_keys);
 };
 
 // Discard and Cancel buttons are always but next buttons are optional

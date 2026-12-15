@@ -25,6 +25,9 @@ struct LocalZPlanningInput
     bool                                 whole_object_scope_active = false;
 };
 
+// Whether an island shares area with the adjacent layer's masks. Edge contact alone does not count.
+bool local_z_island_overlaps(const ExPolygons& masks, const ExPolygon& island);
+
 std::vector<uint8_t>                 local_z_enabled_mixed_rows(const Print& print);
 std::vector<std::vector<ExPolygons>> local_z_planner_segmentation_with_whole_object_mixed_wall(
     const PrintObject&                          print_object,

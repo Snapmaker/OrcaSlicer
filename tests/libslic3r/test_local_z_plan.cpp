@@ -7,6 +7,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/LocalZ/LocalZHeight.hpp"
 #include "libslic3r/LocalZ/LocalZPassOrder.hpp"
+#include "libslic3r/LocalZ/LocalZPlanner.hpp"
 #include "libslic3r/Slicing.hpp"
 
 #include <boost/filesystem.hpp>
@@ -577,6 +578,188 @@ TEST_CASE("A mixed patch that ends does not disturb the stack of the patches tha
         cursor = z;
     }
     CHECK_THAT(cursor, Catch::Matchers::WithinAbs(1., .0011));
+}
+
+TEST_CASE("A gradient keeps its own layer height when a separate patch ends", "[LocalZ][LocalZPlan][Gradient]")
+{
+    LocalZTestSettings settings;
+    struct Pass
+    {
+        double top, height;
+        size_t tool;
+    };
+    const auto stacks = [](double nominal_height, bool subdivide, bool with_patch) {
+        Model model;
+        auto* object = add_mixed_cube(model, 3.);
+        if (with_patch) {
+            auto patch = make_cube(4., 4., 1.1);
+            patch.translate(20.f, 0.f, 0.f);
+            object->add_volume(patch);
+        }
+        auto config = local_z_config(true);
+        config.set("layer_height", nominal_height);
+        config.set("dithering_local_z_gradient_layer_height", .2);
+        config.set("dithering_local_z_mode", subdivide);
+        config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, .08);
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        auto* printed = print.get_object(0);
+        printed->slice();
+        const std::array<Point, 2>       probes{Point::new_scale(5., 5.) - printed->center_offset(),
+                                          Point::new_scale(22., 2.) - printed->center_offset()};
+        std::array<std::vector<Pass>, 2> result;
+        for (const SubLayerPlan& pass : printed->local_z_sublayer_plan()) {
+            if (!pass.split_interval)
+                continue;
+            for (size_t tool = 0; tool < pass.painted_masks_by_extruder.size(); ++tool) {
+                const auto& masks = pass.painted_masks_by_extruder[tool];
+                for (size_t i = 0; i < probes.size(); ++i)
+                    if (std::any_of(masks.begin(), masks.end(), [&](const ExPolygon& mask) { return mask.contains(probes[i]); }))
+                        result[i].push_back({pass.z_hi, pass.flow_height, tool});
+            }
+        }
+        return result;
+    };
+
+    const auto reference = stacks(.2, false, false)[0];
+    REQUIRE(reference.size() > 20);
+    for (bool subdivide : {false, true}) {
+        CAPTURE(subdivide);
+        const auto [body, patch] = stacks(.1, subdivide, true);
+        REQUIRE(body.size() == reference.size());
+        for (size_t i = 0; i < body.size(); ++i) {
+            CAPTURE(i);
+            CHECK(body[i].top == Approx(reference[i].top).margin(1e-5));
+            CHECK(body[i].height == Approx(reference[i].height).margin(1e-5));
+            CHECK(body[i].tool == reference[i].tool);
+        }
+        double cursor = .2; // The first layer is preserved.
+        for (const Pass& pass : patch) {
+            CHECK(pass.top - pass.height == Approx(cursor).margin(1e-5));
+            cursor = pass.top;
+        }
+        CHECK(cursor == Approx(1.1).margin(1e-5));
+    }
+}
+
+TEST_CASE("Local-Z island overlap agrees with polygon clipping at gaps and contacts", "[LocalZ][LocalZPlan][Gradient]")
+{
+    // Use scaled coordinates so a one-unit overlap exercises Clipper's rounding boundary.
+    const auto box = [](int x0, int y0, int x1, int y1) { return ExPolygon{Point(x0, y0), Point(x1, y0), Point(x1, y1), Point(x0, y1)}; };
+    const ExPolygon solid = box(0, 0, 1000, 1000);
+    ExPolygon       ring  = solid;
+    ring.holes.emplace_back(box(100, 100, 900, 900).contour);
+    ring.holes.back().reverse();
+    const ExPolygon concave{Point(0, 0), Point(1000, 0), Point(1000, 100), Point(100, 100), Point(100, 1000), Point(0, 1000)};
+
+    const auto check = [](const ExPolygons& masks, const ExPolygon& island) {
+        CHECK(local_z_island_overlaps(masks, island) == !intersection_ex(masks, island).empty());
+    };
+    check({}, solid);
+    check({solid}, ExPolygon{});
+    check({solid}, solid);
+    check({ring}, ring);
+    check({ring}, box(100, 100, 900, 900)); // Fills the hole, touching its boundary only.
+    check({box(200, 200, 800, 800)}, ring);
+    check({concave}, box(200, 200, 800, 800)); // Inside the bounding box but outside the material.
+    check({box(110, -100, 120, 1100)}, solid); // Crosses the island away from its center and corners.
+    check({box(-1500, 0, -1000, 500), solid}, box(300, 300, 500, 500));
+    for (int delta : {-1, 0, 1}) {
+        CAPTURE(delta);
+        const int edge = 1000 + delta;
+        check({solid}, box(edge, 0, 2000, 1000));
+        check({solid}, box(0, edge, 1000, 2000));
+        check({solid}, box(edge, edge, 2000, 2000));
+        check({ring}, box(100 + delta, 200, 800, 800));
+        check({box(-1500, 0, -1000, 500), concave}, box(100 + delta, 200, 800, 800));
+    }
+
+    // A hollow island moves across both arms of a concave patch.
+    for (int x = -1100; x <= 1100; x += 50) {
+        CAPTURE(x);
+        ExPolygon shifted = ring;
+        shifted.translate(x, -x / 2);
+        check({shifted}, concave);
+        check({concave}, shifted);
+    }
+}
+
+TEST_CASE("A gradient island starts above a gap without changing the continuous wall", "[LocalZ][LocalZPlan][Gradient][GCode]")
+{
+    LocalZTestSettings settings;
+    using Wall       = std::map<float, std::pair<float, unsigned int>>;
+    const auto walls = [](double bottom, double top, bool subdivide) {
+        Model model;
+        auto* object = add_mixed_cube(model, 10.);
+        if (bottom > 0.) {
+            auto lower = make_cube(4., 4., .7);
+            auto upper = make_cube(4., 4., top - bottom);
+            lower.translate(20.f, 0.f, 0.f);
+            upper.translate(20.f, 0.f, float(bottom));
+            object->add_volume(lower);
+            object->add_volume(upper);
+        }
+        auto config = local_z_config(true);
+        config.set("layer_height", .1);
+        config.set("dithering_local_z_gradient_layer_height", .32);
+        config.set("dithering_local_z_mode", subdivide);
+        config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, .08);
+        config.option<ConfigOptionFloats>("max_layer_height")->values.assign(4, .24);
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        print.process();
+        const auto* printed = print.get_object(0);
+        for (const auto& pass : printed->local_z_sublayer_plan()) {
+            const auto* interval = printed->local_z_interval_for_layer(pass.layer_id);
+            REQUIRE(interval);
+            CHECK(pass.print_z >= interval->z_lo - EPSILON);
+            CHECK(pass.print_z <= interval->z_hi + EPSILON);
+        }
+        ExportFile           file;
+        GCodeProcessorResult result;
+        print.export_gcode(file.path.string(), &result, nullptr);
+        std::pair<Wall, Wall> stacks;
+        for (const auto& move : result.moves) {
+            // The first wall above the air gap is an overhang.
+            if (move.type != EMoveType::Extrude ||
+                (move.extrusion_role != erExternalPerimeter && move.extrusion_role != erOverhangPerimeter))
+                continue;
+            auto& wall              = move.position.x() < 15.f ? stacks.first : stacks.second;
+            wall[move.position.z()] = {move.height, move.extruder_id};
+        }
+        return stacks;
+    };
+
+    const Wall reference = walls(0., 0., false).first;
+    REQUIRE_FALSE(reference.empty());
+    // At .8 the shared .60-.84 pass leaves only .04 mm above the gap. At .9 the next
+    // printable top (1.16) is more than one nozzle maximum away. At 1.0 the first
+    // nominal layer has no pass at all, unless the island also ends on that layer.
+    for (const auto [bottom, top, subdivide] : {std::tuple{.8, 1.8, false}, std::tuple{.8, 1.8, true}, std::tuple{.9, 1.8, false},
+                                                std::tuple{1., 1.8, false}, std::tuple{1., 1.1, false}}) {
+        CAPTURE(bottom, top, subdivide);
+        const auto [body, island] = walls(bottom, top, subdivide);
+        CHECK(body == reference);
+        REQUIRE_FALSE(island.empty());
+        double cursor    = 0.;
+        bool   above_gap = false;
+        for (const auto& [z, pass] : island) {
+            const double height = pass.first;
+            CAPTURE(z, height);
+            if (!above_gap && z > .7 + EPSILON) {
+                CHECK(cursor == Approx(.7).margin(.0011));
+                cursor    = bottom;
+                above_gap = true;
+            }
+            CHECK(z - height == Approx(cursor).margin(.0011));
+            CHECK(height >= .08 - EPSILON);
+            CHECK(height <= .24 + EPSILON);
+            cursor = z;
+        }
+        CHECK(cursor == Approx(top).margin(.0011));
+    }
 }
 
 TEST_CASE("A flat face narrower than the nozzle does not square off the stack of a mixed filament", "[LocalZ][LocalZPlan][Remediation]")

@@ -16704,6 +16704,10 @@ msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the prin
 msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。"
 
 #: src/slic3r/GUI/Plater.cpp
+msgid "No configuration information was detected in this 3MF file; only geometry will be loaded."
+msgstr "未读取到该3mf文件的配置信息，将只加载几何数据。"
+
+#: src/slic3r/GUI/Plater.cpp
 #, boost-format
 msgid "This 3MF file is not from Snapmaker Orca. It has been adapted to the print configuration for Snapmaker U1. There are %1% warning(s)."
 msgstr "该 3MF 文件不是来自 Snapmaker Orca，已为您适配到 Snapmaker U1 的打印配置中。存在 %1% 条警告。"

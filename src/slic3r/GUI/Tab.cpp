@@ -1383,6 +1383,10 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
         os = osInitValue;
     }
 
+    DynamicPrintConfig prev_project_config;
+    if (m_type == Preset::TYPE_PRINT && wxGetApp().preset_bundle != nullptr)
+        prev_project_config = wxGetApp().preset_bundle->project_config;
+
     m_postpone_update_ui = true;
 
     // BBS: restore all preset
@@ -1418,6 +1422,12 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     // BBS: restore all pages in preset
     m_presets->discard_current_changes();
 
+    bool mixed_project_changed = false;
+    if (m_type == Preset::TYPE_PRINT && wxGetApp().preset_bundle != nullptr) {
+        wxGetApp().preset_bundle->sync_print_mixed_options_to_project_config();
+        mixed_project_changed = (prev_project_config != wxGetApp().preset_bundle->project_config);
+    }
+
     m_postpone_update_ui = false;
 
     // When all values are rolled, then we have to update whole tab in respect to the reverted values
@@ -1440,6 +1450,11 @@ void Tab::on_roll_back_value(const bool to_sys /*= true*/)
     }
 
     m_page_view->GetParent()->Layout();
+
+    if (mixed_project_changed && wxGetApp().plater() != nullptr) {
+        wxGetApp().sidebar().update_mixed_filament_panel(false);
+        wxGetApp().sidebar().update_color_mix_panel();
+    }
 }
 
 // Update the combo box label of the selected preset based on its "dirty" state,
@@ -2585,19 +2600,11 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         m_config_manipulation.apply(m_config, &new_conf);
     }
 
-    if (m_postpone_update_ui) {
-        // It means that not all values are rolled to the system/last saved values jet.
-        // And call of the update() can causes a redundant check of the config values,
-        return;
-    }
-
-    const bool refresh_mixed_filament_panel = (m_type == Preset::TYPE_PRINT && opt_key == "mixed_filament_component_bias_enabled") ||
-                                              (m_type == Preset::TYPE_FILAMENT && opt_key == "filament_type");
-
-    // Keep Mixed Filaments global settings in sync with project_config. In
-    // full_fff_config(), project_config is applied last and would otherwise
-    // override the edited print preset value from the Others panel.
-    if (m_type == Preset::TYPE_PRINT &&
+    // Keep Mixed Filaments global settings in sync with project_config before
+    // checking m_postpone_update_ui. In full_fff_config(), project_config is
+    // applied last and would otherwise override reverted/edited print preset
+    // values (for example during global preset reset in on_roll_back_value()).
+    if (m_type == Preset::TYPE_PRINT && wxGetApp().preset_bundle != nullptr &&
         (opt_key == "mixed_filament_gradient_mode" ||
          opt_key == "mixed_color_layer_height_a" || opt_key == "mixed_color_layer_height_b" ||
          opt_key == "mixed_filament_advanced_dithering" || opt_key == "mixed_filament_pointillism_pixel_size" ||
@@ -2612,6 +2619,15 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         if (const ConfigOption *opt = m_config->option(opt_key))
             project_cfg.set_key_value(opt_key, opt->clone());
     }
+
+    if (m_postpone_update_ui) {
+        // It means that not all values are rolled to the system/last saved values jet.
+        // And call of the update() can causes a redundant check of the config values,
+        return;
+    }
+
+    const bool refresh_mixed_filament_panel = (m_type == Preset::TYPE_PRINT && opt_key == "mixed_filament_component_bias_enabled") ||
+                                              (m_type == Preset::TYPE_FILAMENT && opt_key == "filament_type");
 
     update();
     if(m_active_page)
@@ -6132,6 +6148,11 @@ void Tab::load_current_preset()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<<boost::format(": enter");
     const Preset& preset = m_presets->get_edited_preset();
 
+    const bool mixed_project_changed =
+        (m_type == Preset::TYPE_PRINT && wxGetApp().preset_bundle != nullptr) ?
+            wxGetApp().preset_bundle->sync_print_mixed_options_to_project_config() :
+            false;
+
     update_btns_enabling();
 
     update();
@@ -6233,6 +6254,11 @@ void Tab::load_current_preset()
         m_opt_status_value = (m_presets->get_selected_preset_parent() ? osSystemValue : 0) | osInitValue;
         init_options_list();
         update_visibility();
+
+        if (mixed_project_changed && wxGetApp().plater() != nullptr) {
+            wxGetApp().sidebar().update_mixed_filament_panel(false);
+            wxGetApp().sidebar().update_color_mix_panel();
+        }
         update_changed_ui();
     }
 #if 0

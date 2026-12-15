@@ -4084,6 +4084,44 @@ TEST_CASE("Direct multicolor Local-Z defaults enabled and respects an explicit o
     CHECK_FALSE(config.opt_bool("dithering_local_z_direct_multicolor"));
 }
 
+TEST_CASE("Syncing print preset mixed options updates project_config after discard_current_changes", "[MixedFilament][Config]")
+{
+    PresetBundle bundle;
+    const std::string saved_recipes = "1,2,1,1,50,0,g12,w50/50,m0,z2,xa0,xb0,d0,o0,u2,cm3,r1/0.8000/0.2000";
+
+    // Simulate a loaded project with modified process preset Local-Z overrides and custom mixed recipes.
+    DynamicPrintConfig &edited_print = bundle.prints.get_edited_preset().config;
+    edited_print.set_key_value("dithering_local_z_mode", new ConfigOptionBool(true));
+    edited_print.set_key_value("dithering_local_z_infill", new ConfigOptionBool(true));
+    edited_print.set_key_value("dithering_local_z_gradient_layer_height", new ConfigOptionFloat(0.12));
+    bundle.project_config.set_key_value("dithering_local_z_mode", new ConfigOptionBool(true));
+    bundle.project_config.set_key_value("dithering_local_z_infill", new ConfigOptionBool(true));
+    bundle.project_config.set_key_value("dithering_local_z_gradient_layer_height", new ConfigOptionFloat(0.12));
+    bundle.project_config.set_key_value("mixed_filament_definitions", new ConfigOptionString(saved_recipes));
+
+    REQUIRE(bundle.full_config().opt_bool("dithering_local_z_mode"));
+    REQUIRE(bundle.full_config().opt_bool("dithering_local_z_infill"));
+
+    // Resetting the process preset reverts edited_print, while project_config would stay stale without syncing.
+    bundle.prints.discard_current_changes();
+    REQUIRE_FALSE(bundle.prints.get_edited_preset().config.opt_bool("dithering_local_z_mode"));
+    REQUIRE_FALSE(bundle.prints.get_edited_preset().config.opt_bool("dithering_local_z_infill"));
+
+    CHECK(bundle.sync_print_mixed_options_to_project_config());
+    CHECK_FALSE(bundle.sync_print_mixed_options_to_project_config());
+
+    const DynamicPrintConfig full_after_reset = bundle.full_config();
+    CHECK_FALSE(bundle.project_config.opt_bool("dithering_local_z_mode"));
+    CHECK_FALSE(bundle.project_config.opt_bool("dithering_local_z_infill"));
+    CHECK_FALSE(full_after_reset.opt_bool("dithering_local_z_mode"));
+    CHECK_FALSE(full_after_reset.opt_bool("dithering_local_z_infill"));
+    CHECK(full_after_reset.opt_float("dithering_local_z_gradient_layer_height") ==
+          Approx(bundle.prints.get_edited_preset().config.opt_float("dithering_local_z_gradient_layer_height")));
+    // Project-level mixed filament recipes must remain intact across process preset resets.
+    CHECK(bundle.project_config.opt_string("mixed_filament_definitions") == saved_recipes);
+    CHECK(full_after_reset.opt_string("mixed_filament_definitions") == saved_recipes);
+}
+
 // --------------------------------------------------------------------------
 // compute_redundant_filaments
 // --------------------------------------------------------------------------

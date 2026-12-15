@@ -240,6 +240,31 @@ static std::vector<std::string> s_project_options{
     "dithering_step_painted_zones_only",
 };
 
+// Print-preset mixed-filament / Local-Z options that are mirrored into project_config.
+// Deliberately excludes "mixed_filament_definitions", which stores project-level recipes
+// rather than process preset parameters.
+static const t_config_option_keys s_print_mixed_project_option_keys {
+    "mixed_filament_gradient_mode",
+    "mixed_filament_advanced_dithering",
+    "mixed_filament_pointillism_pixel_size",
+    "mixed_filament_pointillism_line_gap",
+    "mixed_filament_component_bias_enabled",
+    "mixed_filament_surface_indentation",
+    "mixed_filament_region_collapse",
+    "mixed_color_layer_height_a",
+    "mixed_color_layer_height_b",
+    "dithering_z_step_size",
+    "dithering_local_z_mode",
+    "dithering_local_z_whole_objects",
+    "dithering_local_z_infill",
+    "dithering_local_z_direct_multicolor",
+    "dithering_local_z_preserve_first_layer",
+    "dithering_local_z_independent_layer_height",
+    "dithering_local_z_gradient_layer_height",
+    "dithering_local_z_gradient_middle_filament_window",
+    "dithering_step_painted_zones_only",
+};
+
 // SM_FEATURE: add Snapmaker machine as default
 const char* PresetBundle::SM_BUNDLE = "Snapmaker";
 const char* PresetBundle::SM_DEFAULT_PRINTER_MODEL = "Snapmaker U1";
@@ -2475,6 +2500,23 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
             index ++;
     }
     return true;
+}
+
+bool PresetBundle::sync_print_mixed_options_to_project_config()
+{
+    const DynamicPrintConfig &print_cfg = this->prints.get_edited_preset().config;
+    bool changed = false;
+    for (const std::string &opt_key : s_print_mixed_project_option_keys) {
+        const ConfigOption *src = print_cfg.option(opt_key);
+        if (src == nullptr)
+            continue;
+        const ConfigOption *dst = this->project_config.option(opt_key);
+        if (dst == nullptr || *dst != *src) {
+            this->project_config.set_key_value(opt_key, src->clone());
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 DynamicPrintConfig PresetBundle::full_config() const

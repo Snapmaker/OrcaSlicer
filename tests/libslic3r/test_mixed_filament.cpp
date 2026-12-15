@@ -6665,6 +6665,73 @@ TEST_CASE("Full Spectrum palette default selections degrade on short palettes", 
     CHECK(DefaultFullSpectrumSelections({}, "any").empty());
 }
 
+namespace {
+
+// One family holding the CMYG and the CMYW bundle: each has a cyan, a magenta and a yellow.
+static std::vector<FilamentColorInfo> two_bundle_library(bool with_white)
+{
+    const auto bundle_item = [](const std::string &hex, const std::string &en_name, const std::string &material_id) {
+        FilamentColorItem item = palette_item(hex, en_name, en_name);
+        item.fullSpectrumMaterialId = material_id;
+        return item;
+    };
+
+    std::vector<FilamentColorItem> colors = {
+        bundle_item("#008BB3", "Semi-Translucent Cyan", "cmyg:cyan"),
+        bundle_item("#AD4A76", "Semi-Translucent Magenta", "cmyg:magenta"),
+        bundle_item("#EBBE00", "Semi-Translucent Yellow", "cmyg:yellow"),
+        bundle_item("#7B7F80", "Semi-Translucent Gray", "cmyg:gray"),
+        bundle_item("#008FC0", "Semi-Translucent Cyan", "cmyw:cyan"),
+        bundle_item("#DA548F", "Semi-Translucent Magenta", "cmyw:magenta"),
+        bundle_item("#D9B500", "Semi-Translucent Yellow", "cmyw:yellow"),
+    };
+    if (with_white)
+        colors.push_back(bundle_item("#E2E5E0", "Semi-Translucent White", "cmyw:white"));
+    return {palette_family("Snapmaker PLA Full Spectrum @U1", "PLA Full Spectrum", std::move(colors))};
+}
+
+static std::vector<std::string> default_selection_colors(const std::vector<FilamentColorInfo> &library)
+{
+    const auto palette = BuildFullSpectrumPalette(library);
+    std::vector<std::string> colors;
+    for (const int index : DefaultFullSpectrumSelections(palette, "Snapmaker PLA Full Spectrum @U1"))
+        colors.push_back(palette[size_t(index)].hex);
+    return colors;
+}
+
+} // namespace
+
+TEST_CASE("Full Spectrum palette default selections stay inside the bundle that has all four colors", "[MixedFilament][FilamentColor]")
+{
+    // By name and palette order alone, cyan and magenta would come from the CMYG bundle
+    // and yellow and white from the CMYW bundle.
+    const auto palette = BuildFullSpectrumPalette(two_bundle_library(true));
+    REQUIRE(palette.size() == 8);
+    CHECK(palette[0].hex == "#008BB3");
+    CHECK(palette[0].material_id == "cmyg:cyan");
+
+    CHECK(default_selection_colors(two_bundle_library(true)) ==
+          std::vector<std::string>{"#008FC0", "#DA548F", "#D9B500", "#E2E5E0"});
+}
+
+TEST_CASE("Full Spectrum palette default selections fill a bundle without white from the same bundle", "[MixedFilament][FilamentColor]")
+{
+    // Both bundles cover cyan, magenta and yellow; the first in palette order is kept
+    // and its gray takes the white slot, not the other bundle's cyan.
+    CHECK(default_selection_colors(two_bundle_library(false)) ==
+          std::vector<std::string>{"#008BB3", "#AD4A76", "#EBBE00", "#7B7F80"});
+}
+
+TEST_CASE("Full Spectrum palette default selections ignore records this build does not know", "[MixedFilament][FilamentColor]")
+{
+    // A newer catalog can name records of a later build. They form no bundle here, so
+    // the defaults follow name and palette order as they do without records.
+    auto library = two_bundle_library(true);
+    for (FilamentColorItem &item : library.front().colors)
+        item.fullSpectrumMaterialId = "newer:" + item.colorData.colors.front();
+    CHECK(default_selection_colors(library) == std::vector<std::string>{"#008BB3", "#AD4A76", "#D9B500", "#E2E5E0"});
+}
+
 TEST_CASE("Full Spectrum palette passes config td values through as-read (no fallback)", "[MixedFilament][FilamentColor]")
 {
     // TD comes from the hot-updated config (per-SKU "td" field, parsed by the config

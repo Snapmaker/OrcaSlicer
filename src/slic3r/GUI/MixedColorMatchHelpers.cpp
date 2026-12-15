@@ -1,4 +1,5 @@
 #include "MixedColorMatchHelpers.hpp"
+#include "libslic3r/FullSpectrumKSPairResidual.hpp"
 #include "libslic3r/MixedFilamentColorPrediction.hpp"
 #include "MixedGradientSelector.hpp"
 #include <unordered_map>
@@ -1018,8 +1019,12 @@ MixedFilamentDisplayContext build_mixed_filament_display_context(const std::vect
     context.component_bias_enabled = get_mixed_bool("mixed_filament_component_bias_enabled", false);
     if (const auto* opt = preset_bundle->project_config.option<ConfigOptionFloats>("filament_transmission_distance"))
         context.physical_tds = opt->values;
-    if (const auto* opt = preset_bundle->project_config.option<ConfigOptionStrings>("filament_full_spectrum_material_id"))
-        context.physical_material_ids = opt->values;
+    if (const auto* opt = preset_bundle->project_config.option<ConfigOptionStrings>("filament_full_spectrum_material_id")) {
+        // A legacy ID and its short form must agree when matching slots by color.
+        context.physical_material_ids.reserve(opt->values.size());
+        for (const auto& id : opt->values)
+            context.physical_material_ids.emplace_back(full_spectrum_ks_canonical_material_id(id));
+    }
     MixedFilamentManager::set_color_engine(MixedFilamentColorEngine::FullSpectrumKSPairResidual);
 
     // A subset or a reordered palette must not inherit per-slot identities by index.

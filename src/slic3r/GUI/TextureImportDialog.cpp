@@ -16,6 +16,7 @@
 #include "FilamentColorUtils.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp"
+#include "libslic3r/FullSpectrumKSPairResidual.hpp"
 #include "libslic3r/FullSpectrumMaterialDatabaseProfile.h"
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Color.hpp"
@@ -6174,7 +6175,7 @@ void TextureImportDialog::apply_auto_standard_mix(TextureAutoMixMode mode)
         // 1) Reuse the project physical filament calibrated to this material.
         if (proj_material_ids) {
             for (size_t j = 0; j < proj_material_ids->values.size(); ++j) {
-                if (proj_material_ids->values[j] != base.material_id)
+                if (full_spectrum_ks_canonical_material_id(proj_material_ids->values[j]) != base.material_id)
                     continue;
                 for (size_t i = 0; i < m_filament_entries.size(); ++i) {
                     const TextureFilamentEntry& e = m_filament_entries[i];
@@ -6554,21 +6555,17 @@ static std::vector<CymwBaseColor> cymw_base_colors()
     using Slic3r::FullSpectrumMaterialDatabaseProfileData::MATERIAL_ID;
 
     static const std::unordered_map<std::string, std::string> kNames = {
-        {"#DA548F", "Full Spectrum Magenta"},
-        {"#008FC0", "Full Spectrum Cyan"},
-        {"#D9B500", "Full Spectrum Yellow"},
-        {"#E2E5E0", "Full Spectrum White"},
+        {"cmyw:magenta", "Full Spectrum Magenta"},
+        {"cmyw:cyan", "Full Spectrum Cyan"},
+        {"cmyw:yellow", "Full Spectrum Yellow"},
+        {"cmyw:white", "Full Spectrum White"},
     };
 
     std::vector<CymwBaseColor> base;
     for (size_t i = 0; i < MATERIAL_COUNT; ++i) {
-        if (std::string(MATERIAL_ID[i]).compare(0, 8, "cymw_v3_") != 0)
-            continue;
-        const std::string hex = MATERIAL_HEX[i];
-        const auto it = kNames.find(hex);
-        base.push_back({hex, it != kNames.end() ? it->second
-                                                : "Full Spectrum " + std::to_string(base.size() + 1),
-                        MATERIAL_ID[i]});
+        const auto it = kNames.find(MATERIAL_ID[i]);
+        if (it != kNames.end())
+            base.push_back({MATERIAL_HEX[i], it->second, MATERIAL_ID[i]});
     }
     return base;
 }
@@ -6587,8 +6584,8 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
     if (base_colors.size() < 2)
         return false;
 
-    // Project filaments calibrated to the CMYW kit (filament_full_spectrum_material_id
-    // starting with cymw_v3_) are reused in place. Missing base materials are
+    // Project filaments calibrated to the CMYW kit are reused in place, including
+    // those saved with legacy material IDs. Missing base materials are
     // added with the Full Spectrum preset, not the generic default filament.
     const std::string base_preset = Slic3r::GUI::full_spectrum_preset_name();
     if (base_preset.empty() || !Slic3r::GUI::full_spectrum_preset_exists_for_current_nozzle())
@@ -6631,7 +6628,7 @@ bool TextureImportDialog::add_decomposed_mixed_filament(size_t row_index)
         // 1) Reuse the project physical filament calibrated to this material.
         if (proj_material_ids) {
             for (size_t j = 0; j < proj_material_ids->values.size(); ++j) {
-                if (proj_material_ids->values[j] != base.material_id)
+                if (full_spectrum_ks_canonical_material_id(proj_material_ids->values[j]) != base.material_id)
                     continue;
                 for (size_t i = 0; i < m_filament_entries.size(); ++i) {
                     const TextureFilamentEntry& e = m_filament_entries[i];

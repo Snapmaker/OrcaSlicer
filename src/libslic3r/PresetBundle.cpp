@@ -2,6 +2,7 @@
 
 #include "PresetBundle.hpp"
 #include "FilamentColorLibrary.hpp"
+#include "FullSpectrumKSPairResidual.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
@@ -3933,7 +3934,7 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                     // Drop only the calibration supplied by the previous catalog swatch.
                     if (physical_tds[i] == source.library_td)
                         physical_tds[i] = 0.0;
-                    if (physical_material_ids[i] == source.library_material_id)
+                    if (full_spectrum_ks_canonical_material_id(physical_material_ids[i]) == source.library_material_id)
                         physical_material_ids[i].clear();
                 }
                 source        = {};
@@ -3944,21 +3945,16 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
                         physical_tds[i] = td->values.front();
                     FilamentColorInfo library_filament;
                     if (FilamentColorLibrary::Instance().FindFilamentByName(selected_filament_name, library_filament)) {
-                        for (const auto& item : library_filament.colors) {
-                            if (item.colorData.colors.size() == 1 &&
-                                (item.colorData.PrimaryColor() == selected_color ||
-                                 (!item.legacyPrimaryColor.empty() && item.legacyPrimaryColor == selected_color))) {
-                                if (!item.fullSpectrumMaterialId.empty())
-                                    color_opt->values[i] = item.colorData.PrimaryColor();
-                                source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);
-                                source.library_material_id = item.fullSpectrumMaterialId;
-                                source.library_td          = item.tdValue;
-                                if (std::isfinite(item.tdValue) && item.tdValue > 0.)
-                                    physical_tds[i] = item.tdValue;
-                                if (!item.fullSpectrumMaterialId.empty())
-                                    physical_material_ids[i] = item.fullSpectrumMaterialId;
-                                break;
+                        if (const auto* item = library_filament.FindProjectColor(selected_color)) {
+                            if (!item->fullSpectrumMaterialId.empty()) {
+                                color_opt->values[i]     = item->colorData.PrimaryColor();
+                                physical_material_ids[i] = item->fullSpectrumMaterialId;
                             }
+                            source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);
+                            source.library_material_id = item->fullSpectrumMaterialId;
+                            source.library_td          = item->tdValue;
+                            if (std::isfinite(item->tdValue) && item->tdValue > 0.)
+                                physical_tds[i] = item->tdValue;
                         }
                     }
                 }

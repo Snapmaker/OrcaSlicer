@@ -44,10 +44,17 @@ struct FilamentColorItem
 {
     std::unordered_map<std::string, std::string> colorNames;
     std::string sku;
-    std::string legacyPrimaryColor; // Previous catalog swatch, for migrating this exact SKU.
-    double tdValue = 0.0;
+    std::vector<std::string> legacyPrimaryColors; // "legacy_filament_color": earlier swatches of this SKU, for migrating saved projects.
+    double tdValue = 0.0;                         // "TD"
     FilamentColor colorData;
-    std::string                                  fullSpectrumMaterialId; // Empty for materials without measured calibration.
+    std::string fullSpectrumMaterialId;           // "full_spectrum_material_id": K/S calibration record; empty for uncalibrated materials.
+};
+
+// Colors of one filament that are sold together, such as cyan, magenta, yellow and white.
+struct FilamentColorBundle
+{
+    std::unordered_map<std::string, std::string> names; // "bundle_name": locale -> display name
+    std::vector<std::string> skus;                      // "skus": colors of the filament, in display order
 };
 
 struct FilamentColorInfo
@@ -56,6 +63,10 @@ struct FilamentColorInfo
     std::string filamentName;
     std::string type;
     std::vector<FilamentColorItem> colors;
+    std::vector<FilamentColorBundle> bundles; // "bundles": a color is in at most one
+    std::vector<FilamentColorItem>   hiddenColors; // Available to saved projects, excluded from pickers and recommendations.
+
+    const FilamentColorItem* FindProjectColor(const std::string& normalizedHex) const;
 };
 
 // Number of color slots in the recommended-mode (Full Spectrum) palette card —
@@ -72,6 +83,7 @@ struct FullSpectrumPaletteEntry
                              // slot-name matching, not display (slot matching simply skips empty names)
     std::string family_name; // owning filament name, e.g. "Snapmaker PLA Full Spectrum @U1"
     double td_value = 0.0;   // transmittance density from FilamentColorItem::tdValue; 0 = no value
+    std::string material_id; // K/S calibration record from FilamentColorItem::fullSpectrumMaterialId; empty = uncalibrated
     std::unordered_map<std::string, std::string> color_names; // locale -> display name (copied from the SKU entry)
 };
 
@@ -89,7 +101,10 @@ std::vector<FullSpectrumPaletteEntry> BuildFullSpectrumPalette(const std::vector
 // slots 1..4 prefer cyan / magenta / yellow / white, matched case-insensitively against the
 // EN color name; entries of default_family win over other families (palette order breaks
 // remaining ties). Slots with no name match fall back to the next unused entry —
-// default_family entries first, then the rest, both in palette order. default_family is
+// default_family entries first, then the rest, both in palette order. When default_family
+// holds several calibrated bundles with the same color names (CMYW and CMYG), the bundle that
+// covers the most named slots is preferred throughout, so the defaults are one bundle and
+// not a mix of two; entries without a calibration record do not take part. default_family is
 // compared in the GetFilamentMatchName space on both sides (same convention as
 // FindFilamentByName), so any of the three family-name forms is accepted: the raw library
 // name ("... @U1"), the full preset name ("... @U1 0.4 nozzle"), or the stripped match

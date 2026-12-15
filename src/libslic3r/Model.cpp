@@ -2263,15 +2263,22 @@ void ModelVolume::reset_extra_facets()
     this->fuzzy_skin_facets.reset();
 }
 
-std::optional<TriangleSelector::SavedPainting> ModelVolume::save_painting() const
+std::optional<TriangleSelector::SavedPainting> ModelVolume::save_painting(bool include_base_color) const
 {
-    if (is_any_painted() && is_model_part() && !mesh().empty()) {
+    if ((is_any_painted() || include_base_color) && is_model_part() && !mesh().empty()) {
         TriangleSelector::SavedPainting sp;
         sp.mesh      = mesh();
         sp.supported = supported_facets.get_data();
         sp.seam      = seam_facets.get_data();
         sp.mmu       = mmu_segmentation_facets.get_data();
         sp.fuzzy     = fuzzy_skin_facets.get_data();
+        if (include_base_color) {
+            TriangleSelector colors(mesh());
+            colors.deserialize(sp.mmu, false);
+            // Zero means inherit the default filament, whose effective index is 1.
+            colors.fill_unpainted(static_cast<EnforcerBlockerType>(std::max(1, extruder_id())));
+            sp.mmu = colors.serialize();
+        }
         return sp;
     }
 

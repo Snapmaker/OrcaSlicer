@@ -902,7 +902,9 @@ public:
     // Save painting data before reset_extra_facets() discards it.
     // Used for replacing mesh without losing painting data.
     // Only for model parts (not modifiers/connectors).
-    std::optional<TriangleSelector::SavedPainting> save_painting() const;
+    // Include the inherited filament on unpainted faces when merging operands
+    // into a single volume, where their separate configs will no longer exist.
+    std::optional<TriangleSelector::SavedPainting> save_painting(bool include_base_color = false) const;
 
     // Remap painting data from previous saved source to this mesh
     void restore_painting(const std::optional<TriangleSelector::SavedPainting>& saved, bool keep_existing_paint = false);

@@ -1547,6 +1547,21 @@ void TriangleSelector::set_facet(int facet_idx, EnforcerBlockerType state)
     CollapseSubtreeToState(facet_idx, state);
 }
 
+void TriangleSelector::fill_unpainted(EnforcerBlockerType state)
+{
+    if (state == EnforcerBlockerType::NONE)
+        return;
+    bool changed = false;
+    for (Triangle& triangle : m_triangles) {
+        if (triangle.valid() && !triangle.is_split() && triangle.get_state() == EnforcerBlockerType::NONE) {
+            triangle.set_state(state);
+            changed = true;
+        }
+    }
+    if (changed)
+        NotifyAllStateMutation();
+}
+
 // called by select_patch()->select_triangle()...select_triangle()
 // to decide which sides of the triangle to split and to actually split it calling set_division() and perform_split().
 void TriangleSelector::split_triangle(int facet_idx, const Vec3i32 &neighbors)

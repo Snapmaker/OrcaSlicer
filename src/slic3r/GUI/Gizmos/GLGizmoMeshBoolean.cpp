@@ -188,10 +188,10 @@ CommonGizmosDataID GLGizmoMeshBoolean::on_get_requirements() const
         | int(CommonGizmosDataID::ObjectClipper));
 }
 
-std::optional<TriangleSelector::SavedPainting> VolumeInfo::save_painting() const
+std::optional<TriangleSelector::SavedPainting> VolumeInfo::save_painting(bool include_base_color) const
 {
     if (wxGetApp().app_config->get_bool("keep_painting")) {
-        std::optional<TriangleSelector::SavedPainting> saved_painting = mv->save_painting();
+        std::optional<TriangleSelector::SavedPainting> saved_painting = mv->save_painting(include_base_color);
         if (saved_painting) {
             // Keep root corner order for the saved subdivision trees.
             saved_painting->transform(trafo);
@@ -361,7 +361,7 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "UNION");
             if (temp_mesh_resuls.size() != 0) {
                 // For union, we want to keep paint from both meshes
-                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(), m_tool.save_painting()};
+                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(true), m_tool.save_painting(true)};
                 generate_new_volume(true, *temp_mesh_resuls.begin(), saved_paintings);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }

@@ -3228,8 +3228,8 @@ void ObjectList::boolean()
         // Save painting of all the positive parts
         saved_paintings.reserve(object->volumes.size());
         for (const ModelVolume* vol : object->volumes) {
-            if (vol && vol->mesh_ptr() && vol->is_model_part() && vol->is_any_painted()) {
-                saved_paintings.emplace_back(vol->save_painting());
+            if (vol && vol->mesh_ptr() && vol->is_model_part()) {
+                saved_paintings.emplace_back(vol->save_painting(true));
                 if (saved_paintings.back()) {
                     saved_paintings.back()->transform(vol->get_matrix());
                 }

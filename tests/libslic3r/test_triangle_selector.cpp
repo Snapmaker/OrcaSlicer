@@ -390,3 +390,71 @@ TEST_CASE("Compact strict meshes preserve serial painted slab projections", "[Tr
         CHECK(serial.execute([&] { return project(compact); }) == expected);
     }
 }
+
+TEST_CASE("Boolean snapshots include base filament without changing painted subdivisions", "[TriangleSelector][BooleanUnionPaint]")
+{
+    Model model;
+    auto* object = model.add_object();
+    object->config.set_key_value("extruder", new ConfigOptionInt(3));
+    auto* volume = object->add_volume(make_cube(32., 32., 32.), false);
+    CHECK_FALSE(volume->save_painting());
+    REQUIRE(volume->save_painting(true));
+    volume->mmu_segmentation_facets.set_data(corner_painting());
+    const auto original_data = volume->mmu_segmentation_facets.get_data();
+    const auto snapshot = volume->save_painting(true);
+    REQUIRE(snapshot);
+    TriangleSelector original(volume->mesh()), restored(volume->mesh());
+    original.deserialize(original_data);
+    restored.deserialize(snapshot->mmu);
+    for (auto state : {EnforcerBlockerType::ENFORCER, EnforcerBlockerType::BLOCKER}) {
+        const auto before = original.get_facets(state);
+        const auto after = restored.get_facets(state);
+        CHECK(before.indices == after.indices);
+        CHECK(before.vertices == after.vertices);
+    }
+    CHECK_FALSE(restored.get_facets(EnforcerBlockerType::Extruder3).indices.empty());
+    CHECK(volume->mmu_segmentation_facets.get_data() == original_data);
+}
+
+TEST_CASE("Boolean union keeps both operands base colors after recentering", "[MeshBoolean][BooleanUnionPaint]")
+{
+    for (int mirror_axis : {-1, 0, 1, 2}) {
+        DYNAMIC_SECTION("Mirror axis " << mirror_axis)
+        {
+            Model model;
+            auto* object = model.add_object();
+            auto* a = object->add_volume(make_cube(32., 32., 32.), false);
+            auto* b = object->add_volume(make_cube(32., 32., 32.), false);
+            a->config.set_key_value("extruder", new ConfigOptionInt(2));
+            b->config.set_key_value("extruder", new ConfigOptionInt(3));
+            Transform3d ta = Transform3d::Identity(), tb = Transform3d::Identity();
+            ta.translation() = Vec3d(80., 68., 12.);
+            tb.translation() = Vec3d(96., 76., 20.);
+            if (mirror_axis >= 0) {
+                tb.linear()(mirror_axis, mirror_axis) = -1.;
+                tb.translation()[mirror_axis] += 32.;
+            }
+            auto sa = a->save_painting(true), sb = b->save_painting(true);
+            REQUIRE(sa);
+            REQUIRE(sb);
+            sa->transform(ta);
+            sb->transform(tb);
+            TriangleMesh ma = a->mesh(), mb = b->mesh();
+            ma.transform(ta, true);
+            mb.transform(tb, true);
+            std::vector<TriangleMesh> results;
+            MeshBoolean::mcut::make_boolean(ma, mb, results, "UNION");
+            REQUIRE(results.size() == 1);
+            auto* result = object->add_volume(std::move(results.front()));
+            result->restore_painting(sa, true);
+            result->restore_painting(sb, true);
+            TriangleSelector paint(result->mesh());
+            paint.deserialize(result->mmu_segmentation_facets.get_data());
+            for (auto state : {EnforcerBlockerType::Extruder2, EnforcerBlockerType::Extruder3}) {
+                const auto facets = paint.get_facets(state);
+                REQUIRE_FALSE(facets.indices.empty());
+                CHECK(paint_region_stats(facets).area > 100.);
+            }
+        }
+    }
+}

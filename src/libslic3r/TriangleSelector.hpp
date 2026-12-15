@@ -539,6 +539,8 @@ public:
 
     // Set facet of the mesh to a given state. Only works for original triangles.
     void set_facet(int facet_idx, EnforcerBlockerType state);
+    // Fill only unpainted leaves, preserving existing subdivided color boundaries.
+    void fill_unpainted(EnforcerBlockerType state);
 
     // Clear everything and make the tree empty.
     void reset();

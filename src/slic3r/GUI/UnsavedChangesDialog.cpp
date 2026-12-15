@@ -776,7 +776,7 @@ std::vector<std::string> DiffViewCtrl::selected_raw_keys()
 {
     std::vector<std::string> ret;
 
-    for (auto item : m_items_map)
+    for (const auto& item : m_items_map)
         if (model->IsEnabledItem(item.first))
             ret.emplace_back(item.second.opt_key);
 
@@ -787,7 +787,7 @@ void DiffViewCtrl::restore_selection(const std::vector<std::string>& opt_keys)
 {
     const std::set<std::string> keys(opt_keys.begin(), opt_keys.end());
 
-    for (auto item : m_items_map)
+    for (const auto& item : m_items_map)
         if (model->IsEnabledItem(item.first) && !keys.count(item.second.opt_key))
             model->ChangeValue(wxVariant(false), item.first, DiffModel::colToggle);
 }

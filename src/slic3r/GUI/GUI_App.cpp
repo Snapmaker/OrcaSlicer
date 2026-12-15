@@ -6002,9 +6002,11 @@ bool GUI_App::start_windows_software_update(bool force_upgrade)
         }
     }
 
-    wxProgressDialog progress(_L("Software Update"), _L("Downloading update package..."), 100, mainframe,
+    // Use determinate Update from the start (never Pulse→Update) so the bar does not
+    // visually reset. Show percent only after Content-Length is known (dltotal > 0).
+    wxProgressDialog progress(_L("Software Update"), _L("Preparing download..."), 100, mainframe,
                               wxPD_APP_MODAL | wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_SMOOTH);
-    progress.Pulse();
+    progress.Update(0, _L("Preparing download..."));
 
     int result = 0;
     std::string err_msg;
@@ -6020,10 +6022,15 @@ bool GUI_App::start_windows_software_update(bool force_upgrade)
                     result = -1;
                     err_msg = "cancelled";
                 }
-            } else if (!progress.Pulse()) {
-                cancel = true;
-                result = -1;
-                err_msg = "cancelled";
+            } else {
+                // No Content-Length yet (or never): keep the same determinate bar at 0%.
+                const wxString msg = p.dlnow > 0 ? _L("Downloading update package...")
+                                                 : _L("Preparing download...");
+                if (!progress.Update(0, msg)) {
+                    cancel = true;
+                    result = -1;
+                    err_msg = "cancelled";
+                }
             }
         })
         .on_complete([&tmp_path, &target_path, &result, &err_msg](std::string body, unsigned status) {

@@ -1,11 +1,11 @@
 {
-  "releaseTag": "v1.11.1",
+  "releaseTag": "v1.11.2",
   "sha256": {
-    "windows-x64": "5668f1fadc03e841a11ecff97e36e923cdc76d48c83e4497779eb90e7e0dae9b",
-    "windows-arm64": "568dbdc2e65b4944516821b7167241e4d3625a46efc6a568a26992c78b1aeef8",
-    "macos-x64": "9ddda0f3d1dc6e2599205bb87f700750aec996f86a510465496b17e874c3ec09",
-    "macos-arm64": "015aa2879fb16bba8d0add9dcd662e89dd1d4f3f62407954bc0bad654631fbff",
-    "linux-x64": "0a29c234feb4219fdfcc777c6ddebda3bbbf8bc32e2192e3060285a406cd8f93",
-    "linux-arm64": "80b7431fb618a621a425677d98e4ad9a8eacfec2bb34201c0f300720044f4587"
+    "windows-x64": "8efc8fa9894e46a423f65cb315b33c2a1a7bbfbba88ad6ffbd697725f04a8bc8",
+    "windows-arm64": "0ee1b6090e261ec3980043afe62999b8657c6c333708bc4c50253f1068a18fe8",
+    "macos-x64": "9c0a7180d03d8e467cf27dd2df299da1a21fe4bfd431bc93ae38c945b6e722dc",
+    "macos-arm64": "73a296b9b78c99f2f541867e6d0365748849fc417aec475c279d252d135cbc41",
+    "linux-x64": "8fbbdda52a364e1a4c728b5918e4cc8455d35bdf637752b0dce0581be1ed15a1",
+    "linux-arm64": "fbb0874cb0dfbe777e44cafe9305815211ad088eef6d87ac5e1bfa7ba657e999"
   }
 }

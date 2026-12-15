@@ -4086,6 +4086,11 @@ TEST_CASE("Direct multicolor Local-Z defaults enabled and respects an explicit o
 
 TEST_CASE("Syncing print preset mixed options updates project_config after discard_current_changes", "[MixedFilament][Config]")
 {
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_mode"));
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_infill"));
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_gradient_layer_height"));
+    CHECK_FALSE(PresetBundle::is_print_mixed_project_option("mixed_filament_definitions"));
+
     PresetBundle bundle;
     const std::string saved_recipes = "1,2,1,1,50,0,g12,w50/50,m0,z2,xa0,xb0,d0,o0,u2,cm3,r1/0.8000/0.2000";
 

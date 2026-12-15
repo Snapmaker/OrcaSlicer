@@ -2605,16 +2605,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     // applied last and would otherwise override reverted/edited print preset
     // values (for example during global preset reset in on_roll_back_value()).
     if (m_type == Preset::TYPE_PRINT && wxGetApp().preset_bundle != nullptr &&
-        (opt_key == "mixed_filament_gradient_mode" ||
-         opt_key == "mixed_color_layer_height_a" || opt_key == "mixed_color_layer_height_b" ||
-         opt_key == "mixed_filament_advanced_dithering" || opt_key == "mixed_filament_pointillism_pixel_size" ||
-         opt_key == "mixed_filament_pointillism_line_gap" || opt_key == "mixed_filament_component_bias_enabled" ||
-         opt_key == "mixed_filament_surface_indentation" || opt_key == "mixed_filament_region_collapse" ||
-         opt_key == "dithering_z_step_size" || opt_key == "dithering_local_z_mode" || opt_key == "dithering_local_z_whole_objects" ||
-         opt_key == "dithering_local_z_infill" || opt_key == "dithering_local_z_direct_multicolor" ||
-         opt_key == "dithering_local_z_preserve_first_layer" || opt_key == "dithering_local_z_independent_layer_height" ||
-         opt_key == "dithering_local_z_gradient_layer_height" || opt_key == "dithering_local_z_gradient_middle_filament_window" ||
-         opt_key == "dithering_step_painted_zones_only" || opt_key == "mixed_filament_definitions")) {
+        (PresetBundle::is_print_mixed_project_option(opt_key) || opt_key == "mixed_filament_definitions")) {
         DynamicPrintConfig &project_cfg = wxGetApp().preset_bundle->project_config;
         if (const ConfigOption *opt = m_config->option(opt_key))
             project_cfg.set_key_value(opt_key, opt->clone());

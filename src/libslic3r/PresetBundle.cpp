@@ -2,6 +2,7 @@
 
 #include "PresetBundle.hpp"
 #include "FilamentColorLibrary.hpp"
+#include "FilamentRulesManager.hpp"
 #include "FullSpectrumKSPairResidual.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
@@ -226,31 +227,6 @@ static std::vector<std::string> s_project_options{
     "mixed_filament_surface_indentation",
     "mixed_filament_region_collapse",
     "mixed_filament_definitions",
-    "mixed_color_layer_height_a",
-    "mixed_color_layer_height_b",
-    "dithering_z_step_size",
-    "dithering_local_z_mode",
-    "dithering_local_z_whole_objects",
-    "dithering_local_z_infill",
-    "dithering_local_z_direct_multicolor",
-    "dithering_local_z_preserve_first_layer",
-    "dithering_local_z_independent_layer_height",
-    "dithering_local_z_gradient_layer_height",
-    "dithering_local_z_gradient_middle_filament_window",
-    "dithering_step_painted_zones_only",
-};
-
-// Print-preset mixed-filament / Local-Z options that are mirrored into project_config.
-// Deliberately excludes "mixed_filament_definitions", which stores project-level recipes
-// rather than process preset parameters.
-static const t_config_option_keys s_print_mixed_project_option_keys {
-    "mixed_filament_gradient_mode",
-    "mixed_filament_advanced_dithering",
-    "mixed_filament_pointillism_pixel_size",
-    "mixed_filament_pointillism_line_gap",
-    "mixed_filament_component_bias_enabled",
-    "mixed_filament_surface_indentation",
-    "mixed_filament_region_collapse",
     "mixed_color_layer_height_a",
     "mixed_color_layer_height_b",
     "dithering_z_step_size",
@@ -2502,11 +2478,36 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
     return true;
 }
 
+const t_config_option_keys& PresetBundle::print_mixed_project_option_keys()
+{
+    static const t_config_option_keys keys = [] {
+        const auto list = FilamentRulesManager::instance().get_list("mixed_filament", "print_project_sync_options");
+        t_config_option_keys result;
+        result.reserve(list.size());
+        for (const std::string &opt_key : list) {
+            // Deliberately exclude "mixed_filament_definitions", which stores project-level
+            // recipes rather than process preset parameters.
+            if (opt_key == "mixed_filament_definitions")
+                continue;
+            if (std::find(result.begin(), result.end(), opt_key) == result.end())
+                result.emplace_back(opt_key);
+        }
+        return result;
+    }();
+    return keys;
+}
+
+bool PresetBundle::is_print_mixed_project_option(const std::string &opt_key)
+{
+    const auto &keys = print_mixed_project_option_keys();
+    return std::find(keys.begin(), keys.end(), opt_key) != keys.end();
+}
+
 bool PresetBundle::sync_print_mixed_options_to_project_config()
 {
     const DynamicPrintConfig &print_cfg = this->prints.get_edited_preset().config;
     bool changed = false;
-    for (const std::string &opt_key : s_print_mixed_project_option_keys) {
+    for (const std::string &opt_key : print_mixed_project_option_keys()) {
         const ConfigOption *src = print_cfg.option(opt_key);
         if (src == nullptr)
             continue;

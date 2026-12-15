@@ -8,23 +8,166 @@
 
     <item>
       <title>Snapmaker Orca 2.6.6</title>
+      <!-- Test: CN feed is a normal (non-critical) update — Skip / Remind remain available. -->
       <pubDate>Tue, 02 Feb 2027 08:00:00 +0800</pubDate>
-      <description><![CDATA[
-        <h2>Snapmaker Orca 2.6.6</h2>
-        <ul>
-          <li>修复已知问题</li>
-          <li>Fix known issues</li>
-        </ul>
-      ]]></description>
+      <description sparkle:format="markdown"><![CDATA[
+## 新增功能
+
+1. 首页新增打印历史入口，方便快速查看过往的打印任务记录
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=NTc0NjQ5ZTg4NjI1OWQ3YjdkNTYyMWU4NjMwNjYxZGZfZGQyZmNlNmEyNjcyYjdjMGZhZTljMTQyMzMwYjJhOWFfSUQ6NzcwNjQ4OTU1Mjc3MjgyODE2NF8xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+2. 原模型库入口升级为在线模型入口，首页即可直接浏览并跳转至 Snapmaker Space 模型网站
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=OTMwYTk0NjVlMzAzNzQ4MGRkMmFkNzE1NmI2YjYzMTFfNjlhMjgwZGVmMzM3MWY5MjA2N2I4ZGI3NTk4MzE2NmRfSUQ6NzcwNjQ4OTc2NjkxMzUxMDcwMl8xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+3. 在原有单燕尾榫切割的基础上，新增多燕尾榫切割选项，满足更大尺寸的拼接需求
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=YTRmNzY5MTc1ZDFhODY3MjI2ZTIzOGIyOTVlMTBjZTFfZDM2MTU5NzcwOTk3YzZiNjk0NGY2ZDY1ZTYzMDQ1NzZfSUQ6NzcwNjQ5MDQyNzU2MjM2MzkxM18xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+4. 新增细分网格功能，在细分的同时增强模型表面连续性，让模型细节更平滑精细，提升打印成品的表面质量。
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=MzNhMDFmNzJiYThiM2NlMTUyM2JhNzlhZTkxMWYzNWNfOGQ2NjllZGY4ZGM3M2UwYTAyYTBkMGI4ZDI1YTFmNmNfSUQ6NzcwNjQ5MDg5NjQ5Nzc5MDIyOV8xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+5. 支持显示模型的阴影效果，让模型预览更真实、更具立体感，您也可以在「偏好设置」中按需开启或关闭（当前仅支持 Windows 与 Linux 平台）。
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=NzVhMmFjMTIyNGFhNzA1MzZjMDAyOWUzMTU1MmQ4YThfNTJiNGU2NjQ1ZTBkYWUzNGU5NjhjZmY3NmI3YjcxNTBfSUQ6NzcwNjQ5MjM0NjQ2MDI5NDE0M18xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+## 体验优化
+
+1. 内存不足弹窗左下角新增「下次不再提醒」选项，勾选后不再弹出该提示；同时仍可在「偏好设置」中随时恢复弹窗提示。
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=MWJiOTlkMmY0ZDY3NzkxMDU5MTE0OWE3MDFhMGU1NzZfMWNhNzY2ZTQzYjZiN2QwOTAxMzk3MzQ5NDAyMWI5NjVfSUQ6NzcwNjQ5NTM1MjI1NzY3ODMzN18xNzk2Nzk4MTg3OjE3OTY4ODQ1ODdfVjM)
+
+2. 优化顶面路径生成算法，提升顶面填充的路径质量与表面平整度，改善打印成品的外观。
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=NWU5OWNiZmU2NjEwZDRjM2JjZTZiMGY4M2Y4NjM5Y2FfOGE5NDg2NjI3MmZiNjBmMWEwOGMyMTM0Y2EyYTYxZGRfSUQ6NzcwNzE4NzQ2MzI3ODgwODA1OV8xNzk2Nzk4MTg2OjE3OTY4ODQ1ODZfVjM)
+
+3. 优化悬垂区域的打印速度控制，提升悬垂结构的成型质量，减少拉丝与塌陷。
+
+![Image](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=YmIzMjgzOTdjZWM5NmI2ZGU5ZmIxMjUyZDgzMWMzZTRfMmE1OTNiZDJhMTliYWYxYTVkYTQyMDhhMTY4OGJiZDNfSUQ6NzcwNzIyNjQ4ODA3MjQ3MzYzM18xNzk2Nzk4MTg2OjE3OTY4ODQ1ODZfVjM)
+
+4. 大幅提升涂色过程中的交互响应速度，降低交互延迟。
+
+5. 优化大场景下的模型点击选中的响应速度，并提升镂空模型的拾取成功率，使对象选择更轻松。
+
+## 预设配置更新
+
+1. 新增耗材预设 Snapmaker PLA Starlight@U1 0.4, 0.6, 0.8 喷嘴。
+
+2. 新增耗材预设 Snapmaker PLA Gradient@U1 0.2, 0.4, 0.6, 0.8 喷嘴。
+
+3. 新增耗材预设 Snapmaker PLA Marble@U1 0.4, 0.6, 0.8 喷嘴。
+
+4. 新增耗材预设 Snapmaker Nylon@U1与J1 0.4, 0.6, 0.8 喷嘴。
+
+5. 新增耗材预设 Snapmaker PETG@U1与J1 0.2, 0.4, 0.6, 0.8 喷嘴。
+
+6. 新增耗材预设 Generic PVA@U1 0.6, 0.8 喷嘴。
+
+7. 新增耗材预设 Generic PA@U1 0.6, 0.8 喷嘴。
+
+8. 新增耗材预设 Generic PA-CF@U1 0.6, 0.8 喷嘴。
+
+9. 移除PEBA 90A、TPU耗材的高流量热端参数。
+
+10. 高流量不可用耗材调整为：TPU和PEBA 90A。
+
+11. 新增更多预设的耗材颜色。
+
+## 问题修复
+
+1. 修复开启筏层后，支撑接触面风扇速度设为 50% 时，模型首层内外墙错误继承支撑接触面风扇设置的问题。
+
+2. 修复打印结束时喷嘴从模型到擦拭塔空驶无抬升、可能错误打印尖端成型线的问题。
+
+3. 修复擦拭前回抽与设置不符的问题。
+
+4. 修复同一模型切片后的 gcode 预览与重新打开导出的 G-code 存在数据不一致的问题。
+
+5. 修复特殊情况下内部搭桥耗材丝分配不正确的问题。
+
+6. 修复模型铺满打印板时未给擦料塔预留位置的问题。
+
+7. 修复 gcode 注释行 total layers count 与切片预览层高不一致的问题。
+
+8. 修复同一混色方案下，涂色区域覆盖涂色后切片未合并为一条工具路径的问题。
+
+9. 修复开启混色细分层高时，子层高度与百分比混合比例不符（非 1:1）的问题。
+
+10. 修复混色子层 3 颜色混色时无规则排序的问题。
+
+11. 修复启用 Subdivide Mix Layer 和 Prime Tower 时，因缺少工具头切换指令导致颜色打印错误的问题。
+
+12. 修复设置混色匹配后模型颜色部分缺失的问题。
+
+13. 修复匹配模式下部分耗材的混合比例低于最低混色比例的问题。
+
+14. 修复单耗材同步后切片、上传打印时仍为原耗材类型的问题。
+
+15. 修复工艺对象配置修改后高流量无法应用的问题。
+
+16. 修复耗材换刀回抽长度参数的高流量参数部分场景无法应用的问题。
+
+17. 修复在包含多对象的 3MF 中设置 brim 时，brim 耗材全部使用第一个打印件耗材的问题。
+
+18. 修复 3MF 导入后出现 Default Filament 的问题。
+
+19. 修复导入 3MF 耗材颜色 UI 显示错误的问题。
+
+20. 修复导入带颜色 OBJ 文件时颜色匹配面板与视图颜色显示不一致的问题。
+
+21. 修复导入超过 2GB STL 文件时软件弹窗报错的问题。
+
+22. 修复模型文件过大导致装配体视角无法显示的问题。
+
+23. 修复组合对象后其余对象无法选中的问题。
+
+24. 修复导入某些 3MF 文件进行切片导致软件崩溃闪退的问题。
+
+25. 修复 Linux 系统语言兼容问题导致部分环境 AppImage 无法打开的问题。
+
+26. 修复 Windows 系统关机/注销时，未保存进程阻塞关机提示的问题。
+
+27. 修复 macOS 退出软件时，软件可能随机崩溃的问题。
+
+28. 修复 macOS 端在上传预处理与打印预处理页面发生崩溃的问题。
+
+29. 修复 macOS 更新版本弹窗出现白屏的问题。
+
+30. 修复启用自动备份时，退出软件过程中闪退的问题。
+
+31. 修复切片过程中连接设备、切回预览页时切片进度条弹窗消失，以及取消切片很慢的问题。
+
+32. 修复当设置"同时仅运行一个 Snapmaker Orca 实例"且软件运行中时，双击打开 3MF 文件选择 Snapmaker Orca 打开失败的问题。
+
+33. 修复 mac 模型站跳转 Snapmaker Orca 与 Windows 表现不一致的问题。
+
+34. 更新Windows 安装包程序签名策略，避免被杀毒软件误报。
+
+35. 修复使用 Snapmaker Orca CLI 切片命令时，如果参数中包含 3MF 项目文件路径，切片会因版本不匹配被拒绝的问题（感谢社区用户 @KuzuriAo，PR #839）。
+
+36. 修复 Windows 电脑路径包含中文名等非 ASCII 字符，导致资源拷贝失败的问题。
+
+37. 修复 UI 显示为 Generic ABS 耗材但实际为 Generic PLA 耗材的问题。
+
+38. 修复通过 Ctrl+C / Ctrl+V 复制模型后，高低温耗材混用检测未生效的问题。
+
+39. 修复当 3MF 内定义的耗材个数小于 4 时，弹出内容空白的提示弹窗问题。
+
+40. 修复打开包含多盘的 gcode.3mf 文件后无法切换打印盘的问题。
+
+41. 修改打印机设置中喷嘴类型的默认值：0.4mm喷嘴默认类型从硬化钢改为不锈钢，0.6mm喷嘴默认类型从不锈钢改为硬化钢。（感谢社区用户 @KuzuriAo）
+]]></description>
       <enclosure
         url="https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/Snapmaker_Orca_2.6.6_arm64.zip"
         sparkle:version="2.6.6"
         sparkle:shortVersionString="2.6.6"
         sparkle:os="macos"
         sparkle:minimumSystemVersion="12.0"
-        length="161408259"
+        length="162535238"
         type="application/octet-stream"
-        sparkle:edSignature="AxPAu0aeaIEMskbIL3Fgoy6r33D692u9/Na92qhg1Gkr2QROOmHfEefaDaxkzpAT63xciBKoG9IzX2FVBgljCA==" />
+        sparkle:edSignature="pVcrDtIUhNDmA/UHacfw7Y4Mtssm5txlhEDsejcMV/JXxMZ17Tm1TcDcY6kZrO1P6nsdyWVLh/fi3lGwC6deDQ==" />
     </item>
   </channel>
 </rss>

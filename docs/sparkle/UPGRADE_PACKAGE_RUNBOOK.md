@@ -161,6 +161,10 @@ sparkle:edSignature="...." length="...."
 - `length`
 - `sparkle:edSignature`
 
+可选 item 字段：
+- `<sparkle:criticalUpdate />`：强更（去掉 Skip；客户端会锁主窗口，Dismiss/关窗退出进程）
+- 当前测试约定：EN feed 带 critical，CN feed 不带（普通升级）
+
 上传覆盖云端 appcast 后核对：
 ```bash
 curl -fsSL <EN_appcast_url> | diff -u docs/sparkle/en/appcast.xml -

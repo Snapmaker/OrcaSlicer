@@ -10,12 +10,14 @@
 
 ## 云端映射
 
-| 区域 | 仓库 | 线上 |
-|---|---|---|
-| EN | `docs/sparkle/en/appcast.xml` | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/appcast.xml` |
-| CN | `docs/sparkle/cn/appcast.xml` | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/appcast.xml` |
-| EN zip | 构建产物 | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/Snapmaker_Orca_2.6.6_arm64.zip` |
-| CN zip | 构建产物 | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/Snapmaker_Orca_2.6.6_arm64.zip` |
+| 区域 | 仓库 | 线上 | 测试语义 |
+|---|---|---|---|
+| EN | `docs/sparkle/en/appcast.xml` | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/appcast.xml` | **强更**（`<sparkle:criticalUpdate />`） |
+| CN | `docs/sparkle/cn/appcast.xml` | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/appcast.xml` | **普通升级**（可 Skip / Remind） |
+| EN zip | 构建产物 | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/en/Snapmaker_Orca_2.6.6_arm64.zip` | 与 CN 同包 |
+| CN zip | 构建产物 | `https://snapmaker-public-resource.s3.us-east-1.amazonaws.com/test/cn/Snapmaker_Orca_2.6.6_arm64.zip` | 与 EN 同包 |
+
+客户端：`country_code == CN` → CN feed，否则 → EN feed。强更时锁定主窗口；Dismiss/关窗则退出进程。
 
 ## 密钥与配置
 

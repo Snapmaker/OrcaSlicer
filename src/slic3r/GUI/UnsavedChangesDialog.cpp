@@ -768,7 +768,7 @@ std::vector<std::string> DiffViewCtrl::selected_options()
     return ret;
 }
 
-// Re-tick the rows whose pure option keys are absent from opt_keys. Every
+// Un-tick the rows whose pure option keys are absent from opt_keys. Every
 // ChangeValue goes through item_value_changed(), so the transfer-button state
 // follows the restored set.
 void DiffViewCtrl::restore_selection(const std::vector<std::string>& opt_keys)

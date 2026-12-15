@@ -7,6 +7,7 @@
 namespace Slic3r {
 
 class ExPolygon;
+class Layer;
 class ModelVolume;
 class PrintObject;
 class FacetsAnnotation;
@@ -22,6 +23,12 @@ struct ColoredLine
 };
 
 using ColoredLines = std::vector<ColoredLine>;
+
+// Partition the closed, multicolored contours of one slice into regions indexed by paint state.
+// Pass the source layer when slicing so errors can identify the object and print height.
+std::vector<ExPolygons> segment_painted_contours(const std::vector<ColoredLines>& contours,
+                                                 size_t                           num_facets_states,
+                                                 const Layer*                     layer = nullptr);
 
 enum class IncludeTopAndBottomLayers {
     Yes,

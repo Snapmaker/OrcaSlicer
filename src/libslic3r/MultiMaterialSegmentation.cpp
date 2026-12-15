@@ -1,9 +1,12 @@
 #include "TriangleSelector.hpp"
 #include "Slicing/PaintedLayerOutlineCache.hpp"
+#include "Slicing/PaintedOutlineContacts.hpp"
 #include "Slicing/PaintedProjection.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "EdgeGrid.hpp"
+#include "Exception.hpp"
+#include "I18N.hpp"
 #include "Layer.hpp"
 #include "Print.hpp"
 #include "Geometry/VoronoiVisualUtils.hpp"
@@ -1636,7 +1639,7 @@ static inline Line clip_finite_voronoi_edge(const Voronoi::VD::edge_type &edge, 
 
 static inline bool has_same_color(const ColoredLine &cl1, const ColoredLine &cl2) { return cl1.color == cl2.color; }
 
-static MMU_Graph build_graph(size_t layer_idx, const std::vector<std::vector<ColoredLine>> &color_poly)
+static MMU_Graph build_graph(const std::vector<ColoredLines>& color_poly, const Layer* layer)
 {
     const Polygons color_poly_tmp = colored_points_to_polygon(color_poly);
     const Points   points         = to_points(color_poly_tmp);
@@ -1664,7 +1667,15 @@ static MMU_Graph build_graph(size_t layer_idx, const std::vector<std::vector<Col
 
     Voronoi::VD vd;
     vd.construct_voronoi(lines_colored.cbegin(), lines_colored.cend());
-    // boost::polygon::construct_voronoi(lines_colored.begin(), lines_colored.end(), &vd);
+    // The wrapper has already retried with rotated inputs. Using a failed diagram can assign entire walls to the wrong paint.
+    if (!vd.is_valid()) {
+        const auto reason = _u8L("Could not separate the painted regions. Check the model for overlapping or nearly touching contours.");
+        if (!layer)
+            throw SlicingError(reason);
+        // Layer IDs include the raft. The notification uses the PrintObject ID to select the model.
+        throw SlicingError(format(_u8L("Layer %1% (Z = %2% mm)\n%3%"), layer->id() + 1, layer->print_z, reason), layer->object()->id().id);
+    }
+
     MMU_Graph graph;
     graph.nodes.reserve(points.size() + vd.vertices().size());
     for (const Point &point : points) graph.nodes.push_back({Vec2d(double(point.x()), double(point.y()))});
@@ -2049,6 +2060,14 @@ static void export_colorized_polygons_to_svg(const std::string &path, const std:
 }
 #endif // MM_SEGMENTATION_DEBUG_COLORIZED_POLYGONS
 
+std::vector<ExPolygons> segment_painted_contours(const std::vector<ColoredLines>& contours, size_t num_facets_states, const Layer* layer)
+{
+    MMU_Graph graph = build_graph(contours, layer);
+    remove_multiple_edges_in_vertices(graph, contours);
+    graph.remove_nodes_with_one_arc();
+    return extract_colored_segments(graph, num_facets_states);
+}
+
 // Check if all ColoredLine representing a single layer uses the same color.
 static bool has_layer_only_one_color(const std::vector<ColoredLines> &colored_polygons)
 {
@@ -2097,19 +2116,20 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(
             for (LayerRegion *region : layers[layer_idx]->regions())
                 for (const Surface &surface : region->slices.surfaces)
                     Slic3r::append(ex_polygons, offset_ex(surface.expolygon, float(10 * SCALED_EPSILON)));
-            // All expolygons are expanded by SCALED_EPSILON, merged, and then shrunk again by SCALED_EPSILON
-            // to ensure that very close polygons will be merged.
+            // Merge nearby polygons by growing and shrinking them by one micron.
             ex_polygons = union_ex(ex_polygons);
             // Remove all expolygons and holes with an area less than 0.1mm^2
             remove_small_and_small_holes(ex_polygons, Slic3r::sqr(scale_(0.1f)));
-            // Occasionally, some input polygons contained self-intersections that caused problems with Voronoi diagrams
-            // and consequently with the extraction of colored segments by function extract_colored_segments.
-            // Calling simplify_polygons removes these self-intersections.
-            // Also, occasionally input polygons contained several points very close together (distance between points is 1 or so).
-            // Such close points sometimes caused that the Voronoi diagram has self-intersecting edges around these vertices.
-            // This consequently leads to issues with the extraction of colored segments by function extract_colored_segments.
-            // Calling expolygons_simplify fixed these issues.
-            input_expolygons[layer_idx] = remove_duplicates(expolygons_simplify(offset_ex(ex_polygons, -10.f * float(SCALED_EPSILON)), 5 * SCALED_EPSILON), scaled<coord_t>(0.01), PI/6);
+            // Simplification removes self-intersections, but shrinking can leave separate rings crossing or a few nanometres
+            // apart. Give the Voronoi diagram exact shared endpoints before projecting paint onto the edges.
+            ExPolygons& outlines = input_expolygons[layer_idx];
+            outlines = remove_duplicates(expolygons_simplify(offset_ex(ex_polygons, -10.f * float(SCALED_EPSILON)), 5 * SCALED_EPSILON),
+                                         scaled<coord_t>(0.01), PI / 6);
+            if (!make_outline_contacts_exact(outlines).exact) {
+                const Layer& layer = *layers[layer_idx];
+                BOOST_LOG_TRIVIAL(error) << "Paint segmentation could not resolve outline contacts for object " << layer.object()->id().id
+                                         << " on layer " << layer.id() + 1 << " (Z = " << layer.print_z << " mm)";
+            }
 
 #ifdef MM_SEGMENTATION_DEBUG_INPUT
             export_processed_input_expolygons_to_svg(debug_out_path("mm-input-%d-%d.svg", layer_idx, iRun), layers[layer_idx]->regions(), input_expolygons[layer_idx]);
@@ -2246,7 +2266,7 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(
                              << std::count_if(painted_lines.begin(), painted_lines.end(), [](const std::vector<PaintedLine> &pl) { return !pl.empty(); });
 
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - layers segmentation in parallel - begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_expolygons, &painted_lines, &segmented_regions,
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&layers, &edge_grids, &input_expolygons, &painted_lines, &segmented_regions,
                                                                   &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t>& range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
@@ -2273,11 +2293,7 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(
                     // If the whole layer is painted using the same color, it is not needed to construct a Voronoi diagram for the segmentation of this layer.
                     segmented_regions[layer_idx][size_t(color_poly.front().front().color)] = input_expolygons[layer_idx];
                 } else {
-                    MMU_Graph graph = build_graph(layer_idx, color_poly);
-                    remove_multiple_edges_in_vertices(graph, color_poly);
-                    graph.remove_nodes_with_one_arc();
-                    segmented_regions[layer_idx] = extract_colored_segments(graph, num_facets_states);
-                    //segmented_regions[layer_idx] = extract_colored_segments(color_poly, num_extruders, layer_idx);
+                    segmented_regions[layer_idx] = segment_painted_contours(color_poly, num_facets_states, layers[layer_idx]);
                 }
 
 #ifdef MM_SEGMENTATION_DEBUG_REGIONS

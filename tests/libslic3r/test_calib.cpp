@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/calib.hpp"
+#include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -13,6 +14,16 @@
 using namespace Slic3r;
 
 namespace {
+
+// GCodeWriter::full_gcode_comment is a process-global flag that GCode::do_export
+// rewrites from the print config. Pin it to a known value for the scenarios that
+// grep generated comments, so they stay order-independent under `--order rand`.
+struct ScopedGCodeComment
+{
+    explicit ScopedGCodeComment(bool value) : previous(GCodeWriter::full_gcode_comment) { GCodeWriter::full_gcode_comment = value; }
+    ~ScopedGCodeComment() { GCodeWriter::full_gcode_comment = previous; }
+    bool previous;
+};
 
 // Config carrying only the options find_optimal_PA_speed reads.
 DynamicPrintConfig speed_config(double nozzle_diameter, double outer_wall_speed, double max_vol_speed)
@@ -315,6 +326,9 @@ SCENARIO("Calib PA pattern G1 wall coordinates follow the spacing formula", "[Ca
         CalibPressureAdvancePattern pattern(params, config, false, *fixture.object, Vec3d::Zero());
 
         WHEN("the pattern gcode is generated") {
+            // Pin full_gcode_comment so the "Print pattern wall" comments survive
+            // even if another gcode-export test ran first (order-independent).
+            ScopedGCodeComment scoped_gcode_comment(true);
             CustomGCode::Info info = pattern.generate_custom_gcodes(config, false, *fixture.object, Vec3d::Zero());
 
             THEN("on the first layer, wall-start X deltas alternate between wall and pattern spacing") {

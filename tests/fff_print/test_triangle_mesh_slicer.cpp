@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm> // std::swap
+#include <cmath>     // std::abs
+
 #include "test_data.hpp" // provides Test::mesh and defines indexed_triangle_set (via TriangleMesh.hpp)
 #include "libslic3r/TriangleMeshSlicer.hpp"
 
@@ -35,6 +38,27 @@ double area_mm2(const ExPolygons &exs)
     double a = 0;
     for (const ExPolygon &e : exs) a += area_mm2(e);
     return a;
+}
+
+// Polygon (e.g. a hole) area in mm^2. Holes are clockwise, so area() is negative.
+double area_mm2(const Polygon &p)
+{
+    return std::abs(p.area()) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+// A cylinder of radius R_outer and height H with a tapered (conical) hole: the
+// hole tapers linearly from r_hole at z=0 to r_hole/2 at z=H. Built by merging an
+// outer solid cylinder with a winding-reversed frustum, so the frustum reads as a
+// void under nonzero fill.
+//   hole radius(z) = r_hole * (1 - z/(2*H));  hole area ~ pi*r(z)^2 (N-gon approx).
+indexed_triangle_set make_tapered_hole(double R_outer, double r_hole, double H)
+{
+    indexed_triangle_set mesh = its_make_cylinder(R_outer, H);
+    indexed_triangle_set hole = its_make_frustum(r_hole, H);
+    for (auto &f : hole.indices)
+        std::swap(f[1], f[2]); // reverse winding -> hole instead of solid
+    its_merge(mesh, hole);
+    return mesh;
 }
 } // namespace
 
@@ -333,6 +357,56 @@ SCENARIO("SliceMesh: closing_radius >= extra_offset yields a net offset", "[Tria
             THEN("the net outward offset is +0.3mm (20.6mm square)") {
                 REQUIRE(slices.size() == 1);
                 REQUIRE_THAT(area_mm2(slices[0]), WithinRel(20.6 * 20.6, 1e-3));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// multi-layer island formation
+// ---------------------------------------------------------------------------
+
+SCENARIO("SliceMesh: cube has one island at every layer", "[TriangleMeshSlicer]") {
+    GIVEN("a 20mm cube") {
+        auto mesh = mesh_of(TestMesh::cube_20x20x20);
+        WHEN("sliced at several interior heights") {
+            std::vector<ExPolygons> layers = slice_mesh_ex(mesh, {1.f, 5.f, 10.f, 15.f, 19.f});
+            THEN("every layer is one 400mm^2 island with no holes") {
+                for (auto &slices : layers) {
+                    REQUIRE(slices.size() == 1);
+                    REQUIRE(slices[0].holes.empty());
+                    REQUIRE_THAT(area_mm2(slices[0]), WithinRel(400.0, 1e-6));
+                }
+            }
+        }
+    }
+}
+
+SCENARIO("SliceMesh: V splits from one island into two", "[TriangleMeshSlicer]") {
+    GIVEN("a V-shaped mesh") {
+        auto mesh = mesh_of(TestMesh::V);
+        THEN("low layers are one island, high layers are two") {
+            // Observed: the wedge apex is at z ~= 7.14; below it the cross-section
+            // is connected, above it the two arms are separate.
+            REQUIRE(slice_ex(mesh, 3.0).size() == 1);
+            REQUIRE(slice_ex(mesh, 10.0).size() == 2);
+            REQUIRE(slice_ex(mesh, 15.0).size() == 2);
+        }
+    }
+}
+
+SCENARIO("SliceMesh: tapered hole shrinks monotonically", "[TriangleMeshSlicer]") {
+    GIVEN("a cylinder with a conical hole (r 10 -> 5 over 10mm)") {
+        auto mesh = make_tapered_hole(20.0, 10.0, 10.0);
+        THEN("one island, one hole, hole area decreases with z") {
+            double prev = 1e18;
+            for (float z : {1.f, 3.f, 5.f, 7.f, 9.f}) {
+                ExPolygons slices = slice_ex(mesh, z);
+                REQUIRE(slices.size() == 1);
+                REQUIRE(slices[0].holes.size() == 1);
+                double hole_area = area_mm2(slices[0].holes[0]);
+                CHECK(hole_area < prev);
+                prev = hole_area;
             }
         }
     }

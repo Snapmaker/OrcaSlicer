@@ -2,6 +2,7 @@
 
 #include "PresetBundle.hpp"
 #include "FilamentColorLibrary.hpp"
+#include "FilamentRulesManager.hpp"
 #include "FullSpectrumKSPairResidual.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
@@ -2475,6 +2476,48 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
             index ++;
     }
     return true;
+}
+
+const t_config_option_keys& PresetBundle::print_mixed_project_option_keys()
+{
+    static const t_config_option_keys keys = [] {
+        const auto list = FilamentRulesManager::instance().get_list("mixed_filament", "print_project_sync_options");
+        t_config_option_keys result;
+        result.reserve(list.size());
+        for (const std::string &opt_key : list) {
+            // Deliberately exclude "mixed_filament_definitions", which stores project-level
+            // recipes rather than process preset parameters.
+            if (opt_key == "mixed_filament_definitions")
+                continue;
+            if (std::find(result.begin(), result.end(), opt_key) == result.end())
+                result.emplace_back(opt_key);
+        }
+        return result;
+    }();
+    return keys;
+}
+
+bool PresetBundle::is_print_mixed_project_option(const std::string &opt_key)
+{
+    const auto &keys = print_mixed_project_option_keys();
+    return std::find(keys.begin(), keys.end(), opt_key) != keys.end();
+}
+
+bool PresetBundle::sync_print_mixed_options_to_project_config()
+{
+    const DynamicPrintConfig &print_cfg = this->prints.get_edited_preset().config;
+    bool changed = false;
+    for (const std::string &opt_key : print_mixed_project_option_keys()) {
+        const ConfigOption *src = print_cfg.option(opt_key);
+        if (src == nullptr)
+            continue;
+        const ConfigOption *dst = this->project_config.option(opt_key);
+        if (dst == nullptr || *dst != *src) {
+            this->project_config.set_key_value(opt_key, src->clone());
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 DynamicPrintConfig PresetBundle::full_config() const

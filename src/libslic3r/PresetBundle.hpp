@@ -432,6 +432,16 @@ public:
         return      { Preset::TYPE_PRINTER, Preset::TYPE_SLA_PRINT, Preset::TYPE_SLA_MATERIAL };
     }
 
+    // Print-preset mixed-filament / Local-Z options loaded from filament_rules.json
+    // (mixed_filament.print_project_sync_options), excluding project-level recipes.
+    static const t_config_option_keys& print_mixed_project_option_keys();
+    static bool                        is_print_mixed_project_option(const std::string &opt_key);
+
+    // Sync print-preset mixed-filament / Local-Z options into project_config so
+    // full_fff_config() (which applies project_config last) reflects preset resets
+    // and preset switches without overwriting project-level mixed_filament_definitions.
+    bool                        sync_print_mixed_options_to_project_config();
+
     // Orca: for validation only
     bool has_errors() const;
 

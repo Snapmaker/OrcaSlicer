@@ -410,7 +410,7 @@ static const t_config_enum_values s_keys_map_BedType = {
     { "High Temp Plate",    btPEI  },
     { "Textured PEI Plate", btPTE },
     { "Textured Cool Plate", btPCT },
-    // Canonical name for btGESP (UI: "Graphic Effect Plate"). Keep legacy string so old projects/3MF still deserialize.
+    // Canonical name for btGESP (UI: "Graphic Effect Plate (Carbon-Fiber)"). Keep legacy string so old projects/3MF still deserialize.
     { "Graphic Effect Plate", btGESP },
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BedType)
@@ -899,13 +899,15 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Textured PEI Plate"));
     def->enum_labels.emplace_back(L("Textured Cool Plate"));
     def->enum_labels.emplace_back(L("Cool Plate (SuperTack)"));
-    // U1 only 3
+    // U1 only 4
     def->enum_values_u1.emplace_back("Textured PEI Plate");
     def->enum_values_u1.emplace_back("High Temp Plate");
     def->enum_values_u1.emplace_back("Graphic Effect Plate");
+    def->enum_values_u1.emplace_back("Supertack Plate");
     def->enum_labels_u1.emplace_back(L("Textured PEI Plate"));
     def->enum_labels_u1.emplace_back(L("Smooth PEI Plate"));
-    def->enum_labels_u1.emplace_back(L("Graphic Effect Plate"));
+    def->enum_labels_u1.emplace_back(L("Graphic Effect Plate (Carbon-Fiber)"));
+    def->enum_labels_u1.emplace_back(L("Cool Plate"));
     // U1 use 7 when open support_multi_bed_types
     def->enum_values_ex.emplace_back("Cool Plate");
     def->enum_values_ex.emplace_back("Engineering Plate");
@@ -919,8 +921,8 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels_ex.emplace_back(L("Smooth PEI Plate"));
     def->enum_labels_ex.emplace_back(L("Textured PEI Plate"));
     def->enum_labels_ex.emplace_back(L("Textured Cool Plate"));
-    def->enum_labels_ex.emplace_back(L("Cool Steel Plate"));
-    def->enum_labels_ex.emplace_back(L("Graphic Effect Plate"));
+    def->enum_labels_ex.emplace_back(L("Cool Plate"));
+    def->enum_labels_ex.emplace_back(L("Graphic Effect Plate (Carbon-Fiber)"));
     def->set_default_value(new ConfigOptionEnum<BedType>(btPC));
 
     // Orca: allow profile maker to set default bed type in machine profile

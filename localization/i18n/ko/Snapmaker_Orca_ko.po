@@ -7975,7 +7975,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "쿨 플레이트"
+msgstr "저온 플레이트"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -7985,7 +7985,7 @@ msgstr ""
 "지원하지 않음을 의미합니다."
 
 msgid "Textured Cool Plate"
-msgstr "텍스처 쿨 플레이트"
+msgstr "텍스처 저온 플레이트"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8024,6 +8024,12 @@ msgid ""
 msgstr ""
 "텍스처 PEI 플레이트가 설치된 경우 베드 온도. 값 0은 필라멘트가 텍스처 PEI 플"
 "레이트에 출력하는 것을 지원하지 않음을 의미합니다."
+
+msgid "Smooth PEI Plate"
+msgstr "스무스 PEI 플레이트"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "그래픽 효과 플레이트(탄소 섬유)"
 
 msgid "Volumetric speed limitation"
 msgstr "압출 속도 제한"
@@ -9946,7 +9952,7 @@ msgid "Bed types supported by the printer."
 msgstr "프린터가 지원하는 베드 유형"
 
 msgid "Smooth Cool Plate"
-msgstr "부드러운 쿨 플레이트"
+msgstr "스무스 저온 플레이트"
 
 msgid "Smooth High Temp Plate"
 msgstr "부드러운 고온 플레이트"

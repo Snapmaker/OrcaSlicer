@@ -8328,7 +8328,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool Plate/Plaque PLA"
+msgstr "Plateau froid"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8339,7 +8339,7 @@ msgstr ""
 "sur la plaque Cool Plate"
 
 msgid "Textured Cool Plate"
-msgstr "Plaque Cool plate texturée"
+msgstr "Plateau froid texturé"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8350,7 +8350,7 @@ msgstr ""
 "texturée"
 
 msgid "Engineering Plate"
-msgstr "Plaque Engineering"
+msgstr "Plateau pour matériaux techniques"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8373,7 +8373,7 @@ msgstr ""
 "l'impression sur le plateau PEI lisse/haute température"
 
 msgid "Textured PEI Plate"
-msgstr "Plaque PEI texturée"
+msgstr "Plateau PEI texturé"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8382,6 +8382,12 @@ msgstr ""
 "Température du plateau lorsque la plaque PEI texturée est installée. La "
 "valeur 0 signifie que le filament n'est pas supporté par la plaque PEI "
 "texturée"
+
+msgid "Smooth PEI Plate"
+msgstr "Plateau PEI lisse"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Plateau à effet graphique (fibre de carbone)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitation de vitesse volumétrique"
@@ -10419,7 +10425,7 @@ msgid "Bed types supported by the printer."
 msgstr "Types de plateaux pris en charge par l'imprimante"
 
 msgid "Smooth Cool Plate"
-msgstr "Plaque Cool plate lisse"
+msgstr "Plateau froid lisse"
 
 msgid "Smooth High Temp Plate"
 msgstr "Plaque lisse haute température"

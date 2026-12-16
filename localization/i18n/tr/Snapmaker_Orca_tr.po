@@ -8167,7 +8167,7 @@ msgstr ""
 "Plate SuperTack üzerine baskıyı desteklemediği anlamına gelir."
 
 msgid "Cool Plate"
-msgstr "Soğuk plaka"
+msgstr "Soğuk Tabla"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8177,7 +8177,7 @@ msgstr ""
 "üzerine yazdırmayı desteklemediği anlamına gelir."
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Dokulu Soğuk Tabla"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8187,7 +8187,7 @@ msgstr ""
 "Plate üzerine yazdırmayı desteklemediği anlamına gelir."
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Mühendislik Malzemeleri Tablası"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8209,7 +8209,7 @@ msgstr ""
 "desteklemediği anlamına gelir."
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Dokulu PEI Tablası"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8217,6 +8217,12 @@ msgid ""
 msgstr ""
 "Textured PEI Plate takıldığın da yatak sıcaklığı. 0 Değeri, filamentin "
 "Textured PEI Plate üzerine yazdırmayı desteklemediği anlamına gelir."
+
+msgid "Smooth PEI Plate"
+msgstr "Pürüzsüz PEI Tablası"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafik Efektli Tabla (Karbon Fiber)"
 
 msgid "Volumetric speed limitation"
 msgstr "Hacimsel Hız Sınırlaması"
@@ -10203,7 +10209,7 @@ msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Pürüzsüz Soğuk Tabla"
 
 msgid "Smooth High Temp Plate"
 msgstr "Smooth High Temp Plate"

@@ -581,25 +581,25 @@ static std::string filament_temp_mixing_error_text_slice_all(const std::vector<P
     return out;
 }
 
-/// \brief Compose error text for unsupported filaments on the Cool Steel Plate.
+/// \brief Compose error text for unsupported filaments on the Cool Plate.
 /// \param[in] unsupported_slots_1_based  Offending filament slots (1-based).
 /// \return Single-line string in the form
-///         "Cool Steel Plate is not recommended for printing [filaments]. ..."
+///         "Cool Plate is not recommended for printing [filaments]. ..."
 static std::string cold_plate_error_text(
     const std::vector<int>&  unsupported_slots_1_based)
 {
     return Slic3r::GUI::format(
-        _u8L("The Cool Steel Plate is not recommended for %1%. To continue printing, set the bed temperature above 0°C for this filament."),
+        _u8L("The Cool Plate is not recommended for %1%. To continue printing, set the bed temperature above 0°C for this filament."),
         format_filament_slot_list(unsupported_slots_1_based));
 }
 
-/// \brief Compose TPU serious-warning text for the Cool Steel Plate.
+/// \brief Compose TPU serious-warning text for the Cool Plate.
 /// \param[in] tpu_slots_1_based   TPU filament slots (1-based).
 static std::string cold_plate_serious_warning_text(
     const std::vector<int>&  tpu_slots_1_based)
 {
     return Slic3r::GUI::format(
-        _u8L("The Cool Steel Plate is not recommended for %1%. It may be hard to remove. Use a textured PEI plate or heat the bed."),
+        _u8L("The Cool Plate is not recommended for %1%. It may be hard to remove. Use a textured PEI plate or heat the bed."),
         format_filament_slot_list(tpu_slots_1_based));
 }
 
@@ -4023,7 +4023,8 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
             
             // Orca: Update proj_config directly to avoid callback context issues
             if (is_snapmaker_u1 && !support_multi_bed_types) {
-                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP) {
+                if (bed_type_to_use != btPTE && bed_type_to_use != btPEI && bed_type_to_use != btGESP &&
+                    bed_type_to_use != btSuperTack) {
                     bed_type_to_use = btPTE;
                     wxGetApp().app_config->set("curr_bed_type", std::to_string(int(bed_type_to_use)));
                     wxGetApp().app_config->set_printer_setting(printer_name, "curr_bed_type", std::to_string(int(bed_type_to_use)));
@@ -4036,7 +4037,7 @@ void Sidebar::update_all_preset_comboboxes(bool reload_printer_view)
         } else {
             if (is_snapmaker_u1 && !support_multi_bed_types) {
                 BedType curr = wxGetApp().preset_bundle->project_config.opt_enum<BedType>("curr_bed_type");
-                if (curr != btPTE && curr != btPEI && curr != btGESP) {
+                if (curr != btPTE && curr != btPEI && curr != btGESP && curr != btSuperTack) {
                     wxGetApp().preset_bundle->project_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
                     m_bed_type_list->SetSelection(0);
                 } else
@@ -8596,10 +8597,26 @@ bool Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
 
 void Sidebar::on_bed_type_change(BedType bed_type)
 {
-    // btDefault option is not included in global bed type setting
-    int sel_idx = (int)bed_type - 1;
-    if (m_bed_type_list != nullptr)
-        m_bed_type_list->SetSelection(sel_idx);
+    if (m_bed_type_list == nullptr)
+        return;
+    // The combo follows the machine's bed list (enum_values_u1/ex), whose order
+    // does not match the BedType enum order, so look the selection index up by key.
+    const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
+    const t_config_enum_values* keys_map = bed_type_def ? bed_type_def->enum_keys_map : nullptr;
+    if (keys_map == nullptr)
+        return;
+    std::string key;
+    for (const auto& item : *keys_map)
+        if (static_cast<BedType>(item.second) == bed_type) {
+            key = item.first;
+            break;
+        }
+    for (size_t i = 0; i < m_bed_type_combo_enum_values.size(); ++i)
+        if (m_bed_type_combo_enum_values[i] == key) {
+            m_bed_type_list->SetSelection(static_cast<int>(i));
+            return;
+        }
+    m_bed_type_list->SetSelection(-1);
 }
 
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
@@ -23750,8 +23767,8 @@ Plater::ColdPlateCompatResult Plater::get_cold_plate_compat_state(int plate_inde
         return result;
     }
 
-    // Early exit: only relevant under the Cool Steel Plate bed type.
-    // Cool Steel Plate reuses the Supertack bed-type enumerator (its config key
+    // Early exit: only relevant under the Cool Plate bed type.
+    // Cool Plate (U1 name of btSuperTack) reuses the Supertack bed-type enumerator (its config key
     // is "Supertack Plate" in s_keys_map_BedType), so compare against btSuperTack directly.
     const BedType curr_bed = wxGetApp().preset_bundle->project_config.opt_enum<BedType>("curr_bed_type");
     if (curr_bed != btSuperTack)

@@ -8260,7 +8260,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Piatto a bassa temperatura"
+msgstr "Piatto freddo"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8271,7 +8271,7 @@ msgstr ""
 "compatibile con la stampa sul Piatto a bassa temperatura."
 
 msgid "Textured Cool Plate"
-msgstr "Piatto ruvido a bassa temperatura"
+msgstr "Piatto freddo testurizzato"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8282,7 +8282,7 @@ msgstr ""
 "compatibile con la stampa sul Piatto ruvido a bassa temperatura."
 
 msgid "Engineering Plate"
-msgstr "Piatto ingegneristico"
+msgstr "Piatto per materiali tecnici"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8306,7 +8306,7 @@ msgstr ""
 "alta temperatura."
 
 msgid "Textured PEI Plate"
-msgstr "Piatto PEI ruvido"
+msgstr "Piatto PEI testurizzato"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8315,6 +8315,12 @@ msgstr ""
 "Indica la temperatura del piano di stampa quando è installato il Piatto PEI "
 "ruvido. Un valore pari a 0 indica che il filamento non è compatibile con la "
 "stampa sul Piatto PEI ruvido."
+
+msgid "Smooth PEI Plate"
+msgstr "Piatto PEI liscio"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Piatto a effetto grafico (fibra di carbonio)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitazione velocità volumetrica"
@@ -10350,7 +10356,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipi di piatti supportati dalla stampante."
 
 msgid "Smooth Cool Plate"
-msgstr "Piatto liscio a bassa temperatura"
+msgstr "Piatto freddo liscio"
 
 msgid "Smooth High Temp Plate"
 msgstr "Piatto liscio ad alta temperatura"

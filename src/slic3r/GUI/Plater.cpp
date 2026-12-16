@@ -8597,10 +8597,26 @@ bool Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
 
 void Sidebar::on_bed_type_change(BedType bed_type)
 {
-    // btDefault option is not included in global bed type setting
-    int sel_idx = (int)bed_type - 1;
-    if (m_bed_type_list != nullptr)
-        m_bed_type_list->SetSelection(sel_idx);
+    if (m_bed_type_list == nullptr)
+        return;
+    // The combo follows the machine's bed list (enum_values_u1/ex), whose order
+    // does not match the BedType enum order, so look the selection index up by key.
+    const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
+    const t_config_enum_values* keys_map = bed_type_def ? bed_type_def->enum_keys_map : nullptr;
+    if (keys_map == nullptr)
+        return;
+    std::string key;
+    for (const auto& item : *keys_map)
+        if (static_cast<BedType>(item.second) == bed_type) {
+            key = item.first;
+            break;
+        }
+    for (size_t i = 0; i < m_bed_type_combo_enum_values.size(); ++i)
+        if (m_bed_type_combo_enum_values[i] == key) {
+            m_bed_type_list->SetSelection(static_cast<int>(i));
+            return;
+        }
+    m_bed_type_list->SetSelection(-1);
 }
 
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)

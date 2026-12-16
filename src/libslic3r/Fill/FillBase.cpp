@@ -1973,6 +1973,7 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
     struct Arc {
         ContourIntersectionPoint    *intersection;
         double                       arc_length;
+        int                          length_band{ 0 };
     };
     std::vector<Arc> arches;
     if (!params.dont_sort) {
@@ -1980,7 +1981,27 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
         for (ContourIntersectionPoint& cp : graph.map_infill_end_point_to_boundary)
             if (cp.contour_idx != boundary_idx_unconnected && cp.next_on_contour != &cp && cp.could_connect_next())
                 arches.push_back({ &cp, path_length_along_contour_ccw(&cp, cp.next_on_contour, graph.boundary_params[cp.contour_idx].back()) });
-        std::sort(arches.begin(), arches.end(), [](const auto& l, const auto& r) { return l.arc_length < r.arc_length; });
+        if (!arches.empty()) {
+            // Clipper1 and Clipper2 round offset boundary vertices slightly differently. Treat arcs whose
+            // lengths differ by less than 0.01mm as equal so sub-micron offset rounding cannot change the
+            // comparison result of the greedy connection below.
+            const double arc_length_tolerance = double(scale_(0.01));
+            std::vector<size_t> length_order(arches.size());
+            std::iota(length_order.begin(), length_order.end(), size_t(0));
+            std::sort(length_order.begin(), length_order.end(), [&arches](size_t l, size_t r) {
+                return arches[l].arc_length < arches[r].arc_length;
+            });
+            int    band     = 0;
+            double band_min = arches[length_order.front()].arc_length;
+            for (size_t idx : length_order) {
+                if (arches[idx].arc_length - band_min > arc_length_tolerance) {
+                    band_min = arches[idx].arc_length;
+                    ++band;
+                }
+                arches[idx].length_band = band;
+            }
+            std::stable_sort(arches.begin(), arches.end(), [](const Arc &l, const Arc &r) { return l.length_band < r.length_band; });
+        }
     }
 
     //FIXME improve the Traveling Salesman problem with 2-opt and 3-opt local optimization.

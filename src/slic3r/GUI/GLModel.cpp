@@ -648,10 +648,7 @@ static GLenum get_index_type(const GLModel::Geometry& data)
     }
 }
 
-void GLModel::render(GLShaderProgram* shader)
-{
-    render(std::make_pair<size_t, size_t>(0, indices_count()), shader);
-}
+void GLModel::render(GLShaderProgram* shader) { render(std::make_pair<size_t, size_t>(0, indices_count()), shader); }
 
 void GLModel::render(const std::pair<size_t, size_t>& range, GLShaderProgram* shader)
 {
@@ -661,7 +658,7 @@ void GLModel::render(const std::pair<size_t, size_t>& range, GLShaderProgram* sh
     if (range.second == range.first)
         return;
 
-    if (shader == nullptr && wxApp::GetInstance() != nullptr)
+    if (shader == nullptr && wxTheApp != nullptr)
         shader = wxGetApp().get_current_shader();
     if (shader == nullptr)
         return;
@@ -826,7 +823,7 @@ void GLModel::render_instanced(unsigned int instances_vbo, unsigned int instance
     if (instances_vbo == 0 || instances_count == 0)
         return;
 
-    GLShaderProgram* shader = wxGetApp().get_current_shader();
+    GLShaderProgram* shader = wxTheApp != nullptr ? wxGetApp().get_current_shader() : nullptr;
     if (shader == nullptr || !boost::algorithm::iends_with(shader->get_name(), "_instanced"))
         return;
 

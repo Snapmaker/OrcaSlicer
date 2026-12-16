@@ -189,7 +189,7 @@ namespace GUI {
         void DetachGpuBuffers(std::vector<unsigned int>& bufferIds);
         /** Returns whether this model currently owns any GPU buffer IDs. */
         bool HasGpuBuffers() const { return m_render_data.vbo_id != 0 || m_render_data.ibo_id != 0; }
-        // shader == nullptr uses the GUI app's current shader; the CLI, which has no GUI app, passes its own.
+        // The caller must bind the shader. Without an explicit shader, use the GUI's current shader.
         void render(GLShaderProgram* shader = nullptr);
         void render(const std::pair<size_t, size_t>& range, GLShaderProgram* shader = nullptr);
         void render_instanced(unsigned int instances_vbo, unsigned int instances_count);

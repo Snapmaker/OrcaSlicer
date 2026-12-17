@@ -6856,14 +6856,20 @@ LayerResult GCode::process_layer(const Print& print,
                 const bool extruder_prints_object = !instance_to_print.object_by_extruder.islands.empty() ||
                     (instance_to_print.object_by_extruder.support != nullptr &&
                      !instance_to_print.object_by_extruder.support->empty());
-                if (extruder_prints_object &&
+                const LayerToPrint& layer_to_print = layers[instance_to_print.layer_id];
+                // Independent support layers must not advance the object's skirt or draft shield.
+                const Layer* skirt_layer = layer_to_print.object_layer;
+                if (!skirt_layer && layer_to_print.support_layer &&
+                    layer_to_print.support_layer->id() < instance_to_print.print_object.slicing_parameters().raft_layers())
+                    skirt_layer = layer_to_print.support_layer;
+                if (extruder_prints_object && skirt_layer &&
                     print.config().skirt_type == stPerObject && !instance_to_print.print_object.object_skirt().empty() &&
                     print.config().print_sequence == PrintSequence::ByLayer &&
-                    (layer.id() < print.config().skirt_height || print.config().draft_shield == DraftShield::dsEnabled)) {
+                    (skirt_layer->id() < print.config().skirt_height || print.config().draft_shield == DraftShield::dsEnabled)) {
                     // BBS: per-object-instance skirt ledger, see the ByObject path above.
                     std::vector<coordf_t>& object_skirt_done =
                         m_object_skirt_done[{instance_to_print.print_object.id(), instance_to_print.instance_id}];
-                    if (first_layer)
+                    if (skirt_layer->id() == 0 && std::abs(skirt_layer->bottom_z()) < EPSILON)
                         object_skirt_done.clear();
                     const Point& offset = instance_to_print.print_object.instances()[instance_to_print.instance_id].shift;
                     // BBS: emit the object skirt with the extruder printing this object.
@@ -6871,12 +6877,11 @@ LayerResult GCode::process_layer(const Print& print,
                     object_skirt_tools.extruders.assign(1, extruder_id);
                     object_skirt_tools.has_skirt  = true;
                     generate_skirt(gcode, print, instance_to_print.print_object.object_skirt(), offset,
-                                   instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, layer, extruder_id,
+                                   instance_to_print.print_object.config().skirt_start_angle, object_skirt_tools, *skirt_layer, extruder_id,
                                    object_skirt_done);
                 }
 
                 const auto&         inst           = instance_to_print.print_object.instances()[instance_to_print.instance_id];
-                const LayerToPrint& layer_to_print = layers[instance_to_print.layer_id];
                 // To control print speed of the 1st object layer printed over raft interface.
                 bool object_layer_over_raft = layer_to_print.object_layer && layer_to_print.object_layer->id() > 0 &&
                                               instance_to_print.print_object.slicing_parameters().raft_layers() ==

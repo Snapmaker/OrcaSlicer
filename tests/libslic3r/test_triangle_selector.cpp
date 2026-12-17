@@ -390,3 +390,164 @@ TEST_CASE("Compact strict meshes preserve serial painted slab projections", "[Tr
         CHECK(serial.execute([&] { return project(compact); }) == expected);
     }
 }
+
+namespace {
+
+TriangleSelector::TriangleSplittingData make_raw_splitting_data(int triangle_id, const std::vector<unsigned> &nibbles)
+{
+    TriangleSelector::TriangleSplittingData data;
+    data.triangles_to_split.emplace_back(triangle_id, 0);
+    for (unsigned code : nibbles)
+        for (unsigned bit = 0; bit < 4; ++bit)
+            data.bitstream.push_back((code & (1u << bit)) != 0);
+    return data;
+}
+
+} // namespace
+
+TEST_CASE("Malformed paint_color bitstreams do not crash deserialization or queries", "[TriangleSelector][MalformedPaint]")
+{
+    const TriangleMesh cube = make_cube(20., 20., 20.);
+    REQUIRE(cube.its.vertices.size() == 8);
+    REQUIRE(cube.its.indices.size() == 12);
+
+    SECTION("deserialize and has_facets skip invalid special_side and truncated trees while keeping valid faces")
+    {
+        // Reproduces the crash dump: root splits 3 sides (0x3), then first child has code 0xF (split=3, special_side=3).
+        const std::vector<std::vector<unsigned>> malformed_nibbles = {
+            {0x3u, 0xFu, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u, 0x0u}, // nested special_side=3 on 3-side split
+            {0xFu, 0x0u, 0x0u, 0x0u, 0x0u},                         // root split=3, special_side=3
+            {0xDu, 0x0u, 0x0u},                                     // root split=1, special_side=3
+            {0xEu, 0x0u, 0x0u, 0x0u},                               // root split=2, special_side=3
+            {0x7u, 0x0u, 0x0u, 0x0u, 0x0u},                         // root split=3, special_side=1
+            {0xBu, 0x0u, 0x0u, 0x0u, 0x0u},                         // root split=3, special_side=2
+            {0x3u},                                                 // truncated split tree (0 children)
+            {0x3u, 0x4u, 0x8u},                                     // truncated split tree (2 of 4 children)
+            {0xCu},                                                 // truncated extension state
+            {0xCu, 0xFu},                                           // unterminated extension state
+            {0xCu, 0xFu, 0xFu, 0xFu},                               // unterminated extension chain
+        };
+
+        for (const auto &bad_stream : malformed_nibbles) {
+            TriangleSelector::TriangleSplittingData data = make_raw_splitting_data(0, bad_stream);
+            // Append a valid painted face on triangle 1 (Extruder 1 -> 0x4) after the malformed entry.
+            const int valid_start = int(data.bitstream.size());
+            data.triangles_to_split.emplace_back(1, valid_start);
+            for (unsigned bit = 0; bit < 4; ++bit)
+                data.bitstream.push_back((0x4u & (1u << bit)) != 0);
+
+            data.reset_used_states();
+            data.update_used_states(0);
+
+            CHECK(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder1));
+
+            TriangleSelector selector(cube);
+            selector.deserialize(data);
+            CHECK(selector.num_facets(EnforcerBlockerType::Extruder1) == 1);
+            CHECK(selector.get_facets(EnforcerBlockerType::Extruder1).indices.size() == 1);
+        }
+    }
+
+    SECTION("deserialize handles negative ids, duplicate splits, excessive depth, and huge extension chains")
+    {
+        // Negative triangle_id
+        {
+            auto             data = make_raw_splitting_data(-1, {0x4u});
+            TriangleSelector selector(cube);
+            selector.deserialize(data);
+            CHECK(selector.num_facets(EnforcerBlockerType::Extruder1) == 0);
+        }
+
+        // Negative bitstream start index
+        {
+            TriangleSelector::TriangleSplittingData data;
+            data.triangles_to_split.emplace_back(0, -4);
+            TriangleSelector selector(cube);
+            selector.deserialize(data);
+            CHECK_FALSE(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder1));
+            CHECK(selector.num_facets(EnforcerBlockerType::Extruder1) == 0);
+        }
+
+        // Excessive split depth (> 64)
+        {
+            std::vector<unsigned> deep_nibbles(80, 0x1u); // 80 nested 1-side splits
+            deep_nibbles.insert(deep_nibbles.end(), 81, 0x4u);
+            auto             data = make_raw_splitting_data(0, deep_nibbles);
+            TriangleSelector selector(cube);
+            selector.deserialize(data);
+            CHECK_FALSE(TriangleSelector::has_facets(data, EnforcerBlockerType::Extruder1));
+            CHECK(selector.num_facets(EnforcerBlockerType::Extruder1) == 0);
+        }
+
+        // Extension chain large enough to overflow int16_t if uncapped
+        {
+            std::vector<unsigned> huge_ext;
+            huge_ext.push_back(0xCu);
+            huge_ext.insert(huge_ext.end(), 2200, 0xFu);
+            huge_ext.push_back(0x0u);
+            auto             data = make_raw_splitting_data(0, huge_ext);
+            data.update_used_states(0);
+            TriangleSelector selector(cube);
+            selector.deserialize(data);
+            CHECK(selector.num_facets(EnforcerBlockerType::NONE) == 12);
+        }
+    }
+
+    SECTION("FacetsAnnotation with malformed paint_color strings deserializes safely while preserving valid faces")
+    {
+        // Reproduces paint_color_bad_side3.3mf ("88D" + "0C").
+        {
+            Model        model;
+            ModelObject *obj = model.add_object();
+            ModelVolume *vol = obj->add_volume(cube);
+
+            vol->mmu_segmentation_facets.set_triangle_from_string(0, "88D");
+            vol->mmu_segmentation_facets.set_triangle_from_string(1, "0C");
+
+            std::vector<indexed_triangle_set> facets_per_type;
+            vol->mmu_segmentation_facets.get_facets(*vol, facets_per_type);
+            REQUIRE(facets_per_type.size() == 4); // NONE, Extruder1, Extruder2, Extruder3
+            CHECK(facets_per_type[0].indices.size() == 11);
+            CHECK(facets_per_type[1].indices.empty());
+            CHECK(facets_per_type[2].indices.empty());
+            CHECK(facets_per_type[3].indices.size() == 1);
+        }
+
+        // Reproduces paint_color_truncated.3mf ("FFFFFFFFFFFFFFFF3" + "0C").
+        {
+            Model        model;
+            ModelObject *obj = model.add_object();
+            ModelVolume *vol = obj->add_volume(cube);
+
+            vol->mmu_segmentation_facets.set_triangle_from_string(0, "FFFFFFFFFFFFFFFF3");
+            vol->mmu_segmentation_facets.set_triangle_from_string(1, "0C");
+
+            std::vector<indexed_triangle_set> facets_per_type;
+            vol->mmu_segmentation_facets.get_facets(*vol, facets_per_type);
+            REQUIRE(facets_per_type.size() == 4); // NONE, Extruder1, Extruder2, Extruder3
+            CHECK(facets_per_type[0].indices.size() == 11);
+            CHECK(facets_per_type[1].indices.empty());
+            CHECK(facets_per_type[2].indices.empty());
+            CHECK(facets_per_type[3].indices.size() == 1);
+        }
+
+        // Mixed malformed and valid split/whole-face entries on one volume.
+        {
+            Model        model;
+            ModelObject *obj = model.add_object();
+            ModelVolume *vol = obj->add_volume(cube);
+
+            vol->mmu_segmentation_facets.set_triangle_from_string(0, "FFFFFFFFFFFFFFFF3"); // bad special_side + truncated
+            vol->mmu_segmentation_facets.set_triangle_from_string(1, "8");                 // valid Extruder 2
+            vol->mmu_segmentation_facets.set_triangle_from_string(2, "3");                 // truncated split
+            vol->mmu_segmentation_facets.set_triangle_from_string(3, "04803");             // valid 3-side split (0, 8, 4, 0)
+            vol->mmu_segmentation_facets.set_triangle_from_string(4, "FC");                // unterminated extension
+
+            std::vector<indexed_triangle_set> facets_per_type;
+            vol->mmu_segmentation_facets.get_facets(*vol, facets_per_type);
+            REQUIRE(facets_per_type.size() == 3); // NONE, Extruder1, Extruder2
+            CHECK(facets_per_type[1].indices.size() == 1);
+            CHECK(facets_per_type[2].indices.size() == 2);
+        }
+    }
+}

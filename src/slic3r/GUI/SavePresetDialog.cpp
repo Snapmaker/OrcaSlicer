@@ -24,6 +24,7 @@ using Slic3r::GUI::format_wxstr;
 namespace Slic3r { namespace GUI {
 
 #define BORDER_W 10
+static constexpr size_t SAVE_PRESET_NAME_MAX_LEN = 100;
 
 //-----------------------------------------------
 //          SavePresetDialog::Item
@@ -158,6 +159,11 @@ void SavePresetDialog::Item::update()
         m_valid_type = NoValid;
     }
 
+    if (m_valid_type == Valid && from_u8(m_preset_name).length() >= SAVE_PRESET_NAME_MAX_LEN) {
+        info_line    = _L("The name length exceeds the limit.");
+        m_valid_type = NoValid;
+    }
+
     if (m_valid_type == Valid && existing && m_preset_name != m_presets->get_selected_preset_name()) {
         if (existing->is_compatible)
             info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % m_preset_name).str());
@@ -210,6 +216,7 @@ void SavePresetDialog::Item::update()
     if (m_type == Preset::TYPE_PRINTER) m_parent->update_info_for_edit_ph_printer(m_preset_name);
 
     m_parent->layout();
+    m_parent->update_ok_btn_state();
 }
 
 void SavePresetDialog::Item::update_valid_bmp()
@@ -282,6 +289,9 @@ void SavePresetDialog::build(std::vector<Preset::Type> types, std::string suffix
 
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
 
+    m_ok_btn = dlg_btns->GetOK();
+    apply_ok_button_style();
+
     dlg_btns->GetOK()->Bind(wxEVT_BUTTON, &SavePresetDialog::accept, this);
 
     dlg_btns->GetCANCEL()->Bind(wxEVT_BUTTON, &SavePresetDialog::on_select_cancel, this);
@@ -293,6 +303,7 @@ void SavePresetDialog::build(std::vector<Preset::Type> types, std::string suffix
     m_Sizer_main->SetSizeHints(this);
 
     this->Centre(wxBOTH);
+    update_ok_btn_state();
 }
 
 void SavePresetDialog::on_select_cancel(wxCommandEvent &event)
@@ -338,6 +349,16 @@ bool SavePresetDialog::enable_ok_btn() const
         if (!item->is_valid()) return false;
 
     return true;
+}
+
+/// @brief Updates the enabled state of the OK button based on the validity of all preset items.
+void SavePresetDialog::update_ok_btn_state() const
+{
+    if (m_ok_btn == nullptr) return;
+    if (enable_ok_btn())
+        m_ok_btn->Enable();
+    else
+        m_ok_btn->Disable();
 }
 
 void SavePresetDialog::add_info_for_edit_ph_printer(wxBoxSizer *sizer)
@@ -416,6 +437,29 @@ void SavePresetDialog::on_dpi_changed(const wxRect &suggested_rect)
 
     Fit();
     Refresh();
+    CallAfter([this] { apply_ok_button_style(); });
+}
+
+/// @brief Applies the disabled and active colors to the OK button.
+void SavePresetDialog::apply_ok_button_style()
+{
+    if (m_ok_btn == nullptr) return;
+    // Light-mode colors; StateColor maps them to dark-mode colors through its palette.
+    const wxColour disabled_color("#555555");
+    const wxColour disabled_text_color("#ACACAC");
+    m_ok_btn->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(disabled_color, static_cast<int>(StateColor::Disabled)),
+        std::pair<wxColour, int>(wxColour("#009688"), static_cast<int>(StateColor::Pressed)),
+        std::pair<wxColour, int>(wxColour("#26A69A"), static_cast<int>(StateColor::Hovered)),
+        std::pair<wxColour, int>(wxColour("#009688"), static_cast<int>(StateColor::Normal))));
+    m_ok_btn->SetBorderColor(StateColor(
+        std::pair<wxColour, int>(disabled_color, static_cast<int>(StateColor::Disabled)),
+        std::pair<wxColour, int>(wxColour("#009688"), static_cast<int>(StateColor::NotFocused)),
+        std::pair<wxColour, int>(wxColour("#00FFD4"), static_cast<int>(StateColor::Focused))));
+    m_ok_btn->SetTextColor(StateColor(
+        std::pair<wxColour, int>(disabled_text_color, static_cast<int>(StateColor::Disabled)),
+        std::pair<wxColour, int>(wxColour("#FEFEFE"), static_cast<int>(StateColor::Hovered)),
+        std::pair<wxColour, int>(wxColour("#FEFEFE"), static_cast<int>(StateColor::Normal))));
 }
 
 void SavePresetDialog::update_physical_printers(const std::string &preset_name)
@@ -443,6 +487,8 @@ void SavePresetDialog::update_physical_printers(const std::string &preset_name)
 
 void SavePresetDialog::accept(wxCommandEvent &event)
 {
+    if (!enable_ok_btn()) return;
+
     for (Item *item : m_items) {
         item->accept();
         if (item->type() == Preset::TYPE_PRINTER) update_physical_printers(item->preset_name());

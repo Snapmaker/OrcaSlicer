@@ -62,5 +62,6 @@ An empty thumbnail setting disables the image without removing the header metada
 
 The header also supplies normal and tool-change retraction distances, initial nozzle and bed temperatures, and print bounds.
 The touchscreen requires retraction metadata as well as a line count to avoid scanning the entire file for 3D prints.
+Final print statistics are inserted before the native header's end during G-code post-processing, without adding a reserved placeholder.
 
 Other printer models retain their existing thumbnail formats. Re-slice and export existing projects to generate the new header.

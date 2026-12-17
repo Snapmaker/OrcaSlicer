@@ -295,7 +295,6 @@ class Print;
             Wipe_Tower_Start,
             Wipe_Tower_End,
             PA_Change,
-            Snapmaker_Printing_Time_Placeholder,
         };
 
         static const std::string& reserved_tag(ETags tag) { return s_IsBBLPrinter ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }

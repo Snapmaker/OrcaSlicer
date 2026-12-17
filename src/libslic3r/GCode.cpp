@@ -2653,7 +2653,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream& file, ThumbnailsGenerato
 
     if (snapmaker_header) {
         file.write(SnapmakerHeader::START);
-        file.write_format(";%s\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Snapmaker_Printing_Time_Placeholder).c_str());
         file.write_format(";layer_height: %.3f\n", print.objects().front()->config().layer_height.value);
         // The SM2 screen scans the entire file unless the header supplies retraction metadata.
         for (size_t extruder_id = 0; extruder_id < std::min(size_t(2), m_config.nozzle_diameter.size()); ++extruder_id) {

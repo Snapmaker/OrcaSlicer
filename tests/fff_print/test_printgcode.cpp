@@ -24,7 +24,7 @@ TEST_CASE("Snapmaker 2.0 exports finalize native header metadata", "[PrintGCode]
     print.is_BBL_printer() = false;
     const double retraction = GENERATE(0.0, 0.8);
     Test::init_print({TestMesh::cube_20x20x20}, print, model,
-                     {{"printer_model", "Snapmaker A350"}, {"machine_start_gcode", ""}, {"remaining_times", true},
+                     {{"printer_model", "Snapmaker A350"}, {"machine_start_gcode", ";Header Start\n;Header End\n"}, {"remaining_times", true},
                       {"retraction_length", std::to_string(retraction)}, {"retract_length_toolchange", "2.5"},
                       {"nozzle_temperature_initial_layer", "215"}, {"curr_bed_type", "High Temp Plate"},
                       {"hot_plate_temp_initial_layer", "55"}});
@@ -44,6 +44,7 @@ TEST_CASE("Snapmaker 2.0 exports finalize native header metadata", "[PrintGCode]
     CHECK(std::stoull(output.substr(time + std::string(";estimated_time(s): ").size())) > 0);
     CHECK(output.find(";layer_number: ") < header_end);
     CHECK(output.find("_GP_SNAPMAKER_PRINTING_TIME_PLACEHOLDER") == std::string::npos);
+    CHECK(output.find(";estimated_time(s): ", time + 1) == std::string::npos);
     auto value = [&header](const std::string& key) {
         const std::string prefix = ";" + key + ": ";
         const size_t pos = header.find(prefix);
@@ -89,10 +90,16 @@ TEST_CASE("Other Snapmaker models do not acquire the SM2 header", "[PrintGCode][
     Model model;
     print.is_BBL_printer() = false;
     const std::string printer_model = GENERATE("Snapmaker U1", "Snapmaker Artisan");
-    Test::init_print({TestMesh::cube_20x20x20}, print, model, {{"printer_model", printer_model}, {"machine_start_gcode", ""}});
+    const std::string custom_header = ";Header Start\n;_GP_SNAPMAKER_PRINTING_TIME_PLACEHOLDER\n;Header End\n";
+    Test::init_print({TestMesh::cube_20x20x20}, print, model,
+                     {{"printer_model", printer_model}, {"machine_start_gcode", custom_header}});
     const std::string output = Test::gcode(print);
-    CHECK(output.find(";Header Start\n") == std::string::npos);
+    CHECK(output.find("; HEADER_BLOCK_START\n") == 0);
+    CHECK(output.find(custom_header) != std::string::npos);
+    CHECK(output.find(";estimated_time(s): ") == std::string::npos);
     CHECK(output.find(";Extruder 0 Retraction Distance:") == std::string::npos);
+    std::string found_tag;
+    CHECK_FALSE(GCodeProcessor::contains_reserved_tag(custom_header, found_tag));
 }
 
 SCENARIO( "PrintGCode basic functionality", "[PrintGCode]") {

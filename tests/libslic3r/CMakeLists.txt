@@ -47,6 +47,9 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_variable_width.cpp
 	test_arachne.cpp
+	test_edge_grid.cpp
+	test_bridge_detector.cpp
+	test_slicing.cpp
     ../libnest2d/printer_parts.cpp
 	)
 

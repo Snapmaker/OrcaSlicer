@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
 	test_model.cpp
 	test_model_move.cpp
 	test_print.cpp
+	test_surface_classify.cpp
 	test_sequential_print_clearance.cpp
 	test_printgcode.cpp
 	test_printobject.cpp

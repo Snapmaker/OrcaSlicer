@@ -469,3 +469,94 @@ SCENARIO("2D convex hull of sinking object", "[3mf]") {
     }
 }
 
+TEST_CASE("BBS 3MF importer drops malformed paint_color attributes while preserving valid faces", "[3mf][MalformedPaint]")
+{
+    namespace fs = boost::filesystem;
+    std::string bad_paint_color;
+    SECTION("Invalid special_side (paint_color_bad_side3)") { bad_paint_color = "88D"; }
+    SECTION("Invalid special_side and truncated tree (paint_color_truncated)") { bad_paint_color = "FFFFFFFFFFFFFFFF3"; }
+    SECTION("Non-hex characters") { bad_paint_color = "4Z"; }
+    SECTION("Trailing extra nibble") { bad_paint_color = "44"; }
+
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-paint-%%%%-%%%%.3mf");
+    ScopeGuard     cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+    });
+
+    {
+        Zipper zip(path.string());
+        zip.add_entry("[Content_Types].xml");
+        zip << R"(<?xml version="1.0" encoding="UTF-8"?>)"
+               R"(<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">)"
+               R"(<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>)"
+               R"(<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>)"
+               R"(</Types>)";
+        zip.add_entry("_rels/.rels");
+        zip << R"(<?xml version="1.0" encoding="UTF-8"?>)"
+               R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">)"
+               R"(<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>)"
+               R"(</Relationships>)";
+        zip.add_entry("3D/_rels/3dmodel.model.rels");
+        zip << R"(<?xml version="1.0" encoding="UTF-8"?>)"
+               R"(<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">)"
+               R"(<Relationship Target="/3D/Objects/sample_cube.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>)"
+               R"(</Relationships>)";
+        zip.add_entry("3D/3dmodel.model");
+        zip << R"(<?xml version="1.0" encoding="UTF-8"?>)"
+               R"(<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" )"
+               R"(xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">)"
+               R"(<metadata name="BambuStudio:3mfVersion">1</metadata>)"
+               R"(<resources><object id="2" type="model"><components>)"
+               R"(<component p:path="/3D/Objects/sample_cube.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>)"
+               R"(</components></object></resources>)"
+               R"(<build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 0" printable="1"/></build></model>)";
+        zip.add_entry("3D/Objects/sample_cube.model");
+        zip << R"(<?xml version="1.0" encoding="UTF-8"?>)"
+               R"(<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" )"
+               R"(xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">)"
+               R"(<metadata name="BambuStudio:3mfVersion">1</metadata>)"
+               R"(<resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>)"
+               R"(<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/><vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/>)"
+               R"(</vertices><triangles>)"
+               R"(<triangle v1="0" v2="2" v3="1" paint_color=")" << bad_paint_color << R"("/>)"
+               R"(<triangle v1="0" v2="3" v3="2" paint_color="0C"/>)"
+               R"(<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>)"
+               R"(<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>)"
+               R"(<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>)"
+               R"(<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>)"
+               R"(<triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/>)"
+               R"(</triangles></mesh></object></resources></model>)";
+        zip.finalize();
+    }
+
+    Model                     model;
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    REQUIRE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version,
+                         nullptr, LoadStrategy::LoadModel));
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 1);
+
+    const ModelVolume *vol = model.objects.front()->volumes.front();
+    CHECK(vol->mmu_segmentation_facets.get_triangle_as_string(0).empty());
+    CHECK(vol->mmu_segmentation_facets.get_triangle_as_string(1) == "0C");
+    CHECK_FALSE(vol->mmu_segmentation_facets.get_data().used_states[size_t(EnforcerBlockerType::Extruder2)]);
+    CHECK(vol->mmu_segmentation_facets.get_data().used_states[size_t(EnforcerBlockerType::Extruder3)]);
+    CHECK(vol->mmu_segmentation_facets.has_facets(*vol, EnforcerBlockerType::Extruder3));
+    CHECK_FALSE(vol->mmu_segmentation_facets.has_facets(*vol, EnforcerBlockerType::Extruder2));
+
+    std::vector<indexed_triangle_set> facets_per_type;
+    vol->mmu_segmentation_facets.get_facets(*vol, facets_per_type);
+    REQUIRE(facets_per_type.size() == 4);
+    CHECK(facets_per_type[0].indices.size() == 11);
+    CHECK(facets_per_type[1].indices.empty());
+    CHECK(facets_per_type[2].indices.empty());
+    CHECK(facets_per_type[3].indices.size() == 1);
+}
+

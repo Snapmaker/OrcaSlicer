@@ -1976,6 +1976,13 @@ void TriangleSelector::perform_split(int facet_idx, const Vec3i32 &neighbors, En
 
     Triangle &tr = m_triangles[facet_idx];
     assert(tr.is_split());
+    const int num_splits   = tr.number_of_split_sides();
+    const int special_side = tr.special_side();
+    if (num_splits < 1 || num_splits > 3 || special_side < 0 || special_side > 2 ||
+        (num_splits == 3 && special_side != 0)) {
+        assert(false);
+        return;
+    }
 
     // indices of triangle vertices
 #ifdef NDEBUG
@@ -2488,6 +2495,101 @@ TriangleSelector::TriangleSplittingData TriangleSelector::serialize() const {
     return out.data;
 }
 
+namespace {
+
+template<typename ReadNibble>
+bool validate_triangle_tree(ReadNibble &&read_nibble)
+{
+    constexpr int    MAX_SPLIT_DEPTH       = 64;
+    // Cap extension nibbles so (next_code + 15 * extension_count + 3) never overflows int16_t EnforcerBlockerType.
+    constexpr size_t MAX_EXTENSION_NIBBLES = 2000;
+
+    boost::container::small_vector<int, MAX_SPLIT_DEPTH> pending_nodes;
+    pending_nodes.push_back(1);
+
+    while (!pending_nodes.empty()) {
+        if (pending_nodes.back() == 0) {
+            pending_nodes.pop_back();
+            continue;
+        }
+        --pending_nodes.back();
+
+        int code = 0;
+        if (!read_nibble(code))
+            return false;
+
+        const int num_of_split_sides = code & 0b11;
+        if (num_of_split_sides == 0) {
+            if ((code & 0b1100) == 0b1100) {
+                int next_code = 0;
+                if (!read_nibble(next_code))
+                    return false;
+                size_t extension_count = 0;
+                while (next_code == 0b1111) {
+                    ++extension_count;
+                    if (extension_count > MAX_EXTENSION_NIBBLES)
+                        return false;
+                    if (!read_nibble(next_code))
+                        return false;
+                }
+            }
+        } else {
+            const int special_side = code >> 2;
+            if (special_side < 0 || special_side > 2)
+                return false;
+            if (num_of_split_sides == 3 && special_side != 0)
+                return false;
+            if (static_cast<int>(pending_nodes.size()) >= MAX_SPLIT_DEPTH)
+                return false;
+            pending_nodes.push_back(num_of_split_sides + 1);
+        }
+    }
+
+    return true;
+}
+
+bool is_valid_triangle_bitstream(const std::vector<bool> &bitstream,
+                                 const size_t             start_bit,
+                                 const size_t             end_bit)
+{
+    if (start_bit >= end_bit || end_bit > bitstream.size() || (end_bit - start_bit) < 4)
+        return false;
+
+    size_t bit_pos = start_bit;
+    return validate_triangle_tree([&bitstream, end_bit, &bit_pos](int &out_code) -> bool {
+        if (bit_pos + 4 > end_bit)
+            return false;
+        int n = 0;
+        for (int i = 0; i < 4; ++i)
+            n |= int(bitstream[bit_pos++]) << i;
+        out_code = n;
+        return true;
+    });
+}
+
+} // namespace
+
+bool TriangleSelector::is_valid_triangle_painting_string(const std::string_view str)
+{
+    if (str.empty())
+        return false;
+
+    size_t     pos = str.size();
+    const bool ok  = validate_triangle_tree([str, &pos](int &out_code) -> bool {
+        if (pos == 0)
+            return false;
+        const char ch = str[--pos];
+        if (ch >= '0' && ch <= '9')
+            out_code = int(ch - '0');
+        else if (ch >= 'A' && ch <= 'F')
+            out_code = 10 + int(ch - 'A');
+        else
+            return false;
+        return true;
+    });
+    return ok && pos == 0;
+}
+
 void TriangleSelector::deserialize(const TriangleSplittingData& data,
                                    bool                         needs_reset,
                                    EnforcerBlockerType          max_ebt,
@@ -2500,8 +2602,10 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
     if (needs_reset)
         reset(); // dump any current state
     for (auto [triangle_id, ibit] : data.triangles_to_split) {
-        if (triangle_id >= int(m_triangles.size())) {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "array bound:error:triangle_id >= int(m_triangles.size())";
+        if (triangle_id < 0 || triangle_id >= m_orig_size_indices ||
+            triangle_id >= int(m_triangles.size()) || triangle_id >= int(m_neighbors.size())) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": out-of-range triangle_id=" << triangle_id
+                                       << " (mesh triangles=" << m_orig_size_indices << ")";
             return;
         }
     }
@@ -2523,10 +2627,25 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
     // kept outside of the loop to avoid re-allocating inside the loop.
     std::vector<ProcessingInfo> parents;
 
-    for (auto [triangle_id, ibit] : data.triangles_to_split) {
-        assert(triangle_id < int(m_triangles.size()));
-        assert(ibit < int(data.bitstream.size()));
-        auto next_nibble = [&data, &ibit = ibit]() {
+    for (size_t entry_idx = 0; entry_idx < data.triangles_to_split.size(); ++entry_idx) {
+        auto [triangle_id, ibit] = data.triangles_to_split[entry_idx];
+        const size_t bit_end     = (entry_idx + 1 < data.triangles_to_split.size() &&
+                                data.triangles_to_split[entry_idx + 1].bitstream_start_idx > ibit &&
+                                size_t(data.triangles_to_split[entry_idx + 1].bitstream_start_idx) <= data.bitstream.size())
+                                       ? size_t(data.triangles_to_split[entry_idx + 1].bitstream_start_idx)
+                                       : data.bitstream.size();
+        if (ibit < 0 || !is_valid_triangle_bitstream(data.bitstream, size_t(ibit), bit_end)) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": skipping malformed painting bitstream for triangle_id=" << triangle_id
+                                       << " at bit offset=" << ibit;
+            continue;
+        }
+        if (m_triangles[triangle_id].is_split()) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": skipping duplicate split entry for already-split triangle_id=" << triangle_id;
+            continue;
+        }
+        auto next_nibble = [&data, bit_end, &ibit = ibit]() -> int {
+            if (ibit < 0 || size_t(ibit) + 4 > bit_end)
+                return 0;
             int n = 0;
             for (int i = 0; i < 4; ++ i)
                 n |= data.bitstream[ibit ++] << i;
@@ -2540,12 +2659,7 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
             int num_of_split_sides = code & 0b11;
             int num_of_children = num_of_split_sides == 0 ? 0 : num_of_split_sides + 1;
             bool is_split = num_of_children != 0;
-            // Only valid if not is_split. Value of the second nibble was subtracted by 3, so it is added back.
-            // auto state = is_split ? EnforcerBlockerType::NONE : EnforcerBlockerType((code & 0b1100) == 0b1100 ? next_nibble() + 3 : code >> 2);
             auto state = EnforcerBlockerType::NONE;
-            //// BBS
-            //if (state > max_ebt)
-            //    state = EnforcerBlockerType::NONE;
 
             if (!is_split) {
                 if ((code & 0b1100) == 0b1100) {
@@ -2555,7 +2669,10 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
                         num++;
                         next_code = next_nibble();
                     }
-                    state = EnforcerBlockerType(next_code + 15 * num + 3); // old:next_nibble() + 3;
+                    const int raw_state = next_code + 15 * num + 3;
+                    state = (raw_state >= 0 && raw_state <= int(EnforcerBlockerType::ExtruderMax))
+                                ? EnforcerBlockerType(raw_state)
+                                : EnforcerBlockerType::NONE;
                 } else {
                     state = EnforcerBlockerType(code >> 2);
                 }
@@ -2572,8 +2689,7 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
                 }
             }
 
-            if (state > max_ebt) {
-                assert(false);
+            if (state < EnforcerBlockerType::NONE || state > max_ebt) {
                 state = EnforcerBlockerType::NONE;
             }
 
@@ -2639,40 +2755,41 @@ void TriangleSelector::deserialize(const TriangleSplittingData& data,
 }
 
 void TriangleSelector::TriangleSplittingData::update_used_states(const size_t bitstream_start_idx) {
-    assert(bitstream_start_idx < this->bitstream.size());
-    assert(!this->bitstream.empty() && this->bitstream.size() != bitstream_start_idx);
-    assert((this->bitstream.size() - bitstream_start_idx) % 4 == 0);
-
-    if (this->bitstream.empty() || this->bitstream.size() == bitstream_start_idx)
+    if (this->bitstream.empty() || bitstream_start_idx >= this->bitstream.size())
         return;
 
     size_t nibble_idx = bitstream_start_idx;
 
-    auto read_next_nibble = [&data_bitstream = std::as_const(this->bitstream), &nibble_idx]() -> uint8_t {
-        assert(nibble_idx + 3 < data_bitstream.size());
+    auto try_read_next_nibble = [&data_bitstream = std::as_const(this->bitstream), &nibble_idx](uint8_t &out_code) -> bool {
+        if (nibble_idx + 4 > data_bitstream.size())
+            return false;
         uint8_t code = 0;
         for (size_t bit_idx = 0; bit_idx < 4; ++bit_idx)
-            code |= data_bitstream[nibble_idx++] << bit_idx;
-        return code;
+            code |= uint8_t(data_bitstream[nibble_idx++] << bit_idx);
+        out_code = code;
+        return true;
     };
 
-    while (nibble_idx < this->bitstream.size()) {
-        const uint8_t code = read_next_nibble();
-
+    uint8_t code = 0;
+    while (try_read_next_nibble(code)) {
         if (const bool is_split = (code & 0b11) != 0; is_split)
             continue;
 
         size_t facet_state = code >> 2;
         if ((code & 0b1100) == 0b1100) {
-            size_t extension_count = 0;
-            size_t next_code = read_next_nibble();
+            size_t  extension_count = 0;
+            uint8_t next_code       = 0;
+            if (!try_read_next_nibble(next_code))
+                break;
             while (next_code == 0b1111) {
                 ++extension_count;
-                next_code = read_next_nibble();
+                if (!try_read_next_nibble(next_code))
+                    return;
             }
-            facet_state = next_code + 15 * extension_count + 3;
+            if (extension_count > this->used_states.size() / 15 + 1)
+                continue;
+            facet_state = size_t(next_code) + 15 * extension_count + 3;
         }
-        assert(facet_state < this->used_states.size());
         if (facet_state >= this->used_states.size())
             continue;
 
@@ -2687,10 +2804,18 @@ bool TriangleSelector::has_facets(const TriangleSplittingData &data, const Enfor
     std::vector<int> parents_children;
     parents_children.reserve(64);
 
-    for (const TriangleBitStreamMapping &triangle_id_and_ibit : data.triangles_to_split) {
-        int ibit = triangle_id_and_ibit.bitstream_start_idx;
-        assert(ibit < int(data.bitstream.size()));
-        auto next_nibble = [&data, &ibit = ibit]() {
+    for (size_t entry_idx = 0; entry_idx < data.triangles_to_split.size(); ++entry_idx) {
+        int          ibit    = data.triangles_to_split[entry_idx].bitstream_start_idx;
+        const size_t bit_end = (entry_idx + 1 < data.triangles_to_split.size() &&
+                                data.triangles_to_split[entry_idx + 1].bitstream_start_idx > ibit &&
+                                size_t(data.triangles_to_split[entry_idx + 1].bitstream_start_idx) <= data.bitstream.size())
+                                   ? size_t(data.triangles_to_split[entry_idx + 1].bitstream_start_idx)
+                                   : data.bitstream.size();
+        if (ibit < 0 || !is_valid_triangle_bitstream(data.bitstream, size_t(ibit), bit_end))
+            continue;
+        auto next_nibble = [&data, bit_end, &ibit = ibit]() -> int {
+            if (ibit < 0 || size_t(ibit) + 4 > bit_end)
+                return 0;
             int n = 0;
             for (int i = 0; i < 4; ++ i)
                 n |= data.bitstream[ibit ++] << i;
@@ -2723,11 +2848,11 @@ bool TriangleSelector::has_facets(const TriangleSplittingData &data, const Enfor
             parents_children.emplace_back(- state);
             do {
                 if (-- parents_children.back() >= 0) {
-                    int state = num_children_or_state();
-                    if (state < 0)
+                    int child_state = num_children_or_state();
+                    if (child_state < 0)
                         // Child is split.
-                        parents_children.emplace_back(- state);
-                    else if (state == int(test_state))
+                        parents_children.emplace_back(- child_state);
+                    else if (child_state == int(test_state))
                         // Child is not split and a face of test_state was found.
                         return true;
                 } else

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "Point.hpp"
@@ -561,6 +562,9 @@ public:
                      EnforcerBlockerType                                                   to_delete_filament = EnforcerBlockerType::NONE,
                      EnforcerBlockerType                                                   replace_filament   = EnforcerBlockerType::NONE,
                      const EnforcerBlockerStateMap                                        *state_map         = nullptr);
+
+    // Validate a serialized hex painting string (from 3MF) before importing it into FacetsAnnotation.
+    static bool is_valid_triangle_painting_string(std::string_view str);
 
     // Extract all used facet states from the given TriangleSplittingData.
     static std::vector<EnforcerBlockerType> extract_used_facet_states(const TriangleSplittingData &data);

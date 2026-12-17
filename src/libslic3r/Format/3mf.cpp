@@ -268,6 +268,20 @@ bool is_valid_object_type(const std::string& type)
 
 namespace Slic3r {
 
+static void set_validated_triangle_painting(FacetsAnnotation  &facets,
+                                            size_t             triangle_idx,
+                                            const std::string &str,
+                                            size_t            &invalid_count)
+{
+    if (str.empty())
+        return;
+    if (!TriangleSelector::is_valid_triangle_painting_string(str)) {
+        ++invalid_count;
+        return;
+    }
+    facets.set_triangle_from_string(int(triangle_idx), str);
+}
+
 //! macro used to mark string used at localization,
 //! return same string
 #define L(s) (s)
@@ -2161,19 +2175,21 @@ ModelVolumeType type_from_string(const std::string &s)
             volume->seam_facets.reserve(triangles_count);
             volume->mmu_segmentation_facets.reserve(triangles_count);
             volume->fuzzy_skin_facets.reserve(triangles_count);
+            size_t invalid_paint_count = 0;
             for (size_t i=0; i<triangles_count; ++i) {
                 size_t index = volume_data.first_triangle_id + i;
-                assert(index < geometry.custom_supports.size());
-                assert(index < geometry.custom_seam.size());
-                assert(index < geometry.mmu_segmentation.size());
-                if (! geometry.custom_supports[index].empty())
-                    volume->supported_facets.set_triangle_from_string(i, geometry.custom_supports[index]);
-                if (! geometry.custom_seam[index].empty())
-                    volume->seam_facets.set_triangle_from_string(i, geometry.custom_seam[index]);
-                if (! geometry.mmu_segmentation[index].empty())
-                    volume->mmu_segmentation_facets.set_triangle_from_string(i, geometry.mmu_segmentation[index]);
-                if (! geometry.fuzzy_skin[index].empty())
-                	volume->fuzzy_skin_facets.set_triangle_from_string(i, geometry.fuzzy_skin[index]);
+                if (index < geometry.custom_supports.size())
+                    set_validated_triangle_painting(volume->supported_facets, i, geometry.custom_supports[index], invalid_paint_count);
+                if (index < geometry.custom_seam.size())
+                    set_validated_triangle_painting(volume->seam_facets, i, geometry.custom_seam[index], invalid_paint_count);
+                if (index < geometry.mmu_segmentation.size())
+                    set_validated_triangle_painting(volume->mmu_segmentation_facets, i, geometry.mmu_segmentation[index], invalid_paint_count);
+                if (index < geometry.fuzzy_skin.size())
+                    set_validated_triangle_painting(volume->fuzzy_skin_facets, i, geometry.fuzzy_skin[index], invalid_paint_count);
+            }
+            if (invalid_paint_count > 0) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": skipped " << invalid_paint_count
+                                           << " malformed triangle painting attribute(s) while importing 3MF";
             }
             volume->supported_facets.shrink_to_fit();
             volume->seam_facets.shrink_to_fit();

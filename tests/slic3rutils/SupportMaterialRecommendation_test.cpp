@@ -190,8 +190,72 @@ TEST_CASE("PLA/PETG recommendations use effective material settings", "[support_
         modifier->config.set_key_value("extruder", new ConfigOptionInt(0));
         object->config.set_key_value("extruder", new ConfigOptionInt(1));
         CHECK(assess() == SupportRecommendation::Automatic);
-        modifier->config.set_key_value("wall_loops", new ConfigOptionInt(2));
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(1));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(2));
         CHECK(assess() == SupportRecommendation::Advice);
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(0));
+        modifier->config.set_key_value("wall_loops", new ConfigOptionInt(2));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        std::swap(materials[0], materials[1]);
+        CHECK(assess() == SupportRecommendation::Automatic);
+    }
+    SECTION("Modifier walls activate dormant gap fill only for classic walls")
+    {
+        auto* modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        modifier->config.set_key_value("wall_loops", new ConfigOptionInt(2));
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        object->config.set_key_value("wall_loops", new ConfigOptionInt(1));
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        object->config.set_key_value("gap_infill_speed", new ConfigOptionFloats{30.});
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(15));
+        CHECK(assess() == SupportRecommendation::Advice);
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Classic));
+        CHECK(assess() == SupportRecommendation::Advice);
+        object->config.set_key_value("gap_infill_speed", new ConfigOptionFloats{0.});
+        CHECK(assess() == SupportRecommendation::Automatic);
+    }
+    SECTION("Modifier slots follow default inheritance and explicit part assignments")
+    {
+        auto* modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(1));
+        object->config.set_key_value("extruder", new ConfigOptionInt(0));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        object->config.set_key_value("extruder", new ConfigOptionInt(2));
+        object->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(1));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(2));
+        CHECK(assess() == SupportRecommendation::Advice);
+    }
+    SECTION("Parts and modifiers may use different slots of the same material")
+    {
+        materials.emplace_back("PLA");
+        auto* part = object->add_volume(make_cube(6, 6, 6));
+        part->config.set_key_value("extruder", new ConfigOptionInt(3));
+        auto* first = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        first->config.set_key_value("extruder", new ConfigOptionInt(1));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        auto* second = object->add_volume(make_cube(4, 4, 4), ModelVolumeType::PARAMETER_MODIFIER);
+        second->config.set_key_value("extruder", new ConfigOptionInt(3));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        materials = {"PETG", "PLA", "PETG"};
+        CHECK(assess() == SupportRecommendation::Automatic);
+        part->config.set_key_value("extruder", new ConfigOptionInt(2));
+        CHECK(assess() == SupportRecommendation::Advice);
+        part->config.set_key_value("extruder", new ConfigOptionInt(1));
+        second->config.set_key_value("extruder", new ConfigOptionInt(4));
+        // Slot 4 exists as a virtual filament and may change material between layers.
+        CHECK(assess_pla_petg_support(2, model.objects, process, materials, 4,
+                  SupportRecommendationScope::SingleObject, affected_plates) == SupportRecommendation::Advice);
+        for (int slot : {2, 4, 3}) {
+            if (slot == 3)
+                materials[2].clear();
+            second->config.set_key_value("extruder", new ConfigOptionInt(slot));
+            CHECK(assess() == SupportRecommendation::Advice);
+        }
     }
     SECTION("Solid infill is dormant when shells and sparse infill are disabled")
     {

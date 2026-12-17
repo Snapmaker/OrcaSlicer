@@ -884,7 +884,10 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
                     }
                     return next_extruder;
                 };
-                layer_tools.extruders.push_back(get_next_extruder(interface_not_for_body ? extruder_interface - 1 : -1, all_extruders) + 1);
+                unsigned int extruder_1_base = get_next_extruder(interface_not_for_body ? extruder_interface - 1 : -1, all_extruders) + 1;
+                unsigned int physical_extruder = resolve_mixed(extruder_1_base, 
+                    layer_tools.layer_index, float(support_layer->print_z), float(support_layer->height), &object);
+                layer_tools.extruders.push_back(physical_extruder);
             }
         }
         if (has_support)

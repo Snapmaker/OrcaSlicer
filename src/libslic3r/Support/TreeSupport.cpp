@@ -686,8 +686,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     const coordf_t max_bridge_length = scale_(config.max_bridge_length.value);
     const bool bridge_no_support = max_bridge_length > 0;
     const bool support_critical_regions_only = config.support_critical_regions_only.value;
-    bool config_remove_small_overhangs = config.support_remove_small_overhang.value;
-    bool config_detect_sharp_tails = g_config_support_sharp_tails;
+    const bool config_detect_sharp_tails = g_config_support_sharp_tails;
     const int enforce_support_layers = config.enforce_support_layers.value;
     const double area_thresh_well_supported = SQ(scale_(6));
     const double length_thresh_well_supported = scale_(6);
@@ -895,9 +894,6 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             layer_outlines_below.push_back(union_ex(layer_outlines_below[layer_nr - 1], outline));
     }
 
-    typedef std::chrono::high_resolution_clock clock_;
-    typedef std::chrono::duration<double, std::ratio<1> > second_;
-    std::chrono::time_point<clock_> t0{ clock_::now() };
     // Slice enforcers/blockers BEFORE the parallel loop so that enforcer overhangs can be
     // merged into overhangs_all_layers inside the loop and go through OverhangCluster
     // cross-layer merge. Port of Bambu c03e13340 (STUDIO-11484). Previously they were sliced
@@ -908,6 +904,13 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
     m_vertical_enforcer_points.clear();
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::ENFORCER, enforcers, &m_vertical_enforcer_points);
     m_object->project_and_append_custom_facets(false, EnforcerBlockerType::BLOCKER, blockers);
+    struct LayerDetectionResult {
+        double max_cantilever_dist = 0.;
+        bool has_sharp_tail = false;
+        bool has_cantilever = false;
+        bool skipped_detail_detection = false;
+    };
+    std::vector<LayerDetectionResult> detection_results(m_object->layer_count());
     // main part of overhang detection can be parallel
     tbb::concurrent_vector<ExPolygons> overhangs_all_layers(m_object->layer_count());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_object->layer_count()),
@@ -973,11 +976,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                         : ExPolygons{};
                 }
 
-                double duration{ std::chrono::duration_cast<second_>(clock_::now() - t0).count() };
-                if (duration > 30 || overhangs_all_layers[layer_nr].size() > 100) {
-                    BOOST_LOG_TRIVIAL(info) << "detect_overhangs takes more than 30 secs, skip cantilever and sharp tails detection: layer_nr=" << layer_nr << " duration=" << duration;
-                    config_detect_sharp_tails = false;
-                    config_remove_small_overhangs = false;
+                auto &detection = detection_results[layer_nr];
+                // Keep the geometry-based work limit local to the layer. Wall-clock
+                // limits and shared flags would make support depend on worker scheduling.
+                if (overhangs_all_layers[layer_nr].size() > 100) {
+                    detection.skipped_detail_detection = true;
                     continue;
                 }
                 if (is_auto(stype) && config_detect_sharp_tails)
@@ -1011,7 +1014,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                             layer->sharp_tails.push_back(expoly);
                             layer->sharp_tails_height.push_back(0);
 
-                            has_sharp_tails = true;
+                            detection.has_sharp_tail = true;
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
 							SVG::export_expolygons(debug_out_path("sharp_tail_orig_%.02f.svg", layer->print_z), { expoly });
 #endif
@@ -1061,22 +1064,31 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                         }
                     }
                     if (is_cantilever || dist_max > scale_(3)) {  // is cantilever if a contour is fully floating or the farmost point is > 3mm away from base
-                        max_cantilever_dist = std::max(max_cantilever_dist, dist_max);
+                        detection.max_cantilever_dist = std::max(detection.max_cantilever_dist, dist_max);
+                        detection.has_cantilever = true;
                         layer->cantilevers.emplace_back(poly);
                         BOOST_LOG_TRIVIAL(debug) << "found a cantilever cluster. layer_nr=" << layer_nr << dist_max;
-                        has_cantilever = true;
                     }
                 }
             }
         }
     ); // end tbb::parallel_for
 
+    bool skipped_detail_detection = false;
+    for (const auto &detection : detection_results) {
+        max_cantilever_dist = std::max(max_cantilever_dist, detection.max_cantilever_dist);
+        has_sharp_tails |= detection.has_sharp_tail;
+        has_cantilever |= detection.has_cantilever;
+        skipped_detail_detection |= detection.skipped_detail_detection;
+    }
+    const bool config_remove_small_overhangs = config.support_remove_small_overhang.value && !skipped_detail_detection;
+
     BOOST_LOG_TRIVIAL(info) << "max_cantilever_dist=" << max_cantilever_dist;
     if (check_support_necessity)
         return;
 
-    // check if the sharp tails should be extended higher
-    if (is_auto(stype) && config_detect_sharp_tails) {
+    // Keep the conservative fallback when a layer exceeded the detail limit.
+    if (is_auto(stype) && config_detect_sharp_tails && !skipped_detail_detection) {
         for (size_t layer_nr = 0; layer_nr < m_object->layer_count(); layer_nr++) {
             if (m_object->print()->canceled())
                 break;

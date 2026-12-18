@@ -11,6 +11,9 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/StaticBox.hpp"
 
+#include <wx/display.h>
+#include <wx/scrolwin.h>
+#include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
@@ -28,11 +31,12 @@ constexpr int GUIDE_IMAGE_HEIGHT       = 206;
 constexpr int GUIDE_IMAGE_HEIGHT_ZH_CN = 212;
 constexpr int GUIDE_PANEL_WIDTH        = 322;
 constexpr int GUIDE_PANEL_HEIGHT       = 238;
-constexpr int TABLE_WIDTH        = 490;
-constexpr int FIRST_COLUMN_WIDTH = 190;
-constexpr int VALUE_COLUMN_WIDTH = 150;
-constexpr int TABLE_ROW_HEIGHT   = 24;
-constexpr int TABLE_CELL_PADDING = 6;
+constexpr int FIRST_COLUMN_WIDTH       = 190;
+constexpr int VALUE_COLUMN_WIDTH       = 150;
+constexpr int TABLE_WIDTH              = FIRST_COLUMN_WIDTH + 2 * VALUE_COLUMN_WIDTH;
+constexpr int TABLE_MIN_ROW_HEIGHT     = 24;
+constexpr int TABLE_CELL_PADDING       = 6;
+constexpr int TABLE_ROW_PADDING        = 4;
 
 wxColour table_heading_background()
 {
@@ -64,10 +68,8 @@ wxSizer* CreateBulletRow(wxWindow* parent, const wxString& text)
     bullet->SetForegroundColour(wxColour("#18181B"));
     row->Add(bullet, 0, wxALIGN_TOP, 0);
 
-    auto* label = new wxStaticText(parent, wxID_ANY, text, wxDefaultPosition, wxSize(parent->FromDIP(GUIDE_TEXT_WIDTH), -1));
-    label->SetFont(guide_body_font());
+    auto* label = new Label(parent, guide_body_font(), text, LB_AUTO_WRAP, wxSize(parent->FromDIP(GUIDE_TEXT_WIDTH), -1));
     label->SetForegroundColour(wxColour("#18181B"));
-    label->Wrap(parent->FromDIP(GUIDE_TEXT_WIDTH));
     row->Add(label, 1, wxEXPAND, 0);
 
     return row;
@@ -91,42 +93,28 @@ void set_static_text_colour(wxWindow* window, const wxColour& colour)
         set_static_text_colour(child, colour);
 }
 
-wxPanel* CreateTableCell(wxWindow* parent, int width, const wxString& text, bool heading)
-{
-    auto* cell = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(parent->FromDIP(width), parent->FromDIP(TABLE_ROW_HEIGHT)),
-                             wxTAB_TRAVERSAL);
-    cell->SetBackgroundColour(heading ? table_heading_background() : table_row_background());
-
-    auto* cell_sizer = new wxBoxSizer(wxVERTICAL);
-    auto* text_sizer = new wxBoxSizer(wxHORIZONTAL);
-    auto* label      = new wxStaticText(cell, wxID_ANY, text, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-    label->SetFont(Label::Body_13);
-    label->SetForegroundColour(heading ? *wxWHITE : wxColour(107, 107, 107));
-    label->Wrap(-1);
-    if (heading) {
-        text_sizer->AddStretchSpacer();
-        text_sizer->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, parent->FromDIP(TABLE_CELL_PADDING));
-        text_sizer->AddStretchSpacer();
-    } else {
-        text_sizer->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, parent->FromDIP(TABLE_CELL_PADDING));
-    }
-    cell_sizer->Add(text_sizer, 1, wxALIGN_CENTER_VERTICAL, 0);
-    cell->SetSizer(cell_sizer);
-    return cell;
-}
-
 wxPanel* CreateTableRow(wxWindow* parent, const wxString& first, const wxString& second, const wxString& third, bool heading = false)
 {
-    auto* row = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(parent->FromDIP(TABLE_WIDTH), parent->FromDIP(TABLE_ROW_HEIGHT)),
-                            wxTAB_TRAVERSAL);
+    auto* row = new wxPanel(parent);
     row->SetBackgroundColour(heading ? table_heading_background() : table_row_background());
 
-    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
-    sizer->Add(CreateTableCell(row, FIRST_COLUMN_WIDTH, first, heading), 0, wxALIGN_CENTER_VERTICAL, 0);
-    sizer->Add(CreateTableCell(row, VALUE_COLUMN_WIDTH, second, heading), 0, wxALIGN_CENTER_VERTICAL, 0);
-    sizer->Add(CreateTableCell(row, VALUE_COLUMN_WIDTH, third, heading), 0, wxALIGN_CENTER_VERTICAL, 0);
-    row->SetSizer(sizer);
-    row->Layout();
+    auto*     cells    = new wxBoxSizer(wxHORIZONTAL);
+    const int padding  = row->FromDIP(TABLE_CELL_PADDING);
+    auto      add_cell = [&](const wxString& text, int column_width) {
+        const int  width = row->FromDIP(column_width) - 2 * padding;
+        const long style = LB_AUTO_WRAP | (heading ? wxALIGN_CENTER_HORIZONTAL : wxALIGN_LEFT);
+        auto*      label = new Label(row, Label::Body_13, text, style, wxSize(width, -1));
+        label->SetForegroundColour(heading ? *wxWHITE : wxColour(107, 107, 107));
+        cells->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, padding);
+    };
+    add_cell(first, FIRST_COLUMN_WIDTH);
+    add_cell(second, VALUE_COLUMN_WIDTH);
+    add_cell(third, VALUE_COLUMN_WIDTH);
+
+    auto* row_sizer = new wxBoxSizer(wxVERTICAL);
+    row_sizer->SetMinSize(-1, row->FromDIP(TABLE_MIN_ROW_HEIGHT));
+    row_sizer->Add(cells, 1, wxEXPAND | wxTOP | wxBOTTOM, row->FromDIP(TABLE_ROW_PADDING));
+    row->SetSizer(row_sizer);
     return row;
 }
 
@@ -149,39 +137,34 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     main_sizer->Add(top_line, 0, wxEXPAND, 0);
     main_sizer->AddSpacer(FromDIP(20));
 
-    auto* message =
-        new wxStaticText(this, wxID_ANY,
-                         recommendation ?
-                             _L("When using support filament as the support interface, the following settings are recommended:") :
-                             _L("If the support filament is not used for the support interface, do you want to stop using the "
-                                "support filament? After stopping, the following settings will be restored to the default values."),
-                         wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
-    message->SetFont(Label::Body_13);
+    const wxSize message_size(FromDIP(TABLE_WIDTH), -1);
+    auto* message = new Label(this, Label::Body_13,
+                              recommendation ?
+                                  _L("When using support filament as the support interface, the following settings are recommended:") :
+                                  _L("If the support filament is not used for the support interface, do you want to stop using the "
+                                     "support filament? After stopping, the following settings will be restored to the default values."),
+                              LB_AUTO_WRAP, message_size);
     message->SetForegroundColour(wxColour(38, 46, 48));
-    message->Wrap(FromDIP(TABLE_WIDTH));
     main_sizer->Add(message, 0, wxLEFT | wxRIGHT, FromDIP(20));
     main_sizer->AddSpacer(FromDIP(12));
 
-    auto* table_panel = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1), wxTAB_TRAVERSAL);
-    table_panel->SetBackgroundColour(table_row_background());
+    m_table = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
+    m_table->SetBackgroundColour(table_row_background());
     auto* table_sizer = new wxBoxSizer(wxVERTICAL);
-    auto* heading_row = CreateTableRow(table_panel, _L("Settings"), _L("Current Value"),
+    auto* heading_row = CreateTableRow(m_table, _L("Settings"), _L("Current Value"),
                                        recommendation ? _L("Recommended Value") : _L("Default Value"), true);
     table_sizer->Add(heading_row, 0, wxEXPAND, 0);
     for (const Item& item : items)
-        table_sizer->Add(CreateTableRow(table_panel, item.name, item.current_value, item.target_value), 0, wxEXPAND, 0);
-    table_panel->SetSizer(table_sizer);
-    table_panel->Layout();
-    main_sizer->Add(table_panel, 0, wxLEFT | wxRIGHT, FromDIP(20));
+        table_sizer->Add(CreateTableRow(m_table, item.name, item.current_value, item.target_value), 0, wxEXPAND, 0);
+    m_table->SetSizer(table_sizer);
+    main_sizer->Add(m_table, 0, wxLEFT | wxRIGHT, FromDIP(20));
     main_sizer->AddSpacer(FromDIP(recommendation ? 10 : 9));
 
-    auto* confirm_message = new wxStaticText(this, wxID_ANY,
-                                             recommendation ? _L("Do you want to change the settings above to the recommended values?") :
-                                                              _L("Do you want to restore the settings above to the default values?"),
-                                             wxDefaultPosition, wxSize(FromDIP(TABLE_WIDTH), -1));
-    confirm_message->SetFont(Label::Body_13);
+    auto* confirm_message = new Label(this, Label::Body_13,
+                                      recommendation ? _L("Do you want to change the settings above to the recommended values?") :
+                                                       _L("Do you want to restore the settings above to the default values?"),
+                                      LB_AUTO_WRAP, message_size);
     confirm_message->SetForegroundColour(wxColour(38, 46, 48));
-    confirm_message->Wrap(FromDIP(TABLE_WIDTH));
     main_sizer->Add(confirm_message, 0, wxLEFT | wxRIGHT, FromDIP(20));
     main_sizer->AddSpacer(FromDIP(14));
 
@@ -201,8 +184,7 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     main_sizer->AddSpacer(FromDIP(18));
 
     SetSizer(main_sizer);
-    Layout();
-    Fit();
+    fit_to_display();
     Center(wxBOTH);
     Bind(wxEVT_SHOW, [yes_button](wxShowEvent& event) {
         event.Skip();
@@ -219,7 +201,31 @@ SupportParameterDiffDialog::SupportParameterDiffDialog(Mode mode, std::vector<It
     }
 }
 
-void SupportParameterDiffDialog::on_dpi_changed(const wxRect& suggested_rect) { Fit(); }
+void SupportParameterDiffDialog::fit_to_display()
+{
+    // Measure the wrapped rows at full column width before limiting the viewport.
+    auto* sizer = GetSizer();
+    m_table->SetScrollRate(0, FromDIP(10));
+    m_table->SetMinSize(m_table->GetSizer()->GetMinSize());
+    sizer->SetDimension(wxPoint(0, 0), sizer->GetMinSize());
+
+    const wxSize content      = m_table->GetSizer()->GetMinSize();
+    wxSize       view         = content;
+    const int    fixed_height = ClientToWindowSize(sizer->GetMinSize()).y - m_table->GetMinSize().y;
+    const int    work_height  = wxDisplay(IsShown() || !GetParent() ? this : GetParent()).GetClientArea().GetHeight();
+    if (work_height > 0 && fixed_height + content.y > work_height) {
+        // Keep the prompts and buttons outside the scrollable area and leave the last column intact.
+        view.y              = std::max(FromDIP(TABLE_MIN_ROW_HEIGHT), work_height * 4 / 5 - fixed_height);
+        const int scrollbar = wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, m_table);
+        view.x += scrollbar > 0 ? scrollbar : FromDIP(16);
+    }
+    m_table->SetMinSize(view);
+    m_table->SetVirtualSize(content);
+    Fit();
+    Layout();
+}
+
+void SupportParameterDiffDialog::on_dpi_changed(const wxRect& suggested_rect) { fit_to_display(); }
 
 SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_url)
     : DPIDialog(static_cast<wxWindow*>(wxGetApp().mainframe),
@@ -291,7 +297,7 @@ SupportFilamentGuideDialog::SupportFilamentGuideDialog(const std::string& guide_
 
     SetSizer(root);
     SetMinSize(FromDIP(wxSize(GUIDE_DIALOG_WIDTH, -1)));
-    Layout();
+    root->SetDimension(wxPoint(0, 0), root->GetMinSize());
     Fit();
     Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
         event.Skip();

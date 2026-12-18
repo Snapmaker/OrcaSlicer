@@ -10,12 +10,15 @@
 namespace Slic3r::GUI {
 
 namespace {
-enum class PairingOverrideScope { Region, Plate };
+enum class PairingOverrideScope { Region, Plate, Modifier };
 
 bool has_support_pairing_override(const DynamicPrintConfig& config, PairingOverrideScope scope)
 {
     using Effect = ConfigOptionDef::SupportPairingEffect;
     return std::any_of(config.cbegin(), config.cend(), [scope](const auto& option) {
+        // Modifier wall counts and filament assignments are checked against the model below.
+        if (scope == PairingOverrideScope::Modifier && (option.first == "wall_loops" || option.first == "extruder"))
+            return false;
         const auto* definition = print_config_def.get(option.first);
         if (definition == nullptr)
             return true;
@@ -171,17 +174,32 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
         const auto* spiral_mode = effective_option("spiral_mode");
         const bool has_spiral_wall = spiral_mode && spiral_mode->getBool();
         const bool uses_classic_walls = has_spiral_wall || object_config.wall_generator.value == PerimeterGeneratorType::Classic;
+        const auto is_model_material = [&](int id) {
+            return id > 0 && size_t(id) <= material_types.size() && material_types[id - 1] == opposite_type;
+        };
+        int modifier_wall_loops = 0;
+        bool has_explicit_modifier_filament = false;
+        for (const ModelVolume* modifier : object->volumes) {
+            if (!modifier || !modifier->is_modifier())
+                continue;
+            const auto& config = modifier->config.get();
+            has_unknown |= !modifier->material_id().empty() || modifier->is_mm_painted() ||
+                has_support_pairing_override(config, PairingOverrideScope::Modifier);
+            if (const auto* loops = config.opt<ConfigOptionInt>("wall_loops"))
+                modifier_wall_loops = std::max(modifier_wall_loops, loops->value);
+            const auto* slot = config.opt<ConfigOptionInt>("extruder");
+            if (slot && slot->value != 0) {
+                has_explicit_modifier_filament = true;
+                has_unknown |= !is_model_material(slot->value);
+            }
+        }
         bool has_model_part = false;
         for (const ModelVolume* volume : object->volumes) {
             if (volume == nullptr) {
                 has_unknown = true;
                 continue;
             }
-            if (volume->is_modifier()) {
-                has_unknown |= !volume->material_id().empty() || volume->is_mm_painted() ||
-                    has_support_pairing_override(volume->config.get(), PairingOverrideScope::Region);
-                continue;
-            }
+
             if (!volume->is_model_part())
                 continue;
 
@@ -190,13 +208,18 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
             if (filaments.empty())
                 has_unknown = true;
             const auto region = region_config_from_model_volume(default_region, nullptr, *volume, total_filaments);
+            // Different physical slots can contain the same model material.
+            if (has_explicit_modifier_filament && !is_model_material(std::max(1, volume->extruder_id())))
+                has_unknown = true;
+            // Without intersection data, any part can gain walls or classic gap fill.
+            const int wall_loops = std::max(region.wall_loops.value, modifier_wall_loops);
             const bool has_sparse_infill = region.sparse_infill_density.value > 0;
-            if (region.wall_loops.value > 0 || has_brim || has_spiral_wall || region.only_one_wall_first_layer.value ||
+            if (wall_loops > 0 || has_brim || has_spiral_wall || region.only_one_wall_first_layer.value ||
                 (region.alternate_extra_wall.value && has_sparse_infill))
                 filaments.push_back(region.wall_filament.value);
             // Classic can gap-fill between existing walls even at zero sparse density.
             const auto& gap_speeds = region.gap_infill_speed.values;
-            const bool has_wall_gap_fill = uses_classic_walls && region.wall_loops.value > 1 &&
+            const bool has_wall_gap_fill = uses_classic_walls && wall_loops > 1 &&
                 !gap_speeds.empty() && gap_speeds.front() > 0.;
             if (has_sparse_infill || has_wall_gap_fill)
                 filaments.push_back(region.sparse_infill_filament.value);
@@ -210,7 +233,7 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
                     has_unknown = true;
                     continue;
                 }
-                const bool matches = material_types[id - 1] == opposite_type;
+                const bool matches = is_model_material(id);
                 has_opposite |= matches;
                 safe &= matches;
             }

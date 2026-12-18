@@ -9,6 +9,7 @@ namespace Slic3r {
 class Preset;
 }
 
+class wxScrolledWindow;
 class wxStaticBitmap;
 class CheckBox;
 class Button;
@@ -30,7 +31,10 @@ public:
     SupportParameterDiffDialog(Mode mode, std::vector<Item> items);
 
 private:
+    void fit_to_display();
     void on_dpi_changed(const wxRect& suggested_rect) override;
+
+    wxScrolledWindow* m_table{nullptr};
 };
 
 class SupportFilamentGuideDialog : public DPIDialog

@@ -68,6 +68,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/spin_mutex.h>
 
+#include <boost/log/core.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 
@@ -76,7 +77,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
 #define IMGUI_DEFINE_MATH_OPERATORS
@@ -153,6 +156,116 @@ void LogPreExistingOpenGlErrors(const char* operation)
     GLenum error = GL_NO_ERROR;
     while ((error = ::glGetError()) != GL_NO_ERROR)
         BOOST_LOG_TRIVIAL(error) << "Pre-existing OpenGL error before " << operation << ": " << error;
+}
+
+/// @brief OpenGL diagnostic switches for the current process.
+struct GlDiagConfig
+{
+    bool enabled{ false };
+    bool sync{ false };
+};
+
+/// @return True only if the environment variable named by @p name is exactly "1".
+bool ReadGlDiagEnv(const char* name)
+{
+    if (name == nullptr || name[0] == '\0')
+    {
+        return false;
+    }
+
+    const char* const value = std::getenv(name);
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+/// @return The diagnostic switches read once from the environment.
+const GlDiagConfig& GetGlDiagConfig()
+{
+    static const GlDiagConfig config = []()
+    {
+        GlDiagConfig settings;
+        settings.enabled = ReadGlDiagEnv("ORCA_GLDIAG");
+        settings.sync = settings.enabled && ReadGlDiagEnv("ORCA_GLDIAG_SYNC");
+        return settings;
+    }();
+    return config;
+}
+
+/// @return The main-thread frame counter shared by the diagnostic stages.
+uint64_t& GlDiagFrameCounter()
+{
+    static uint64_t frame = 0;
+    return frame;
+}
+
+/// @brief Flush @p message immediately so it survives a driver abort.
+void LogGlDiag(const std::string& message)
+{
+    BOOST_LOG_TRIVIAL(warning) << "[GLDIAG] f=" << GlDiagFrameCounter() << " " << message;
+    boost::log::core::get()->flush();
+}
+
+/// @brief Trace a rendering stage and optionally wait for GPU completion on exit.
+class GlDiagScope
+{
+public:
+    /// @brief Log entry into @p stage when diagnostics are enabled.
+    explicit GlDiagScope(const char* stage)
+        : _stage(stage != nullptr ? stage : "unknown")
+    {
+        if (GetGlDiagConfig().enabled)
+        {
+            LogGlDiag(std::string(_stage) + " begin");
+        }
+    }
+
+    /// @brief Record the GL error after the optional synchronization.
+    ~GlDiagScope()
+    {
+        const GlDiagConfig& config = GetGlDiagConfig();
+        if (!config.enabled)
+        {
+            return;
+        }
+
+        if (config.sync)
+        {
+            ::glFinish();
+        }
+        const GLenum error = ::glGetError();
+        LogGlDiag(std::string(_stage) + " end err=" + std::to_string(static_cast<unsigned int>(error)));
+    }
+
+    GlDiagScope(const GlDiagScope&) = delete;
+    GlDiagScope& operator=(const GlDiagScope&) = delete;
+
+private:
+    const char* const _stage;
+};
+
+/// @brief Log the first current GL context and framebuffer configuration once per process.
+void LogGlDiagEnvironment()
+{
+    static bool logged = false;
+    if (logged)
+    {
+        return;
+    }
+    logged = true;
+
+    const OpenGLManager::GLInfo& info = OpenGLManager::get_gl_info();
+    GLint samples = 0;
+    GLint depthBits = 0;
+    GLint stencilBits = 0;
+    ::glGetIntegerv(GL_SAMPLES, &samples);
+    ::glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    ::glGetIntegerv(GL_STENCIL_BITS, &stencilBits);
+    ::glGetError();
+
+    LogGlDiag("env vendor=" + info.get_vendor() + " renderer=" + info.get_renderer() +
+              " version=" + info.get_version() + " glsl=" + info.get_glsl_version());
+    LogGlDiag("env fbType=" + std::to_string(static_cast<int>(OpenGLManager::get_framebuffers_type())) +
+              " samples=" + std::to_string(samples) + " depthBits=" + std::to_string(depthBits) +
+              " stencilBits=" + std::to_string(stencilBits) + " sync=" + (GetGlDiagConfig().sync ? "1" : "0"));
 }
 
 bool HoverAffectsSinkingContour(const GLVolumeCollection& volumes, const GLVolume& volume)
@@ -3125,7 +3238,15 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
     if (!_is_shown_on_screen() || !_set_current() || !wxGetApp().init_opengl())
         return;
 
-    wxGetApp().get_opengl_manager().FlushPendingBufferDeletes();
+    if (GetGlDiagConfig().enabled)
+    {
+        ++GlDiagFrameCounter();
+        LogGlDiagEnvironment();
+    }
+    {
+        GlDiagScope diagScope("FlushPendingBufferDeletes");
+        wxGetApp().get_opengl_manager().FlushPendingBufferDeletes();
+    }
 
     if (!is_initialized() && !init())
         return;
@@ -3150,6 +3271,13 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
     GLint targetDrawFramebuffer = 0;
     if (OpenGLManager::get_framebuffers_type() == OpenGLManager::EFramebufferType::Arb)
         glsafe(::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &targetDrawFramebuffer));
+
+    if (GetGlDiagConfig().enabled)
+    {
+        LogGlDiag("frame canvas=" + std::to_string(static_cast<int>(m_canvas_type)) +
+                  " overlayOnly=" + (overlayOnly ? "1" : "0") + " fullRefresh=" + (fullSceneRefresh ? "1" : "0") +
+                  " drawFbo=" + std::to_string(targetDrawFramebuffer));
+    }
 
 #if ENABLE_ENVIRONMENT_MAP
     if (wxGetApp().is_editor())
@@ -3491,7 +3619,14 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
 
     wxGetApp().imgui()->render();
 
-    m_canvas->SwapBuffers();
+    {
+        // Include all drawing after the scene, including gizmos and ImGui.
+        GlDiagScope diagScope("OverlaysDone");
+    }
+    {
+        GlDiagScope diagScope("SwapBuffers");
+        m_canvas->SwapBuffers();
+    }
     m_render_stats.increment_fps_counter();
     m_overlayDirty = false;
 }
@@ -8604,6 +8739,13 @@ bool GLCanvas3D::EnsureSceneCacheResources(const Size& canvasSize, int samples)
         m_sceneCacheResources.height == height && m_sceneCacheResources.samples == samples)
         return true;
 
+    GlDiagScope diagScope("EnsureSceneCacheResources");
+    if (GetGlDiagConfig().enabled)
+    {
+        LogGlDiag("SceneCache size=" + std::to_string(width) + "x" + std::to_string(height) +
+                  " samples=" + std::to_string(samples));
+    }
+
     ReleaseSceneCacheResources();
     LogPreExistingOpenGlErrors("Scene Cache creation");
 
@@ -8674,6 +8816,8 @@ bool GLCanvas3D::EnsureSceneCacheResources(const Size& canvasSize, int samples)
 
 void GLCanvas3D::ReleaseSceneCacheResources()
 {
+    GlDiagScope diagScope("ReleaseSceneCacheResources");
+
     if (m_sceneCacheResources.depthStencilRenderbuffer != 0)
         glsafe(::glDeleteRenderbuffers(1, &m_sceneCacheResources.depthStencilRenderbuffer));
     if (m_sceneCacheResources.colorRenderbuffer != 0)
@@ -8688,6 +8832,8 @@ void GLCanvas3D::ReleaseSceneCacheResources()
 
 void GLCanvas3D::RenderMainSceneContent(const Camera& camera, const MainSceneRenderParams& params)
 {
+    GlDiagScope diagScope("RenderMainSceneContent");
+
     glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
     _render_background();
     _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
@@ -8724,6 +8870,8 @@ void GLCanvas3D::RenderPlateIconTooltip(const MainSceneRenderParams& params, int
 
 bool GLCanvas3D::CaptureSceneCache()
 {
+    GlDiagScope diagScope("CaptureSceneCache");
+
     if (m_sceneCacheResources.framebuffer == 0)
         return false;
 
@@ -8764,6 +8912,8 @@ bool GLCanvas3D::CaptureSceneCache()
 
 bool GLCanvas3D::PresentSceneCache()
 {
+    GlDiagScope diagScope("PresentSceneCache");
+
     if (m_sceneCacheResources.framebuffer == 0)
         return false;
 
@@ -8852,6 +9002,8 @@ bool GLCanvas3D::UpdateVolumeClippingState()
 
 bool GLCanvas3D::RenderPickingBuffer(const Camera& camera)
 {
+    GlDiagScope diagScope("RenderPickingBuffer");
+
     if (!OpenGLManager::are_framebuffers_supported() || m_volumes.volumes.size() > 0x1000000u) {
         return false;
     }
@@ -8961,8 +9113,15 @@ GLCanvas3D::VolumePickResult GLCanvas3D::QueryVolumeFromPickingBuffer(const Vec2
     const int height = top - bottom + 1;
 
     std::vector<GLPickingBuffer::ColorPixel> pixels;
-    if (!m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels))
+    bool colorReadOk = false;
+    {
+        GlDiagScope diagScope("PickingReadColor");
+        colorReadOk = m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels);
+    }
+    if (!colorReadOk)
+    {
         return result;
+    }
 
     const int centerLocalX = pixelX - left;
     const int centerLocalY = readY - bottom;
@@ -9039,8 +9198,15 @@ GLCanvas3D::VolumePickResult GLCanvas3D::QueryVolumeFromPickingBuffer(const Vec2
         return result;
 
     GLfloat depth = 1.0f;
-    if (!m_pickingBuffer.ReadDepthPoint(candidate->x, candidate->y, depth) || !std::isfinite(depth))
+    bool depthReadOk = false;
+    {
+        GlDiagScope diagScope("PickingReadDepth");
+        depthReadOk = m_pickingBuffer.ReadDepthPoint(candidate->x, candidate->y, depth);
+    }
+    if (!depthReadOk || !std::isfinite(depth))
+    {
         return result;
+    }
 
     const Vec4i32 viewportData(camera.get_viewport().data());
     Vec3d worldPosition;
@@ -9428,7 +9594,13 @@ bool GLCanvas3D::_rectangular_selection_picking_pass()
             }
 
             std::vector<GLPickingBuffer::ColorPixel> pixels;
-            if (m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels)) {
+            bool rectReadOk = false;
+            {
+                GlDiagScope diagScope("RectPickingReadColor");
+                rectReadOk = m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels);
+            }
+            if (rectReadOk)
+            {
                 tbb::spin_mutex mutex;
                 tbb::parallel_for(tbb::blocked_range<size_t>(0, pixels.size(), static_cast<size_t>(width)),
                                   [this, &pixels, &idxs, &mutex](const tbb::blocked_range<size_t>& range) {

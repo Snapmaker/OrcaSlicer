@@ -22,15 +22,11 @@ concurrency:
 
 jobs:
   build_all:
-    name: Build All
+    name: Build macOS
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Deprecate 20.04appimage
-          # - os: ubuntu-20.04
-          - os: ubuntu-24.04
-          - os: windows-2022
           # macOS 15 Sequoia (Darwin 24.x). Do not use macos-latest; pin the image.
           - os: macos-15
             arch: arm64
@@ -42,7 +38,8 @@ jobs:
     secrets: inherit
   flatpak:
     name: "Flatpak"
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.build-deps-only }}
+    # This diagnostic branch only builds the universal macOS package.
+    if: ${{ false }}
     concurrency:
       group: flatpak-${{ matrix.variant.arch }}-${{ github.ref }}
       cancel-in-progress: false

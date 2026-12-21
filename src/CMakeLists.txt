@@ -18,6 +18,10 @@ set(PAHO_MQTT_C_PATH "${CMAKE_CURRENT_SOURCE_DIR}/mqtt/externals/paho-mqtt-c" CA
 
 add_subdirectory(libslic3r)
 
+if (SLIC3R_BUILD_PERF_TEST)
+    add_subdirectory(slicer_perf_test)
+endif ()
+
 if (SLIC3R_GUI)
     # imgui, imguizmo, and hidapi are now included from deps_src
 

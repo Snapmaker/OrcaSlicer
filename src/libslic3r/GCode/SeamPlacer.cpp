@@ -9,6 +9,7 @@
 #include <random>
 #include <algorithm>
 #include <queue>
+#include <cstring>
 
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/KDTreeIndirect.hpp"
@@ -621,41 +622,121 @@ std::pair<size_t, size_t> find_previous_and_next_perimeter_point(const std::vect
   return {size_t(prev),size_t(next)};
 }
 
+// A single source mesh, valid only during this init(). Object transforms are
+// intentionally applied after lookup, preserving the original decimation order.
+struct OcclusionMeshCache {
+  struct VolumeKey {
+    std::shared_ptr<const TriangleMesh> mesh;
+    ModelVolumeType type;
+    Transform3d transform;
+  };
+  static constexpr size_t MAX_BYTES = size_t(8) * 1024 * 1024;
+  std::vector<VolumeKey> volumes;
+  indexed_triangle_set triangles;
+  size_t negative_volumes_start_index = 0;
+  size_t target_triangle_count = 0;
+  bool valid = false;
+
+  bool load(const PrintObject *po, indexed_triangle_set &result, size_t &negative_start) const {
+    const auto &source_volumes = po->model_object()->volumes;
+    if (!valid || target_triangle_count != SeamPlacer::fast_decimation_triangle_count_target || volumes.size() != source_volumes.size())
+      return false;
+    for (size_t i = 0; i < volumes.size(); ++i) {
+      const ModelVolume *volume = source_volumes[i];
+      const Transform3d transform = volume->get_matrix();
+      if (!transform.matrix().allFinite() || volumes[i].mesh != volume->mesh_ptr() || volumes[i].type != volume->type() ||
+          std::memcmp(volumes[i].transform.matrix().data(), transform.matrix().data(), sizeof(double) * 16) != 0)
+        return false;
+    }
+    result = triangles;
+    negative_start = negative_volumes_start_index;
+    return true;
+  }
+
+  void store(const PrintObject *po, const indexed_triangle_set &source, size_t negative_start) {
+    // Count payload and keys before allocating; unrelated large models simply
+    // use the original path. Replacing the entry releases all previous storage.
+    const auto &source_volumes = po->model_object()->volumes;
+    size_t remaining = MAX_BYTES;
+    auto fits = [&remaining](size_t count, size_t size) {
+      if (count > remaining / size) return false;
+      remaining -= count * size;
+      return true;
+    };
+    if (!fits(source.vertices.size(), sizeof(Vec3f)) || !fits(source.indices.size(), sizeof(Vec3i32)) ||
+        !fits(source.properties.size(), sizeof(FaceProperty)) ||
+        !fits(source_volumes.size(), sizeof(VolumeKey))) {
+      *this = OcclusionMeshCache{};
+      return;
+    }
+    *this = OcclusionMeshCache{};
+    volumes.reserve(source_volumes.size());
+    for (const ModelVolume *volume : source_volumes) {
+      const Transform3d transform = volume->get_matrix();
+      if (!transform.matrix().allFinite()) {
+        *this = OcclusionMeshCache{};
+        return;
+      }
+      volumes.push_back({volume->mesh_ptr(), volume->type(), transform});
+    }
+    // Copy into fresh vectors: the decimator's source vectors may retain their
+    // much larger pre-decimation capacities even though their sizes are small.
+    triangles = source;
+    remaining = MAX_BYTES;
+    if (!fits(triangles.vertices.capacity(), sizeof(Vec3f)) || !fits(triangles.indices.capacity(), sizeof(Vec3i32)) ||
+        !fits(triangles.properties.capacity(), sizeof(FaceProperty)) ||
+        !fits(volumes.capacity(), sizeof(VolumeKey))) {
+      *this = OcclusionMeshCache{};
+      return;
+    }
+    negative_volumes_start_index = negative_start;
+    target_triangle_count = SeamPlacer::fast_decimation_triangle_count_target;
+    valid = true;
+  }
+};
+
 // Computes all global model info - transforms object, performs raycasting
 void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
                               std::function<void(void)> throw_if_canceled,
-                              SeamPosition seam_position = spAligned) {
+                              SeamPosition seam_position,
+                              OcclusionMeshCache &source_cache) {
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: gather occlusion meshes: start";
   auto obj_transform = po->trafo_centered();
   indexed_triangle_set triangle_set;
-  indexed_triangle_set negative_volumes_set;
-  //add all parts
-  for (const ModelVolume *model_volume : po->model_object()->volumes) {
-    if (model_volume->type() == ModelVolumeType::MODEL_PART
-        || model_volume->type() == ModelVolumeType::NEGATIVE_VOLUME) {
-      auto model_transformation = model_volume->get_matrix();
-      indexed_triangle_set model_its = model_volume->mesh().its;
-      its_transform(model_its, model_transformation);
-      if (model_volume->type() == ModelVolumeType::MODEL_PART) {
-        its_merge(triangle_set, model_its);
-      } else {
-        its_merge(negative_volumes_set, model_its);
+  size_t negative_volumes_start_index = 0;
+  if (!source_cache.load(po, triangle_set, negative_volumes_start_index)) {
+    indexed_triangle_set negative_volumes_set;
+    //add all parts
+    for (const ModelVolume *model_volume : po->model_object()->volumes) {
+      if (model_volume->type() == ModelVolumeType::MODEL_PART
+          || model_volume->type() == ModelVolumeType::NEGATIVE_VOLUME) {
+        auto model_transformation = model_volume->get_matrix();
+        indexed_triangle_set model_its = model_volume->mesh().its;
+        its_transform(model_its, model_transformation);
+        if (model_volume->type() == ModelVolumeType::MODEL_PART) {
+          its_merge(triangle_set, model_its);
+        } else {
+          its_merge(negative_volumes_set, model_its);
+        }
       }
     }
+    throw_if_canceled();
+
+    BOOST_LOG_TRIVIAL(debug)
+        << "SeamPlacer: gather occlusion meshes: end";
+
+    BOOST_LOG_TRIVIAL(debug)
+        << "SeamPlacer: decimate: start";
+    its_short_edge_collpase(triangle_set, SeamPlacer::fast_decimation_triangle_count_target);
+    its_short_edge_collpase(negative_volumes_set, SeamPlacer::fast_decimation_triangle_count_target);
+
+    negative_volumes_start_index = triangle_set.indices.size();
+    its_merge(triangle_set, negative_volumes_set);
+    source_cache.store(po, triangle_set, negative_volumes_start_index);
+  } else {
+    throw_if_canceled();
   }
-  throw_if_canceled();
-
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: gather occlusion meshes: end";
-
-  BOOST_LOG_TRIVIAL(debug)
-      << "SeamPlacer: decimate: start";
-  its_short_edge_collpase(triangle_set, SeamPlacer::fast_decimation_triangle_count_target);
-  its_short_edge_collpase(negative_volumes_set, SeamPlacer::fast_decimation_triangle_count_target);
-
-  size_t negative_volumes_start_index = triangle_set.indices.size();
-  its_merge(triangle_set, negative_volumes_set);
   its_transform(triangle_set, obj_transform);
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: decimate: end";
@@ -1423,9 +1504,29 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
 void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_canceled_func) {
   using namespace SeamPlacerImpl;
   m_seam_per_object.clear();
+  OcclusionMeshCache source_mesh_cache;
 
   for (const PrintObject *po : print.objects()) {
     throw_if_canceled_func();
+    // Shared slicing results retain the original Layer objects and their owner.
+    // place_seam() uses that owner as its lookup key, so an alias's seam data
+    // would never be read. Verify the full sharing relationship before skipping
+    // this otherwise repeated mesh/visibility/perimeter preprocessing.
+    const PrintObject *shared_object = po->get_shared_object();
+    if (shared_object != nullptr && shared_object != po && po->layer_count() > 0 &&
+        std::find(print.objects().begin(), print.objects().end(), shared_object) != print.objects().end() &&
+        po->layer_count() == shared_object->layer_count()) {
+      bool shares_all_layers = true;
+      for (size_t layer_idx = 0; layer_idx < po->layer_count(); ++layer_idx) {
+        const Layer *layer = po->get_layer(layer_idx);
+        if (layer != shared_object->get_layer(layer_idx) || layer->object() != shared_object) {
+          shares_all_layers = false;
+          break;
+        }
+      }
+      if (shares_all_layers)
+        continue;
+    }
     SeamPosition configured_seam_preference = po->config().seam_position.value;
     SeamComparator comparator { configured_seam_preference };
 
@@ -1434,7 +1535,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
       gather_enforcers_blockers(global_model_info, po);
       throw_if_canceled_func();
       if (configured_seam_preference == spAligned || configured_seam_preference == spNearest || configured_seam_preference == spAlignedBack) {
-        compute_global_occlusion(global_model_info, po, throw_if_canceled_func, configured_seam_preference);
+        compute_global_occlusion(global_model_info, po, throw_if_canceled_func, configured_seam_preference, source_mesh_cache);
       }
       throw_if_canceled_func();
       BOOST_LOG_TRIVIAL(debug)

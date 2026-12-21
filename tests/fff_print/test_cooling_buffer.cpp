@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdio>
 
@@ -7,6 +8,12 @@
 #include "libslic3r/GCode/CoolingBuffer.hpp"
 
 using namespace Slic3r;
+
+// Convert explicitly at the test boundary; production passes keep chunk ownership.
+static std::string process_layer(CoolingBuffer& processor, std::string_view text, size_t layer_id, bool flush)
+{
+    return processor.process_layer(GCodeString(text), layer_id, flush).to_string();
+}
 
 // Fill the cooling-relevant fields of a FullPrintConfig for a single extruder.
 static void init_cooling_config(FullPrintConfig &config)
@@ -37,6 +44,35 @@ static std::string layer_with_length(float length)
     return std::string(buf);
 }
 
+TEST_CASE("CoolingBuffer counts dwell in seconds and milliseconds", "[CoolingBuffer][GCodeString]")
+{
+    const auto      dwell  = GENERATE("G4 S20\n", "G4 P20000\n");
+    FullPrintConfig config = FullPrintConfig::defaults();
+    init_cooling_config(config);
+    GCode gcodegen;
+    gcodegen.apply_print_config(config);
+    gcodegen.writer().set_extruders({0});
+    gcodegen.writer().set_extruder(0);
+    CoolingBuffer cb(gcodegen);
+    const auto    out = process_layer(cb, layer_with_length(10.f) + dwell, 5, true);
+    REQUIRE(out.find("M106 S0") != std::string::npos);
+    REQUIRE(out.find("F600") != std::string::npos);
+}
+
+TEST_CASE("CoolingBuffer preserves marked custom moves without a feedrate word", "[CoolingBuffer][GCodeString]")
+{
+    FullPrintConfig config = FullPrintConfig::defaults();
+    init_cooling_config(config);
+    GCode gcodegen;
+    gcodegen.apply_print_config(config);
+    gcodegen.writer().set_extruders({0});
+    gcodegen.writer().set_extruder(0);
+    CoolingBuffer cb(gcodegen);
+    const auto    out = process_layer(cb, "G1 F600\nG1 X1 Y0 E1 ;_WIPE\n", 5, true);
+    REQUIRE(out.find("G1 X1 Y0 E1 \n") != std::string::npos);
+    REQUIRE(out.find(";_WIPE") == std::string::npos);
+}
+
 SCENARIO("CoolingBuffer disables fan for the first N layers", "[CoolingBuffer]") {
     GIVEN("close_fan_the_first_x_layers = 2") {
         FullPrintConfig config = FullPrintConfig::defaults();
@@ -48,19 +84,19 @@ SCENARIO("CoolingBuffer disables fan for the first N layers", "[CoolingBuffer]")
         CoolingBuffer cb(gcodegen);
 
         WHEN("layer 0 is processed") {
-            std::string out = cb.process_layer(layer_with_length(10.f), 0, true);
+            std::string out = process_layer(cb, layer_with_length(10.f), 0, true);
             THEN("the fan is off") {
                 REQUIRE(out.find("M106 S0") != std::string::npos);
             }
         }
         AND_WHEN("layer 1 is processed") {
-            std::string out = cb.process_layer(layer_with_length(10.f), 1, true);
+            std::string out = process_layer(cb, layer_with_length(10.f), 1, true);
             THEN("the fan is still off") {
                 REQUIRE(out.find("M106 S0") != std::string::npos);
             }
         }
         AND_WHEN("layer 2 is processed") {
-            std::string out = cb.process_layer(layer_with_length(10.f), 2, true);
+            std::string out = process_layer(cb, layer_with_length(10.f), 2, true);
             THEN("the fan turns on") {
                 REQUIRE(out.find("M106 S255") != std::string::npos);
             }
@@ -78,7 +114,7 @@ SCENARIO("CoolingBuffer fan speed three-segment interpolation", "[CoolingBuffer]
             gcodegen.writer().set_extruders({ 0 });
             gcodegen.writer().set_extruder(0);
             CoolingBuffer cb(gcodegen);
-            return cb.process_layer(layer_with_length(length), layer_id, true);
+            return process_layer(cb, layer_with_length(length), layer_id, true);
         };
 
         THEN("a very short layer gets full fan") {
@@ -111,7 +147,7 @@ SCENARIO("CoolingBuffer slows a fast layer down to min_print_speed", "[CoolingBu
         CoolingBuffer cb(gcodegen);
 
         WHEN("a 1s layer is processed") {
-            std::string out = cb.process_layer(layer_with_length(10.f), 5, true);
+            std::string out = process_layer(cb, layer_with_length(10.f), 5, true);
             THEN("the feedrate is clamped to 5mm/s (F300)") {
                 REQUIRE(out.find("F300") != std::string::npos);
             }
@@ -130,7 +166,7 @@ SCENARIO("CoolingBuffer ramps fan up to the full speed layer", "[CoolingBuffer]"
             gcodegen.writer().set_extruders({ 0 });
             gcodegen.writer().set_extruder(0);
             CoolingBuffer cb(gcodegen);
-            return cb.process_layer(layer_with_length(10.f), layer_id, true);
+            return process_layer(cb, layer_with_length(10.f), layer_id, true);
         };
 
         THEN("layer 2 (mid-ramp) gets half fan") {
@@ -153,11 +189,11 @@ SCENARIO("CoolingBuffer overhang fan override", "[CoolingBuffer]") {
         CoolingBuffer cb(gcodegen);
 
         WHEN("a long layer with overhang fan markers is processed") {
-            std::string out = cb.process_layer(
-                ";_OVERHANG_FAN_START\n"
-                "G1 X150 Y0 E1 F600 ;_EXTRUDE_SET_SPEED\n"
-                ";_OVERHANG_FAN_END\n",
-                5, true);
+            std::string out = process_layer(cb,
+                                            ";_OVERHANG_FAN_START\n"
+                                            "G1 X150 Y0 E1 F600 ;_EXTRUDE_SET_SPEED\n"
+                                            ";_OVERHANG_FAN_END\n",
+                                            5, true);
             THEN("the overhang fan speed (80% -> S204) is emitted") {
                 REQUIRE(out.find("M106 S204") != std::string::npos);
             }

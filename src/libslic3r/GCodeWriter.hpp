@@ -3,11 +3,15 @@
 
 #include "libslic3r.h"
 #include <string>
+#include <string_view>
 #include <charconv>
+#include <cassert>
+#include <cstring>
 #include "Extruder.hpp"
 #include "Point.hpp"
 #include "PrintConfig.hpp"
 #include "GCode/CoolingBuffer.hpp"
+#include "GCode/GCodeString.hpp"
 
 namespace Slic3r {
 
@@ -15,18 +19,26 @@ class GCodeWriter {
 public:
     GCodeConfig config;
     bool multiple_extruders;
-    
-    GCodeWriter() : 
-        multiple_extruders(false), m_extruder(nullptr),
-        m_single_extruder_multi_material(false),
-        m_last_acceleration(0), m_max_acceleration(0),m_last_travel_acceleration(0), m_max_travel_acceleration(0),
-        m_last_jerk(0), m_max_jerk_x(0), m_max_jerk_y(0),
-        m_last_bed_temperature(0), m_last_bed_temperature_reached(true),
-        m_lifted(0),
-        m_to_lift(0),
-        m_to_lift_type(LiftType::NormalLift),
-        m_current_speed(3600), m_is_first_layer(true)
-        {}
+
+    GCodeWriter()
+        : multiple_extruders(false)
+        , m_extruder(nullptr)
+        , m_single_extruder_multi_material(false)
+        , m_last_acceleration(0)
+        , m_max_acceleration(0)
+        , m_last_travel_acceleration(0)
+        , m_max_travel_acceleration(0)
+        , m_last_jerk(0)
+        , m_max_jerk_x(0)
+        , m_max_jerk_y(0)
+        , m_last_bed_temperature(0)
+        , m_last_bed_temperature_reached(true)
+        , m_lifted(0)
+        , m_to_lift(0)
+        , m_to_lift_type(LiftType::NormalLift)
+        , m_current_speed(3600)
+        , m_is_first_layer(true)
+    {}
     Extruder*            extruder()             { return m_extruder; }
     const Extruder*      extruder()     const   { return m_extruder; }
 
@@ -34,11 +46,12 @@ public:
     // Extruders are expected to be sorted in an increasing order.
     void                 set_extruders(std::vector<unsigned int> extruder_ids);
     const std::vector<Extruder>& extruders() const { return m_extruders; }
-    std::vector<unsigned int> extruder_ids() const { 
-        std::vector<unsigned int> out; 
-        out.reserve(m_extruders.size()); 
-        for (const Extruder &e : m_extruders) 
-            out.push_back(e.id()); 
+    std::vector<unsigned int>    extruder_ids() const
+    {
+        std::vector<unsigned int> out;
+        out.reserve(m_extruders.size());
+        for (const Extruder& e : m_extruders)
+            out.push_back(e.id());
         return out;
     }
     std::string preamble();
@@ -53,14 +66,14 @@ public:
     std::string set_jerk_xy(double jerk);
     // Orca: set acceleration and jerk in one command for Klipper
     std::string set_accel_and_jerk(unsigned int acceleration, double jerk);
-    std::string set_junction_deviation(double junction_deviation); 
+    void set_accel_and_jerk(GCodeString& out, unsigned int acceleration, double jerk);
+    std::string set_junction_deviation(double junction_deviation);
     std::string set_pressure_advance(double pa) const;
     std::string set_input_shaping(char axis, float damp, float freq) const;
     std::string reset_e(bool force = false);
     std::string update_progress(unsigned int num, unsigned int tot, bool allow_100 = false) const;
     // return false if this extruder was already selected
-    bool        need_toolchange(unsigned int extruder_id) const 
-        { return m_extruder == nullptr || m_extruder->id() != extruder_id; }
+    bool        need_toolchange(unsigned int extruder_id) const { return m_extruder == nullptr || m_extruder->id() != extruder_id; }
     std::string set_extruder(unsigned int extruder_id)
         { return this->need_toolchange(extruder_id) ? this->toolchange(extruder_id) : ""; }
     // Prefix of the toolchange G-code line, to be used by the CoolingBuffer to separate sections of the G-code
@@ -68,6 +81,8 @@ public:
     std::string toolchange_prefix() const;
     std::string toolchange(unsigned int extruder_id);
     std::string set_speed(double F, const std::string &comment = std::string(), const std::string &cooling_marker = std::string());
+    // Output-parameter variant of set_speed: appends the formatted G-code to the caller's buffer.
+    void set_speed(GCodeString& out, double F, std::string_view comment = {}, std::string_view cooling_marker = {});
     // SoftFever NOTE: the returned speed is mm/minute
     double      get_current_speed() const { return m_current_speed;}
 
@@ -75,13 +90,25 @@ public:
     double      active_travel_speed(bool first_layer_aware = false) const;
 
     std::string travel_to_xy(const Vec2d &point, const std::string &comment = std::string());
+    void        travel_to_xy(GCodeString& out, const Vec2d& point, std::string_view comment = {});
     std::string travel_to_xyz(const Vec3d &point, const std::string &comment = std::string(), bool force_z = false);
+    void        travel_to_xyz(GCodeString& out, const Vec3d& point, std::string_view comment = {}, bool force_z = false);
     std::string travel_to_z(double z, const std::string &comment = std::string(), bool force = false);
+    void        travel_to_z(GCodeString& out, double z, std::string_view comment = {}, bool force = false);
     bool        will_move_z(double z) const;
     std::string extrude_to_xy(const Vec2d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false);
+    void extrude_to_xy(GCodeString& out, const Vec2d& point, double dE, std::string_view comment = {}, bool force_no_extrusion = false);
     //BBS: generate G2 or G3 extrude which moves by arc
     std::string extrude_arc_to_xy(const Vec2d &point, const Vec2d &center_offset, double dE, const bool is_ccw, const std::string &comment = std::string(), bool force_no_extrusion = false);
+    void        extrude_arc_to_xy(GCodeString&     out,
+                                  const Vec2d&     point,
+                                  const Vec2d&     center_offset,
+                                  double           dE,
+                                  const bool       is_ccw,
+                                  std::string_view comment            = {},
+                                  bool             force_no_extrusion = false);
     std::string extrude_to_xyz(const Vec3d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false);
+    void extrude_to_xyz(GCodeString& out, const Vec3d& point, double dE, std::string_view comment = {}, bool force_no_extrusion = false);
     std::string retract(bool before_wipe = false, double retract_length = 0);
     std::string retract_for_toolchange(bool before_wipe = false, double retract_length = 0);
     std::string unretract(float extra_retract = 0.f);
@@ -111,6 +138,10 @@ public:
     void add_object_start_labels(std::string &gcode);
     void add_object_end_labels(std::string &gcode);
     void add_object_change_labels(std::string& gcode);
+    // Chunked-buffer variants used by the generation chain.
+    void add_object_start_labels(GCodeString& gcode);
+    void add_object_end_labels(GCodeString& gcode);
+    void add_object_change_labels(GCodeString& gcode);
 
     //BBS:
     void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
@@ -126,63 +157,80 @@ public:
     // Returns whether this flavor supports separate print and travel acceleration.
     static bool supports_separate_travel_acceleration(GCodeFlavor flavor);
   private:
-	// Extruders are sorted by their ID, so that binary search is possible.
-    std::vector<Extruder> m_extruders;
-    bool            m_single_extruder_multi_material;
-    Extruder*       m_extruder;
-    unsigned int    m_last_acceleration;
-    unsigned int    m_last_travel_acceleration;
-    unsigned int    m_max_travel_acceleration;
+      template<class Output> void set_speed_impl(Output& out, double F, std::string_view comment, std::string_view cooling_marker);
+      template<class Output> void travel_to_xy_impl(Output& out, const Vec2d& point, std::string_view comment);
+      template<class Output> void travel_to_xyz_impl(Output& out, const Vec3d& point, std::string_view comment, bool force_z);
+      template<class Output> void travel_to_z_impl(Output& out, double z, std::string_view comment, bool force);
+      template<class Output> void _travel_to_z_impl(Output& out, double z, std::string_view comment);
+      template<class Output> void _spiral_travel_to_z_impl(Output& out, double z, const Vec2d& ij_offset, std::string_view comment);
+      template<class Output>
+      void extrude_to_xy_impl(Output& out, const Vec2d& point, double dE, std::string_view comment, bool force_no_extrusion);
+      template<class Output>
+      void extrude_arc_to_xy_impl(Output&          out,
+                                  const Vec2d&     point,
+                                  const Vec2d&     center_offset,
+                                  double           dE,
+                                  const bool       is_ccw,
+                                  std::string_view comment,
+                                  bool             force_no_extrusion);
+      template<class Output>
+      void extrude_to_xyz_impl(Output& out, const Vec3d& point, double dE, std::string_view comment, bool force_no_extrusion);
 
-    // Limit for setting the acceleration, to respect the machine limits set for the Marlin firmware.
-    // If set to zero, the limit is not in action.
-    unsigned int    m_max_acceleration;
-    double          m_max_jerk_x;
-    double          m_max_jerk_y;
-    double          m_last_jerk;
-    double          m_max_jerk_z;
-    double          m_max_jerk_e;
-    double          m_max_junction_deviation;
+      // Extruders are sorted by their ID, so that binary search is possible.
+      std::vector<Extruder> m_extruders;
+      bool                  m_single_extruder_multi_material;
+      Extruder*             m_extruder;
+      unsigned int          m_last_acceleration;
+      unsigned int          m_last_travel_acceleration;
+      unsigned int          m_max_travel_acceleration;
 
-    unsigned int  m_travel_acceleration;
-    unsigned int  m_travel_jerk;
+      // Limit for setting the acceleration, to respect the machine limits set for the Marlin firmware.
+      // If set to zero, the limit is not in action.
+      unsigned int m_max_acceleration;
+      double       m_max_jerk_x;
+      double       m_max_jerk_y;
+      double       m_last_jerk;
+      double       m_max_jerk_z;
+      double       m_max_jerk_e;
+      double       m_max_junction_deviation;
 
+      unsigned int m_travel_acceleration;
+      unsigned int m_travel_jerk;
 
-    //BBS
-    unsigned int    m_last_additional_fan_speed;
-    int             m_last_bed_temperature;
-    bool            m_last_bed_temperature_reached;
-    double          m_lifted;
+      // BBS
+      unsigned int m_last_additional_fan_speed;
+      int          m_last_bed_temperature;
+      bool         m_last_bed_temperature_reached;
+      double       m_lifted;
 
-    // BBS
-    double          m_to_lift;
-    LiftType        m_to_lift_type;
-    Vec3d           m_pos = Vec3d::Zero();
-    //BBS: this flag is used to indicate whether the m_pos is real.
-    //A example that of the first move, the m_pos is zero, but the real position of extruder doesn't
-    //Pos must be clear after the first xyz travel move
-    bool            m_is_current_pos_clear = false;
-    //BBS: x, y offset for gcode generated
-    double          m_x_offset{ 0 };
-    double          m_y_offset{ 0 };
-    
-    std::string m_gcode_label_objects_start;
-    std::string m_gcode_label_objects_end;
+      // BBS
+      double   m_to_lift;
+      LiftType m_to_lift_type;
+      Vec3d    m_pos = Vec3d::Zero();
+      // BBS: this flag is used to indicate whether the m_pos is real.
+      // A example that of the first move, the m_pos is zero, but the real position of extruder doesn't
+      // Pos must be clear after the first xyz travel move
+      bool m_is_current_pos_clear = false;
+      // BBS: x, y offset for gcode generated
+      double m_x_offset{0};
+      double m_y_offset{0};
 
-    //SoftFever
-    bool            m_is_bbl_printers = false;
-    double          m_current_speed;
-    bool            m_is_first_layer = true;
+      std::string m_gcode_label_objects_start;
+      std::string m_gcode_label_objects_end;
 
-    enum class Acceleration {
-        Travel,
-        Print
-    };
+      // SoftFever
+      bool   m_is_bbl_printers = false;
+      double m_current_speed;
+      bool   m_is_first_layer = true;
 
-    std::string _travel_to_z(double z, const std::string &comment);
-    std::string _spiral_travel_to_z(double z, const Vec2d &ij_offset, const std::string &comment);
-    std::string _retract(double length, double restart_extra, const std::string &comment);
-    std::string set_acceleration_internal(Acceleration type, unsigned int acceleration);
+      enum class Acceleration { Travel, Print };
+
+      std::string _travel_to_z(double z, const std::string& comment);
+      void        _travel_to_z(GCodeString& out, double z, std::string_view comment);
+      std::string _spiral_travel_to_z(double z, const Vec2d& ij_offset, const std::string& comment);
+      void        _spiral_travel_to_z(GCodeString& out, double z, const Vec2d& ij_offset, std::string_view comment);
+      std::string _retract(double length, double restart_extra, const std::string& comment);
+      std::string set_acceleration_internal(Acceleration type, unsigned int acceleration);
 
 };
 
@@ -210,7 +258,7 @@ public:
     static constexpr const int E_EXPORT_DIGITS    = 6;
     // excessive accuracy
 //    static constexpr const int XYZF_EXPORT_DIGITS = 6;
-//    static constexpr const int E_EXPORT_DIGITS    = 9;
+//    static constexpr const int E_EXPORT_DIGITS = 9;
 #endif
     static constexpr const std::array<double, 10> pow_10 { 1., 10., 100., 1000., 10000., 100000., 1000000., 10000000., 100000000., 1000000000. };
     static constexpr const std::array<double, 10> pow_10_inv { 1. / 1., 1. / 10., 1. / 100., 1. / 1000., 1. / 10000., 1. / 100000., 1. / 1000000., 1. / 10000000., 1. / 100000000., 1. / 1000000000. };
@@ -250,21 +298,53 @@ public:
         this->emit_axis('J', point.y(), XYZF_EXPORT_DIGITS);
     }
 
-    void emit_string(const std::string &s) {
-        strncpy(ptr_err.ptr, s.c_str(), s.size());
-        ptr_err.ptr += s.size();
+    // R1/R2: bounds-checked write into the fixed-size stack buffer. The copy length is
+    // known, so memcpy is used instead of strncpy. One byte stays reserved for the
+    // trailing '\n' written by string() / append_to(). An overlong string is truncated
+    // (and asserted on) rather than overflowing the buffer.
+    void emit_string(std::string_view s)
+    {
+        assert(s.size() <= size_t(this->buf_end - 1 - this->ptr_err.ptr));
+        size_t size = s.size() < size_t(this->buf_end - 1 - this->ptr_err.ptr) ? s.size() : size_t(this->buf_end - 1 - this->ptr_err.ptr);
+        if (size != 0)
+            memcpy(this->ptr_err.ptr, s.data(), size);
+        this->ptr_err.ptr += size;
     }
 
-    void emit_comment(bool allow_comments, const std::string &comment) {
+    void emit_comment(bool allow_comments, std::string_view comment)
+    {
         if (allow_comments && ! comment.empty()) {
-            *ptr_err.ptr ++ = ' '; *ptr_err.ptr ++ = ';'; *ptr_err.ptr ++ = ' ';
-            this->emit_string(comment);
+            // R1: emit the " ; " prefix only if it fits (keeping one byte for the trailing '\n').
+            if (this->ptr_err.ptr + 3 <= this->buf_end - 1) {
+                *ptr_err.ptr++ = ' ';
+                *ptr_err.ptr++ = ';';
+                *ptr_err.ptr++ = ' ';
+                this->emit_string(comment);
+            }
         }
     }
 
     std::string string() {
         *ptr_err.ptr ++ = '\n';
         return std::string(this->buf, ptr_err.ptr - buf);
+    }
+
+    // Append the formatted content to an external buffer, followed by the same '\n'
+    // that string() emits, without the by-value std::string round trip.
+    // The appended byte sequence is identical to what string() returns.
+    // Like string(), may be called only once per formatter instance.
+    void append_to(std::string& out)
+    {
+        *ptr_err.ptr++ = '\n';
+        out.append(this->buf, size_t(ptr_err.ptr - buf));
+    }
+
+    // Chunked-buffer variant: the formatter's single memcpy lands directly in the
+    // GCodeString block, the generation chain's hot path.
+    void append_to(GCodeString& out)
+    {
+        *ptr_err.ptr++ = '\n';
+        out.append(this->buf, size_t(ptr_err.ptr - buf));
     }
 
 protected:

@@ -1,6 +1,8 @@
 # GitLab packaging only. gitlab_pack_linux.sh clones snapmaker_orca_vendor into
-# gitlab_vendor at the repo root before flatpak-builder. DL_CACHE modules below
-# use path: ../../gitlab_vendor/... and fail if that directory is missing.
+# gitlab_vendor at the repo root before flatpak-builder.
+# orca_deps builds main repo deps/ and Snapmaker_Orca uses main repo deps_src/.
+# DL_CACHE file modules use path: ../../gitlab_vendor/gitlab_deps/DL_CACHE/...
+# and fail if that directory is missing.
 # Direct flatpak-builder use belongs on io.github.Snapmaker.Snapmaker_Orca.yml.
 app-id: io.github.Snapmaker.Snapmaker_Orca
 runtime: org.gnome.Platform
@@ -132,10 +134,13 @@ modules:
         set -euo pipefail
         export CMAKE_POLICY_VERSION_MINIMUM=3.5
         export FLATPAK_BUILDER_N_JOBS="${FLATPAK_BUILDER_N_JOBS:-4}"
-        mkdir -p deps/build_flatpak && cd deps/build_flatpak
+        test -f deps/CMakeLists.txt
+        mkdir -p deps/build_flatpak
+        cd deps/build_flatpak
         cmake -G Ninja ../ \
           -DDEP_WX_GTK3=ON \
           -DDEP_DOWNLOAD_DIR=/run/build/orca_deps/external-packages \
+          -DDEP_OPENVDB_BUILD_VDB_PRINT=OFF \
           -DCMAKE_PREFIX_PATH=/app \
           -DDESTDIR=/app \
           -DFLATPAK=ON \
@@ -156,7 +161,7 @@ modules:
       # Section bellow fetches all Snapmaker_Orca dependencies before the build process and stores them in external-packages/*/* .
       # -DDEP_DOWNLOAD_DIR is set in the build process which has to match with dest.
       #
-      # NOTE: The url, dest folder name and sha256 must match from Snapmaker_Orca's cmake scripts and folder names in Snapmaker_Orca/deps/
+      # NOTE: dest folder name and sha256 must match URL_HASH in deps/.
       # -
       
       # Snapmaker_Orca Source Archive
@@ -351,7 +356,7 @@ modules:
       # Section bellow fetches all Snapmaker_Orca dependencies before the build process and stores them in external-packages/*/* .
       # -DDEP_DOWNLOAD_DIR is set in the build process which has to match with dest.
       #
-      # NOTE: The url, dest folder name and sha256 must match from Snapmaker_Orca's cmake scripts and folder names in Snapmaker_Orca/deps/
+      # This module compiles the slicer using main repo deps_src/.
       # -
 
       # Snapmaker_Orca Source Archive

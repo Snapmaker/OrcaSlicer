@@ -7,12 +7,13 @@
 #define ADAPTIVEPAPROCESSOR_H
 
 #include <string>
-#include <sstream>
+#include <string_view>
 #include <regex>
 #include <memory>
-#include <map>
+#include <unordered_map>
 #include <vector>
 #include "AdaptivePAInterpolator.hpp"
+#include "GCodeString.hpp"
 
 namespace Slic3r {
 
@@ -34,18 +35,18 @@ public:
      * @param gcodegen A reference to the GCode object that generates the G-code.
      */
     AdaptivePAProcessor(GCode &gcodegen, const std::vector<unsigned int> &tools_used);
-    
+
     /**
      * @brief Processes a layer of G-code and applies adaptive pressure advance.
      *
      * This method processes the G-code for a single layer, identifying the appropriate
      * pressure advance settings and applying them based on the current state and configurations.
      *
-     * @param gcode A string containing the G-code for the layer.
-     * @return A string containing the processed G-code with adaptive pressure advance applied.
+     * @param gcode The G-code for the layer (chunked buffer, see GCodeString).
+     * @return The processed G-code with adaptive pressure advance applied.
      */
-    std::string process_layer(std::string &&gcode);
-    
+    GCodeString process_layer(GCodeString&& gcode);
+
     /**
      * @brief Manually sets adaptive PA internal value.
      *
@@ -65,8 +66,7 @@ private:
     int m_last_extruder_id; ///< Last used extruder ID.
 
     std::regex m_pa_change_pattern; ///< Regular expression to detect PA_CHANGE pattern.
-    std::regex m_g1_f_pattern; ///< Regular expression to detect G1 F pattern.
-    std::smatch m_match; ///< Match results for regular expressions.
+    std::match_results<std::string_view::const_iterator> m_match;             ///< Match results for regular expressions.
 
     /**
      * @brief Get the PA interpolator attached to the specified tool ID.

@@ -163,6 +163,9 @@ struct GlDiagConfig
 {
     bool enabled{ false };
     bool sync{ false };
+    bool disableSceneCache{ false };
+    bool disableGpuPicking{ false };
+    bool disableHighlightCache{ false };
 };
 
 /// @return True only if the environment variable named by @p name is exactly "1".
@@ -185,6 +188,9 @@ const GlDiagConfig& GetGlDiagConfig()
         GlDiagConfig settings;
         settings.enabled = ReadGlDiagEnv("ORCA_GLDIAG");
         settings.sync = settings.enabled && ReadGlDiagEnv("ORCA_GLDIAG_SYNC");
+        settings.disableSceneCache = ReadGlDiagEnv("ORCA_DISABLE_SCENE_CACHE");
+        settings.disableGpuPicking = ReadGlDiagEnv("ORCA_DISABLE_GPU_PICKING");
+        settings.disableHighlightCache = ReadGlDiagEnv("ORCA_DISABLE_HIGHLIGHT_CACHE");
         return settings;
     }();
     return config;
@@ -266,6 +272,26 @@ void LogGlDiagEnvironment()
     LogGlDiag("env fbType=" + std::to_string(static_cast<int>(OpenGLManager::get_framebuffers_type())) +
               " samples=" + std::to_string(samples) + " depthBits=" + std::to_string(depthBits) +
               " stencilBits=" + std::to_string(stencilBits) + " sync=" + (GetGlDiagConfig().sync ? "1" : "0"));
+}
+
+/// @brief Log the active feature-disable switches once per process, without per-frame cost.
+void LogGlFeatureSwitches()
+{
+    static bool logged = false;
+    if (logged)
+    {
+        return;
+    }
+    logged = true;
+
+    const GlDiagConfig& config = GetGlDiagConfig();
+    if (!config.disableSceneCache && !config.disableGpuPicking && !config.disableHighlightCache)
+    {
+        return;
+    }
+    BOOST_LOG_TRIVIAL(warning) << "[GLDIAG] feature switches: disableSceneCache=" << config.disableSceneCache
+                               << " disableGpuPicking=" << config.disableGpuPicking
+                               << " disableHighlightCache=" << config.disableHighlightCache;
 }
 
 bool HoverAffectsSinkingContour(const GLVolumeCollection& volumes, const GLVolume& volume)
@@ -3243,6 +3269,7 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
         ++GlDiagFrameCounter();
         LogGlDiagEnvironment();
     }
+    LogGlFeatureSwitches();
     {
         GlDiagScope diagScope("FlushPendingBufferDeletes");
         wxGetApp().get_opengl_manager().FlushPendingBufferDeletes();
@@ -3326,7 +3353,9 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
     const bool isRectanglePicking = m_rectangle_selection.is_dragging();
     const bool isRegularPicking = !m_mouse.dragging && m_mouse.position != Vec2d(DBL_MAX, DBL_MAX) && !m_gizmos.is_dragging();
     const bool isGpuPointPicking = ENABLE_GPU_VOLUME_PICKING != 0 && isRegularPicking;
-    const bool shouldRenderPickingBuffer = m_picking_enabled && (isRectanglePicking || isGpuPointPicking);
+    // Without a picking buffer, point picking uses the raycaster and rectangle picking the per-rectangle FBO
+    const bool shouldRenderPickingBuffer = m_picking_enabled && !GetGlDiagConfig().disableGpuPicking &&
+                                           (isRectanglePicking || isGpuPointPicking);
     const bool pickingBufferSizeChanged = !m_pickingBuffer.IsReady() || m_pickingBuffer.GetWidth() != camera.get_viewport()[2] ||
                                           m_pickingBuffer.GetHeight() != camera.get_viewport()[3];
     const bool shouldUpdatePickingBuffer = shouldRenderPickingBuffer && (m_pickingBufferDirty || pickingBufferSizeChanged);
@@ -3470,6 +3499,11 @@ void GLCanvas3D::render(bool only_init, bool overlayOnly)
 
     if (m_selectionHighlightValid && m_selectionHighlightVolumeIndices != m_selection.get_volume_idxs())
         m_selectionHighlightValid = false;
+    // Rebuild the highlight every frame, as in 2.4.1
+    if (GetGlDiagConfig().disableHighlightCache)
+    {
+        m_selectionHighlightValid = false;
+    }
 
     const ESelectionHighlightMode highlightMode = ResolveSelectionHighlightMode();
     if (highlightMode == ESelectionHighlightMode::UnifiedFramebuffer) {
@@ -8697,6 +8731,10 @@ void GLCanvas3D::SetSelectionAsDirty()
 bool GLCanvas3D::CanUseSceneCache(const Size& canvasSize, int targetDrawFramebuffer, int& samples) const
 {
     samples = 0;
+    if (GetGlDiagConfig().disableSceneCache)
+    {
+        return false;
+    }
     if (m_canvas_type != ECanvasType::CanvasView3D || targetDrawFramebuffer != 0 ||
         OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb || canvasSize.get_width() <= 0 ||
         canvasSize.get_height() <= 0)

@@ -257,6 +257,124 @@ TEST_CASE("PLA/PETG recommendations use effective material settings", "[support_
             CHECK(assess() == SupportRecommendation::Advice);
         }
     }
+    SECTION("Modifier density can activate sparse and solid infill")
+    {
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        object->config.set_key_value("top_shell_layers", new ConfigOptionInt(0));
+        object->config.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
+        auto* modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        modifier->config.set_key_value("extruder", new ConfigOptionInt(1));
+        modifier->config.set_key_value("wall_loops", new ConfigOptionInt(4));
+        for (double density : {50., 80., 100.}) {
+            modifier->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(density));
+            CHECK(assess() == SupportRecommendation::Automatic);
+            process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+            CHECK(assess() == SupportRecommendation::Advice);
+            process.erase("sparse_infill_filament");
+            process.set_key_value("solid_infill_filament", new ConfigOptionInt(2));
+            CHECK(assess() == SupportRecommendation::Advice);
+            process.erase("solid_infill_filament");
+        }
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        modifier->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        CHECK(assess() == SupportRecommendation::Automatic);
+    }
+    SECTION("Sparse density and filament overrides stay paired across modifiers")
+    {
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+        object->config.set_key_value("gap_fill_target", new ConfigOptionEnum<GapFillTarget>(gftNowhere));
+        auto* first = object->add_volume(make_cube(6, 6, 6), ModelVolumeType::PARAMETER_MODIFIER);
+        auto check_scopes = [&](SupportRecommendation expected) {
+            CHECK(assess() == expected);
+            CHECK(assess_pla_petg_support(2, model.objects, process, materials, materials.size(),
+                      SupportRecommendationScope::Global, affected_plates) == expected);
+        };
+
+        process.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        first->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        check_scopes(SupportRecommendation::Automatic);
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(0));
+        check_scopes(SupportRecommendation::Advice);
+
+        process.set_key_value("sparse_infill_density", new ConfigOptionPercent(20));
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        first->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        check_scopes(SupportRecommendation::Automatic);
+
+        // A later density-only modifier can inherit PETG in the overlap.
+        auto* second = object->add_volume(make_cube(4, 4, 4), ModelVolumeType::PARAMETER_MODIFIER);
+        second->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(80));
+        check_scopes(SupportRecommendation::Advice);
+        second->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        check_scopes(SupportRecommendation::Automatic);
+    }
+    SECTION("Shell modifiers check the solid infill material they activate")
+    {
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        object->config.set_key_value("top_shell_layers", new ConfigOptionInt(0));
+        object->config.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
+        auto* modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        for (const char* key : {"top_shell_layers", "bottom_shell_layers"}) {
+            modifier->config.set_key_value(key, new ConfigOptionInt(3));
+            CHECK(assess() == SupportRecommendation::Automatic);
+            process.set_key_value("solid_infill_filament", new ConfigOptionInt(2));
+            CHECK(assess() == SupportRecommendation::Advice);
+            modifier->config.set_key_value(key, new ConfigOptionInt(0));
+            CHECK(assess() == SupportRecommendation::Automatic);
+            process.erase("solid_infill_filament");
+        }
+    }
+    SECTION("Gap fill and wall modifiers can activate infill together")
+    {
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Classic));
+        object->config.set_key_value("wall_loops", new ConfigOptionInt(1));
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        object->config.set_key_value("gap_infill_speed", new ConfigOptionFloats{0.});
+        auto* walls = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        walls->config.set_key_value("wall_loops", new ConfigOptionInt(2));
+        auto* gap = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        gap->config.set_key_value("gap_infill_speed", new ConfigOptionFloats{30.});
+        CHECK(assess() == SupportRecommendation::Automatic);
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        CHECK(assess() == SupportRecommendation::Advice);
+        gap->config.set_key_value("gap_infill_speed", new ConfigOptionFloats{0.});
+        CHECK(assess() == SupportRecommendation::Automatic);
+    }
+    SECTION("Extra walls and infill density modifiers can activate walls together")
+    {
+        object->config.set_key_value("wall_loops", new ConfigOptionInt(0));
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        auto* walls = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        walls->config.set_key_value("alternate_extra_wall", new ConfigOptionBool(true));
+        auto* fill = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        fill->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
+        CHECK(assess() == SupportRecommendation::Automatic);
+        process.set_key_value("wall_filament", new ConfigOptionInt(2));
+        CHECK(assess() == SupportRecommendation::Advice);
+    }
+    SECTION("Feature filament overrides check active materials and reject virtual slots")
+    {
+        materials.emplace_back("PLA");
+        object->config.set_key_value("wall_loops", new ConfigOptionInt(3));
+        object->config.set_key_value("top_shell_layers", new ConfigOptionInt(3));
+        object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
+        auto* modifier = object->add_volume(make_cube(5, 5, 5), ModelVolumeType::PARAMETER_MODIFIER);
+        for (const char* key : {"wall_filament", "sparse_infill_filament", "solid_infill_filament"}) {
+            modifier->config.set_key_value(key, new ConfigOptionInt(3));
+            CHECK(assess() == SupportRecommendation::Automatic);
+            modifier->config.set_key_value(key, new ConfigOptionInt(2));
+            CHECK(assess() == SupportRecommendation::Advice);
+            modifier->config.set_key_value(key, new ConfigOptionInt(4));
+            CHECK(assess_pla_petg_support(2, model.objects, process, materials, 4,
+                SupportRecommendationScope::SingleObject, affected_plates) == SupportRecommendation::Advice);
+            modifier->config.set_key_value(key, new ConfigOptionInt(0));
+            CHECK(assess() == SupportRecommendation::Automatic);
+        }
+    }
     SECTION("Solid infill is dormant when shells and sparse infill are disabled")
     {
         process.set_key_value("solid_infill_filament", new ConfigOptionInt(2));

@@ -607,7 +607,8 @@ pack_flatpak() {
         exit 1
     fi
 
-    # Clone gitlab vendor for DL_CACHE deps (used by gitlab manifest).
+    # Clone gitlab vendor for DL_CACHE archives (used by gitlab manifest).
+    # Recipes and bundled sources come directly from main repo deps/ and deps_src/.
     # --flatpak-force-clean only removed the flatpak build/cache dirs, so an
     # existing gitlab_vendor was reused and never picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
@@ -623,6 +624,12 @@ pack_flatpak() {
             }
         else
             echo -e "${GREEN}gitlab vendor already exists${NC}"
+        fi
+        if [[ ! -f "$REPO_DIR/deps/CMakeLists.txt" \
+            || ! -f "$REPO_DIR/deps_src/CMakeLists.txt" \
+            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE" ]]; then
+            echo -e "${RED}Missing deps/, deps_src/, or gitlab_vendor/gitlab_deps/DL_CACHE${NC}"
+            exit 1
         fi
     fi
 

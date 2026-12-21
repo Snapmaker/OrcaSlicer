@@ -280,6 +280,38 @@ TEST_CASE("PLA/PETG recommendations use effective material settings", "[support_
         modifier->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
         CHECK(assess() == SupportRecommendation::Automatic);
     }
+    SECTION("Sparse density and filament overrides stay paired across modifiers")
+    {
+        object->config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+        object->config.set_key_value("gap_fill_target", new ConfigOptionEnum<GapFillTarget>(gftNowhere));
+        auto* first = object->add_volume(make_cube(6, 6, 6), ModelVolumeType::PARAMETER_MODIFIER);
+        auto check_scopes = [&](SupportRecommendation expected) {
+            CHECK(assess() == expected);
+            CHECK(assess_pla_petg_support(2, model.objects, process, materials, materials.size(),
+                      SupportRecommendationScope::Global, affected_plates) == expected);
+        };
+
+        process.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        first->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(50));
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        check_scopes(SupportRecommendation::Automatic);
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(0));
+        check_scopes(SupportRecommendation::Advice);
+
+        process.set_key_value("sparse_infill_density", new ConfigOptionPercent(20));
+        process.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        first->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));
+        first->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(2));
+        check_scopes(SupportRecommendation::Automatic);
+
+        // A later density-only modifier can inherit PETG in the overlap.
+        auto* second = object->add_volume(make_cube(4, 4, 4), ModelVolumeType::PARAMETER_MODIFIER);
+        second->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(80));
+        check_scopes(SupportRecommendation::Advice);
+        second->config.set_key_value("sparse_infill_filament", new ConfigOptionInt(1));
+        check_scopes(SupportRecommendation::Automatic);
+    }
     SECTION("Shell modifiers check the solid infill material they activate")
     {
         object->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0));

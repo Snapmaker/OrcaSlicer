@@ -16,6 +16,35 @@ constexpr const char* modifier_feature_filaments[] = {
     "wall_filament", "sparse_infill_filament", "solid_infill_filament"
 };
 
+struct SparseInfillOverride {
+    const ConfigOptionPercent* density;
+    int filament;
+};
+
+// A modifier may cover only part of a region. Keep earlier possibilities and apply
+// each override in volume order, as in PrintApply. Classic gap fill is handled separately.
+void append_sparse_infill_filaments(const PrintRegionConfig& region,
+                                    const std::vector<SparseInfillOverride>& overrides,
+                                    std::vector<int>& filaments)
+{
+    bool can_fill = region.sparse_infill_density.value > 0;
+    std::vector<int> dormant;
+    (can_fill ? filaments : dormant).push_back(region.sparse_infill_filament.value);
+
+    for (const auto& [density, slot] : overrides) {
+        const bool enables_fill = density && density->value > 0;
+        if (slot > 0) {
+            const bool active = density ? enables_fill : can_fill;
+            (active ? filaments : dormant).push_back(slot);
+        } else if (enables_fill) {
+            // A density-only override can reactivate any earlier slot in the overlap.
+            filaments.insert(filaments.end(), dormant.begin(), dormant.end());
+            dormant.clear();
+        }
+        can_fill |= enables_fill;
+    }
+}
+
 bool has_support_pairing_override(const DynamicPrintConfig& config, PairingOverrideScope scope)
 {
     using Effect = ConfigOptionDef::SupportPairingEffect;
@@ -190,6 +219,7 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
         };
         int modifier_wall_loops = 0;
         bool modifier_can_enable_infill = false;
+        std::vector<SparseInfillOverride> sparse_overrides;
         bool modifier_can_enable_shells = false;
         bool modifier_can_enable_gap_fill = false;
         bool modifier_can_enable_extra_wall = false;
@@ -203,8 +233,11 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
                 has_support_pairing_override(config, PairingOverrideScope::Modifier);
             if (const auto* loops = config.opt<ConfigOptionInt>("wall_loops"))
                 modifier_wall_loops = std::max(modifier_wall_loops, loops->value);
-            if (const auto* density = config.opt<ConfigOptionPercent>("sparse_infill_density"))
-                modifier_can_enable_infill |= density->value > 0;
+            const auto* density = config.opt<ConfigOptionPercent>("sparse_infill_density");
+            const auto* sparse_slot = config.opt<ConfigOptionInt>("sparse_infill_filament");
+            modifier_can_enable_infill |= density && density->value > 0;
+            if (density || (sparse_slot && sparse_slot->value > 0))
+                sparse_overrides.push_back({density, sparse_slot ? sparse_slot->value : 0});
             for (const char* key : {"top_shell_layers", "bottom_shell_layers"})
                 if (const auto* layers = config.opt<ConfigOptionInt>(key))
                     modifier_can_enable_shells |= layers->value > 0;
@@ -260,9 +293,11 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
             const bool has_solid_infill = region.top_shell_layers.value > 0 || region.bottom_shell_layers.value > 0 ||
                 has_sparse_infill || modifier_can_enable_shells || !region.extra_solid_infills.value.empty() ||
                 region.ironing_type.value == IroningType::AllSolid;
-            // Modifiers may overlap. Keep the inherited and overridden slots for every
-            // feature that can be active, including combinations of separate modifiers.
-            const bool feature_enabled[] = {has_walls, has_sparse_infill || has_wall_gap_fill, has_solid_infill};
+            // Classic gap fill can use a sparse slot at zero density. Keep all candidates
+            // in that case, otherwise pair sparse slots with the density that can activate them.
+            if (has_sparse_infill && !has_wall_gap_fill)
+                append_sparse_infill_filaments(region, sparse_overrides, filaments);
+            const bool feature_enabled[] = {has_walls, has_wall_gap_fill, has_solid_infill};
             const int inherited_filaments[] = {
                 region.wall_filament.value, region.sparse_infill_filament.value, region.solid_infill_filament.value
             };

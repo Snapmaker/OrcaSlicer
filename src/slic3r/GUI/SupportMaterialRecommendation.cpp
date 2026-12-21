@@ -12,13 +12,24 @@ namespace Slic3r::GUI {
 namespace {
 enum class PairingOverrideScope { Region, Plate, Modifier };
 
+constexpr const char* modifier_feature_filaments[] = {
+    "wall_filament", "sparse_infill_filament", "solid_infill_filament"
+};
+
 bool has_support_pairing_override(const DynamicPrintConfig& config, PairingOverrideScope scope)
 {
     using Effect = ConfigOptionDef::SupportPairingEffect;
     return std::any_of(config.cbegin(), config.cend(), [scope](const auto& option) {
-        // Modifier wall counts and filament assignments are checked against the model below.
-        if (scope == PairingOverrideScope::Modifier && (option.first == "wall_loops" || option.first == "extruder"))
-            return false;
+        // These modifier options are checked through the features they can enable.
+        if (scope == PairingOverrideScope::Modifier) {
+            const auto& key = option.first;
+            if (key == "wall_loops" || key == "extruder" || key == "sparse_infill_density" ||
+                key == "top_shell_layers" || key == "bottom_shell_layers" ||
+                key == "gap_infill_speed" || key == "alternate_extra_wall" ||
+                std::any_of(std::begin(modifier_feature_filaments), std::end(modifier_feature_filaments),
+                    [&key](const char* slot) { return key == slot; }))
+                return false;
+        }
         const auto* definition = print_config_def.get(option.first);
         if (definition == nullptr)
             return true;
@@ -178,6 +189,11 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
             return id > 0 && size_t(id) <= material_types.size() && material_types[id - 1] == opposite_type;
         };
         int modifier_wall_loops = 0;
+        bool modifier_can_enable_infill = false;
+        bool modifier_can_enable_shells = false;
+        bool modifier_can_enable_gap_fill = false;
+        bool modifier_can_enable_extra_wall = false;
+        std::vector<int> modifier_filaments[3];
         bool has_explicit_modifier_filament = false;
         for (const ModelVolume* modifier : object->volumes) {
             if (!modifier || !modifier->is_modifier())
@@ -187,6 +203,25 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
                 has_support_pairing_override(config, PairingOverrideScope::Modifier);
             if (const auto* loops = config.opt<ConfigOptionInt>("wall_loops"))
                 modifier_wall_loops = std::max(modifier_wall_loops, loops->value);
+            if (const auto* density = config.opt<ConfigOptionPercent>("sparse_infill_density"))
+                modifier_can_enable_infill |= density->value > 0;
+            for (const char* key : {"top_shell_layers", "bottom_shell_layers"})
+                if (const auto* layers = config.opt<ConfigOptionInt>(key))
+                    modifier_can_enable_shells |= layers->value > 0;
+            if (const auto* speed = config.opt<ConfigOptionFloats>("gap_infill_speed"))
+                modifier_can_enable_gap_fill |= !speed->values.empty() && speed->values.front() > 0.;
+            if (const auto* extra_wall = config.opt<ConfigOptionBool>("alternate_extra_wall"))
+                modifier_can_enable_extra_wall |= extra_wall->value;
+            for (size_t feature = 0; feature < std::size(modifier_feature_filaments); ++feature) {
+                if (const auto* slot = config.opt<ConfigOptionInt>(modifier_feature_filaments[feature]);
+                    slot && slot->value != 0) {
+                    const int id = slot->value;
+                    if (id < 1 || size_t(id) > material_types.size() || material_types[id - 1].empty())
+                        has_unknown = true;
+                    else
+                        modifier_filaments[feature].push_back(id);
+                }
+            }
             const auto* slot = config.opt<ConfigOptionInt>("extruder");
             if (slot && slot->value != 0) {
                 has_explicit_modifier_filament = true;
@@ -213,20 +248,31 @@ SupportRecommendation assess_pla_petg_support(int interface_filament,
                 has_unknown = true;
             // Without intersection data, any part can gain walls or classic gap fill.
             const int wall_loops = std::max(region.wall_loops.value, modifier_wall_loops);
-            const bool has_sparse_infill = region.sparse_infill_density.value > 0;
-            if (wall_loops > 0 || has_brim || has_spiral_wall || region.only_one_wall_first_layer.value ||
-                (region.alternate_extra_wall.value && has_sparse_infill))
-                filaments.push_back(region.wall_filament.value);
+            // An intersecting modifier can activate infill even if the part has zero density.
+            const bool has_sparse_infill = region.sparse_infill_density.value > 0 || modifier_can_enable_infill;
+            const bool has_walls = wall_loops > 0 || has_brim || has_spiral_wall || region.only_one_wall_first_layer.value ||
+                ((region.alternate_extra_wall.value || modifier_can_enable_extra_wall) && has_sparse_infill);
             // Classic can gap-fill between existing walls even at zero sparse density.
             const auto& gap_speeds = region.gap_infill_speed.values;
             const bool has_wall_gap_fill = uses_classic_walls && wall_loops > 1 &&
-                !gap_speeds.empty() && gap_speeds.front() > 0.;
-            if (has_sparse_infill || has_wall_gap_fill)
-                filaments.push_back(region.sparse_infill_filament.value);
+                (modifier_can_enable_gap_fill || (!gap_speeds.empty() && gap_speeds.front() > 0.));
             // Sparse infill can be promoted to solid infill even with both shells disabled.
-            if (region.top_shell_layers.value > 0 || region.bottom_shell_layers.value > 0 || has_sparse_infill ||
-                !region.extra_solid_infills.value.empty() || region.ironing_type.value == IroningType::AllSolid)
-                filaments.push_back(region.solid_infill_filament.value);
+            const bool has_solid_infill = region.top_shell_layers.value > 0 || region.bottom_shell_layers.value > 0 ||
+                has_sparse_infill || modifier_can_enable_shells || !region.extra_solid_infills.value.empty() ||
+                region.ironing_type.value == IroningType::AllSolid;
+            // Modifiers may overlap. Keep the inherited and overridden slots for every
+            // feature that can be active, including combinations of separate modifiers.
+            const bool feature_enabled[] = {has_walls, has_sparse_infill || has_wall_gap_fill, has_solid_infill};
+            const int inherited_filaments[] = {
+                region.wall_filament.value, region.sparse_infill_filament.value, region.solid_infill_filament.value
+            };
+            for (size_t feature = 0; feature < std::size(feature_enabled); ++feature) {
+                if (!feature_enabled[feature])
+                    continue;
+                filaments.push_back(inherited_filaments[feature]);
+                const auto& overrides = modifier_filaments[feature];
+                filaments.insert(filaments.end(), overrides.begin(), overrides.end());
+            }
             // Virtual slots may switch physical materials by layer.
             for (int id : filaments) {
                 if (id < 1 || size_t(id) > material_types.size() || material_types[id - 1].empty()) {

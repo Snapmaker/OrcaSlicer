@@ -32,6 +32,48 @@ static PrintRegionConfig region_config_with_filaments(int wall, int sparse, int 
     return config;
 }
 
+TEST_CASE("Native 2.4 projects preserve local roles and part resets", "[FilamentRoles][Migration]")
+{
+    Model              model;
+    ModelVolume*       first = build_single_part_model(model, 2, 0);
+    ModelObject*       obj   = first->get_object();
+    DynamicPrintConfig project;
+    project.set_deserialize_strict({{"wall_filament", "1"}, {"sparse_infill_filament", "1"}, {"solid_infill_filament", "1"}});
+    migrate_legacy_feature_filament_default(project);
+    const auto defaults = region_config_with_filaments(0, 0, 0);
+    SECTION("An explicitly selected first filament is not Default")
+    {
+        obj->config.set("wall_filament", 1);
+        migrate_snapmaker_24_filaments(*obj, project);
+        const auto region = region_config_from_model_volume(defaults, nullptr, *first, 4);
+        CHECK(region.wall_filament.value == 1);
+        CHECK(region.sparse_infill_filament.value == 2);
+        CHECK(region.solid_infill_filament.value == 2);
+    }
+    SECTION("A second part keeps its own tool and a more specific local override")
+    {
+        ModelVolume* second = obj->add_volume(make_cube(5., 5., 5.));
+        second->config.set("extruder", 1);
+        second->config.set("solid_infill_filament", 3);
+        for (const char* key : {"wall_filament", "sparse_infill_filament", "solid_infill_filament"})
+            obj->config.set(key, 2);
+        migrate_snapmaker_24_filaments(*obj, project);
+        migrate_snapmaker_24_filaments(*obj, project);
+        const auto region = region_config_from_model_volume(defaults, nullptr, *second, 4);
+        CHECK(region.wall_filament.value == 1);
+        CHECK(region.sparse_infill_filament.value == 1);
+        CHECK(region.solid_infill_filament.value == 3);
+        CHECK(region_config_from_model_volume(defaults, nullptr, *first, 4).wall_filament.value == 2);
+    }
+    SECTION("A global wall override does not take over an old object with its own tool")
+    {
+        project.set("wall_filament", 3);
+        migrate_snapmaker_24_filaments(*obj, project);
+        CHECK(obj->config.opt_int("wall_filament") == 2);
+        CHECK_FALSE(obj->config.has("solid_infill_filament"));
+    }
+}
+
 TEST_CASE("Feature filaments: Default follows the object/part filament", "[FilamentRoles]")
 {
     const size_t num_filaments = 4;

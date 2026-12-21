@@ -2,8 +2,10 @@
 #include <catch2/matchers/catch_matchers.hpp>
 
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 
 #include "test_data.hpp"
 
@@ -86,5 +88,53 @@ SCENARIO("PrintObject: object layer heights", "[PrintObject]") {
             }
         }
 #endif
+    }
+}
+
+SCENARIO("PrintObject: disjoint volumes are attributed to separate regions", "[PrintObject]") {
+    GIVEN("a model with two disjoint cubes on different extruders") {
+        // 2 filaments -> 2 extruders -> 2 print regions. num_extruders comes from
+        // filament_diameter.size(); the default has a single entry, which would
+        // clamp every extruder to 1.
+        DynamicPrintConfig config = default_print_config();
+        config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75};
+        config.option<ConfigOptionStrings>("filament_colour")->values = {"#FF0000", "#00FF00"};
+        config.option<ConfigOptionFloats>("nozzle_diameter")->values = {0.4, 0.4};
+
+        Slic3r::Model model;
+        ModelObject *object = model.add_object();
+        ModelVolume *v0 = object->add_volume(make_cube(20, 20, 20)); // 400 mm^2
+        TriangleMesh v1_mesh = make_cube(10, 10, 20);                // 100 mm^2
+        v1_mesh.translate(30.0, 0.0, 0.0);                           // move apart from v0
+        ModelVolume *v1 = object->add_volume(std::move(v1_mesh));
+        v0->config.set("extruder", 1);
+        v1->config.set("extruder", 2);
+        object->add_instance();
+
+        Slic3r::Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+
+        WHEN("sliced through the public slice()") {
+            print.get_object(0)->slice();
+
+            THEN("each volume lands in its own region") {
+                const Layer *layer = print.get_object(0)->layers()[print.get_object(0)->layers().size() / 2];
+                REQUIRE(layer->region_count() == 2);
+
+                auto region_area_mm2 = [](const LayerRegion *region) {
+                    double a = 0;
+                    for (const Surface &s : region->slices.surfaces)
+                        a += s.expolygon.area();
+                    return a * SCALING_FACTOR * SCALING_FACTOR;
+                };
+                // Region ids follow the volume list order: v0 (20x20) -> region 0,
+                // v1 (10x10) -> region 1.
+                REQUIRE(layer->get_region(0)->slices.surfaces.size() == 1);
+                REQUIRE(layer->get_region(1)->slices.surfaces.size() == 1);
+                REQUIRE_THAT(region_area_mm2(layer->get_region(0)), WithinRel(400.0, 1e-6));
+                REQUIRE_THAT(region_area_mm2(layer->get_region(1)), WithinRel(100.0, 1e-6));
+            }
+        }
     }
 }

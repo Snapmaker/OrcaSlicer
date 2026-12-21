@@ -825,9 +825,25 @@ inline int UnsavedChangesDialog::ShowModal()
     auto choise_key = "save_preset_choise"; 
     auto choise     = wxGetApp().app_config->get(choise_key);
     long result = 0;
-    if ((m_buttons & REMEMBER_CHOISE) && !choise.empty() && wxString(choise).ToLong(&result) && (1 << result) & (m_buttons | DONT_SAVE)) {
-        m_exit_action = Action(result);
-        return 0;
+    if ((m_buttons & REMEMBER_CHOISE) && !choise.empty() && wxString(choise).ToLong(&result)) {
+        // Action values are not bit positions in ActionButtons. Only replay an available action.
+        // Remembering the button does not remember the targets for the current set of dirty presets.
+        if (result == int(Action::Save) && (m_buttons & ActionButtons::SAVE)) {
+            if (!save(nullptr))
+                return wxID_CANCEL;
+            m_exit_action = Action::Save;
+            return wxID_CLOSE;
+        }
+        if (result == int(Action::Transfer) && (m_buttons & ActionButtons::KEEP)) {
+            if (!save(nullptr, false))
+                return wxID_CANCEL;
+            m_exit_action = Action::Transfer;
+            return wxID_CLOSE;
+        }
+        if (result == int(Action::Discard)) {
+            m_exit_action = Action::Discard;
+            return wxID_CLOSE;
+        }
     }
     int r = wxDialog::ShowModal();
     if (r != wxID_CANCEL && dynamic_cast<::CheckBox*>(FindWindowById(wxID_APPLY))->GetValue()) {
@@ -1084,71 +1100,35 @@ bool UnsavedChangesDialog::save(PresetCollection* dependent_presets, bool show_s
 {
     names_and_types.clear();
 
-    // save one preset
+    std::vector<Preset::Type> types_for_save;
+    auto                      collect = [&](const Preset& preset) {
+        // An in-place save of a project filament only edits the outgoing project's in-memory copy.
+        if (preset.is_system || preset.is_default || (preset.type == Preset::TYPE_FILAMENT && preset.is_project_embedded))
+            types_for_save.push_back(preset.type);
+        names_and_types.emplace_back(preset.name, preset.type, preset.is_project_embedded);
+    };
+
     if (dependent_presets) {
-        const Preset& preset = dependent_presets->get_edited_preset();
-        std::string name = preset.name;
-
-        // for system/default/external presets we should take an edited name
-        //BBS: add project embedded preset logic and refine is_external
-        bool save_to_project = false;
-        if (preset.is_system || preset.is_default) {
-        //if (preset.is_system || preset.is_default || preset.is_external) {
-            SavePresetDialog save_dlg(this, preset.type);
-            if (save_dlg.ShowModal() != wxID_OK) {
-                m_exit_action = Action::Discard;
-                return false;
-            }
-            name = save_dlg.get_name();
-            save_to_project = save_dlg.get_save_to_project_selection(preset.type);
-        }
-
-        //BBS: add project embedded preset relate logic
-        PresetData preset_data(name, preset.type, save_to_project);
-        names_and_types.emplace_back(preset_data);
-        //names_and_types.emplace_back(make_pair(name, preset.type));
-    }
-    // save all presets
-    else
-    {
-        std::vector<Preset::Type> types_for_save;
-
-        PrinterTechnology printer_technology = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology();
-
+        collect(dependent_presets->get_edited_preset());
+    } else {
+        const auto technology = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology();
         for (Tab* tab : wxGetApp().tabs_list)
-            if (tab->supports_printer_technology(printer_technology) && tab->current_preset_is_dirty()) {
-                const Preset& preset = tab->get_presets()->get_edited_preset();
-                //BBS: add project embedded preset logic and refine is_external
-                if (preset.is_system || preset.is_default)
-                //if (preset.is_system || preset.is_default || preset.is_external)
-                    types_for_save.emplace_back(preset.type);
+            if (tab->supports_printer_technology(technology) && tab->current_preset_is_dirty())
+                collect(tab->get_presets()->get_edited_preset());
+    }
 
-                //BBS: add project embedded preset relate logic
-                PresetData preset_data(preset.name, preset.type, preset.is_project_embedded);
-                names_and_types.emplace_back(preset_data);
-                //names_and_types.emplace_back(make_pair(preset.name, preset.type));
+    if (show_save_preset_dialog && !types_for_save.empty()) {
+        SavePresetDialog save_dlg(this, types_for_save);
+        save_dlg.suggest_filament_user_copy();
+        if (save_dlg.ShowModal() != wxID_OK)
+            return false;
+
+        for (PresetData& target : names_and_types) {
+            const std::string name = save_dlg.get_name(target.type);
+            if (!name.empty()) {
+                target.name            = name;
+                target.save_to_project = save_dlg.get_save_to_project_selection(target.type);
             }
-
-
-        if (show_save_preset_dialog && !types_for_save.empty()) {
-            SavePresetDialog save_dlg(this, types_for_save);
-            if (save_dlg.ShowModal() != wxID_OK) {
-                m_exit_action = Action::Discard;
-                return false;
-            }
-
-            //BBS: add project embedded preset relate logic
-            for (PresetData& nt : names_and_types) {
-                const std::string& name = save_dlg.get_name(nt.type);
-                if (!name.empty())
-                    nt.name = name;
-                nt.save_to_project = save_dlg.get_save_to_project_selection(nt.type);
-            }
-            //for (std::pair<std::string, Preset::Type>& nt : names_and_types) {
-            //    const std::string& name = save_dlg.get_name(nt.second);
-            //    if (!name.empty())
-            //        nt.first = name;
-            //}
         }
     }
     return true;

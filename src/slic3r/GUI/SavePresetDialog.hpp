@@ -94,6 +94,7 @@ public:
 
     std::string get_name();
     std::string get_name(Preset::Type type);
+    void        suggest_filament_user_copy();
     void input_name_from_other(std::string new_preset_name);
     void confirm_from_other();
 

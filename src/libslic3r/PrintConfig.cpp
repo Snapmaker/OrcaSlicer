@@ -89,7 +89,10 @@ static t_config_enum_values s_keys_map_PrintHostType {
     { "obico",          htObico },
     { "flashforge",     htFlashforge },
     { "simplyprint",    htSimplyPrint },
-    { "elegoolink",     htElegooLink }
+    { "elegoolink",     htElegooLink },
+    { "moonraker_mqtt", htMoonRaker_mqtt },
+    { "moonraker",      htMoonRaker },
+    { "artisan",        htArtisan }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PrintHostType)
 
@@ -4180,6 +4183,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back("Flashforge");
     def->enum_labels.push_back("SimplyPrint");
     def->enum_labels.push_back("Elegoo Link");
+    // Order matters: Field.cpp maps host_type by index (SetSelection(val)), so enum_values
+    // must list every enumerator up to htArtisan or indices drift from the enum values.
+    def->enum_values.push_back("moonraker_mqtt");
+    def->enum_labels.push_back("Moonraker (MQTT)");
+    def->enum_values.push_back("moonraker");
+    def->enum_labels.push_back("Moonraker");
+    def->enum_values.push_back("artisan");
+    def->enum_labels.push_back("Snapmaker Artisan");
     def->mode = comAdvanced;
     def->cli = ConfigOptionDef::nocli;
     def->set_default_value(new ConfigOptionEnum<PrintHostType>(htOctoPrint));

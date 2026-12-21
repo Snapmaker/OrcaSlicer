@@ -17290,3 +17290,10 @@ msgstr ""
 msgid "%1% infill pattern doesn't support 100%% density."
 msgstr "%1% infill pattern doesn't support 100%% density."
 
+
+msgid "Could not read filament information from the printer. Please make sure the screen is reachable and try again."
+msgstr "Could not read filament information from the printer. Please make sure the screen is reachable and try again."
+
+#, c-format
+msgid "Could not read filament information from the printer: %s"
+msgstr "Could not read filament information from the printer: %s"

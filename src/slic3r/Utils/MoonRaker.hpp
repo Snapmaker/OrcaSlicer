@@ -175,6 +175,11 @@ private:
 #ifdef WIN32
     bool test_with_resolved_ip(wxString& curl_msg) const;
 #endif
+
+    // Identity probe for Moonraker-compatible hosts that serve /server/info but not
+    // /printer/info. Returns true on any 2xx. On Win32 `resolved_address` receives the primary
+    // IP (mDNS workaround parity with test()).
+    bool server_info_reachable(std::string& resolved_address) const;
 };
 
 // Extended Moonraker class that uses MQTT for communication

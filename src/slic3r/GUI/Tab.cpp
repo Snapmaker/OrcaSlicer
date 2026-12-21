@@ -1,6 +1,7 @@
 // #include "libslic3r/GCodeSender.hpp"
 //#include "slic3r/Utils/Serial.hpp"
 #include "Tab.hpp"
+#include "SupportPairRules.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PresetFlowVariant.hpp"
@@ -1698,14 +1699,16 @@ static wxString pad_combo_value_for_config(const DynamicPrintConfig &config)
 //---------------------------------------------------------------------------
 namespace {
 wxString build_support_recommendation_message(
-    bool                is_support_material,
-    const std::string  &interface_filament_type,
+    bool                      is_support_material,
+    SupportPairRecipe         recipe,
+    const std::string        &interface_filament_type,
+    const std::string        &model_filament_type,
     const DynamicPrintConfig &filtered_conf,
     const DynamicPrintConfig &current_config)
 {
     wxString msg_text;
 
-    if (is_support_material) {
+    if (is_support_material && recipe == SupportPairRecipe::None) {
         msg_text = _L(
             "When using support material for the support interface, "
             "we recommend the following settings:\n"
@@ -1713,34 +1716,55 @@ wxString build_support_recommendation_message(
             "rectilinear pattern and disable independent support "
             "layer height");
     } else {
-        wxString model_type =
-            (interface_filament_type == "PLA") ? "PETG" : "PLA";
-        msg_text = wxString::Format(
-            _L("Detected %s as support interface material for %s "
-               "models. PLA and PETG do not bond together — we "
-               "recommend adjusting the following parameters:"),
-            from_u8(interface_filament_type), model_type);
+        wxString header;
+        switch (recipe) {
+        case SupportPairRecipe::StyrenicHips:
+            header = _L("Detected %s as support interface material for %s "
+                        "models. HIPS bonds only weakly to ABS/ASA and is "
+                        "limonene soluble, so a zero gap with a dense interlaced "
+                        "interface peels off cleanly — we recommend adjusting "
+                        "the following parameters:");
+            break;
+        case SupportPairRecipe::PcPaFamily:
+            header = _L("Detected %s as support interface material for %s "
+                        "models. A nylon interface peels off PC more easily than "
+                        "a styrenic one, but a dense zero-gap interface welds to "
+                        "PC — keep a small gap and a thin interface:");
+            break;
+        case SupportPairRecipe::PlaPetg:
+        case SupportPairRecipe::None:
+        default:
+            header = _L("Detected %s as support interface material for %s "
+                        "models. PLA and PETG do not bond together — we "
+                        "recommend adjusting the following parameters:");
+            break;
+        }
+        msg_text = wxString::Format(header, from_u8(interface_filament_type),
+                                    from_u8(model_filament_type));
         msg_text += "\n\n";
         for (const t_config_option_key &key : filtered_conf.keys()) {
             const ConfigOption *opt = filtered_conf.option(key);
             if (opt == nullptr) continue;
             if (key == "support_top_z_distance")
                 msg_text += wxString::Format(
-                    _L("  \342\200\242 Top Z distance: %.2f \342\206\222 0 mm\n"),
-                    current_config.opt_float("support_top_z_distance"));
-            else if (key == "support_base_pattern")
-                msg_text += _L("  \342\200\242 Base pattern \342\206\222 Default\n");
+                    _L("  \342\200\242 Top Z distance: %.2f \342\206\222 %.2f mm\n"),
+                    current_config.opt_float(key), filtered_conf.opt_float(key));
+            else if (key == "support_interface_spacing")
+                msg_text += wxString::Format(
+                    _L("  \342\200\242 Interface spacing: %.2f \342\206\222 %.2f mm\n"),
+                    current_config.opt_float(key), filtered_conf.opt_float(key));
             else if (key == "support_interface_top_layers")
                 msg_text += wxString::Format(
-                    _L("  \342\200\242 Top interface layers: %d \342\206\222 3\n"),
-                    current_config.opt_int("support_interface_top_layers"));
+                    _L("  \342\200\242 Top interface layers: %d \342\206\222 %d\n"),
+                    current_config.opt_int(key), filtered_conf.opt_int(key));
             else if (key == "support_interface_pattern")
                 msg_text += _L(
                     "  \342\200\242 Interface pattern \342\206\222 Rectilinear Interlaced\n");
-            else if (key == "support_interface_spacing")
-                msg_text += wxString::Format(
-                    _L("  \342\200\242 Interface spacing: %.2f \342\206\222 0 mm\n"),
-                    current_config.opt_float("support_interface_spacing"));
+            else if (key == "support_base_pattern")
+                msg_text += _L("  \342\200\242 Base pattern \342\206\222 Default\n");
+            else if (key == "independent_support_layer_height")
+                msg_text += _L(
+                    "  \342\200\242 Independent support layer height \342\206\222 Off\n");
         }
     }
 
@@ -2035,16 +2059,66 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             }
 
             // --- Detection ---
-            bool is_support_material =
-                is_support_filament(interface_filament_id);
-            bool is_pla_petg_pair =
-                !is_support_material &&
-                check_pla_petg_support_pair(interface_filament_id);
+            // An explicit incompatible-pair rule wins over the generic
+            // "support material" recipe: it carries body specific parameters
+            // (HIPS over ABS/ASA, nylon over PC). Both paths are mutually
+            // exclusive, so the message builder's is_support_material flag is
+            // reset for pair hits.
+            SupportPairMatch pair_match;
+            const bool has_pair =
+                find_support_pair_match(interface_filament_id, pair_match);
+            const bool is_support_material =
+                !has_pair && is_support_filament(interface_filament_id);
 
             // --- Build recommended params ---
             DynamicPrintConfig recommended_conf;
 
-            if (is_support_material) {
+            if (has_pair) {
+                switch (pair_match.recipe) {
+                case SupportPairRecipe::PlaPetg:
+                    // PLA↔PETG: 5 parameters per process engineer confirmation.
+                    recommended_conf.set_key_value("support_top_z_distance",
+                        new ConfigOptionFloat(0));
+                    recommended_conf.set_key_value("support_base_pattern",
+                        new ConfigOptionEnum<SupportMaterialPattern>(
+                            smpDefault));
+                    recommended_conf.set_key_value("support_interface_top_layers",
+                        new ConfigOptionInt(3));
+                    recommended_conf.set_key_value("support_interface_pattern",
+                        new ConfigOptionEnum<SupportMaterialInterfacePattern>(
+                            smipRectilinearInterlaced));
+                    recommended_conf.set_key_value("support_interface_spacing",
+                        new ConfigOptionFloat(0));
+                    break;
+                case SupportPairRecipe::StyrenicHips:
+                    // HIPS over ABS/ASA: zero gap, dense interlaced interface.
+                    // Independent support layer height must be off, otherwise
+                    // support layers stop following object layers and the zero
+                    // gap is not honoured at the contact surface.
+                    recommended_conf.set_key_value("support_top_z_distance",
+                        new ConfigOptionFloat(0));
+                    recommended_conf.set_key_value("support_interface_spacing",
+                        new ConfigOptionFloat(0));
+                    recommended_conf.set_key_value("support_interface_pattern",
+                        new ConfigOptionEnum<SupportMaterialInterfacePattern>(
+                            smipRectilinearInterlaced));
+                    recommended_conf.set_key_value(
+                        "independent_support_layer_height",
+                        new ConfigOptionBool(false));
+                    break;
+                case SupportPairRecipe::PcPaFamily:
+                    // Nylon over PC: a dense zero-gap interface welds to the PC
+                    // surface, so keep a small gap and only two interface layers.
+                    recommended_conf.set_key_value("support_top_z_distance",
+                        new ConfigOptionFloat(0.2));
+                    recommended_conf.set_key_value("support_interface_top_layers",
+                        new ConfigOptionInt(2));
+                    break;
+                case SupportPairRecipe::None:
+                default:
+                    break;
+                }
+            } else if (is_support_material) {
                 // Original 4-parameter recommendation for support material.
                 // The original already-optimal check is handled by
                 // filtered_conf below — if all params match, no dialog.
@@ -2058,20 +2132,6 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                 recommended_conf.set_key_value(
                     "independent_support_layer_height",
                     new ConfigOptionBool(false));
-            } else if (is_pla_petg_pair) {
-                // PLA↔PETG: 5 parameters per process engineer confirmation.
-                recommended_conf.set_key_value("support_top_z_distance",
-                    new ConfigOptionFloat(0));
-                recommended_conf.set_key_value("support_base_pattern",
-                    new ConfigOptionEnum<SupportMaterialPattern>(
-                        smpDefault));
-                recommended_conf.set_key_value("support_interface_top_layers",
-                    new ConfigOptionInt(3));
-                recommended_conf.set_key_value("support_interface_pattern",
-                    new ConfigOptionEnum<SupportMaterialInterfacePattern>(
-                        smipRectilinearInterlaced));
-                recommended_conf.set_key_value("support_interface_spacing",
-                    new ConfigOptionFloat(0));
             }
 
             if (!recommended_conf.empty()) {
@@ -2090,7 +2150,9 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                     // Build dialog message via extracted helper.
                     wxString msg_text = build_support_recommendation_message(
                         is_support_material,
+                        has_pair ? pair_match.recipe : SupportPairRecipe::None,
                         interface_filament_type,
+                        has_pair ? pair_match.model_type : std::string(),
                         filtered_conf,
                         *m_config);
 

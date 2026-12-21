@@ -19339,6 +19339,330 @@ msgstr ""
 "ABS, повышение температуры подогреваемого стола может снизить эту "
 "вероятность?"
 
+msgid "  · Key required"
+msgstr "  · Нужен ключ"
+
+msgid "  · Online"
+msgstr "  · Онлайн"
+
+msgid "  · Saved"
+msgstr "  · Сохранено"
+
+msgid " (not sliced)"
+msgstr " (не нарезано)"
+
+msgid "%d plates · %d sliced"
+msgstr "%d пластин · %d нарезано"
+
+msgid "%s failed: %s"
+msgstr "%s failed: %s"
+
+msgid "API Key"
+msgstr "Ключ API"
+
+msgid "Accepted: homing, printing starts automatically"
+msgstr "Accepted: homing, printing starts automatically"
+
+msgid "Accepted: leveling, printing starts automatically"
+msgstr "Accepted: leveling, printing starts automatically"
+
+msgid "Add device"
+msgstr "Добавить устройство"
+
+msgid "All plates"
+msgstr "Все пластины"
+
+msgid "Canceling…"
+msgstr "Canceling…"
+
+msgid "Cannot reach the device. Check IP/port and network."
+msgstr "Cannot reach the device. Check IP/port and network."
+
+msgid "Color mismatch"
+msgstr "Несовпадение цвета"
+
+msgid "Connected"
+msgstr "Подключено"
+
+msgid "Connecting…"
+msgstr "Подключение…"
+
+msgid "Current plate"
+msgstr "Текущая пластина"
+
+msgid "Delete device"
+msgstr "Удалить устройство"
+
+msgid "Device busy (%s): upload only."
+msgstr "Device busy (%s): upload only."
+
+msgid "Device busy: upload only."
+msgstr "Устройство занято: только загрузка."
+
+msgid "Device busy: upload only. Wait for the job to finish."
+msgstr "Device busy: upload only. Wait for the job to finish."
+
+msgid "Device busy; cannot write nozzle mapping."
+msgstr "Device busy; cannot write nozzle mapping."
+
+msgid "Device error / E-stop"
+msgstr "Ошибка устройства / аварийный стоп"
+
+msgid "Device name"
+msgstr "Имя устройства"
+
+msgid "Device online"
+msgstr "Устройство онлайн"
+
+msgid "Diameter mismatch"
+msgstr "Несовпадение диаметра"
+
+msgid "Disconnected"
+msgstr "Не подключено"
+
+msgid "Discover devices"
+msgstr "Найти устройства"
+
+msgid "Export canceled"
+msgstr "Export canceled"
+
+msgid "Export failed"
+msgstr "Export failed"
+
+msgid "Exported: %s"
+msgstr "Exported: %s"
+
+msgid "Exporting…"
+msgstr "Exporting…"
+
+msgid "Exporting… %d%%"
+msgstr "Exporting… %d%%"
+
+msgid "Firmware %s    Nozzle %s mm"
+msgstr "Прошивка %s    Сопло %s мм"
+
+msgid "Firmware —    Nozzle — / — mm"
+msgstr "Прошивка —    Сопло — / — мм"
+
+msgid "Found %d device(s)"
+msgstr "Найдено устройств: %d"
+
+msgid "G-code parsing failed. Slice/export again."
+msgstr "G-code parsing failed. Slice/export again."
+
+msgid "IP / hostname"
+msgstr "IP / хост"
+
+msgid "Incorrect API key, or it was reset on the screen. Edit the device key."
+msgstr "Incorrect API key, or it was reset on the screen. Edit the device key."
+
+msgid "Invalid IP / hostname format"
+msgstr "Неверный формат IP/хоста"
+
+msgid "Invalid or missing file. Export again."
+msgstr "Invalid or missing file. Export again."
+
+msgid "Job sent"
+msgstr "Job sent"
+
+msgid "Just finished"
+msgstr "Только что завершено"
+
+msgid "Key unverified"
+msgstr "Ключ не проверен"
+
+msgid "Left nozzle T0"
+msgstr "Левое сопло T0"
+
+msgid "Leveling before print"
+msgstr "Калибровка перед печатью"
+
+msgid "Loaded"
+msgstr "Загружено"
+
+msgid "Match"
+msgstr "Совпадает"
+
+msgid "Missing filament"
+msgstr "Нет филамента"
+
+msgid "New device"
+msgstr "Новое устройство"
+
+msgid "No device found"
+msgstr "Устройство не найдено"
+
+msgid "No filament"
+msgstr "Нет филамента"
+
+msgid "Not connected"
+msgstr "Не подключено"
+
+msgid "Not sliced"
+msgstr "Не нарезано"
+
+msgid "Nozzle mapping is unsupported or could not be written."
+msgstr "Nozzle mapping is unsupported or could not be written."
+
+msgid "Nozzle material match"
+msgstr "Соответствие сопла и материала"
+
+msgid "Operation failed"
+msgstr "Operation failed"
+
+msgid "Paused"
+msgstr "Пауза"
+
+msgid "Plate %d"
+msgstr "Пластина %d"
+
+msgid "Plate %d / %d"
+msgstr "Пластина %d / %d"
+
+msgid "Plate %d material"
+msgstr "Материал пластины %d"
+
+msgid "Plate %d · %s"
+msgstr "Пластина %d · %s"
+
+msgid "Plate 1 material"
+msgstr "Материал пластины 1"
+
+msgid "Printing %d%%"
+msgstr "Печать %d%%"
+
+msgid "Ready"
+msgstr "Готово"
+
+msgid "Remote connection is disabled on the screen."
+msgstr "Remote connection is disabled on the screen."
+
+msgid "Request timed out. Check the network and retry."
+msgstr "Request timed out. Check the network and retry."
+
+msgid "Right nozzle T1"
+msgstr "Правое сопло T1"
+
+msgid "Saved, cannot connect"
+msgstr "Сохранено, нет связи"
+
+msgid "Screen preheat → soak → probing, then starts automatically"
+msgstr "Прогрев экрана → выдержка → ощупывание, затем автозапуск"
+
+msgid "Screen preheat/soak/probing, then starts automatically"
+msgstr "Прогрев/выдержка/ощупывание экрана, затем автозапуск"
+
+msgid "Send = upload all plates and start selected"
+msgstr "Отправить = загрузить все пластины и запустить выбранную"
+
+msgid "Send = upload and start printing"
+msgstr "Send = upload and start printing"
+
+msgid "Send job"
+msgstr "Отправить задание"
+
+msgid "Send to Printer"
+msgstr "Отправить на принтер"
+
+msgid "Slice %s / %.1fg"
+msgstr "Слайс %s / %.1fg"
+
+msgid "Slice not used"
+msgstr "Слайс не используется"
+
+msgid "Slice type unreadable"
+msgstr "Тип слайса не прочитан"
+
+msgid "Slice —"
+msgstr "Слайс —"
+
+msgid "Sliced"
+msgstr "Нарезано"
+
+msgid "Start plate %d"
+msgstr "Стартовая пластина %d"
+
+msgid "Start plate 1"
+msgstr "Стартовая пластина 1"
+
+msgid "Swap"
+msgstr "Поменять"
+
+msgid "Swap left/right nozzle mapping before start"
+msgstr "Поменять привязку сопел до старта"
+
+msgid "Swap only changes the mapping; it cannot fix type/missing/diameter issues."
+msgstr "Замена меняет только привязку; тип/наличие/диаметр не исправляются."
+
+msgid "Swapped, applied before start"
+msgstr "Заменено, применится до старта"
+
+msgid "The 3mf printer model does not match the device."
+msgstr "The 3mf printer model does not match the device."
+
+msgid "The device is in E-stop. Release it first."
+msgstr "The device is in E-stop. Release it first."
+
+msgid "The device is leveling. Wait for it to finish."
+msgstr "The device is leveling. Wait for it to finish."
+
+msgid "The device is not homed; it will home and start automatically. Try again later."
+msgstr "The device is not homed; it will home and start automatically. Try again later."
+
+msgid "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+msgstr "The screen cannot parse this 3mf. Check the version or use fallback gcode."
+
+msgid "The screen does not support 3mf/per-plate start. Update it before sending."
+msgstr "The screen does not support 3mf/per-plate start. Update it before sending."
+
+msgid "The screen does not support 3mf/per-plate start. Update it."
+msgstr "The screen does not support 3mf/per-plate start. Update it."
+
+msgid "The screen does not support pre-print leveling."
+msgstr "The screen does not support pre-print leveling."
+
+msgid "The screen returned a server error."
+msgstr "The screen returned a server error."
+
+msgid "The selected plate is missing or not printable."
+msgstr "The selected plate is missing or not printable."
+
+msgid "This job"
+msgstr "Это задание"
+
+msgid "Type mismatch"
+msgstr "Несовпадение типа"
+
+msgid "UNKNOWN"
+msgstr "UNKNOWN"
+
+msgid "Undo swap"
+msgstr "Отменить замену"
+
+msgid "Unread"
+msgstr "Не прочитано"
+
+msgid "Upload is still running. Close and cancel?"
+msgstr "Upload is still running. Close and cancel?"
+
+msgid "Upload only"
+msgstr "Только загрузка"
+
+msgid "Uploaded: %s (not started)"
+msgstr "Uploaded: %s (not started)"
+
+msgid "Uploading… %d%%"
+msgstr "Uploading… %d%%"
+
+msgid "—"
+msgstr "—"
+
+msgid "Leveling…"
+msgstr "Калибровка…"
+
+msgid "Calibrating…"
+msgstr "Калибровка…"
+
 #~ msgid ""
 #~ "Improve shell precision by adjusting outer wall spacing. This also "
 #~ "improves layer consistency."

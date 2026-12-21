@@ -112,6 +112,11 @@ std::vector<int> compute_color_match(
     // For each design filament:
     //   (1) Try to match same-type machine filaments by closest color, then
     //   (2) Fall back to all non-NONE machine filaments by closest color.
+    //
+    // A machine slot feeds at most one design filament: without this, two design filaments of the
+    // same type both pick the single same-type slot, that slot is applied twice, and the slots the
+    // device actually has (a different material) never get mapped.
+    std::vector<bool> machineUsed(machineCount, false);
     for (size_t i = 0; i < designCount; ++i) {
         float designL, designA, designB;
         wxColour dc = GUI::getMainColor(design_data[i].m_color);
@@ -125,7 +130,7 @@ std::vector<int> compute_color_match(
 
         // Pass 1: same filament type
         for (size_t j = 0; j < machineCount; ++j) {
-            if (is_none_filament(machine_data[j]))
+            if (machineUsed[j] || is_none_filament(machine_data[j]))
                 continue;
             if (machine_data[j].m_type != designType)
                 continue;
@@ -140,7 +145,7 @@ std::vector<int> compute_color_match(
         // Pass 2 (fallback): any non-NONE machine filament
         if (bestIdx < 0) {
             for (size_t j = 0; j < machineCount; ++j) {
-                if (is_none_filament(machine_data[j]))
+                if (machineUsed[j] || is_none_filament(machine_data[j]))
                     continue;
                 float dist = DeltaE00(designL, designA, designB,
                                       machineLab[j].L, machineLab[j].a, machineLab[j].b);
@@ -151,6 +156,8 @@ std::vector<int> compute_color_match(
             }
         }
 
+        if (bestIdx >= 0)
+            machineUsed[bestIdx] = true;
         result[i] = bestIdx;
     }
 

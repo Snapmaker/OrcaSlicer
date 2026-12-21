@@ -69,6 +69,11 @@
 // Orca extension
 #define ORCA_JSON_KEY_RENAMED_FROM              "renamed_from"
 
+// Filament id used when a printer-reported filament type maps to no known generic preset.
+// Ported from upstream OrcaSlicer; callers compare against this sentinel before
+// handing the id to PresetBundle::set_filament_preset().
+#define UNKNOWN_FILAMENT_ID         "__unknown__"
+
 
 namespace Slic3r {
 
@@ -627,6 +632,14 @@ public:
         return const_cast<PresetCollection*>(this)->find_preset2(name, auto_match);
     }
     size_t first_visible_idx() const;
+    // Index of the first visible/system base preset whose filament_type matches.
+    // Exact match first, then the base type before the first space (e.g. "PLA HIGH SPEED"
+    // -> "PLA"), then any visible preset. Ported from upstream OrcaSlicer.
+    size_t first_visible_idx_by_type(const std::string& filament_type) const;
+    // filament_id of the preset selected by first_visible_idx_by_type(). Ported from
+    // upstream OrcaSlicer; used by the Snapmaker/Moonraker filament sync to resolve a
+    // generic preset for a filament type reported by the printer.
+    std::string filament_id_by_type(const std::string& filament_type) const;
     // Return index of the first compatible preset. Certainly at least the '- default -' preset shall be compatible.
     // If one of the prefered_alternates is compatible, select it.
     template<typename PreferedCondition> size_t first_compatible_idx(PreferedCondition prefered_condition) const

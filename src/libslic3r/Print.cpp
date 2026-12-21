@@ -119,7 +119,10 @@ static bool layer_has_local_z_extrusions(const Layer& layer, const LocalZClipper
             continue;
         for (const ExtrusionEntity *entity : layer_region->fills.entities) {
             const auto *extrusions = dynamic_cast<const ExtrusionEntityCollection*>(entity);
-            if (extrusions == nullptr)
+            if (extrusions == nullptr || extrusions->entities.empty())
+                continue;
+            // Match G-code emission: a dedicated fill stays on the nominal layer.
+            if (!local_z_infill_follows_wall(layer_region->region(), extrusions->entities.front()->role()))
                 continue;
             if (extrusion_collection_has_local_z_segment(*extrusions, pass_masks))
                 return true;

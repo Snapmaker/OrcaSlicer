@@ -1,7 +1,10 @@
 #include "MinimumSpanningTree.hpp"
 
-#include <iterator>
 #include <algorithm>
+#include <cstddef>
+#include <iterator>
+#include <utility>
+#include <vector>
 #include "libslic3r.h"
 
 namespace Slic3r
@@ -19,85 +22,57 @@ inline double vsize2_with_unscale(const Point pt)
     return dot_with_unscale(pt, pt);
 }
 
-MinimumSpanningTree::MinimumSpanningTree(std::vector<Point> vertices) : adjacency_graph(prim(vertices))
-{
-    //Just copy over the fields.
-}
+MinimumSpanningTree::MinimumSpanningTree(std::vector<Point> vertices) : adjacency_graph(prim(std::move(vertices))) {}
 
 auto MinimumSpanningTree::prim(std::vector<Point> vertices) const -> AdjacencyGraph_t
 {
     AdjacencyGraph_t result;
     if (vertices.empty())
-    {
-        return result; //No vertices, so we can't create edges either.
-    }
-    // If there's only one vertex, we can't go creating any edges so just add the point to the adjacency list with no
-    // edges
-    if (vertices.size() == 1)
-    {
-        // unordered_map::operator[]() will construct an empty vector in place for us when we try and access an element
-        // that doesnt exist
-        result[*vertices.begin()];
+        return result;
+    if (vertices.size() == 1) {
+        result[vertices.front()];
         return result;
     }
     result.reserve(vertices.size());
-    std::vector<Point> vertices_list(vertices.begin(), vertices.end());
 
-    std::unordered_map<const Point*, coordf_t> smallest_distance;    //The shortest distance to the current tree.
-    std::unordered_map<const Point*, const Point*> smallest_distance_to; //Which point the shortest distance goes towards.
-    smallest_distance.reserve(vertices_list.size());
-    smallest_distance_to.reserve(vertices_list.size());
-    for (size_t vertex_index = 1; vertex_index < vertices_list.size(); vertex_index++)
-    {
-        const auto& vert = vertices_list[vertex_index];
-        smallest_distance[&vert] = vsize2_with_unscale(vert - vertices_list[0]);
-        smallest_distance_to[&vert] = &vertices_list[0];
+    // OrcaSlicer #17251: keep distances and parents indexed by the original vertex.
+    // Only the active candidate indices move as the tree grows from vertex zero.
+    std::vector<coordf_t> distance_sq(vertices.size());
+    std::vector<size_t>   parent(vertices.size(), 0);
+    std::vector<size_t>   candidates;
+    candidates.reserve(vertices.size() - 1);
+    for (size_t i = 1; i < vertices.size(); ++i) {
+        distance_sq[i] = vsize2_with_unscale(vertices[i] - vertices.front());
+        candidates.push_back(i);
     }
 
-    while (result.size() < vertices_list.size()) //All of the vertices need to be in the tree at the end.
-    {
-        //Choose the closest vertex to connect to that is not yet in the tree.
-        //This search is O(V) right now, which can be made down to O(log(V)). This reduces the overall time complexity from O(V*V) to O(V*log(E)).
-        //However that requires an implementation of a heap that supports the decreaseKey operation, which is not in the std library.
-        //TODO: Implement this?
-        // Equal distances must not let pointer hash order change which support branches merge.
-        using MapValue = std::pair<const Point*, coordf_t>;
-        const auto closest = std::min_element(smallest_distance.begin(), smallest_distance.end(),
-                                              [](const MapValue& a, const MapValue& b) {
-                                                  if (a.second != b.second)
-                                                      return a.second < b.second;
-                                                  return *a.first < *b.first;
-                                              });
-
-        //Add this point to the graph and remove it from the candidates.
-        const Point* closest_point = closest->first;
-        const Point other_end = *smallest_distance_to[closest_point];
-        if (result.find(*closest_point) == result.end())
-        {
-            result[*closest_point] = std::vector<Edge>();
+    while (!candidates.empty()) {
+        // Equal distances must be resolved by coordinates, independent of the swap below.
+        size_t best = 0;
+        for (size_t i = 1; i < candidates.size(); ++i) {
+            const size_t a = candidates[i];
+            const size_t b = candidates[best];
+            if (distance_sq[a] != distance_sq[b] ? distance_sq[a] < distance_sq[b] : vertices[a] < vertices[b])
+                best = i;
         }
-        result[*closest_point].push_back({*closest_point, other_end});
-        if (result.find(other_end) == result.end())
-        {
-            result[other_end] = std::vector<Edge>();
-        }
-        result[other_end].push_back({other_end, *closest_point});
-        smallest_distance.erase(closest_point); //Remove it so we don't check for these points again.
-        smallest_distance_to.erase(closest_point);
+        const size_t closest = candidates[best];
+        candidates[best]     = candidates.back();
+        candidates.pop_back();
 
-        //Update the distances of all points that are not in the graph.
-        for (std::pair<const Point*, coordf_t> point_and_distance : smallest_distance)
-        {
-            const coordf_t new_distance = vsize2_with_unscale(*closest_point - *point_and_distance.first);
-            const coordf_t old_distance = point_and_distance.second;
-            if (new_distance < old_distance) //New point is closer.
-            {
-                smallest_distance[point_and_distance.first] = new_distance;
-                smallest_distance_to[point_and_distance.first] = closest_point;
+        const Point& point = vertices[closest];
+        const Point& other = vertices[parent[closest]];
+        result[point].push_back({point, other});
+        result[other].push_back({other, point});
+
+        // Retain the first parent on an equal distance to preserve branch and neighbour order.
+        for (const size_t i : candidates) {
+            const coordf_t d = vsize2_with_unscale(point - vertices[i]);
+            if (d < distance_sq[i]) {
+                distance_sq[i] = d;
+                parent[i]      = closest;
             }
         }
     }
-
     return result;
 }
 

@@ -13,6 +13,7 @@ struct PaintedLine
     int    color;
 };
 
+// The inclusive range [start_idx, end_idx] contains spans sorted by start position on one directed contour edge.
 std::vector<PaintedLine> filter_painted_lines(const Line&                     line_to_process,
                                               size_t                          start_idx,
                                               size_t                          end_idx,

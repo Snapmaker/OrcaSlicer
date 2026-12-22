@@ -7,7 +7,6 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/Layer.hpp"
-#include "libslic3r/Slicing/PaintedProjection.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing/PaintedOutlineContacts.hpp"
@@ -372,20 +371,47 @@ TEST_CASE("Paint segmentation preserves dense colors on a square", "[PaintSegmen
     }
 }
 
-TEST_CASE("Overlapping paint spans never double back after clipping", "[PaintSegmentation][PaintProjection]")
+TEST_CASE("Dense paint transitions on a square retain every side", "[PaintSegmentation][Voronoi]")
 {
-    const Line edge({0, 0}, {2000000, 0});
-    // The second span is trimmed to [900000, 910000]. The next two start before the trimmed start.
-    const std::vector<PaintedLine> spans{
-        {0, 0, Line({0, 0}, {900000, 0}), 1},
-        {0, 0, Line({100000, 0}, {910000, 0}), 2},
-        {0, 0, Line({200000, 0}, {600000, 0}), 3},
-        {0, 0, Line({300000, 0}, {2000000, 0}), 4},
+    // Captured 50 mm square. Each row follows one side, starting at the upper right.
+    constexpr coord_t half          = 25000000;
+    constexpr coord_t starts[4][25] = {
+        {25000000,  22998047,  20996094,  18994141,  16992188,  14990234,  12988281, 10986328, 8984375,
+         6982422,   4980469,   2978516,   1025391,   -1025390,  -2978515,  -4980469, -6982422, -8984375,
+         -10986328, -12988281, -14990234, -16992188, -18994141, -20996094, -22998047},
+        {25000000,  22998047,  20996094,  18994141,  16992188,  14990234,  12988281, 10986328, 8984375,
+         6982422,   4980469,   2978516,   1025391,   -1025390,  -2978515,  -4980469, -6982422, -8984375,
+         -10986328, -12988281, -14990234, -16992188, -18994141, -20996094, -22998047},
+        {-25000000, -22998926, -20996094, -18995314, -16992188, -14991406, -12988281, -10987500, -8984375,
+         -6983594,  -4980469,  -2979688,  -1000977,  1006252,   2952343,   4980469,   6956248,   8984375,
+         10960155,  12988281,  14964062,  16992188,  18967968,  20996094,  22971874},
+        {-25000000, -22971874, -20996094, -19013279, -16992188, -15009373, -12988281, -11005466, -8984375,
+         -7001560,  -4980469,  -2997654,  -1051563,  1006252,   2952343,   4980469,   6956248,   8984375,
+         10960155,  12988281,  14964062,  16992188,  18967968,  20996094,  22971874},
     };
-    const auto result = filter_painted_lines(edge, 0, spans.size() - 1, spans);
-    REQUIRE(result.size() == 3);
-    CHECK(result[1].projected_line.a == Point(900000, 0));
-    CHECK(result[1].projected_line.b == Point(910000, 0));
-    CHECK(result[2].projected_line.a == result[1].projected_line.b);
-    CHECK(result[2].color == 4);
+    Points points;
+    for (int side = 0; side < 4; ++side)
+        for (coord_t pos : starts[side])
+            points.emplace_back(side % 2 ? (side == 1 ? -half : half) : pos, side % 2 ? pos : (side == 0 ? half : -half));
+
+    ColoredLines ring;
+    for (size_t i = 0; i < points.size(); ++i)
+        ring.push_back({Line(points[i], points[(i + 1) % points.size()]), int(i % 3), 0, int(i)});
+    const auto regions = segment_painted_contours({ring}, 3);
+    REQUIRE(regions.size() == 3);
+    ExPolygons combined;
+    for (const auto& region : regions) {
+        CHECK(intersection_ex(combined, region).empty());
+        append(combined, region);
+    }
+    const ExPolygons expected{ExPolygon(Polygon(points))};
+    CHECK(diff_ex(expected, combined).empty());
+    CHECK(diff_ex(combined, expected).empty());
+    for (const auto& span : ring) {
+        Point probe = span.line.midpoint();
+        probe.x() -= probe.x() == half ? 1000 : probe.x() == -half ? -1000 : 0;
+        probe.y() -= probe.y() == half ? 1000 : probe.y() == -half ? -1000 : 0;
+        const auto& region = regions[span.color];
+        CHECK(std::any_of(region.begin(), region.end(), [&](const ExPolygon& p) { return p.contains(probe); }));
+    }
 }

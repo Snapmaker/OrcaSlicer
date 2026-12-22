@@ -623,6 +623,7 @@ std::vector<PaintedLine> filter_painted_lines(const Line&                     li
                                               const std::vector<PaintedLine>& painted_lines)
 {
     const int                filter_eps_value = scale_(0.1f);
+    const Vec2d              direction        = line_to_process.vector().cast<double>();
     std::vector<PaintedLine> filtered_lines;
     filtered_lines.emplace_back(painted_lines[start_idx]);
     for (size_t line_idx = start_idx + 1; line_idx <= end_idx; ++line_idx) {
@@ -636,8 +637,7 @@ std::vector<PaintedLine> filter_painted_lines(const Line&                     li
         // Starts are sorted before clipping. After an overlap the retained tail may start
         // beyond the next input span. An unsigned distance would turn that overlap into
         // an unpainted gap running backwards along the contour.
-        const Vec2d direction = line_to_process.vector().cast<double>();
-        const auto  along     = [&](const Point& p) { return (p - prev.projected_line.b).cast<double>().dot(direction); };
+        const auto along = [&](const Point& p) { return (p - prev.projected_line.b).cast<double>().dot(direction); };
         if (along(curr.projected_line.b) <= 0)
             continue;
 
@@ -646,10 +646,8 @@ std::vector<PaintedLine> filter_painted_lines(const Line&                     li
             (overlap || (curr.projected_line.a - prev.projected_line.b).cast<double>().squaredNorm() <= sqr(double(filter_eps_value)))) {
             prev.projected_line.b = curr.projected_line.b;
         } else {
-            PaintedLine next = curr;
-            if (overlap)
-                next.projected_line.a = prev.projected_line.b;
-            filtered_lines.emplace_back(next);
+            const Point& start = overlap ? prev.projected_line.b : curr.projected_line.a;
+            filtered_lines.push_back({curr.contour_idx, curr.line_idx, Line{start, curr.projected_line.b}, curr.color});
         }
     }
 

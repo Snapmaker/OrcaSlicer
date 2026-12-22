@@ -178,6 +178,7 @@
 
 #include "GUI_ObjectTable.hpp"
 #include "libslic3r/Thread.hpp"
+#include "libslic3r/GCode/PostProcessor.hpp"
 
 #ifdef __APPLE__
 #include "Gizmos/GLGizmosManager.hpp"
@@ -21818,6 +21819,47 @@ void Plater::reslice_SLA_until_step(SLAPrintObjectStep step, const ModelObject &
     // and let the background processing start.
     this->p->restart_background_process(state | priv::UPDATE_BACKGROUND_PROCESS_FORCE_RESTART);
 }
+
+// Run the post-processing scripts on a copy of the sliced G-code before it is handed to the pre-print dialog.
+// Returns the path of the processed copy, or gcode_path when there are no scripts to run. Throws if a script fails.
+// The scripts may change upload_name, the same as for a print host upload.
+static std::string post_process_for_preprint(wxWindow *parent, const Print *print, const std::string &gcode_path, std::string &upload_name)
+{
+    // Bambu Lab printers have already run the scripts in place after slicing.
+    if (print == nullptr || print->is_BBL_printer())
+        return gcode_path;
+
+    const DynamicPrintConfig config  = print->full_print_config();
+    const auto              *scripts = config.option<ConfigOptionStrings>("post_process");
+    if (scripts == nullptr || std::all_of(scripts->values.begin(), scripts->values.end(),
+                                          [](const std::string &script) { return boost::trim_copy(script).empty(); }))
+        return gcode_path;
+
+    // The G-code viewer keeps the sliced file memory mapped, so work on a copy. Every upload gets its own folder, because
+    // get_or_create_zip_json() reuses a ZIP of the same name next to the G-code. The dialog may still be reading the copy
+    // after it closes, so leave it to be removed with the rest of the project's temporary files.
+    const fs::path source(gcode_path);
+    const fs::path folder = source.parent_path() / fs::unique_path("upload-%%%%-%%%%-%%%%");
+    fs::create_directories(folder);
+    std::string output_path = (folder / source.filename()).string();
+
+    // Scripts can take a while, so run them on a worker thread and keep the window responsive.
+    std::future<void> job = std::async(std::launch::async, [&config, &gcode_path, &output_path, &upload_name]() {
+        std::string error_message;
+        if (copy_file(gcode_path, output_path, error_message) != SUCCESS)
+            throw Slic3r::RuntimeError(_u8L("Copying of the temporary G-code to the output G-code failed"));
+        run_post_process_scripts(output_path, false, "Moonraker", upload_name, config);
+    });
+    {
+        ProgressDialog progress(_L("Running post-processing scripts"), _L("Running post-processing scripts"), 100, parent,
+                                wxPD_APP_MODAL | wxPD_AUTO_HIDE);
+        while (job.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+            progress.Pulse();
+    }
+    job.get();
+    return output_path;
+}
+
 void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool use_3mf)
 {
     // if physical_printer is selected, send gcode for this printer
@@ -21933,6 +21975,16 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool us
         upload_job.upload_data.group       = dlg.group();
         upload_job.upload_data.storage     = dlg.storage();
 
+        // This dialog sends the file itself, bypassing BackgroundSlicingProcess::prepare_upload(), which runs the scripts for other hosts.
+        try {
+            std::string upload_name = upload_job.upload_data.upload_path.string();
+            upload_job.upload_data.source_path = post_process_for_preprint(this, get_partplate_list().get_curr_plate()->fff_print(),
+                                                                           file_path, upload_name);
+            upload_job.upload_data.upload_path = upload_name;
+        } catch (const std::exception& ex) {
+            show_error(this, ex.what(), false);
+            return;
+        }
 
         WebPreprintDialog* dialog = new WebPreprintDialog();
         dialog->set_swtich_to_device(dlg.switch_to_device_tab());

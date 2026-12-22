@@ -26,6 +26,7 @@
 #include <tbb/concurrent_vector.h>
 #include <tbb/parallel_for.h>
 #include <algorithm>
+#include <unordered_set>
 
 #include <boost/log/trivial.hpp>
 
@@ -87,10 +88,6 @@ enum TreeSupportStage {
     STAGE_DRAW_CIRCLES,
     STAGE_GENERATE_TOOLPATHS,
     STAGE_MinimumSpanningTree,
-    STAGE_GET_AVOIDANCE,
-    STAGE_projection_onto_ex,
-    STAGE_get_collision,
-    STAGE_intersection_ln,
     STAGE_total,
     NUM_STAGES
 };
@@ -148,18 +145,15 @@ public:
             << "; STAGE_DROP_DOWN_NODES: " << stage_durations[STAGE_DROP_DOWN_NODES]
             << "; STAGE_DRAW_CIRCLES: " << stage_durations[STAGE_DRAW_CIRCLES]
             << "; STAGE_GENERATE_TOOLPATHS: " << stage_durations[STAGE_GENERATE_TOOLPATHS]
-            << "; STAGE_MinimumSpanningTree: " << stage_durations[STAGE_MinimumSpanningTree]
-            << "; STAGE_GET_AVOIDANCE: " << stage_durations[STAGE_GET_AVOIDANCE]
-            << "; STAGE_projection_onto_ex: " << stage_durations[STAGE_projection_onto_ex]
-            << "; STAGE_get_collision: " << stage_durations[STAGE_get_collision]
-            << "; STAGE_intersection_ln: " << stage_durations[STAGE_intersection_ln];
+            << "; STAGE_MinimumSpanningTree: " << stage_durations[STAGE_MinimumSpanningTree];
 
         return ss.str();
     }
 private:
     boost::posix_time::ptime m_stage_start_times[NUM_STAGES];
 };
-TreeSupportProfiler profiler;
+// Keep timings on the calling thread. Collision and avoidance queries run concurrently.
+static thread_local TreeSupportProfiler profiler;
 
 Lines spanning_tree_to_lines(const std::vector<MinimumSpanningTree>& spanning_trees)
 {
@@ -3193,12 +3187,10 @@ void TreeSupport::drop_nodes()
                     return true;
             }
             else {
-                profiler.tic();
                 Line ln(b, a);
                 Lines pls_intersect = intersection_ln(ln, layer_contours);
                 mst_line_x_layer_contour_cache.insert({ {a, b}, !pls_intersect.empty() });
                 mst_line_x_layer_contour_cache.insert({ ln, !pls_intersect.empty() });
-                profiler.stage_add(STAGE_intersection_ln);
                 if (!pls_intersect.empty())
                     return true;
             }
@@ -3308,8 +3300,7 @@ void TreeSupport::drop_nodes()
         {
             auto& nodes_this_part = nodes_per_part[group_index];
             const MinimumSpanningTree& mst = spanning_trees[group_index];
-            // Both passes read and invalidate adjacent nodes. Keep traversal and next-layer insertion in order.
-            //In the first pass, merge all nodes that are close together.
+            // Merging changes adjacent nodes, so keep the first pass in traversal order.
             std::vector<std::pair<const Point, SupportNode*>> nodes_vec(nodes_this_part.begin(), nodes_this_part.end());
             std::for_each(nodes_vec.begin(), nodes_vec.end(), [&](const std::pair<const Point, SupportNode*>& entry) {
                 SupportNode* p_node = entry.second;
@@ -3403,36 +3394,38 @@ void TreeSupport::drop_nodes()
             }
             );
 
-            //In the second pass, move all middle nodes.
-            std::for_each(nodes_vec.begin(), nodes_vec.end(), [&](const std::pair<const Point, SupportNode*>& entry) {
+            // As in OrcaSlicer #15565, compute moves against the post-merge snapshot. Creating a child
+            // also writes to its parent's merged neighbours, so commit all graph changes in node order.
+            enum class DropAction { Skip, Invalidate, Land, Unsupported, Fade, Polygon, Move };
+            struct DropResult
+            {
+                DropAction action = DropAction::Skip;
+                Point      position;
+                bool       to_buildplate = false;
+                coordf_t   dist_to_outer = 0;
+                ExPolygons overhangs;
+            };
+            std::vector<DropResult> results(nodes_vec.size());
+            const auto&             neighbours_by_point = nodes_this_part;
 
-                SupportNode* p_node = entry.second;
-                const SupportNode& node = *p_node;
-                if (!p_node->valid)
-                {
-                    return; 
-                }
+            auto compute_drop = [&](size_t i) {
+                const SupportNode* p_node = nodes_vec[i].second;
+                const SupportNode& node   = *p_node;
+                DropResult&        result = results[i];
+                if (!node.valid)
+                    return;
                 if (node.fading) {
-                    // Shrink radius by max_move_distance each lower layer until it vanishes,
-                    // instead of growing a full redundant trunk next to an ePolygon column.
-                    coordf_t next_radius = node.radius - max_move_distance;
-                    if (next_radius < EPSILON)
-                        return; // shrunk to nothing -> no child, branch ends here
-                    SupportNode *next_node = m_ts_data->create_node(node.position, p_node->distance_to_top + 1,
-                        obj_layer_nr_next, p_node->support_roof_layers_below - 1, node.to_buildplate, p_node, print_z_next, height_next);
-                    next_node->max_move_dist = 0;
-                    next_node->radius        = next_radius;
-                    next_node->fading        = true; // propagate fading downward
-                    contact_nodes[layer_nr_next].emplace_back(next_node);
+                    // Taper a branch absorbed by a polygon instead of growing a second trunk.
+                    if (node.radius - max_move_distance >= EPSILON)
+                        result.action = DropAction::Fade;
                     return;
                 }
                 if (node.type == ePolygon) {
                     // polygon node do not merge or move
                     if (node.overhang.contour.points.empty()) {
-                        p_node->valid = false;
+                        result.action = DropAction::Invalidate;
                         return;
                     }
-                    const bool to_buildplate = true;
                     ExPolygons  overhangs_next{node.overhang};
                     auto        poly_radius   = node.overhang.contour.bounding_box().radius();
                     bool        offseted      = false;
@@ -3452,7 +3445,6 @@ void TreeSupport::drop_nodes()
                     // Smooth the transition at the first contact layer.
                     if (node.distance_to_top == 0) {
                         overhangs_next      = offset2_ex(overhangs_next, scale_(max_move_distance), -scale_(max_move_distance));
-                        p_node->origin_area = node.overhang.area();
                     }
 
                     // Expand when entering the first transition layer (srlb == 1).
@@ -3460,17 +3452,8 @@ void TreeSupport::drop_nodes()
                         node.distance_to_top >= (int)m_support_params.num_top_interface_layers)
                         overhangs_next = safe_offset_inc(overhangs_next, scale_(max_move_distance), get_collision(0, obj_layer_nr_next), scale_(MIN_BRANCH_RADIUS * 1.75), 0, 1);
 
-                    for (auto &overhang : overhangs_next) {
-                        if (overhang.contour.points.empty()) continue;
-                        Point        next_pt     = overhang.contour.centroid();
-                        SupportNode *next_node   = m_ts_data->create_node(next_pt, p_node->distance_to_top + 1, obj_layer_nr_next, p_node->support_roof_layers_below - 1,
-                                                                          to_buildplate, p_node, print_z_next, height_next);
-                        next_node->max_move_dist = 0;
-                        next_node->target_radius = p_node->target_radius;
-                        next_node->overhang      = std::move(overhang);
-                        next_node->origin_area   = node.origin_area;
-                        contact_nodes[layer_nr_next].emplace_back(next_node);
-                    }
+                    result.action    = DropAction::Polygon;
+                    result.overhangs = std::move(overhangs_next);
                     return;
                 }
 
@@ -3482,35 +3465,17 @@ void TreeSupport::drop_nodes()
                     double dist2_to_outside = vsize2_with_unscale(node.position - to_outside);
                     if (dist2_to_outside >= branch_radius_node * branch_radius_node) //Too far inside.
                     {
-                        if (support_on_buildplate_only)
-                        {
-                            unsupported_branch_leaves.push_front({ layer_nr, p_node });
-                        }
-                        else {
-                            p_node->valid = false;
-                        }
+                        result.action = support_on_buildplate_only ? DropAction::Unsupported : DropAction::Invalidate;
                         return;
                     }
-                    // if the link between parent and current is cut by contours, mark current as bottom contact node
-                    if (p_node->parent && intersection_ln({p_node->position, p_node->parent->position}, layer_contours).empty()==false)
-                    {
-                        // Resting on the model is only legitimate when the
-                        // branch is allowed to. Under build-plate-only the branch has not
-                        // reached the plate, its line must be pruned or it draws as a floating
-                        // fragment (single disc, chain end, observed at the antenna tip).
-                        if (support_on_buildplate_only) {
-                            unsupported_branch_leaves.push_front({ layer_nr, p_node });
-                        } else {
-                            p_node->valid = false;
-                            p_node->landed = true; // still drawn: the branch rests on the model here
-                        }
+                    // A branch cut by the model may land here only when model contacts are allowed.
+                    if (node.parent && !intersection_ln({node.position, node.parent->position}, layer_contours).empty()) {
+                        result.action = support_on_buildplate_only ? DropAction::Unsupported : DropAction::Land;
                         return;
                     }
                 }
                 Point next_layer_vertex = node.position;
                 Point move_to_neighbor_center;
-                std::vector<Point>       moves;
-                std::vector<float>       weights;
                 const std::vector<Point>& neighbours = mst.adjacent_nodes(node.position);
                 // 1. do not merge neighbors under 5mm
                 // 2. Only merge node with single neighbor in distance between [max_move_distance, 10mm/layer_height]
@@ -3522,7 +3487,7 @@ void TreeSupport::drop_nodes()
                     Point sum_direction(0, 0);
                     for (const Point &neighbour : neighbours) {
                         // do not move to the neighbor to be deleted
-                        SupportNode *neighbour_node = nodes_this_part[neighbour];
+                        const SupportNode* neighbour_node = neighbours_by_point.at(neighbour);
                         if (!neighbour_node->valid) continue;
 
                         Point direction = neighbour - node.position;
@@ -3553,12 +3518,6 @@ void TreeSupport::drop_nodes()
                     }
                 }
 
-#ifdef SUPPORT_TREE_DEBUG_TO_SVG
-                if (node.position(1) > max_y) {
-                    max_y              = node.position(1);
-                    branch_radius_temp = get_radius(p_node);
-                }
-#endif
                 coordf_t next_radius = calc_radius(node.dist_mm_to_top + height_next);
                 auto avoidance_next = get_avoidance(next_radius, obj_layer_nr_next);
 
@@ -3643,22 +3602,86 @@ void TreeSupport::drop_nodes()
                 // the collision halo, not the raw outline. A plain branch whose centre sits
                 // inside the XY clearance keeps surviving pruning under build-plate-only while
                 // its disc clips to nothing on adjacent layers, printing as floating fragments.
-                const bool   to_buildplate  = !is_inside_ex(next_collision, next_layer_vertex);
-                SupportNode *     next_node     = m_ts_data->create_node(next_layer_vertex, node.distance_to_top + 1, obj_layer_nr_next, node.support_roof_layers_below - 1, to_buildplate, p_node,
-                    print_z_next, height_next);
-                // don't increase radius if next node will collide partially with the object (STUDIO-7883)
-                to_outside             = projection_onto(next_collision, next_node->position);
-                direction_to_outer     = to_outside - node.position;
-                double dist_to_outer   = unscale_(direction_to_outer.cast<double>().norm());
-                // Near the bed the branch keeps the full radius lineage and grows by half an extrusion
-                // width per layer (bottom expansion), which widens the base instead of dodging outward.
-                next_node->radius      = (bottom_expand_enabled && next_node->print_z < DO_NOT_MOVER_UNDER_MM && node.dist_mm_to_top > DO_NOT_MOVER_UNDER_MM) ?
-                                             node.radius + support_extrusion_width / 2. :
-                                             std::max(node.radius, std::min(next_node->radius, dist_to_outer));
-                get_max_move_dist(next_node);
-                contact_nodes[layer_nr_next].push_back(next_node);
+                result.action        = DropAction::Move;
+                result.position      = next_layer_vertex;
+                result.to_buildplate = !is_inside_ex(next_collision, next_layer_vertex);
+                to_outside           = projection_onto(next_collision, next_layer_vertex);
+                result.dist_to_outer = unscale_((to_outside - node.position).cast<double>().norm());
+            };
+
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, nodes_vec.size()), [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i != range.end(); ++i)
+                    compute_drop(i);
+            });
+
+            // In the serial pass, a later node no longer steers towards a neighbour that has just
+            // landed or been pruned. Recompute only those moves after the earlier invalidation.
+            std::unordered_set<Point, PointHash> recheck;
+            for (size_t i = 0; i < nodes_vec.size(); ++i) {
+                DropResult&  result = results[i];
+                SupportNode* parent = nodes_vec[i].second;
+                if (result.action == DropAction::Move && !recheck.empty() && recheck.count(parent->position))
+                    compute_drop(i);
+
+                auto create_child = [&](const Point& position, bool to_buildplate) {
+                    SupportNode* child = m_ts_data->create_node(position, parent->distance_to_top + 1, obj_layer_nr_next,
+                                                                parent->support_roof_layers_below - 1, to_buildplate, parent, print_z_next,
+                                                                height_next);
+                    contact_nodes[layer_nr_next].push_back(child);
+                    return child;
+                };
+                switch (result.action) {
+                case DropAction::Skip:
+                    break;
+                case DropAction::Land:
+                    parent->landed = true;
+                    [[fallthrough]];
+                case DropAction::Invalidate:
+                    parent->valid = false;
+                    for (const Point& neighbour : mst.adjacent_nodes(parent->position))
+                        recheck.insert(neighbour);
+                    break;
+                case DropAction::Unsupported:
+                    unsupported_branch_leaves.push_front({layer_nr, parent});
+                    break;
+                case DropAction::Fade: {
+                    SupportNode* child   = create_child(parent->position, parent->to_buildplate);
+                    child->max_move_dist = 0;
+                    child->radius        = parent->radius - max_move_distance;
+                    child->fading        = true;
+                    break;
+                }
+                case DropAction::Polygon:
+                    if (parent->distance_to_top == 0)
+                        parent->origin_area = parent->overhang.area();
+                    for (auto& overhang : result.overhangs) {
+                        if (overhang.contour.points.empty())
+                            continue;
+                        SupportNode* child   = create_child(overhang.contour.centroid(), true);
+                        child->max_move_dist = 0;
+                        child->target_radius = parent->target_radius;
+                        child->overhang      = std::move(overhang);
+                        child->origin_area   = parent->origin_area;
+                    }
+                    break;
+                case DropAction::Move: {
+#ifdef SUPPORT_TREE_DEBUG_TO_SVG
+                    if (parent->position(1) > max_y) {
+                        max_y              = parent->position(1);
+                        branch_radius_temp = get_radius(parent);
+                    }
+#endif
+                    SupportNode* child = create_child(result.position, result.to_buildplate);
+                    // Grow the base near the bed. Elsewhere clamp growth to the available clearance (STUDIO-7883).
+                    if (bottom_expand_enabled && child->print_z < DO_NOT_MOVER_UNDER_MM && parent->dist_mm_to_top > DO_NOT_MOVER_UNDER_MM)
+                        child->radius = parent->radius + support_extrusion_width / 2.;
+                    else
+                        child->radius = std::max(parent->radius, std::min(child->radius, result.dist_to_outer));
+                    get_max_move_dist(child);
+                    break;
+                }
+                }
             }
-            );
         }
 
         // Port of Bambu 851e982b: the loop above skips layer 0, so a node that only flips
@@ -4266,25 +4289,18 @@ TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance
 
 const ExPolygons& TreeSupportData::get_collision(coordf_t radius, size_t layer_nr) const
 {
-    profiler.tic();
     radius = ceil_radius(radius);
     RadiusLayerPair key{radius, layer_nr};
     const auto it = m_collision_cache.find(key);
-    const ExPolygons& collision = it != m_collision_cache.end() ? it->second : calculate_collision(key);
-    profiler.stage_add(STAGE_get_collision);
-    return collision;
+    return it != m_collision_cache.end() ? it->second : calculate_collision(key);
 }
 
 const ExPolygons& TreeSupportData::get_avoidance(coordf_t radius, size_t layer_nr, int recursions) const
 {
-    profiler.tic();
     radius = ceil_radius(radius);
     RadiusLayerPair key{radius, layer_nr, recursions };
     const auto it = m_avoidance_cache.find(key);
-    const ExPolygons& avoidance = it != m_avoidance_cache.end() ? it->second : calculate_avoidance(key);
-
-    profiler.stage_add(STAGE_GET_AVOIDANCE);
-    return avoidance;
+    return it != m_avoidance_cache.end() ? it->second : calculate_avoidance(key);
 }
 
 Polygons TreeSupportData::get_contours(size_t layer_nr) const

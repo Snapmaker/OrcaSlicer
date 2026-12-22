@@ -25,6 +25,7 @@ add_executable(${_TEST_NAME}_tests
 	test_support_flat_interface_speed_split.cpp
 	test_tree_support_bridge.cpp
 	test_tree_support_interface.cpp
+	test_tree_support_parallel.cpp
 	test_bed_temperature.cpp
 	test_trianglemesh.cpp
 	test_pressure_equalizer.cpp

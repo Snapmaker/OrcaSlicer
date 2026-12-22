@@ -3401,10 +3401,10 @@ void TreeSupport::drop_nodes()
 
             // As in OrcaSlicer #15565, compute moves against the post-merge snapshot. Creating a child
             // also writes to its parent's merged neighbours, so commit all graph changes in node order.
-            enum class DropAction { Skip, Invalidate, Land, Unsupported, Fade, Polygon, Move };
+            enum class DropAction { Skip = 0, Invalidate, Land, Unsupported, Fade, Polygon, Move };
             struct DropResult
             {
-                DropAction action = DropAction::Skip;
+                DropAction action{};
                 Point      position;
                 bool       to_buildplate = false;
                 coordf_t   dist_to_outer = 0;

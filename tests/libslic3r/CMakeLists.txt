@@ -37,6 +37,7 @@ add_executable(${_TEST_NAME}_tests
 	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_minimum_spanning_tree.cpp
 	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp

@@ -5,8 +5,21 @@
 
 namespace Slic3r {
 
-bool painted_projection_uses_x_scan(const ExPolygons &merged);
-ExPolygons open_painted_projection(const Polygons &projection, float radius);
+struct PaintedLine
+{
+    size_t contour_idx;
+    size_t line_idx;
+    Line   projected_line;
+    int    color;
+};
+
+std::vector<PaintedLine> filter_painted_lines(const Line&                     line_to_process,
+                                              size_t                          start_idx,
+                                              size_t                          end_idx,
+                                              const std::vector<PaintedLine>& painted_lines);
+
+bool       painted_projection_uses_x_scan(const ExPolygons& merged);
+ExPolygons open_painted_projection(const Polygons& projection, float radius);
 
 } // namespace Slic3r
 

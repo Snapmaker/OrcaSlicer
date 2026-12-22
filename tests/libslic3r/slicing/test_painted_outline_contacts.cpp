@@ -7,6 +7,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Slicing/PaintedProjection.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing/PaintedOutlineContacts.hpp"
@@ -327,4 +328,22 @@ TEST_CASE("Holes crossing by a fraction of a nanometre keep the painted colors a
     CHECK(area(regions[1]) > 0.33 * total);
     CHECK(area(regions[2]) > 0.33 * total);
     CHECK_THAT(area(regions[1]), WithinAbs(area(regions[2]), 0.02 * total));
+}
+
+TEST_CASE("Overlapping paint spans never double back after clipping", "[PaintSegmentation][PaintProjection]")
+{
+    const Line edge({0, 0}, {2000000, 0});
+    // The second span is trimmed to [900000, 910000]. The next two start before the trimmed start.
+    const std::vector<PaintedLine> spans{
+        {0, 0, Line({0, 0}, {900000, 0}), 1},
+        {0, 0, Line({100000, 0}, {910000, 0}), 2},
+        {0, 0, Line({200000, 0}, {600000, 0}), 3},
+        {0, 0, Line({300000, 0}, {2000000, 0}), 4},
+    };
+    const auto result = filter_painted_lines(edge, 0, spans.size() - 1, spans);
+    REQUIRE(result.size() == 3);
+    CHECK(result[1].projected_line.a == Point(900000, 0));
+    CHECK(result[1].projected_line.b == Point(910000, 0));
+    CHECK(result[2].projected_line.a == result[1].projected_line.b);
+    CHECK(result[2].color == 4);
 }

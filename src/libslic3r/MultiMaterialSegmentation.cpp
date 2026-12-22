@@ -485,14 +485,6 @@ static bool project_line_on_line(const Line &projection_l, const Line &projected
     return true;
 }
 
-struct PaintedLine
-{
-    size_t contour_idx;
-    size_t line_idx;
-    Line   projected_line;
-    int    color;
-};
-
 struct PaintedLineVisitor
 {
     PaintedLineVisitor(const EdgeGrid::Grid &grid, std::vector<PaintedLine> &painted_lines, std::mutex &painted_lines_mutex, size_t reserve) : grid(grid), painted_lines(painted_lines), painted_lines_mutex(painted_lines_mutex)
@@ -625,41 +617,39 @@ static std::vector<std::pair<size_t, size_t>> get_segments(const ColoredLines &p
     return segments;
 }
 
-static std::vector<PaintedLine> filter_painted_lines(const Line &line_to_process, const size_t start_idx, const size_t end_idx, const std::vector<PaintedLine> &painted_lines)
+std::vector<PaintedLine> filter_painted_lines(const Line&                     line_to_process,
+                                              const size_t                    start_idx,
+                                              const size_t                    end_idx,
+                                              const std::vector<PaintedLine>& painted_lines)
 {
     const int                filter_eps_value = scale_(0.1f);
     std::vector<PaintedLine> filtered_lines;
     filtered_lines.emplace_back(painted_lines[start_idx]);
     for (size_t line_idx = start_idx + 1; line_idx <= end_idx; ++line_idx) {
         // line_to_process is already all colored. Skip another possible duplicate coloring.
-        if(filtered_lines.back().projected_line.b == line_to_process.b)
+        if (filtered_lines.back().projected_line.b == line_to_process.b)
             break;
 
-        PaintedLine &prev = filtered_lines.back();
-        const PaintedLine &curr = painted_lines[line_idx];
+        PaintedLine&       prev = filtered_lines.back();
+        const PaintedLine& curr = painted_lines[line_idx];
 
-        double prev_length        = prev.projected_line.length();
-        double curr_dist_start    = (curr.projected_line.a - prev.projected_line.a).cast<double>().norm();
-        double dist_between_lines = curr_dist_start - prev_length;
+        // Starts are sorted before clipping. After an overlap the retained tail may start
+        // beyond the next input span. An unsigned distance would turn that overlap into
+        // an unpainted gap running backwards along the contour.
+        const Vec2d direction = line_to_process.vector().cast<double>();
+        const auto  along     = [&](const Point& p) { return (p - prev.projected_line.b).cast<double>().dot(direction); };
+        if (along(curr.projected_line.b) <= 0)
+            continue;
 
-        if (dist_between_lines >= 0) {
-            if (prev.color == curr.color) {
-                if (dist_between_lines <= filter_eps_value) {
-                    prev.projected_line.b = curr.projected_line.b;
-                } else {
-                    filtered_lines.emplace_back(curr);
-                }
-            } else {
-                filtered_lines.emplace_back(curr);
-            }
+        const bool overlap = along(curr.projected_line.a) < 0;
+        if (prev.color == curr.color &&
+            (overlap || (curr.projected_line.a - prev.projected_line.b).cast<double>().squaredNorm() <= sqr(double(filter_eps_value)))) {
+            prev.projected_line.b = curr.projected_line.b;
         } else {
-            double curr_dist_end = (curr.projected_line.b - prev.projected_line.a).cast<double>().norm();
-            if (curr_dist_end > prev_length) {
-                if (prev.color == curr.color)
-                    prev.projected_line.b = curr.projected_line.b;
-                else
-                    filtered_lines.push_back({curr.contour_idx, curr.line_idx, Line{prev.projected_line.b, curr.projected_line.b}, curr.color});
-            }
+            PaintedLine next = curr;
+            if (overlap)
+                next.projected_line.a = prev.projected_line.b;
+            filtered_lines.emplace_back(next);
         }
     }
 

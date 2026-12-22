@@ -328,3 +328,90 @@ TEST_CASE("Holes crossing by a fraction of a nanometre keep the painted colors a
     CHECK(area(regions[2]) > 0.33 * total);
     CHECK_THAT(area(regions[1]), WithinAbs(area(regions[2]), 0.02 * total));
 }
+
+// A 50 mm square with collinear color transitions captured at Z = 81.45 mm.
+TEST_CASE("Paint segmentation preserves dense colors on a square", "[PaintSegmentation][Voronoi]")
+{
+    const int    scale_x    = GENERATE(1, 2);
+    const int    sites[][3] = {{25000000, 25000000, 2},   {22951561, 25000000, 4},   {20996094, 25000000, 2},   {18947655, 25000000, 3},
+                               {16992188, 25000000, 2},   {10939842, 25000000, 4},   {8984375, 25000000, 2},    {6935936, 25000000, 3},
+                               {4980469, 25000000, 2},    {-1071877, 25000000, 4},   {-2932030, 25000000, 2},   {-4980469, 25000000, 3},
+                               {-6982422, 25000000, 2},   {-12988281, 25000000, 4},  {-14990234, 25000000, 2},  {-16992188, 25000000, 3},
+                               {-18994141, 25000000, 2},  {-25000000, 25000000, 2},  {-25000000, 22998047, 4},  {-25000000, 20996094, 2},
+                               {-25000000, 18994141, 3},  {-25000000, 16992188, 2},  {-25000000, 10986328, 4},  {-25000000, 8984375, 2},
+                               {-25000000, 6982422, 3},   {-25000000, 4980469, 2},   {-25000000, -1071877, 4},  {-25000000, -2932030, 2},
+                               {-25000000, -4980469, 3},  {-25000000, -6935935, 2},  {-25000000, -12988281, 4}, {-25000000, -14943748, 2},
+                               {-25000000, -16992188, 3}, {-25000000, -18947655, 2}, {-25000000, -25000000, 2}, {-19011198, -25000000, 3},
+                               {-16992188, -25000000, 2}, {-14991405, -25000000, 4}, {-12988281, -25000000, 2}, {-6983593, -25000000, 3},
+                               {-4980469, -25000000, 2},  {-2979687, -25000000, 4},  {-1024220, -25000000, 2},  {4980469, -25000000, 3},
+                               {6983593, -25000000, 2},   {8984375, -25000000, 4},   {10987499, -25000000, 2},  {16992188, -25000000, 3},
+                               {18995312, -25000000, 2},  {20996094, -25000000, 4},  {22996876, -25000000, 2},  {25000000, -25000000, 2},
+                               {25000000, -18995312, 3},  {25000000, -16992188, 2},  {25000000, -14991405, 4},  {25000000, -12988281, 2},
+                               {25000000, -6983593, 3},   {25000000, -4980469, 2},   {25000000, -2979687, 4},   {25000000, -1024220, 2},
+                               {25000000, 4980469, 3},    {25000000, 6983593, 2},    {25000000, 8984375, 4},    {25000000, 10987499, 2},
+                               {25000000, 16992188, 3},   {25000000, 18995312, 2},   {25000000, 20996094, 4},   {25000000, 22996876, 2}};
+    ColoredLines ring;
+    for (size_t i = 0; i < std::size(sites); ++i) {
+        const auto &a = sites[i], &b = sites[(i + 1) % std::size(sites)];
+        ring.push_back({Line(Point(a[0] * scale_x, a[1]), Point(b[0] * scale_x, b[1])), a[2], 0, int(i)});
+    }
+    const auto regions = segment_painted_contours({ring}, 5);
+    REQUIRE(regions.size() == 5);
+    const ExPolygons expected{ExPolygon(rectangle(-25000000 * scale_x, -25000000, 25000000 * scale_x, 25000000))};
+    ExPolygons       covered;
+    for (const auto& region : regions) {
+        CHECK(intersection_ex(covered, region).empty());
+        append(covered, region);
+    }
+    CHECK(diff_ex(expected, covered).empty());
+    CHECK(diff_ex(covered, expected).empty());
+    for (const auto& line : ring) {
+        const Point sample = (line.line.midpoint().cast<double>() * 0.999).cast<coord_t>();
+        CHECK(std::any_of(regions[line.color].begin(), regions[line.color].end(), [&](const ExPolygon& p) { return p.contains(sample); }));
+    }
+}
+
+TEST_CASE("Dense paint transitions on a square retain every side", "[PaintSegmentation][Voronoi]")
+{
+    // Captured 50 mm square. Each row follows one side, starting at the upper right.
+    constexpr coord_t half          = 25000000;
+    constexpr coord_t starts[4][25] = {
+        {25000000,  22998047,  20996094,  18994141,  16992188,  14990234,  12988281, 10986328, 8984375,
+         6982422,   4980469,   2978516,   1025391,   -1025390,  -2978515,  -4980469, -6982422, -8984375,
+         -10986328, -12988281, -14990234, -16992188, -18994141, -20996094, -22998047},
+        {25000000,  22998047,  20996094,  18994141,  16992188,  14990234,  12988281, 10986328, 8984375,
+         6982422,   4980469,   2978516,   1025391,   -1025390,  -2978515,  -4980469, -6982422, -8984375,
+         -10986328, -12988281, -14990234, -16992188, -18994141, -20996094, -22998047},
+        {-25000000, -22998926, -20996094, -18995314, -16992188, -14991406, -12988281, -10987500, -8984375,
+         -6983594,  -4980469,  -2979688,  -1000977,  1006252,   2952343,   4980469,   6956248,   8984375,
+         10960155,  12988281,  14964062,  16992188,  18967968,  20996094,  22971874},
+        {-25000000, -22971874, -20996094, -19013279, -16992188, -15009373, -12988281, -11005466, -8984375,
+         -7001560,  -4980469,  -2997654,  -1051563,  1006252,   2952343,   4980469,   6956248,   8984375,
+         10960155,  12988281,  14964062,  16992188,  18967968,  20996094,  22971874},
+    };
+    Points points;
+    for (int side = 0; side < 4; ++side)
+        for (coord_t pos : starts[side])
+            points.emplace_back(side % 2 ? (side == 1 ? -half : half) : pos, side % 2 ? pos : (side == 0 ? half : -half));
+
+    ColoredLines ring;
+    for (size_t i = 0; i < points.size(); ++i)
+        ring.push_back({Line(points[i], points[(i + 1) % points.size()]), int(i % 3), 0, int(i)});
+    const auto regions = segment_painted_contours({ring}, 3);
+    REQUIRE(regions.size() == 3);
+    ExPolygons combined;
+    for (const auto& region : regions) {
+        CHECK(intersection_ex(combined, region).empty());
+        append(combined, region);
+    }
+    const ExPolygons expected{ExPolygon(Polygon(points))};
+    CHECK(diff_ex(expected, combined).empty());
+    CHECK(diff_ex(combined, expected).empty());
+    for (const auto& span : ring) {
+        Point probe = span.line.midpoint();
+        probe.x() -= probe.x() == half ? 1000 : probe.x() == -half ? -1000 : 0;
+        probe.y() -= probe.y() == half ? 1000 : probe.y() == -half ? -1000 : 0;
+        const auto& region = regions[span.color];
+        CHECK(std::any_of(region.begin(), region.end(), [&](const ExPolygon& p) { return p.contains(probe); }));
+    }
+}

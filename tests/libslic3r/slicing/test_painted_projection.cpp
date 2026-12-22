@@ -179,3 +179,41 @@ TEST_CASE("A dense hole can veto switching the opening sweep axis", "[PaintPrepa
     REQUIRE_FALSE(painted_projection_uses_x_scan(merged));
     CHECK(xor_ex(opening_ex(merged, opening_radius), open_painted_projection(projection, opening_radius)).empty());
 }
+
+TEST_CASE("Overlapping paint spans never double back after clipping", "[PaintSegmentation][PaintProjection]")
+{
+    const Line edge({0, 0}, {2000000, 0});
+    // The second span is trimmed to [900000, 910000]. The next two start before the trimmed start.
+    const std::vector<PaintedLine> spans{
+        {0, 0, Line({0, 0}, {900000, 0}), 1},
+        {0, 0, Line({100000, 0}, {910000, 0}), 2},
+        {0, 0, Line({200000, 0}, {600000, 0}), 3},
+        {0, 0, Line({300000, 0}, {2000000, 0}), 4},
+    };
+    const auto result = filter_painted_lines(edge, 0, spans.size() - 1, spans);
+    REQUIRE(result.size() == 3);
+    CHECK(result[1].projected_line.a == Point(900000, 0));
+    CHECK(result[1].projected_line.b == Point(910000, 0));
+    CHECK(result[2].projected_line.a == result[1].projected_line.b);
+    CHECK(result[2].color == 4);
+}
+
+TEST_CASE("Clipped paint spans only advance along the contour", "[PaintSegmentation][PaintProjection]")
+{
+    const int  sign  = GENERATE(-1, 1);
+    const auto point = [sign](int x) { return Point(sign * x * 1000000, 0); };
+    const Line edge{point(0), point(10)};
+    // The second span retains [6, 7]. A covered third span must not reopen [3, 6].
+    const std::vector<PaintedLine> spans{{0, 0, {point(0), point(6)}, 1},
+                                         {0, 0, {point(2), point(7)}, 2},
+                                         {0, 0, {point(3), point(5)}, 3},
+                                         {0, 0, {point(4), point(9)}, 3}};
+    const auto                     result = filter_painted_lines(edge, 0, spans.size() - 1, spans);
+    REQUIRE(result.size() == 3);
+    CHECK(result[0].projected_line.b == point(6));
+    CHECK(result[1].projected_line.a == point(6));
+    CHECK(result[1].projected_line.b == point(7));
+    CHECK(result[2].projected_line.a == point(7));
+    CHECK(result[2].projected_line.b == point(9));
+    CHECK(result[2].color == 3);
+}

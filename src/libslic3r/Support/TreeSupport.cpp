@@ -3075,8 +3075,6 @@ void TreeSupport::draw_circles()
     }
 }
 
-double SupportNode::diameter_angle_scale_factor;
-
 void TreeSupport::drop_nodes()
 {
     const PrintObjectConfig &config = m_object->config();
@@ -3093,7 +3091,6 @@ void TreeSupport::drop_nodes()
     const bool support_on_buildplate_only = config.support_on_build_plate_only.value;
     const size_t top_interface_layers = config.support_interface_top_layers.value;
     const size_t bottom_interface_layers = config.support_interface_bottom_layers.value < 0 ? top_interface_layers : config.support_interface_bottom_layers.value;
-    SupportNode::diameter_angle_scale_factor = diameter_angle_scale_factor;
     // Ported from BambuStudio d61ebefa2: bottom expansion grows branch radius in the first
     // DO_NOT_MOVER_UNDER_MM above the bed so tree bases fill cavities/grooves instead of spilling
     // out of them. Bambu gates it on wall_count > 1 || < 0 (their auto is -1); here the range is
@@ -3370,8 +3367,9 @@ void TreeSupport::drop_nodes()
                     // Make sure the next pass doesn't drop down either of these (since that already happened).
                     node_parent->merged_neighbours.push_front(node_parent == p_node ? neighbour : p_node);
                     const bool to_buildplate = !is_inside_ex(get_collision(0, obj_layer_nr_next), next_position);
-                    SupportNode* next_node = m_ts_data->create_node(next_position, node_parent->distance_to_top + 1, obj_layer_nr_next, node_parent->support_roof_layers_below - 1, to_buildplate, node_parent,
-                        print_z_next, height_next);
+                    SupportNode* next_node     = create_node(next_position, node_parent->distance_to_top + 1, obj_layer_nr_next,
+                                                             node_parent->support_roof_layers_below - 1, to_buildplate, node_parent,
+                                                             print_z_next, height_next);
                     get_max_move_dist(next_node);
                     contact_nodes[layer_nr_next].push_back(next_node);
                     neighbour->valid = false;
@@ -3631,9 +3629,9 @@ void TreeSupport::drop_nodes()
                     compute_drop(i);
 
                 auto create_child = [&](const Point& position, bool to_buildplate) {
-                    SupportNode* child = m_ts_data->create_node(position, parent->distance_to_top + 1, obj_layer_nr_next,
-                                                                parent->support_roof_layers_below - 1, to_buildplate, parent, print_z_next,
-                                                                height_next);
+                    SupportNode* child = create_node(position, parent->distance_to_top + 1, obj_layer_nr_next,
+                                                     parent->support_roof_layers_below - 1, to_buildplate, parent, print_z_next,
+                                                     height_next);
                     contact_nodes[layer_nr_next].push_back(child);
                     return child;
                 };
@@ -4081,8 +4079,8 @@ void TreeSupport::generate_contact_points()
                     // print_z=object_layer->bottom_z: it directly contacts the bottom
                     // height=z_distance_top: it's height is exactly the gap distance
                     // dist_mm_to_top=0: it directly contacts the bottom
-                    contact_node = m_ts_data->create_node(pt, -gap_layers, layer_nr-1, roof_layers + gap_layers, to_buildplate, SupportNode::NO_PARENT, bottom_z, z_distance_top, 0,
-                                                          radius);
+                    contact_node                = create_node(pt, -gap_layers, layer_nr - 1, roof_layers + gap_layers, to_buildplate,
+                                                              SupportNode::NO_PARENT, bottom_z, z_distance_top, 0, radius);
                     contact_node->overhang = overhang;
                     contact_node->is_sharp_tail = is_sharp_tail;
                     // Support top interface speed split: the tip participates only when
@@ -4330,11 +4328,22 @@ Polygons TreeSupportData::get_contours_with_holes(size_t layer_nr) const
     return contours;
 }
 
-SupportNode* TreeSupportData::create_node(const Point position, const int distance_to_top, const int obj_layer_nr, const int support_roof_layers_below, const bool to_buildplate, SupportNode* parent, coordf_t print_z_, coordf_t height_, coordf_t dist_mm_to_top_, coordf_t radius_)
+SupportNode* TreeSupportData::create_node(const Point  position,
+                                          const int    distance_to_top,
+                                          const int    obj_layer_nr,
+                                          const int    support_roof_layers_below,
+                                          const bool   to_buildplate,
+                                          SupportNode* parent,
+                                          coordf_t     print_z_,
+                                          coordf_t     height_,
+                                          coordf_t     dist_mm_to_top_,
+                                          coordf_t     radius_,
+                                          double       diameter_angle_scale_factor)
 {
     // this function may be called from multiple threads, need to lock
     m_mutex.lock();
-    std::unique_ptr<SupportNode> node = std::make_unique<SupportNode>(position, distance_to_top, obj_layer_nr, support_roof_layers_below, to_buildplate, parent, print_z_, height_, dist_mm_to_top_, radius_);
+    auto node = std::make_unique<SupportNode>(position, distance_to_top, obj_layer_nr, support_roof_layers_below, to_buildplate, parent,
+                                              print_z_, height_, dist_mm_to_top_, radius_, diameter_angle_scale_factor);
     SupportNode* raw_ptr = node.get();
     contact_nodes.emplace_back(std::move(node));
     m_mutex.unlock();

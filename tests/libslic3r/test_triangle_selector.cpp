@@ -487,6 +487,60 @@ std::vector<TriangleMesh> boolean_result(const TriangleSelector::SavedPainting& 
 }
 }
 
+TEST_CASE("Boolean intersection keeps both base filaments and explicit paint", "[MeshBoolean][BooleanIntersectionPaint]")
+{
+    const bool reverse = GENERATE(false, true);
+    const bool painted = GENERATE(false, true);
+    CAPTURE(reverse, painted);
+    Model model;
+    auto* object = model.add_object();
+    auto* a      = object->add_volume(make_cube(20., 20., 20.), false);
+    auto* b      = object->add_volume(make_cube(20., 20., 20.), false);
+    a->config.set_key_value("extruder", new ConfigOptionInt(1));
+    b->config.set_key_value("extruder", new ConfigOptionInt(2));
+    if (painted) {
+        TriangleSelector top(a->mesh()), bottom(b->mesh());
+        for (int face : {2, 3})
+            top.set_facet(face, EnforcerBlockerType::Extruder3);
+        for (int face : {0, 1})
+            bottom.set_facet(face, EnforcerBlockerType::Extruder4);
+        a->mmu_segmentation_facets.set_data(top.serialize());
+        b->mmu_segmentation_facets.set_data(bottom.serialize());
+    }
+    auto sa = a->save_painting(true), sb = b->save_painting(true);
+    REQUIRE(sa);
+    REQUIRE(sb);
+    sb->transform(Geometry::translation_transform(Vec3d(10., 10., 10.)));
+    if (reverse)
+        std::swap(sa, sb);
+    auto results = boolean_result(*sa, *sb, "INTERSECTION");
+    REQUIRE(results.size() == 1);
+    auto* result = object->add_volume(std::move(results.front()));
+    result->config.apply((reverse ? b : a)->config);
+    result->restore_boolean_painting({sa, sb});
+    CHECK(result->extruder_id() == (reverse ? 2 : 1));
+
+    TriangleSelector colors(result->mesh());
+    colors.deserialize(result->mmu_segmentation_facets.get_data());
+    colors.fill_unpainted(static_cast<EnforcerBlockerType>(result->extruder_id()));
+    // Each cube supplies three 10 x 10 faces. Explicit paint replaces one face per cube.
+    auto check_region = [&](EnforcerBlockerType state, double area, const Vec3d& center) {
+        TriangleMesh region(colors.get_facets(state));
+        region.transform(result->get_matrix());
+        const auto stats = paint_region_stats(region.its);
+        CHECK_THAT(stats.area, Catch::Matchers::WithinAbs(area, 0.5));
+        CHECK((stats.centroid - center).norm() < 0.01);
+    };
+    const double offset = painted ? 2.5 : 5. / 3.;
+    const Vec3d  delta(offset, offset, painted ? 0. : offset);
+    check_region(EnforcerBlockerType::Extruder1, painted ? 200. : 300., Vec3d::Constant(15.) + delta);
+    check_region(EnforcerBlockerType::Extruder2, painted ? 200. : 300., Vec3d::Constant(15.) - delta);
+    if (painted) {
+        check_region(EnforcerBlockerType::Extruder3, 100., Vec3d(15., 15., 20.));
+        check_region(EnforcerBlockerType::Extruder4, 100., Vec3d(15., 15., 10.));
+    }
+}
+
 TEST_CASE("Boolean base colors cannot overwrite the exposed painted step after rotation", "[MeshBoolean][MR819]")
 {
     for (bool reverse : {false, true})

@@ -400,8 +400,9 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             std::vector<TriangleMesh> temp_mesh_resuls;
             Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "INTERSECTION");
             if (temp_mesh_resuls.size() != 0) {
-                // For intersection, we want to keep paint from both meshes
-                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(), m_tool.save_painting()};
+                // Both operands contribute original surfaces, including unpainted areas.
+                std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(true),
+                                                                                            m_tool.save_painting(true)};
                 generate_new_volume(m_inter_delete_input, *temp_mesh_resuls.begin(), saved_paintings);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }
@@ -469,7 +470,8 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     new_volume->config.apply(old_volume->config);
     new_volume->set_type(old_volume->type());
     new_volume->set_material_id(old_volume->material_id());
-    if (m_operation_mode == MeshBooleanOperation::Union && wxGetApp().app_config->get_bool("keep_painting")) {
+    if ((m_operation_mode == MeshBooleanOperation::Union || m_operation_mode == MeshBooleanOperation::Intersection) &&
+        wxGetApp().app_config->get_bool("keep_painting")) {
         new_volume->restore_boolean_painting(saved_paintings);
     } else {
         for (const auto& saved_painting : saved_paintings)

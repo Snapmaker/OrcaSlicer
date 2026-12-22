@@ -16,6 +16,7 @@
 #include "SVG.hpp"
 #include "TreeSupportCommon.hpp"
 #include "TreeSupport.hpp"
+#include "TreeSupportLandingCache.hpp"
 #include "TreeSupport3D.hpp"
 #include <libnest2d/backends/libslic3r/geometries.hpp>
 #include <libnest2d/placers/nfpplacer.hpp>
@@ -26,6 +27,7 @@
 #include <tbb/concurrent_vector.h>
 #include <tbb/parallel_for.h>
 #include <algorithm>
+#include <optional>
 #include <unordered_set>
 
 #include <boost/log/trivial.hpp>
@@ -3200,6 +3202,7 @@ void TreeSupport::drop_nodes()
         //Group together all nodes for each part.
         const ExPolygons& parts = m_ts_data->m_layer_outlines_below[obj_layer_nr];
         std::vector<std::unordered_map<Point, SupportNode*, PointHash>> nodes_per_part(1 + parts.size()); //All nodes that aren't inside a part get grouped together in the 0th part.
+        std::optional<TreeSupportLandingCache> landing_cache;
         for (SupportNode* p_node : layer_contact_nodes)
         {
             const SupportNode& node = *p_node;
@@ -3218,14 +3221,16 @@ void TreeSupport::drop_nodes()
             // they never converge, never merge, and grow into isolated slender trunks that
             // run from the overhang down to the build plate.
             if (!node.to_buildplate) {
-                auto overlap_with_circle = shrink_ex(get_collision(0, obj_layer_nr), scale_(node.radius));
+                if (!landing_cache)
+                    landing_cache.emplace(get_collision(0, obj_layer_nr));
+                const ExPolygons& overlap_with_circle = landing_cache->shrunk(static_cast<float>(scale_(node.radius)));
                 if (!overlap_with_circle.empty() && is_inside_ex(overlap_with_circle, node.position)) {
                     p_node->landed = true; // rest on the model: keep drawing this node
                     continue;
                 }
                 Polygon circle = make_circle(scale_(node.radius), 0.00789 * scale_(node.radius));
                 circle.translate(node.position);
-                ExPolygons area = avoid_object_remove_extra_small_parts(ExPolygon(circle), get_collision(0, obj_layer_nr));
+                ExPolygons area = avoid_object_remove_extra_small_parts(ExPolygon(circle), landing_cache->collision());
                 if (!area.empty()) {
                     p_node->overhang = area[0];
                     p_node->landed   = true; // converted to an overhang resting on the model surface
@@ -3275,6 +3280,8 @@ void TreeSupport::drop_nodes()
             //Put it in the best one.
             nodes_per_part[closest_part + 1][node.position] = p_node; //Index + 1 because the 0th index is the outside part.
         }
+
+        landing_cache.reset(); // Release this layer's contours before building trees and moving nodes.
 
         //Create a MST for every part.
         profiler.tic();

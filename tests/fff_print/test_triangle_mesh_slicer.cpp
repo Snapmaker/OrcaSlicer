@@ -51,6 +51,7 @@ double area_mm2(const Polygon &p)
 // outer solid cylinder with a winding-reversed frustum, so the frustum reads as a
 // void under nonzero fill.
 //   hole radius(z) = r_hole * (1 - z/(2*H));  hole area ~ pi*r(z)^2 (N-gon approx).
+// TestMesh::sloping_hole has a constant-width hole, so a conical hole is used to exercise the taper.
 indexed_triangle_set make_tapered_hole(double R_outer, double r_hole, double H)
 {
     indexed_triangle_set mesh = its_make_cylinder(R_outer, H);
@@ -372,6 +373,7 @@ SCENARIO("SliceMesh: cube has one island at every layer", "[TriangleMeshSlicer]"
         WHEN("sliced at several interior heights") {
             std::vector<ExPolygons> layers = slice_mesh_ex(mesh, {1.f, 5.f, 10.f, 15.f, 19.f});
             THEN("every layer is one 400mm^2 island with no holes") {
+                REQUIRE(layers.size() == 5);   // one slice per requested z (guards empty output)
                 for (auto &slices : layers) {
                     REQUIRE(slices.size() == 1);
                     REQUIRE(slices[0].holes.empty());

@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Print.hpp"
@@ -19,7 +22,7 @@ using namespace Slic3r::Test;
 // the shell and the sparse infill.
 //
 // cube_config pins top/bottom_shell_thickness = 0 so *_shell_layers alone decides
-// the count; the default 0.6mm would mask top_shell_layers (PrintConfig.cpp:6177).
+// the count; the default 0.6mm would otherwise mask top_shell_layers.
 
 namespace {
 
@@ -35,6 +38,7 @@ size_t layer_count(const Slic3r::Print &print)
 // correct when the total layer count changes (e.g. a different layer height).
 size_t layer_from_top(const Slic3r::Print &print, size_t offset)
 {
+    REQUIRE(offset < layer_count(print));   // offset must address a real layer from the top
     return layer_count(print) - 1 - offset;
 }
 
@@ -43,6 +47,7 @@ size_t layer_from_top(const Slic3r::Print &print, size_t offset)
 // check vacuously. Only valid for uniform (single-type) layers.
 void require_uniform_surface_type(const Slic3r::Print &print, size_t layer_id, Slic3r::SurfaceType type)
 {
+    REQUIRE(layer_id < layer_count(print));   // guard against an out-of-bounds / underflowed index
     const Slic3r::Layer &layer = *print.objects().front()->get_layer(static_cast<int>(layer_id));
     bool saw_any = false;
     for (const Slic3r::LayerRegion *region : layer.regions()) {
@@ -58,6 +63,7 @@ void require_uniform_surface_type(const Slic3r::Print &print, size_t layer_id, S
 // shape): every surface is one of {a, b}, and both appear at least once.
 void require_mixed_two_types(const Slic3r::Print &print, size_t layer_id, Slic3r::SurfaceType a, Slic3r::SurfaceType b)
 {
+    REQUIRE(layer_id < layer_count(print));   // guard against an out-of-bounds / underflowed index
     const Slic3r::Layer &layer = *print.objects().front()->get_layer(static_cast<int>(layer_id));
     bool saw_any = false, has_a = false, has_b = false, only_ab = true;
     for (const Slic3r::LayerRegion *region : layer.regions()) {
@@ -126,8 +132,10 @@ SCENARIO("Print: Cube surface classification is deterministic (golden)", "[Surfa
         }
         THEN("the topmost layer is top, the two solid shells below are solid infill / bridge") {
             // Observed (from top): stTop, stInternalSolid, stInternalBridge.
-            // discover_horizontal_shells() scatters stTop downward into stInternalSolid;
-            // bridge_over_infill() turns the shell just above sparse infill into stInternalBridge.
+            // The solid shells come from discover_vertical_shells() (the default
+            // ensure_vertical_shell_thickness=evstAll makes discover_horizontal_shells()
+            // skip); bridge_over_infill() turns the shell just above the sparse infill
+            // into stInternalBridge.
             require_uniform_surface_type(print, layer_from_top(print, 0), stTop);
             require_uniform_surface_type(print, layer_from_top(print, 1), stInternalSolid);
             require_uniform_surface_type(print, layer_from_top(print, 2), stInternalBridge);
@@ -140,8 +148,7 @@ SCENARIO("Print: Cube surface classification is deterministic (golden)", "[Surfa
         THEN("the transition layer is mixed (internal + internal-solid)") {
             // Observed: the layer just below the bridge holds stInternal (center) +
             // stInternalSolid (perimeter ring). bridge_over_infill()'s additional-ensuring
-            // (PrintObject.cpp:3021-3066) reinforces the near-perimeter area of the layer
-            // below the bridge; the center stays sparse.
+            // reinforces the near-perimeter area of the layer below the bridge; the center stays sparse.
             require_mixed_two_types(print, layer_from_top(print, 3), stInternal, stInternalSolid);
         }
     }
@@ -229,10 +236,10 @@ SCENARIO("Print: re-slicing after changing top_shell_layers reclassifies surface
         }
 
         WHEN("re-sliced with top_shell_layers == 3") {
-            // top_shell_layers is on no narrow invalidation whitelist, so
-            // invalidate_all_steps() recomputes from scratch (Print.cpp:874); before
-            // re-running, prepare_infill() restores typed slices via
-            // restore_untyped_slices_no_extra_perimeters() (PrintObject.cpp:411-420).
+            // top_shell_layers maps to posSlice in the object-level invalidation
+            // whitelist, so slice() re-runs and clears the layers (m_typed_slices is
+            // reset to false); the surfaces are re-classified from scratch rather than
+            // through the typed-slice restore path.
             config.set_deserialize_strict("top_shell_layers", "3");
             print.apply(model, config);
             print.process();
@@ -304,9 +311,47 @@ SCENARIO("Print: re-slice equals a fresh slice (golden)", "[SurfaceClassify]") {
         print_b.process();
 
         THEN("per-layer surface-type signatures are identical") {
-            // Strongest re-slice-correctness guarantee: if typed slices were not
-            // restored cleanly (GH #7442), the re-slice signature would differ from
-            // the fresh slice and be caught by ==.
+            // Re-slicing must reproduce the same classification as slicing the new
+            // config from scratch; any stale state would make the two signatures
+            // diverge and be caught by ==.
+            REQUIRE(surface_signature(print_a) == surface_signature(print_b));
+        }
+    }
+}
+
+SCENARIO("Print: re-slicing via extra_solid_infills exercises the typed-slice restore path (golden)", "[SurfaceClassify]") {
+    GIVEN("a cube re-sliced with extra_solid_infills adding a solid layer") {
+        // extra_solid_infills invalidates posPrepareInfill only (not posSlice/posPerimeters),
+        // so slice() does not re-run and prepare_infill() enters the m_typed_slices restore
+        // branch (GH #7442). It also changes the classification, making the re-run observable.
+
+        // Print A: slice with the default config, then re-slice after setting extra_solid_infills.
+        Slic3r::DynamicPrintConfig config_a = cube_config(3, 1, 15);
+        Slic3r::Print print_a; Slic3r::Model model_a;
+        Slic3r::Test::init_print({ TestMesh::cube_20x20x20 }, print_a, model_a, config_a);
+        print_a.process();   // slices are now typed (m_typed_slices = true)
+
+        // Pattern layer ids are 1-based (+1 from the 0-based middle layer).
+        size_t mid = print_a.objects().front()->layers().size() / 2;
+        std::string pattern = std::to_string(mid + 1);
+        config_a.set_deserialize_strict("extra_solid_infills", pattern);
+        print_a.apply(model_a, config_a);   // invalidates posPrepareInfill only
+        print_a.process();                  // re-runs prepare_infill, entering the restore branch
+
+        // Print B: fresh slice with the same extra_solid_infills.
+        Slic3r::DynamicPrintConfig config_b = cube_config(3, 1, 15);
+        config_b.set_deserialize_strict("extra_solid_infills", pattern);
+        Slic3r::Print print_b; Slic3r::Model model_b;
+        Slic3r::Test::init_print({ TestMesh::cube_20x20x20 }, print_b, model_b, config_b);
+        print_b.process();
+
+        THEN("the middle layer turns from sparse into a bridge (the re-run happened)") {
+            // extra_solid_infills marks it stInternalSolid; bridge_over_infill then turns the
+            // solid-over-sparse layer into stInternalBridge.
+            require_uniform_surface_type(print_a, mid, stInternalBridge);
+        }
+        THEN("the re-slice classification matches a fresh slice (the restore branch is correct)") {
+            // A broken restore would misclassify and make the signatures diverge.
             REQUIRE(surface_signature(print_a) == surface_signature(print_b));
         }
     }

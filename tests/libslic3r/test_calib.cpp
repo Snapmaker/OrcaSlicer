@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 using namespace Slic3r;
 
@@ -25,7 +27,11 @@ namespace {
 // grep generated comments, so they stay order-independent under `--order rand`.
 struct ScopedGCodeComment
 {
-    explicit ScopedGCodeComment(bool value) : previous(GCodeWriter::full_gcode_comment) { GCodeWriter::full_gcode_comment = value; }
+    explicit ScopedGCodeComment(bool value)
+        : previous(GCodeWriter::full_gcode_comment)
+    {
+        GCodeWriter::full_gcode_comment = value;
+    }
     ~ScopedGCodeComment() { GCodeWriter::full_gcode_comment = previous; }
     bool previous;
 };
@@ -367,8 +373,7 @@ SCENARIO("Calib PA pattern G1 wall coordinates follow the spacing formula", "[Ca
 // drops erCustom moves, the paths bounding box stays undefined, and its
 // degenerate {0,0,0} point falls outside beds that do not contain the origin
 // (e.g. Snapmaker U1) -> false error and the print button gets disabled.
-SCENARIO("PA line calibration gcode keeps the toolpath containment check meaningful", "[Calib]")
-{
+SCENARIO("PA line calibration gcode keeps the toolpath containment check meaningful", "[Calib]") {
     const std::string role = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
 
     // Mirrors the shape of CalibPressureAdvanceLine::print_pa_lines() output on
@@ -446,8 +451,7 @@ SCENARIO("PA line calibration gcode keeps the toolpath containment check meaning
     const std::vector<Vec2d> a250_area{{0.0, 0.0}, {230.0, 0.0}, {230.0, 250.0}, {0.0, 250.0}};
     const BuildVolume        a250_volume(a250_area, 250.0);
 
-    SECTION("without role tags the calibration extrusions all inherit erCustom")
-    {
+    SECTION("without role tags the calibration extrusions all inherit erCustom") {
         BoundingBoxf3 bbox;
         bool          contained_u1 = false, contained_a250 = false;
         process(pa_line_gcode(false), [&](const GCodeProcessorResult& result) {
@@ -464,8 +468,7 @@ SCENARIO("PA line calibration gcode keeps the toolpath containment check meaning
         CHECK(contained_a250);
     }
 
-    SECTION("with role tags the labeled segments define the bounding box")
-    {
+    SECTION("with role tags the labeled segments define the bounding box") {
         BoundingBoxf3 bbox;
         size_t        outer_wall_moves = 0;
         bool          contained_u1 = false;

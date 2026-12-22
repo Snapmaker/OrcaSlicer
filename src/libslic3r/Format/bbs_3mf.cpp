@@ -2209,7 +2209,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Correct all instances/volumes for which this does not hold
         for (int obj_id = 0; obj_id < int(model.objects.size()); ++obj_id) {
             ModelObject *o = model.objects[obj_id];
-            if (o->volumes.size() == 1) {
+            if (o->volumes.size() == 1 && !o->instances.empty()) {
                 ModelVolume *                           v                 = o->volumes.front();
                 const Slic3r::Geometry::Transformation &first_inst_trafo  = o->instances.front()->get_transformation();
                 const Vec3d                             world_vol_offset  = (first_inst_trafo * v->get_transformation()).get_offset();
@@ -2221,6 +2221,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         ModelInstance *                         i          = o->instances[inst_id];
                         const Slic3r::Geometry::Transformation &inst_trafo = i->get_transformation();
                         i->set_offset((inst_trafo * vol_trafo).get_offset());
+                        if (i->is_assemble_initialized()) {
+                            const Slic3r::Geometry::Transformation &assemble_trafo = i->get_assemble_transformation();
+                            i->set_assemble_offset((assemble_trafo * vol_trafo).get_offset());
+                        }
                     }
                     v->set_offset(Vec3d::Zero());
                 }

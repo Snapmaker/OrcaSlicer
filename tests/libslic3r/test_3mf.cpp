@@ -478,3 +478,133 @@ SCENARIO("2D convex hull of sinking object", "[3mf]") {
     }
 }
 
+TEST_CASE("BBS importer keeps assemble transform aligned when normalizing single-volume offset", "[3mf]")
+{
+    namespace fs = boost::filesystem;
+    const auto make_archive = [](const fs::path& path, const std::string& build_transform, const std::string& assemble_xml) {
+        Zipper zip(path.string());
+        zip.add_entry("_rels/.rels");
+        zip << R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)";
+        zip.add_entry("3D/3dmodel.model");
+        // Non-origin box: X=[10, 20], Y=[20, 30], Z=[150, 170] (center = (15, 25, 160)).
+        zip << R"(<model unit="millimeter"><resources><object id="1" type="model"><mesh><vertices>)"
+               R"(<vertex x="10" y="20" z="150"/><vertex x="20" y="20" z="150"/>)"
+               R"(<vertex x="20" y="30" z="150"/><vertex x="10" y="30" z="150"/>)"
+               R"(<vertex x="10" y="20" z="170"/><vertex x="20" y="20" z="170"/>)"
+               R"(<vertex x="20" y="30" z="170"/><vertex x="10" y="30" z="170"/>)"
+               R"(</vertices><triangles>)"
+               R"(<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>)"
+               R"(<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>)"
+               R"(<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>)"
+               R"(<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>)"
+               R"(<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>)"
+               R"(<triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/>)"
+               R"(</triangles></mesh></object></resources><build><item objectid="1" transform=")"
+            << build_transform << R"("/></build></model>)";
+        if (!assemble_xml.empty()) {
+            zip.add_entry("Metadata/model_settings.config");
+            zip << R"(<config><assemble>)" << assemble_xml << R"(</assemble></config>)";
+        }
+        zip.finalize();
+    };
+
+    const auto load_archive = [](const fs::path& path, Model& model) {
+        DynamicPrintConfig        config;
+        ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+        PlateDataPtrs             plates;
+        ScopeGuard                plates_cleanup([&] { release_PlateData_list(plates); });
+        std::vector<Preset*>      presets;
+        bool                      is_bbl = false;
+        Semver                    version;
+        REQUIRE(load_bbs_3mf(path.string().c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl,
+                             &version, nullptr, LoadStrategy::LoadModel));
+    };
+
+    const auto compute_world_bbox = [](const ModelVolume& volume, const Transform3d& inst_matrix) {
+        TriangleMesh mesh = volume.mesh();
+        mesh.transform(inst_matrix * volume.get_matrix());
+        return mesh.bounding_box();
+    };
+
+    const fs::path path = fs::temp_directory_path() / fs::unique_path("orca-assemble-%%%%-%%%%.3mf");
+    ScopeGuard     cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+    });
+
+    SECTION("Translation-only assemble item stays aligned with build world coordinates")
+    {
+        make_archive(path,
+                     "1 0 0 0 1 0 0 0 1 -10 -20 -150",
+                     R"(<assemble_item object_id="1" instance_id="0" transform="1 0 0 0 1 0 0 0 1 -10 -20 -150" offset="0 0 0"/>)");
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 1);
+        const ModelObject*   obj  = model.objects.front();
+        REQUIRE(obj->volumes.size() == 1);
+        REQUIRE(obj->instances.size() == 1);
+        const ModelVolume*   vol  = obj->volumes.front();
+        const ModelInstance* inst = obj->instances.front();
+
+        CHECK(vol->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        REQUIRE(const_cast<ModelInstance*>(inst)->is_assemble_initialized());
+
+        const BoundingBoxf3 build_bbox    = compute_world_bbox(*vol, inst->get_matrix());
+        const BoundingBoxf3 assemble_bbox = compute_world_bbox(*vol, inst->get_assemble_transformation().get_matrix());
+        CHECK(build_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+        CHECK(assemble_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(assemble_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+    }
+
+    SECTION("Rotated assemble item folds volume offset through assemble linear transform")
+    {
+        // 90 deg rotation around Z: (x, y, z) -> (-y + 30, x - 10, z - 150)
+        // Maps [10,20]x[20,30]x[150,170] -> [0,10]x[0,10]x[0,20].
+        make_archive(path,
+                     "1 0 0 0 1 0 0 0 1 -10 -20 -150",
+                     R"(<assemble_item object_id="1" instance_id="0" transform="0 1 0 -1 0 0 0 0 1 30 -10 -150" offset="0 0 0"/>)");
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 1);
+        const ModelObject*   obj  = model.objects.front();
+        REQUIRE(obj->volumes.size() == 1);
+        REQUIRE(obj->instances.size() == 1);
+        const ModelVolume*   vol  = obj->volumes.front();
+        const ModelInstance* inst = obj->instances.front();
+
+        CHECK(vol->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        REQUIRE(const_cast<ModelInstance*>(inst)->is_assemble_initialized());
+
+        const BoundingBoxf3 assemble_bbox = compute_world_bbox(*vol, inst->get_assemble_transformation().get_matrix());
+        CHECK(assemble_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(assemble_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+    }
+
+    SECTION("Archive without assemble section leaves assemble state uninitialized")
+    {
+        make_archive(path, "1 0 0 0 1 0 0 0 1 -10 -20 -150", "");
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 1);
+        const ModelObject*   obj  = model.objects.front();
+        REQUIRE(obj->volumes.size() == 1);
+        REQUIRE(obj->instances.size() == 1);
+        const ModelVolume*   vol  = obj->volumes.front();
+        const ModelInstance* inst = obj->instances.front();
+
+        CHECK(vol->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        CHECK_FALSE(const_cast<ModelInstance*>(inst)->is_assemble_initialized());
+        const BoundingBoxf3 build_bbox = compute_world_bbox(*vol, inst->get_matrix());
+        CHECK(build_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+    }
+}
+
+

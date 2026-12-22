@@ -1,5 +1,5 @@
 #include "../ClipperUtils.hpp"
-// #include "../ClipperZUtils.hpp"
+#include "../ClipperZUtils.hpp"
 #include "../ExtrusionEntityCollection.hpp"
 #include "../Layer.hpp"
 #include "../Print.hpp"
@@ -7,9 +7,11 @@
 #include "../MutablePolygon.hpp"
 #include "../Geometry.hpp"
 #include "../Point.hpp"
-#include "clipper/clipper_z.hpp"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <boost/container/static_vector.hpp>
 #include <boost/log/trivial.hpp>
 
@@ -38,9 +40,9 @@ namespace Slic3r {
 //FIXME this should be dependent on the nozzle diameter!
 #define SUPPORT_MATERIAL_MARGIN 1.5
 
-//#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtMiter, 3.
-//#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtMiter, 1.5
-#define SUPPORT_SURFACES_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+//#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtMiter, 3.
+//#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtMiter, 1.5
+#define SUPPORT_SURFACES_OFFSET_PARAMETERS jtSquare, 0.
 
 void remove_bridges_from_contacts(
     const PrintConfig   &print_config, 
@@ -151,20 +153,27 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         const auto smoothing_distance    = support_params.support_material_interface_flow.scaled_spacing() * 1.5;
         const auto minimum_island_radius = support_params.support_material_interface_flow.scaled_spacing() / support_params.interface_density;
         const auto closing_distance      = smoothing_distance; // scaled<float>(config.support_material_closing_radius.value);
+        const auto shape_interface = [smooth_supports, closing_distance, smoothing_distance, minimum_island_radius](Polygons projected, const Polygons& base) {
+            return intersection(smooth_supports ?
+                smooth_outward(closing(std::move(projected), closing_distance + minimum_island_radius, closing_distance, SUPPORT_SURFACES_OFFSET_PARAMETERS), smoothing_distance) :
+                union_safety_offset(std::move(projected)), base);
+        };
         // Insert a new layer into base_interface_layers, if intersection with base exists.
-        auto insert_layer = [&layer_storage, smooth_supports, closing_distance, smoothing_distance, minimum_island_radius](
+        auto insert_layer = [&layer_storage, &shape_interface](
                 SupportGeneratorLayer &intermediate_layer, Polygons &bottom, Polygons &&top, SupportGeneratorLayer *top_interface_layer,
-                const Polygons *subtract, SupporLayerType type) -> SupportGeneratorLayer* {
+                const Polygons *subtract, SupporLayerType type,
+                // Support top interface speed split: flat sourced pieces (per contact patch)
+                // projected down to this layer, to be trimmed to the survivors of the new layer.
+                std::vector<FlatSplitAttribution> &&flat_pieces = {},
+                // Horizontal group identities of the source contacts (kept even when the
+                // pieces are fully trimmed, so the group membership stays complete).
+                std::vector<size_t> &&group_ids = {}) -> SupportGeneratorLayer* {
             bool has_top_interface = top_interface_layer && ! top_interface_layer->polygons.empty();
             assert(! bottom.empty() || ! top.empty() || has_top_interface);
             // Merge top into bottom, unite them with a safety offset.
             append(bottom, std::move(top));
             // Merge top / bottom interfaces. For snug supports, merge using closing distance and regularize (close concave corners).
-            bottom = intersection(
-                smooth_supports ?
-                    smooth_outward(closing(std::move(bottom), closing_distance + minimum_island_radius, closing_distance, SUPPORT_SURFACES_OFFSET_PARAMETERS), smoothing_distance) :
-                    union_safety_offset(std::move(bottom)),
-                intermediate_layer.polygons);
+            bottom = shape_interface(std::move(bottom), intermediate_layer.polygons);
             if (has_top_interface) {
                 // Don't trim the precomputed Organic supports top interface with base layer
                 // as the precomputed top interface likely expands over multiple tree tips.
@@ -186,17 +195,40 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     if (subtract)
                         // Trim the base interface layer with the interface layer.
                         layer_new.polygons = diff(std::move(layer_new.polygons), *subtract);
-                    //FIXME filter layer_new.polygons islands by a minimum area?
-        //                  $interface_area = [ grep abs($_->area) >= $area_threshold, @$interface_area ];
+                    // Support top interface speed split: keep only the flat sourced piece
+                    // areas that survived the trimming above. The rest of the layer keeps
+                    // the plain support interface speed.
+                    for (const FlatSplitAttribution &piece : flat_pieces) {
+                        Polygons survivor = intersection(piece.polygons, layer_new.polygons);
+                        if (! survivor.empty()) {
+                            bool merged = false;
+                            for (FlatSplitAttribution &dst : layer_new.flat_split_areas)
+                                if (dst.patch_id == piece.patch_id) {
+                                    dst.polygons = union_(std::move(dst.polygons), std::move(survivor));
+                                    merged = true;
+                                    break;
+                                }
+                            if (! merged)
+                                layer_new.flat_split_areas.emplace_back(piece.patch_id, std::move(survivor));
+                        }
+                    }
+                    for (size_t id : group_ids) {
+                        bool found = false;
+                        for (size_t dst : layer_new.flat_split_group_ids)
+                            if (dst == id) { found = true; break; }
+                        if (! found)
+                            layer_new.flat_split_group_ids.push_back(id);
+                    }
                     return &layer_new;
                 }
             }
             return nullptr;
         };
         const bool istree = is_tree(config.support_type);
+        const bool separate_bottom_interface = !istree && support_params.bottom_interface_density != support_params.interface_density;
         tbb::parallel_for(tbb::blocked_range<int>(0, int(intermediate_layers.size())),
             [&bottom_contacts, &top_contacts, &top_interface_layers, &top_base_interface_layers, &intermediate_layers, &insert_layer, &support_params,
-             snug_supports, &interface_layers, &base_interface_layers, &istree](const tbb::blocked_range<int>& range) {
+             snug_supports, &interface_layers, &base_interface_layers, &shape_interface, istree, separate_bottom_interface](const tbb::blocked_range<int>& range) {
                 // Gather the top / bottom contact layers intersecting with num_interface_layers resp. num_interface_layers_only intermediate layers above / below
                 // this intermediate layer.
                 // Index of the first top contact layer intersecting the current intermediate layer.
@@ -214,6 +246,36 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     Polygons polygons_top_contact_projected_base;
                     Polygons polygons_bottom_contact_projected_interface;
                     Polygons polygons_bottom_contact_projected_base;
+                    // Support top interface speed split: flat sourced pieces of the top
+                    // contact layers projected down to this intermediate layer, per patch.
+                    std::vector<FlatSplitAttribution> flat_pieces_top_contact_interface;
+                    std::vector<FlatSplitAttribution> flat_pieces_top_contact_base;
+                    // Group identities of the same contacts, recorded even when the pieces
+                    // may be trimmed away further down: the horizontal group spans every
+                    // actual layer generated from the same contact, and its bottommost
+                    // actual layer is the first layer regardless of body contact.
+                    std::vector<size_t> group_ids_top_contact_interface;
+                    std::vector<size_t> group_ids_top_contact_base;
+                    auto collect_flat_pieces = [&flat_pieces_top_contact_interface, &flat_pieces_top_contact_base,
+                                                &group_ids_top_contact_interface, &group_ids_top_contact_base]
+                                               (const SupportGeneratorLayer &top_contact_layer, bool to_base) {
+                        if (top_contact_layer.flat_split_areas.empty())
+                            return;
+                        // Preserve source provenance separately for each destination.
+                        // Base/transition destinations do not participate in the
+                        // interface layer count and never receive split speeds.
+                        auto &dst = to_base ? flat_pieces_top_contact_base : flat_pieces_top_contact_interface;
+                        dst.insert(dst.end(),
+                            top_contact_layer.flat_split_areas.begin(), top_contact_layer.flat_split_areas.end());
+                        auto &ids = to_base ? group_ids_top_contact_base : group_ids_top_contact_interface;
+                        for (const FlatSplitAttribution &attr : top_contact_layer.flat_split_areas) {
+                            bool found = false;
+                            for (size_t id : ids)
+                                if (id == attr.patch_id) { found = true; break; }
+                            if (! found)
+                                ids.push_back(attr.patch_id);
+                        }
+                    };
                     if (support_params.num_top_interface_layers > 0) {
                         if (istree) {
                             // Top Z coordinate of a slab, over which we are collecting the top / bottom contact surfaces
@@ -233,10 +295,17 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                                 //FIXME maybe this adds one interface layer in excess?
                                 if (top_contact_layer.bottom_z - EPSILON > top_z)
                                     break;
-                                polygons_append(top_contact_layer.bottom_z - EPSILON > top_inteface_z ? polygons_top_contact_projected_base : polygons_top_contact_projected_interface,
-                                    // For snug supports, project the overhang polygons covering the whole overhang, so that they will merge without a gap with support polygons of the other layers.
-                                    // For grid supports, merging of support regions will be performed by the projection into grid.
-                                    snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                if (top_contact_layer.bottom_z - EPSILON > top_inteface_z) {
+                                    polygons_append(polygons_top_contact_projected_base,
+                                        // For snug supports, project the overhang polygons covering the whole overhang, so that they will merge without a gap with support polygons of the other layers.
+                                        // For grid supports, merging of support regions will be performed by the projection into grid.
+                                        snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                    collect_flat_pieces(top_contact_layer, true);
+                                } else {
+                                    polygons_append(polygons_top_contact_projected_interface,
+                                        snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                    collect_flat_pieces(top_contact_layer, false);
+                                }
                             }
                         } else {
                             // Move idx_top_contact_first up until above the current print_z.
@@ -246,17 +315,25 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                                 const SupportGeneratorLayer &top_contact_layer = *top_contacts[idx_top_contact];
                                 const bool is_top_contact = is_approx(top_contact_layer.bottom_z, intermediate_layers[num_intermediate - 1]->print_z);
                                 if (is_top_contact) {
-                                    if (idx_intermediate_layer > num_intermediate - int(support_params.num_top_interface_layers))
+                                    if (idx_intermediate_layer > num_intermediate - int(support_params.num_top_interface_layers)) {
                                         polygons_append(polygons_top_contact_projected_interface, snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
-                                    else if (idx_intermediate_layer > num_intermediate - int(support_params.num_top_interface_layers) - int(support_params.num_top_base_interface_layers))
+                                        collect_flat_pieces(top_contact_layer, false);
+                                    }
+                                    else if (idx_intermediate_layer > num_intermediate - int(support_params.num_top_interface_layers) - int(support_params.num_top_base_interface_layers)) {
                                         polygons_append(polygons_top_contact_projected_base, snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                        collect_flat_pieces(top_contact_layer, true);
+                                    }
                                 } else {
                                     if (top_contact_layer.print_z - EPSILON <
-                                        intermediate_layers[std::min(int(idx_intermediate_layer + support_params.num_top_interface_layers - 1), num_intermediate - 1)]->print_z)
+                                        intermediate_layers[std::min(int(idx_intermediate_layer + support_params.num_top_interface_layers - 1), num_intermediate - 1)]->print_z) {
                                         polygons_append(polygons_top_contact_projected_interface, snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                        collect_flat_pieces(top_contact_layer, false);
+                                    }
                                     else if (top_contact_layer.print_z - EPSILON < intermediate_layers[std::min(int(idx_intermediate_layer + support_params.num_top_interface_layers -
-                                                                                                                    1 + support_params.num_top_base_interface_layers), num_intermediate - 1)]->print_z)
+                                                                                                                    1 + support_params.num_top_base_interface_layers), num_intermediate - 1)]->print_z) {
                                         polygons_append(polygons_top_contact_projected_base, snug_supports ? *top_contact_layer.overhang_polygons : top_contact_layer.polygons);
+                                        collect_flat_pieces(top_contact_layer, true);
+                                    }
                                 }
                             }
                         }
@@ -291,19 +368,41 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
                     };
                     SupportGeneratorLayer *top_interface_layer      = resolve_same_layer(top_interface_layers, idx_top_interface_first, intermediate_layer.print_z);
                     SupportGeneratorLayer *top_base_interface_layer = resolve_same_layer(top_base_interface_layers, idx_top_base_interface_first, intermediate_layer.print_z);
+                    // Precomputed Organic top interface layers carry their own flat split
+                    // pieces - fold them into the pieces collected from the contacts.
+                    if (top_interface_layer && ! top_interface_layer->flat_split_areas.empty()) {
+                        flat_pieces_top_contact_interface.insert(flat_pieces_top_contact_interface.end(),
+                            top_interface_layer->flat_split_areas.begin(), top_interface_layer->flat_split_areas.end());
+                        top_interface_layer->flat_split_areas.clear();
+                    }
                     SupportGeneratorLayer *interface_layer          = nullptr;
                     if (! polygons_bottom_contact_projected_interface.empty() || ! polygons_top_contact_projected_interface.empty() ||
                         (top_interface_layer && ! top_interface_layer->polygons.empty())) {
+                        const bool bottom_only = polygons_top_contact_projected_interface.empty();
+                        std::unique_ptr<Polygons> bottom_coverage;
+                        if (separate_bottom_interface && !bottom_only && !polygons_bottom_contact_projected_interface.empty()) {
+                            // Keep the combined interface outline, but use top density where the contacts overlap.
+                            bottom_coverage = std::make_unique<Polygons>(diff(
+                                shape_interface(polygons_bottom_contact_projected_interface, intermediate_layer.polygons),
+                                shape_interface(polygons_top_contact_projected_interface, intermediate_layer.polygons)));
+                        }
                         interface_layer = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_interface, std::move(polygons_top_contact_projected_interface), top_interface_layer,
-                            nullptr, polygons_top_contact_projected_interface.empty() ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface);
+                            nullptr, bottom_only ? SupporLayerType::BottomInterface : SupporLayerType::TopInterface,
+                            std::move(flat_pieces_top_contact_interface), std::move(group_ids_top_contact_interface));
+                        if (interface_layer && bottom_coverage)
+                            interface_layer->bottom_interface_polygons = std::move(bottom_coverage);
                         interface_layers[idx_intermediate_layer] = interface_layer;
                     }
                     if (! polygons_bottom_contact_projected_base.empty() || ! polygons_top_contact_projected_base.empty() ||
                         (top_base_interface_layer && ! top_base_interface_layer->polygons.empty()))
                         base_interface_layers[idx_intermediate_layer] = insert_layer(
                             intermediate_layer, polygons_bottom_contact_projected_base, std::move(polygons_top_contact_projected_base), top_base_interface_layer,
-                            interface_layer ? &interface_layer->polygons : nullptr, SupporLayerType::Base);
+                            interface_layer ? &interface_layer->polygons : nullptr, SupporLayerType::Base,
+                            // Keep provenance when constructing the baseline geometry.
+                            // These base/transition layers are excluded from the
+                            // interface stack ranking and retain their own speed.
+                            std::move(flat_pieces_top_contact_base), std::move(group_ids_top_contact_base));
                 }
             });
 
@@ -349,6 +448,71 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         };
         interface_layers      = merge_remove_empty(interface_layers,      top_interface_layers);
         base_interface_layers = merge_remove_empty(base_interface_layers, top_base_interface_layers);
+
+        // Each flat top interface is an independent speed stack. Transition
+        // foundations retain their own speed and never participate in this ranking.
+        {
+            std::map<size_t, std::vector<SupportGeneratorLayer *>> layers_of_patch;
+            // Members carrying flat sourced pieces of the patch.
+            for (SupportGeneratorLayer *layer : interface_layers)
+                if (layer != nullptr)
+                    for (const FlatSplitAttribution &attr : layer->flat_split_areas)
+                        layers_of_patch[attr.patch_id].emplace_back(layer);
+            // Members generated from the same contact whose own area survived entirely
+            // outside the flat sourced pieces: they are still part of the group. The
+            // group's bottommost actual layer is the first layer regardless of body
+            // contact or piece containment.
+            for (SupportGeneratorLayer *layer : interface_layers)
+                if (layer != nullptr)
+                    for (size_t id : layer->flat_split_group_ids)
+                        layers_of_patch[id].emplace_back(layer);
+            auto flat_attr_of = [](SupportGeneratorLayer *layer, size_t patch_id) -> const Polygons &{
+                static const Polygons empty;
+                for (const FlatSplitAttribution &attr : layer->flat_split_areas)
+                    if (attr.patch_id == patch_id)
+                        return attr.polygons;
+                return empty;
+            };
+            for (auto &patch_layers : layers_of_patch) {
+                const size_t patch_id = patch_layers.first;
+                std::vector<SupportGeneratorLayer *> &layers = patch_layers.second;
+                std::sort(layers.begin(), layers.end(), [](const SupportGeneratorLayer *l1, const SupportGeneratorLayer *l2){ return l1->print_z > l2->print_z; });
+                layers.erase(std::unique(layers.begin(), layers.end()), layers.end());
+                const size_t n = layers.size();
+                // Union of the patch's flat sourced areas over all members: members
+                // whose own pieces were fully trimmed still label their paths with the
+                // group areas.
+                Polygons group_areas;
+                for (SupportGeneratorLayer *layer : layers) {
+                    const Polygons &piece = flat_attr_of(layer, patch_id);
+                    if (! piece.empty())
+                        group_areas = group_areas.empty() ? piece : union_(group_areas, piece);
+                }
+                for (size_t k = 0; k < n; ++ k) {
+                    SupportGeneratorLayer  *layer = layers[k];
+                    const Polygons         &src   = flat_attr_of(layer, patch_id);
+                    const Polygons         &piece = (src.empty() && ! group_areas.empty()) ? group_areas : src;
+                    Polygons               &dst   = (k + 1 == n) ? layer->flat_split_first_areas : layer->flat_split_middle_areas;
+                    dst = dst.empty() ? piece : union_(std::move(dst), piece);
+                }
+                if (std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr) {
+                    std::fprintf(stderr, "FLATSPLIT classify patch=%zu layers=%zu", patch_id, n);
+                    for (size_t k = 0; k < n; ++ k)
+                        std::fprintf(stderr, " [z=%.2f %s%s]", layers[k]->print_z,
+                            (k + 1 == n) ? "First" : "Middle",
+                            flat_attr_of(layers[k], patch_id).empty() ? " id" : "");
+                    std::fprintf(stderr, "\n");
+                }
+            }
+            // The contact layers are the top interface layer of their group: all their
+            // flat pieces print with the top speed.
+            for (SupportGeneratorLayer *contact : top_contacts)
+                if (contact != nullptr && ! contact->flat_split_areas.empty()) {
+                    for (const FlatSplitAttribution &attr : contact->flat_split_areas)
+                        polygons_append(contact->flat_split_top_areas, attr.polygons);
+                    contact->flat_split_areas.clear();
+                }
+        }
         BOOST_LOG_TRIVIAL(debug) << "PrintObjectSupportMaterial::generate_interface_layers() in parallel - end";
     }
 
@@ -381,13 +545,13 @@ SupportGeneratorLayersPtr generate_raft_base(
                 polygons_append(brim, offset(ex, brim_object_gap));
             else {
                 if (brim_outer)
-                    polygons_append(brim, offset(ex.contour, brim_object_gap, ClipperLib::jtRound, float(scale_(0.1))));
+                    polygons_append(brim, offset(ex.contour, brim_object_gap, jtRound, float(scale_(0.1))));
                 else
                     brim.emplace_back(ex.contour);
                 if (brim_inner) {
                     Polygons holes = ex.holes;
                     polygons_reverse(holes);
-                    holes = shrink(holes, brim_object_gap, ClipperLib::jtRound, float(scale_(0.1)));
+                    holes = shrink(holes, brim_object_gap, jtRound, float(scale_(0.1)));
                     polygons_reverse(holes);
                     polygons_append(brim, std::move(holes));
                 } else
@@ -601,32 +765,25 @@ void tree_supports_generate_paths(
     // Offset expolygon inside, returns number of expolygons collected (0 or 1).
     // Vertices of output paths are marked with Z = source contour index of the expoly.
     // Vertices at the intersection of source contours are marked with Z = -1.
-    auto shrink_expolygon_with_contour_idx = [](const Slic3r::ExPolygon &expoly, const float delta, ClipperLib::JoinType joinType, double miterLimit, ClipperLib_Z::Paths &out) -> int
+    auto shrink_expolygon_with_contour_idx = [](const Slic3r::ExPolygon &expoly, const float delta, JoinType joinType, double miterLimit, ClipperZUtils::ZPaths &out) -> int
     {
         assert(delta > 0);
-        auto append_paths_with_z = [](ClipperLib::Paths &src, coord_t contour_idx, ClipperLib_Z::Paths &dst) {
+        auto append_paths_with_z = [](const Polygons &src, coord_t contour_idx, ClipperZUtils::ZPaths &dst) {
             dst.reserve(next_highest_power_of_2(dst.size() + src.size()));
-            for (const ClipperLib::Path &contour : src) {
-                ClipperLib_Z::Path tmp;
-                tmp.reserve(contour.size());
-                for (const Point &p : contour)
-                    tmp.emplace_back(p.x(), p.y(), contour_idx);
-                dst.emplace_back(std::move(tmp));
-            }
+            for (const Polygon &contour : src)
+                dst.emplace_back(ClipperZUtils::to_zpath(contour.points, contour_idx));
+        };
+        // Oriented CCW, the sign of d alone decides between growing and shrinking.
+        auto offset_ccw = [joinType, miterLimit](Polygon polygon, float d) {
+            if (! polygon.is_counter_clockwise())
+                polygon.reverse();
+            return offset(polygon, d, joinType, miterLimit);
         };
 
         // 1) Offset the outer contour.
-        ClipperLib_Z::Paths contours;
+        ClipperZUtils::ZPaths contours;
         {
-            ClipperLib::ClipperOffset co;
-            if (joinType == jtRound)
-                co.ArcTolerance = miterLimit;
-            else
-                co.MiterLimit = miterLimit;
-            co.ShortestEdgeLength = double(delta * 0.005);
-            co.AddPath(expoly.contour.points, joinType, ClipperLib::etClosedPolygon);
-            ClipperLib::Paths contours_raw;
-            co.Execute(contours_raw, - delta);
+            Polygons contours_raw = offset_ccw(expoly.contour, - delta);
             if (contours_raw.empty())
                 // No need to try to offset the holes.
                 return 0;
@@ -638,24 +795,9 @@ void tree_supports_generate_paths(
             append(out, std::move(contours));
         } else {
             // 2) Offset the holes one by one, collect the offsetted holes.
-            ClipperLib_Z::Paths holes;
-            {
-                for (const Polygon &hole : expoly.holes) {
-                    ClipperLib::ClipperOffset co;
-                    if (joinType == jtRound)
-                        co.ArcTolerance = miterLimit;
-                    else
-                        co.MiterLimit = miterLimit;
-                    co.ShortestEdgeLength = double(delta * 0.005);
-                    co.AddPath(hole.points, joinType, ClipperLib::etClosedPolygon);
-                    ClipperLib::Paths out2;
-                    // Execute reorients the contours so that the outer most contour has a positive area. Thus the output
-                    // contours will be CCW oriented even though the input paths are CW oriented.
-                    // Offset is applied after contour reorientation, thus the signum of the offset value is reversed.
-                    co.Execute(out2, delta);
-                    append_paths_with_z(out2, 1 + (&hole - expoly.holes.data()), holes);
-                }
-            }
+            ClipperZUtils::ZPaths holes;
+            for (const Polygon &hole : expoly.holes)
+                append_paths_with_z(offset_ccw(hole, delta), 1 + (&hole - expoly.holes.data()), holes);
 
             // 3) Subtract holes from the contours.
             if (holes.empty()) {
@@ -664,16 +806,11 @@ void tree_supports_generate_paths(
             } else {
                 // Negative offset. There is a chance, that the offsetted hole intersects the outer contour.
                 // Subtract the offsetted holes from the offsetted contours.
-                ClipperLib_Z::Clipper clipper;
-                clipper.ZFillFunction([](const ClipperLib_Z::IntPoint &e1bot, const ClipperLib_Z::IntPoint &e1top, const ClipperLib_Z::IntPoint &e2bot, const ClipperLib_Z::IntPoint &e2top, ClipperLib_Z::IntPoint &pt) {
-                        //pt.z() = std::max(std::max(e1bot.z(), e1top.z()), std::max(e2bot.z(), e2top.z()));
+                ClipperZUtils::ZPaths output = ClipperZUtils::clip_zpaths(ctDifference, contours, false, holes,
+                    [](const ClipperZUtils::ZPoint &, const ClipperZUtils::ZPoint &, const ClipperZUtils::ZPoint &, const ClipperZUtils::ZPoint &, ClipperZUtils::ZPoint &pt) {
                         // Just mark the intersection.
                         pt.z() = -1;
                     });
-                clipper.AddPaths(contours, ClipperLib_Z::ptSubject, true);
-                clipper.AddPaths(holes,    ClipperLib_Z::ptClip,    true);
-                ClipperLib_Z::Paths output;
-                clipper.Execute(ClipperLib_Z::ctDifference, output, ClipperLib_Z::pftNonZero, ClipperLib_Z::pftNonZero);
                 if (! output.empty()) {
                     append(out, std::move(output));
                 } else {
@@ -690,7 +827,7 @@ void tree_supports_generate_paths(
     // Clip the sheath path to avoid the extruder to get exactly on the first point of the loop.
     const double clip_length = spacing * 0.15;
     const double anchor_length = spacing * 6.;
-    ClipperLib_Z::Paths anchor_candidates;
+    ClipperZUtils::ZPaths anchor_candidates;
     for (ExPolygon& expoly : closing_ex(polygons, float(SCALED_EPSILON), float(SCALED_EPSILON + 0.5 * flow.scaled_width()))) {
         std::unique_ptr<ExtrusionEntityCollection> eec;
         ExPolygons                                 regions_to_draw_inner_wall{expoly};
@@ -716,10 +853,10 @@ void tree_supports_generate_paths(
             // First genrate a 2nd perimeter loop as a source for anchor candidates.
             // The anchor candidate points are annotated with an index of the source contour or with -1 if on intersection.
             anchor_candidates.clear();
-            shrink_expolygon_with_contour_idx(expoly, flow.scaled_width(), DefaultJoinType, 1.2, anchor_candidates);
+            shrink_expolygon_with_contour_idx(expoly, flow.scaled_width(), jtMiter, 1.2, anchor_candidates);
             // Orient all contours CW.
             for (auto &path : anchor_candidates)
-                if (ClipperLib_Z::Area(path) > 0) std::reverse(path.begin(), path.end());
+                if (ClipperZUtils::area(path) > 0) std::reverse(path.begin(), path.end());
 
             // Draw the perimeters.
             Polylines polylines;
@@ -736,13 +873,13 @@ void tree_supports_generate_paths(
                 pl.clip_end(clip_length);
                 if (pl.size() < 2) continue;
                 // Find the foot of the seam point on anchor_candidates. Only pick an anchor point that was created by offsetting the source contour.
-                ClipperLib_Z::Path *closest_contour = nullptr;
-                Vec2d               closest_point;
-                int                 closest_point_idx = -1;
-                double              closest_point_t   = 0.;
-                double              d2min             = std::numeric_limits<double>::max();
-                Vec2d               seam_pt           = pl.back().cast<double>();
-                for (ClipperLib_Z::Path &path : anchor_candidates)
+                ClipperZUtils::ZPath *closest_contour = nullptr;
+                Vec2d                 closest_point;
+                int                   closest_point_idx = -1;
+                double                closest_point_t   = 0.;
+                double                d2min             = std::numeric_limits<double>::max();
+                Vec2d                 seam_pt           = pl.back().cast<double>();
+                for (ClipperZUtils::ZPath &path : anchor_candidates)
                     for (int i = 0; i < int(path.size()); ++i) {
                         int j = next_idx_modulo(i, path);
                         if (path[i].z() == idx_loop || path[j].z() == idx_loop) {
@@ -770,14 +907,14 @@ void tree_supports_generate_paths(
                     // Try to cut an anchor from the closest_contour.
                     // Both closest_contour and pl are CW oriented.
                     pl.points.emplace_back(closest_point.cast<coord_t>());
-                    const ClipperLib_Z::Path &path             = *closest_contour;
-                    double                    remaining_length = anchor_length - (seam_pt - closest_point).norm();
-                    int                       i                = closest_point_idx;
-                    int                       j                = next_idx_modulo(i, *closest_contour);
-                    Vec2d                     pi(path[i].x(), path[i].y());
-                    Vec2d                     pj(path[j].x(), path[j].y());
-                    Vec2d                     v = pj - pi;
-                    double                    l = v.norm();
+                    const ClipperZUtils::ZPath &path             = *closest_contour;
+                    double                      remaining_length = anchor_length - (seam_pt - closest_point).norm();
+                    int                         i                = closest_point_idx;
+                    int                         j                = next_idx_modulo(i, *closest_contour);
+                    Vec2d                       pi(path[i].x(), path[i].y());
+                    Vec2d                       pj(path[j].x(), path[j].y());
+                    Vec2d                       v = pj - pi;
+                    double                      l = v.norm();
                     if (remaining_length < (1. - closest_point_t) * l) {
                         // Just trim the current line.
                         pl.points.emplace_back((closest_point + v * (remaining_length / l)).cast<coord_t>());
@@ -926,6 +1063,40 @@ struct SupportGeneratorLayerExtruded
         Slic3r::polygons_append(this->layer->polygons, std::move(other.layer->polygons));
         this->layer->polygons = union_safety_offset(this->layer->polygons);
         other.layer->polygons.clear();
+        // 4) Support top interface speed split: keep the class areas of the merged
+        // layer. Same-print_z interface / contact layers may carry the class areas of
+        // different horizontal contact groups (the organic supports precompute their
+        // interface layers right below a same-print_z contact ring); dropping them
+        // here would print those areas with the plain interface speed.
+        if (other.layer != this->layer) {
+            auto merge_split = [](Polygons &dst, Polygons &src) {
+                if (! src.empty())
+                    dst = dst.empty() ? std::move(src) : union_(std::move(dst), std::move(src));
+            };
+            for (FlatSplitAttribution &attr : other.layer->flat_split_areas) {
+                bool merged = false;
+                for (FlatSplitAttribution &dst_attr : this->layer->flat_split_areas)
+                    if (dst_attr.patch_id == attr.patch_id) {
+                        dst_attr.polygons = union_(std::move(dst_attr.polygons), std::move(attr.polygons));
+                        merged = true;
+                        break;
+                    }
+                if (! merged)
+                    this->layer->flat_split_areas.emplace_back(std::move(attr));
+            }
+            other.layer->flat_split_areas.clear();
+            merge_split(this->layer->flat_split_top_areas,    other.layer->flat_split_top_areas);
+            merge_split(this->layer->flat_split_middle_areas, other.layer->flat_split_middle_areas);
+            merge_split(this->layer->flat_split_first_areas,  other.layer->flat_split_first_areas);
+            for (size_t id : other.layer->flat_split_group_ids) {
+                bool found = false;
+                for (size_t dst : this->layer->flat_split_group_ids)
+                    if (dst == id) { found = true; break; }
+                if (! found)
+                    this->layer->flat_split_group_ids.push_back(id);
+            }
+            other.layer->flat_split_group_ids.clear();
+        }
     }
 
     void polygons_append(Polygons &dst) const {
@@ -1546,6 +1717,247 @@ SupportGeneratorLayersPtr generate_support_layers(
     return layers_sorted;
 }
 
+// Support top interface speed split: tag the entities appended to dst starting at
+// position first with the split class, recursing into nested collections. Loops and
+// multipaths are tagged through their paths, which is where the class is resolved
+// from by ExtrusionEntity::top_speed_split_class().
+void set_top_speed_split_class(ExtrusionEntitiesPtr &entities, size_t first, int cls)
+{
+    for (size_t i = first; i < entities.size(); ++ i) {
+        ExtrusionEntity *ee = entities[i];
+        if (ExtrusionPath *path = dynamic_cast<ExtrusionPath *>(ee))
+            path->m_top_speed_split_class = cls;
+        else if (ExtrusionMultiPath *multi = dynamic_cast<ExtrusionMultiPath *>(ee))
+            for (ExtrusionPath &path : multi->paths)
+                path.m_top_speed_split_class = cls;
+        else if (ExtrusionLoop *loop = dynamic_cast<ExtrusionLoop *>(ee))
+            for (ExtrusionPath &path : loop->paths)
+                path.m_top_speed_split_class = cls;
+        else if (ExtrusionEntityCollection *collection = dynamic_cast<ExtrusionEntityCollection *>(ee))
+            set_top_speed_split_class(collection->entities, 0, cls);
+    }
+}
+
+namespace {
+// Support top interface speed split labeling helper: classifies points against the
+// three class areas and segments plain paths at the crossings.
+struct TopSpeedSplitLabeler
+{
+    // The class areas derive from the footprint-exact split pieces while the
+    // extrudable polygons reach slightly beyond them (the snug smoothing / closing
+    // expansions, safety offsets). A point that misses the exact areas but lies
+    // within margin_scaled of one of them still belongs to that class, so the thin
+    // outer ring of a contact group keeps the group speed instead of the plain one.
+    Polygons    inflated[3];
+    BoundingBox bboxes[3];
+
+    void init(const Polygons &top, const Polygons &middle, const Polygons &first, float margin_scaled)
+    {
+        const Polygons *areas[3] = { &top, &middle, &first };
+        for (int c = 0; c < 3; ++ c) {
+            // The class areas are raw per node / per piece polygons and overlap where
+            // branches meet. contains() counts even-odd over the polygon list, so a
+            // point covered by two of them would count as outside. Union first, then
+            // inflate.
+            const Polygons united = union_(*areas[c]);
+            if (! united.empty() && margin_scaled > 0.f)
+                inflated[c] = offset(united, margin_scaled);
+            else
+                inflated[c] = united;
+            bboxes[c] = get_extents(inflated[c]);
+        }
+    }
+
+    int classify(const Point &pt) const
+    {
+        for (int c = 0; c < 3; ++ c) {
+            if (inflated[c].empty() || ! bboxes[c].contains(pt))
+                continue;
+            if (contains(inflated[c], pt))
+                return c;
+        }
+        return -1;
+    }
+
+    void label_loop(ExtrusionLoop &loop) const
+    {
+        // A closed loop stays whole; it gets the class covering most of its length.
+        double lengths[4] = { 0., 0., 0., 0. };
+        for (const ExtrusionPath &path : loop.paths)
+            for (size_t i = 1; i < path.polyline.points.size(); ++ i) {
+                const Point &a = path.polyline.points[i - 1];
+                const Point &b = path.polyline.points[i];
+                const Point  m((a.x() + b.x()) / 2, (a.y() + b.y()) / 2);
+                const int    c = classify(m);
+                lengths[c >= 0 ? c : 3] += (b - a).cast<double>().norm();
+            }
+        int   best      = -1;
+        double best_len = 0.;
+        double total    = lengths[0] + lengths[1] + lengths[2] + lengths[3];
+        for (int c = 0; c < 4; ++ c)
+            if (lengths[c] > best_len) { best_len = lengths[c]; best = c; }
+        const int cls = (best >= 0 && best < 3 && best_len > 0.5 * total) ? best : -1;
+        for (ExtrusionPath &path : loop.paths)
+            path.m_top_speed_split_class = cls;
+    }
+
+    void label_multi(ExtrusionMultiPath &multi) const
+    {
+        double lengths[4] = { 0., 0., 0., 0. };
+        for (const ExtrusionPath &path : multi.paths)
+            for (size_t i = 1; i < path.polyline.points.size(); ++ i) {
+                const Point &a = path.polyline.points[i - 1];
+                const Point &b = path.polyline.points[i];
+                const Point  m((a.x() + b.x()) / 2, (a.y() + b.y()) / 2);
+                const int    c = classify(m);
+                lengths[c >= 0 ? c : 3] += (b - a).cast<double>().norm();
+            }
+        int    best     = -1;
+        double best_len = 0.;
+        double total    = lengths[0] + lengths[1] + lengths[2] + lengths[3];
+        for (int c = 0; c < 4; ++ c)
+            if (lengths[c] > best_len) { best_len = lengths[c]; best = c; }
+        const int cls = (best >= 0 && best < 3 && best_len > 0.5 * total) ? best : -1;
+        for (ExtrusionPath &path : multi.paths)
+            path.m_top_speed_split_class = cls;
+    }
+
+    // Segment one plain path at the class crossings and append the pieces to out at
+    // position idx, keeping the original direction, parameters and order. Every
+    // original parameter interval is emitted exactly once and consecutive pieces
+    // share the crossing point, so the concatenated trajectory equals the original.
+    // Returns the number of pieces placed at [idx, idx + count), so the caller can
+    // skip over them (the pieces are final and must not be revisited).
+    size_t split_path(ExtrusionEntitiesPtr &entities, size_t idx, const ExtrusionPath &path) const
+    {
+        struct Piece { int cls; Points pts; };
+        std::vector<Piece> pieces;
+        const Points      &pts = path.polyline.points;
+        if (pts.empty()) {
+            // Degenerate path: keep it with the neutral classification.
+            ExtrusionPath *piece = new ExtrusionPath(path);
+            piece->m_top_speed_split_class = -1;
+            delete entities[idx];
+            entities[idx] = piece;
+            return 1;
+        }
+        if (pts.size() >= 2) {
+            Point p = pts.front();
+            int   cp = classify(p);
+            Points cur{p};
+            for (size_t i = 1; i < pts.size(); ++ i) {
+                const Point &b = pts[i];
+                int          cb = classify(b);
+                // Safety cap: each while step advances p by at least one scaled unit,
+                // so the step count is bounded by the segment length. The cap only
+                // guards against pathological numeric stalls; on the cap the rest of
+                // the segment keeps the class of its far end.
+                size_t guard = 0;
+                const size_t guard_max = 4096 + std::abs(b.x() - p.x()) + std::abs(b.y() - p.y());
+                while (cp != cb && ++ guard <= guard_max) {
+                    // The class changes inside (p, b): bisect for the crossing.
+                    Point lo = p, hi = b;
+                    int   chi = cb;
+                    for (int it = 0; it < 26; ++ it) {
+                        const Point mid((lo.x() + hi.x()) / 2, (lo.y() + hi.y()) / 2);
+                        const int   c = classify(mid);
+                        if (c == cp) lo = mid; else { hi = mid; chi = c; }
+                    }
+                    const Point x((lo.x() + hi.x()) / 2, (lo.y() + hi.y()) / 2);
+                    cur.push_back(x);
+                    if (cur.size() >= 2)
+                        pieces.push_back({ cp, std::move(cur) });
+                    cur.clear();
+                    cur.push_back(x);
+                    p  = x;
+                    cp = chi;
+                }
+                cur.push_back(b);
+                p = b;
+                cp = cb;
+            }
+            if (cur.size() >= 2)
+                pieces.push_back({ cp, std::move(cur) });
+        }
+        if (pieces.empty()) {
+            // Nothing to segment: keep the original with the point classification.
+            ExtrusionPath *piece = new ExtrusionPath(path);
+            piece->m_top_speed_split_class = classify(pts.front());
+            delete entities[idx];
+            entities[idx] = piece;
+            return 1;
+        }
+        // Build all pieces BEFORE deleting the original: the pieces copy from it, and
+        // deleting entities[idx] invalidates the reference.
+        std::vector<ExtrusionPath *> piece_ptrs;
+        piece_ptrs.reserve(pieces.size());
+        for (Piece &piece : pieces) {
+            ExtrusionPath *piece_path = new ExtrusionPath(path);
+            piece_path->polyline.points = std::move(piece.pts);
+            piece_path->m_top_speed_split_class = piece.cls;
+            piece_ptrs.push_back(piece_path);
+        }
+        delete entities[idx];
+        entities[idx] = piece_ptrs[0];
+        for (size_t k = 1; k < piece_ptrs.size(); ++ k)
+            entities.insert(entities.begin() + idx + k, piece_ptrs[k]);
+        return piece_ptrs.size();
+    }
+};
+} // namespace
+
+// Support top interface speed split: label the entities appended at [first, end)
+// with the class of the region they run in (0 top / 1 middle / 2 first, negative =
+// plain role based speed). Loops and multipaths keep whole and take the class
+// covering most of their length. A plain path crossing several regions is segmented
+// exactly at the crossings, preserving the original trajectory and order.
+void label_top_speed_split(ExtrusionEntitiesPtr &entities, size_t first,
+    const Polygons &top_areas, const Polygons &middle_areas, const Polygons &first_areas,
+    float margin_scaled, bool interface_only)
+{
+    const bool trace = std::getenv("FLAT_INTERFACE_SPLIT_TRACE") != nullptr;
+    if (trace)
+        std::fprintf(stderr, "FLATSPLIT label enter entities=%zu first=%zu\n", entities.size(), first);
+    TopSpeedSplitLabeler labeler;
+    labeler.init(top_areas, middle_areas, first_areas, margin_scaled);
+    if (trace) {
+        BoundingBox bb = get_extents(top_areas);
+        std::fprintf(stderr, "FLATSPLIT label top polys=%zu bbox=[%.2f,%.2f -> %.2f,%.2f] mid=%zu first=%zu\n",
+            top_areas.size(), unscale_(bb.min.x()), unscale_(bb.min.y()), unscale_(bb.max.x()), unscale_(bb.max.y()),
+            middle_areas.size(), first_areas.size());
+    }
+    for (size_t i = first; i < entities.size(); ++ i) {
+        ExtrusionEntity *ee = entities[i];
+        if (interface_only && !ee->is_collection() && ee->role() != erSupportMaterialInterface)
+            continue;
+        if (ExtrusionPath *path = dynamic_cast<ExtrusionPath *>(ee)) {
+            if (trace)
+                std::fprintf(stderr, "FLATSPLIT label path %zu pts=%zu front=(%.3f,%.3f)\n",
+                    i, path->polyline.points.size(),
+                    unscale_(path->polyline.points.front().x()), unscale_(path->polyline.points.front().y()));
+            // split_path places its pieces at [i, i + count): they are final and the
+            // walk must skip over them, otherwise the pieces get re-classified and
+            // re-split endlessly (their endpoints sit exactly on the class borders).
+            size_t cnt = labeler.split_path(entities, i, *path);
+            if (trace) {
+                std::fprintf(stderr, "  -> %zu pieces:", cnt);
+                for (size_t k = 0; k < cnt && i + k < entities.size(); ++ k)
+                    if (ExtrusionPath *piece = dynamic_cast<ExtrusionPath *>(entities[i + k]))
+                        std::fprintf(stderr, " %d", piece->m_top_speed_split_class);
+                std::fprintf(stderr, "\n");
+            }
+            i += cnt - 1;
+        } else if (ExtrusionMultiPath *multi = dynamic_cast<ExtrusionMultiPath *>(ee))
+            labeler.label_multi(*multi);
+        else if (ExtrusionLoop *loop = dynamic_cast<ExtrusionLoop *>(ee))
+            labeler.label_loop(*loop);
+        else if (ExtrusionEntityCollection *collection = dynamic_cast<ExtrusionEntityCollection *>(ee))
+            label_top_speed_split(collection->entities, 0, top_areas, middle_areas, first_areas, margin_scaled, interface_only);
+    }
+    if (trace)
+        std::fprintf(stderr, "FLATSPLIT label leave entities=%zu\n", entities.size());
+}
+
 void generate_support_toolpaths(
     SupportLayerPtrs                    &support_layers,
     const PrintObjectConfig             &config,
@@ -1689,10 +2101,14 @@ void generate_support_toolpaths(
         }
     };
     std::vector<LayerCache>             layer_caches(support_layers.size());
+    const bool top_interfaces = config.support_interface_top_layers.value != 0;
+    const bool bottom_interfaces = top_interfaces && config.support_interface_bottom_layers.value != 0;
+    const bool separate_bottom_interface = bottom_interfaces && !is_tree(config.support_type) &&
+        support_params.bottom_interface_density != support_params.interface_density;
 
     tbb::parallel_for(tbb::blocked_range<size_t>(n_raft_layers, support_layers.size()),
         [&config, &slicing_params, &support_params, &support_layers, &bottom_contacts, &top_contacts, &intermediate_layers, &interface_layers, &base_interface_layers, &layer_caches, &loop_interface_processor,
-            &bbox_object, &angles, &interface_angles, n_raft_layers, link_max_length_factor]
+            &bbox_object, &angles, &interface_angles, n_raft_layers, link_max_length_factor, top_interfaces, bottom_interfaces, separate_bottom_interface]
             (const tbb::blocked_range<size_t>& range) {
         // Indices of the 1st layer in their respective container at the support layer height.
         size_t idx_layer_bottom_contact   = size_t(-1);
@@ -1779,14 +2195,26 @@ void generate_support_toolpaths(
                 // If no loops are allowed, we treat the contact layer exactly as a generic interface layer.
                 // Merge interface_layer into top_contact_layer, as the top_contact_layer is not synchronized and therefore it will be used
                 // to trim other layers.
-                if (top_contact_layer.could_merge(interface_layer) && ! raft_layer)
-                    top_contact_layer.merge(std::move(interface_layer));
+                if (top_contact_layer.could_merge(interface_layer) && !raft_layer) {
+                    const auto& layer = *interface_layer.layer;
+                    if (!separate_bottom_interface || (layer.layer_type != SupporLayerType::BottomInterface && !layer.bottom_interface_polygons))
+                        top_contact_layer.merge(std::move(interface_layer));
+                }
             }
             if ((config.support_interface_top_layers == 0 || config.support_interface_bottom_layers == 0) && support_params.can_merge_support_regions) {
                 if (base_layer.could_merge(bottom_contact_layer))
                     base_layer.merge(std::move(bottom_contact_layer));
                 else if (base_layer.empty() && ! bottom_contact_layer.empty() && ! bottom_contact_layer.layer->bridging)
                     base_layer = std::move(bottom_contact_layer);
+            } else if (separate_bottom_interface) {
+                // Do not merge coplanar areas with different line spacing. Assign overlapping
+                // paths to the contact layer first so each area is filled only once.
+                if (!raft_layer && top_contact_layer.could_merge(bottom_contact_layer))
+                    bottom_contact_layer.set_polygons_to_extrude(diff(bottom_contact_layer.polygons_to_extrude(), top_contact_layer.layer->polygons));
+                if (!raft_layer && top_contact_layer.could_merge(interface_layer))
+                    interface_layer.set_polygons_to_extrude(diff(interface_layer.polygons_to_extrude(), top_contact_layer.layer->polygons));
+                if (bottom_contact_layer.could_merge(interface_layer))
+                    interface_layer.set_polygons_to_extrude(diff(interface_layer.polygons_to_extrude(), bottom_contact_layer.polygons_to_extrude()));
             } else if (bottom_contact_layer.could_merge(top_contact_layer) && ! raft_layer)
                 top_contact_layer.merge(std::move(bottom_contact_layer));
             else if (bottom_contact_layer.could_merge(interface_layer))
@@ -1806,8 +2234,14 @@ void generate_support_toolpaths(
 
             // Top and bottom contacts, interface layers.
             enum class InterfaceLayerType { TopContact, BottomContact, RaftContact, Interface, InterfaceAsBase };
+            // Support top interface speed split classes, matching
+            // ExtrusionEntity::top_speed_split_class().
+            constexpr int TopSpeedClassTop    = 0;
+            constexpr int TopSpeedClassMiddle = 1;
+            constexpr int TopSpeedClassFirst  = 2;
             auto extrude_interface = [&](SupportGeneratorLayerExtruded &layer_ex, InterfaceLayerType interface_layer_type) {
                 if (! layer_ex.empty() && ! layer_ex.polygons_to_extrude().empty()) {
+                    const size_t first_entity = layer_ex.extrusions.size();
                     bool interface_as_base = interface_layer_type == InterfaceLayerType::InterfaceAsBase;
                     bool raft_contact      = interface_layer_type == InterfaceLayerType::RaftContact;
                     //FIXME Bottom interfaces are extruded with the briding flow. Some bridging layers have its height slightly reduced, therefore
@@ -1825,10 +2259,12 @@ void generate_support_toolpaths(
                             raft_contact ?
                                 support_params.raft_interface_angle(support_layer.interface_id()) :
                                 interface_angles[support_layer_id % interface_angles.size()]; // Use interface angle for the interface layers.
-                    double density = raft_contact ? support_params.raft_interface_density : interface_as_base ? support_params.support_density : support_params.interface_density;
-                    filler->spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
+                    const bool bottom_interface = separate_bottom_interface && !interface_as_base &&
+                        (interface_layer_type == InterfaceLayerType::BottomContact || layer_ex.layer->layer_type == SupporLayerType::BottomInterface);
+                    const double density = raft_contact ? support_params.raft_interface_density : interface_as_base ? support_params.support_density :
+                        bottom_interface ? support_params.bottom_interface_density : support_params.interface_density;
+                    const auto line_spacing = raft_contact ? support_params.raft_interface_flow.spacing() :
                         interface_as_base ? support_params.support_material_flow.spacing() : support_params.support_material_interface_flow.spacing();
-                    filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / density));
                     ExPolygons interface_areas = union_safety_offset_ex(layer_ex.polygons_to_extrude());
 
                     // Snapmaker: Generate perimeter loop before interface infill for better surface connection.
@@ -1851,22 +2287,41 @@ void generate_support_toolpaths(
                         interface_areas = offset_ex(interface_areas, -float(interface_flow.scaled_width()), jtSquare);
                     }
 
-                    if (!interface_areas.empty()) {
+                    auto fill_interface = [&](ExPolygons areas, double fill_density) {
+                        if (areas.empty())
+                            return;
+                        filler->spacing = line_spacing;
+                        filler->link_max_length = coord_t(scale_(filler->spacing * link_max_length_factor / fill_density));
                         fill_expolygons_generate_paths(
                             // Destination
                             layer_ex.extrusions,
                             // Regions to fill
-                            std::move(interface_areas),
+                            std::move(areas),
                             // Filler and its parameters
-                            filler, float(density),
+                            filler, float(fill_density),
                             // Extrusion parameters
                             interface_as_base ? ExtrusionRole::erSupportMaterial :
                                 ExtrusionRole::erSupportMaterialInterface, interface_flow);
+                    };
+                    if (const auto& bottom = layer_ex.layer->bottom_interface_polygons; separate_bottom_interface && bottom && !interface_as_base) {
+                        fill_interface(intersection_ex(interface_areas, *bottom), support_params.bottom_interface_density);
+                        interface_areas = diff_ex(interface_areas, *bottom);
                     }
+                    fill_interface(std::move(interface_areas), density);
+                    // Preserve main's complete interface generation, including its
+                    // independent bottom density. Speed classification only labels
+                    // the resulting top-interface paths afterwards.
+                    if (!interface_as_base && !raft_contact &&
+                        (!layer_ex.layer->flat_split_top_areas.empty() ||
+                         !layer_ex.layer->flat_split_middle_areas.empty() ||
+                         !layer_ex.layer->flat_split_first_areas.empty()))
+                        label_top_speed_split(layer_ex.extrusions, first_entity,
+                            layer_ex.layer->flat_split_top_areas,
+                            layer_ex.layer->flat_split_middle_areas,
+                            layer_ex.layer->flat_split_first_areas,
+                            float(scale_(1.0 + config.support_expansion.value)), true);
                 }
             };
-            const bool top_interfaces = config.support_interface_top_layers.value != 0;
-            const bool bottom_interfaces = top_interfaces && config.support_interface_bottom_layers != 0;
             extrude_interface(top_contact_layer,    raft_layer ? InterfaceLayerType::RaftContact : top_interfaces ? InterfaceLayerType::TopContact : InterfaceLayerType::InterfaceAsBase);
             extrude_interface(bottom_contact_layer, bottom_interfaces ? InterfaceLayerType::BottomContact : InterfaceLayerType::InterfaceAsBase);
             extrude_interface(interface_layer,      top_interfaces ? InterfaceLayerType::Interface : InterfaceLayerType::InterfaceAsBase);
@@ -1892,6 +2347,7 @@ void generate_support_toolpaths(
                     filler, float(support_params.interface_density),
                     // Extrusion parameters
                     ExtrusionRole::erSupportTransition, interface_flow);
+                // Transition paths keep their independent speed and flow.
             }
 
             // Base support or flange.

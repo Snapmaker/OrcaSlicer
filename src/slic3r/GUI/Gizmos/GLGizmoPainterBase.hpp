@@ -30,7 +30,8 @@ enum class PainterGizmoType {
     FDM_SUPPORTS,
     SEAM,
     MM_SEGMENTATION,
-    FUZZY_SKIN
+    FUZZY_SKIN,
+    LOCAL_SUBDIVISION
 };
 
 class TriangleSelectorGUI : public TriangleSelector {
@@ -388,11 +389,26 @@ public:
 
 protected:
     virtual void render_triangles(const Selection& selection) const;
+    // Whether the triangle selector of this model part is drawn by render_triangles.
+    // A derived gizmo that replaces some volumes' draw with its own preview mesh
+    // overrides this to skip exactly those volumes - the conditions must mirror
+    // the replacement draw's, or volumes vanish / get drawn twice.
+    virtual bool render_selector_for_volume(const ModelVolume* mv) const { return true; }
+    // Whether this model part takes part in the paint session. The hit test
+    // (update_raycast_cache) skips parts for which this returns false, so a stroke
+    // can never land on them, and the height-range cursor outline (white contour
+    // at both boundary Zs) is not drawn for them either. A derived gizmo that
+    // hides some parts of the selected object (partial-volume selection) overrides
+    // this to make hidden parts transparent: without it, a hidden sibling in front
+    // of the cursor would swallow the stroke instead of the visible part behind it.
+    virtual bool volume_is_paint_target(const ModelVolume* mv) const { return true; }
     void render_cursor();
     void render_cursor_circle();
     void render_cursor_sphere(const Transform3d& trafo) const;
     // BBS
     void render_cursor_height_range(const Transform3d& trafo) const;
+    void render_cursor_rectangle();
+    void render_cursor_polygon();
     //BBS: add logic to distinguish the first_time_update and later_update
     virtual void update_model_object() = 0;
     virtual void update_from_model_object(bool first_update) = 0;
@@ -426,6 +442,9 @@ protected:
     static constexpr float CursorRadiusMin  = 0.4f; // cannot be zero
     static constexpr float CursorRadiusMax  = 8.f;
     static constexpr float CursorRadiusStep = 0.2f;
+    float                  m_precision_factor = 1.f;
+    static constexpr float PrecisionFactorMin = 1.f;
+    static constexpr float PrecisionFactorMax = 8.f;
     static constexpr float CursorHeightMin = 0.1f; // cannot be zero
     static constexpr float CursorHeightMax = 8.f;
     static constexpr float CursorHeightStep = 0.2f;
@@ -442,6 +461,8 @@ protected:
         SMART_FILL,
         // BBS
         GAP_FILL,
+        RECTANGLE,
+        POLYGON,
     };
 
     struct ProjectedMousePosition
@@ -455,12 +476,24 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
+    Vec2d m_rect_start_corner = Vec2d::Zero();
+    Vec2d m_rect_end_corner   = Vec2d::Zero();
+    bool  m_rect_dragging     = false;
+
+    std::vector<Vec2d>     m_polygon_points;
+    int                    m_polygon_dragged_vertex = -1;
+    static constexpr float PolygonCloseRadiusPx     = 8.f;
+
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
 
     GLModel m_circle;
     Vec2d m_old_center{ Vec2d::Zero() };
     float m_old_cursor_radius{ 0.0f };
+    GLModel                m_rect_overlay;
+    Vec2d                  m_old_rect_start_corner = Vec2d::Zero();
+    Vec2d                  m_old_rect_end_corner   = Vec2d::Zero();
+    GLModel                m_polygon_overlay;
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
@@ -496,6 +529,9 @@ private:
     TriangleSelector::HeightRangeIndex& EnsureHeightRangeIndex(size_t meshIndex, const TriangleMesh& mesh,
                                                                const Transform3d& effectiveTransform);
 
+    void apply_rectangle_mask(EnforcerBlockerType new_state);
+    void apply_polygon_mask(EnforcerBlockerType new_state);
+
     bool is_mesh_point_clipped(const Vec3d& point, const Transform3d& trafo) const;
     void update_raycast_cache(const Vec2d& mouse_position,
                               const Camera& camera,
@@ -505,13 +541,24 @@ private:
 
     bool m_internal_stack_active = false;
     bool m_schedule_update = false;
-    Vec2d m_last_mouse_click = Vec2d::Zero();
 
-    Button m_button_down = Button::None;
+protected:
+    // Stroke state, reset when the mouse button is released. Protected so that a
+    // derived gizmo intercepting the button-up event (to skip the base-class
+    // snapshot) can still end the stroke the same way: a stale m_last_mouse_click
+    // makes the next click interpolate paint from the previous click position.
+    Vec2d  m_last_mouse_click = Vec2d::Zero();
+    Button m_button_down      = Button::None;
+    // Whether the current stroke changed any selector state; the stroke ends in
+    // a snapshot only when it did. Protected for the same reason as above.
     bool m_strokeHasCommittedState = false;
     // Hit Z of the previous height-range event in the current stroke; empty when the sweep restarts.
     std::optional<float> _heightRangeLastBottomZ;
+    // Reentrancy guard, set while the stroke-finalizing cleanup runs (base
+    // FinalizePaintingStroke or a derived gizmo's equivalent). Protected for the same reason as above.
     bool m_finishingPaintingInteraction = false;
+
+private:
     EState m_old_state = Off; // to be able to see that the gizmo has just been closed (see on_set_state)
 
     // Following cache holds result of a raycast query. The queries are asked

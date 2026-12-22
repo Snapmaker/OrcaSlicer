@@ -8,6 +8,15 @@ add_executable(${_TEST_NAME}_tests
 	test_clipper_offset.cpp
 	test_clipper_utils.cpp
 	test_config.cpp
+	test_support_filament_rules.cpp
+	test_preset_collection.cpp
+    slicing/test_cpu_preparation.cpp
+    slicing/test_local_z_clipper.cpp
+    slicing/test_local_z_clip_replay.cpp
+    slicing/test_painted_outline_cache.cpp
+    slicing/test_painted_outline_contacts.cpp
+    slicing/test_painted_projection.cpp
+    slicing/test_painted_segmentation.cpp
 	test_custom_gcode.cpp
 	test_gcode_layer_count.cpp
 	test_gcode_string.cpp
@@ -17,12 +26,19 @@ add_executable(${_TEST_NAME}_tests
 	test_geometry.cpp
 	test_icns.cpp
 	test_mixed_filament.cpp
+    test_mixed_filament_serialization.cpp
+    test_mixed_filament_recommendations.cpp
+	test_full_spectrum_ks_pair_residual.cpp
+    test_product_port.cpp
 	test_mixed_filament_color_golden.cpp
 	test_triangle_selector.cpp
 	test_local_z_order_optimizer.cpp
+    test_local_z_plan.cpp
+	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
 	test_multipoint_length.cpp
+	test_region_expansion.cpp
 	test_profile_load_util.cpp
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
@@ -47,6 +63,11 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_variable_width.cpp
 	test_arachne.cpp
+	test_line_split.cpp
+    test_counterbore.cpp
+	test_svg.cpp
+	test_split_painting.cpp
+    test_assimp_texture_import.cpp
     ../libnest2d/printer_parts.cpp
 	)
 
@@ -67,6 +88,9 @@ if(UNIX AND NOT APPLE)
     target_link_options(${_TEST_NAME}_tests PRIVATE "-Wl,--no-as-needed")
 endif()
 target_link_libraries(${_TEST_NAME}_tests PRIVATE ${TEST_LINK_LIBS})
+if (SLIC3R_GUI)
+    target_include_directories(${_TEST_NAME}_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/projectcore/3mf_engine/include")
+endif()
 if (WIN32)
     target_link_libraries(${_TEST_NAME}_tests PRIVATE bcrypt.lib crypt32.lib)
 endif()

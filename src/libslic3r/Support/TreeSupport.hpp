@@ -6,6 +6,7 @@
 #include <vector>
 #include "ClipperUtils.hpp"
 #include "ExPolygon.hpp"
+#include "FlatInterfaceSupport.hpp"
 #include "Point.hpp"
 #include "Slicing.hpp"
 #include "MinimumSpanningTree.hpp"
@@ -92,6 +93,7 @@ struct SupportNode
             }
             is_sharp_tail = parent->is_sharp_tail;
             skin_direction = parent->skin_direction;
+            flat_sourced = parent->flat_sourced;
         }
     }
 
@@ -127,6 +129,8 @@ struct SupportNode
     bool           is_sharp_tail   = false;
     bool           valid = true;
     bool           fading = false;   // port of Bambu 976b5062c: edge-eCircle marked to shrink to nothing
+    bool           drawn = true;     // disc survives the clip and something below prints
+    bool           landed = false;   // valid=false via the link-cut rest-on-model conversion; keep drawing it
     ExPolygon      overhang; // when type==ePolygon, set this value to get original overhang area
     coordf_t       origin_area   = 0.0;
     coordf_t       target_radius = -1.;
@@ -149,6 +153,12 @@ struct SupportNode
      */
     int support_roof_layers_below;
     int obj_layer_nr;
+
+    // Support top interface speed split (horizontal contact groups only): the tip's
+    // overhang matched a horizontal (bed-parallel) model underside, therefore the
+    // roof stack printed for this branch may use the split speeds. Sloped / curved
+    // undersides never set this and keep the plain interface speed.
+    bool flat_sourced = false;
 
     /*!
      * \brief Whether to try to go towards the build plate.
@@ -371,22 +381,24 @@ inline size_t tree_support_effective_wall_count(SupportMaterialStyle style, int 
  * \brief Sliver-hole cleanup for tree support area groups, guarded by hole ownership.
  *
  * draw_circles() carves the per-layer area polygons against each other
- * (roof_areas -= roof_1st_layer, base_areas -= roofs). Since 5f02f3ed5d the diff
- * direction is roof_areas = diff(roof_areas, roof_1st_layer), so a whole transition
- * strip or roof fragment regularly ends up as a hole smaller than 2mm in both
+ * (roof_1st_layer -= roof_areas, base_areas -= roofs). A whole interface
+ * island or roof fragment may end up as a hole smaller than 2mm in both
  * dimensions inside the polygon of another group. Erasing such a hole (the plain
  * sliver cleanup inherited from Bambu Studio, same 2mm box threshold) re-expands the
  * owner polygon over the other group's area, so two support roles get printed on top
  * of each other at the same print_z -- observed as support interface fill crossing
  * support transition strips. Holes overlapping the solid area of another group at
- * this layer are therefore kept; all other sub-2mm holes are erased as before.
+ * this layer or a bottom clearance region are kept. Other sub-2mm holes are erased.
  *
  * \param expoly          group polygon whose small holes are filtered.
  * \param all_group_areas polygons of every area group at this layer, this one included;
  *                        it is excluded by identity, not by area. Entries must be
  *                        non-null; the caller filters empty area slots.
+ * \param bottom_clearance_areas areas that must stay free of support above the model.
  */
-inline void erase_small_area_group_holes(ExPolygon &expoly, const std::vector<const ExPolygon*> &all_group_areas)
+inline void erase_small_area_group_holes(ExPolygon&                           expoly,
+                                         const std::vector<const ExPolygon*>& all_group_areas,
+                                         const ExPolygons&                    bottom_clearance_areas)
 {
     // 2mm box filter inherited from Bambu Studio (TreeSupport area_groups hole cleanup).
     const double small_hole_edge = scale_(2.);
@@ -419,8 +431,14 @@ inline void erase_small_area_group_holes(ExPolygon &expoly, const std::vector<co
             Polygon hole_outer = *hole_it;
             // Holes are stored clockwise; clipper subjects must be counter-clockwise.
             hole_outer.make_counter_clockwise();
-            const ExPolygons overlap    = intersection_ex({ExPolygon(std::move(hole_outer))}, other_solids);
-            double         overlap_area = 0.;
+            ExPolygons hole_area;
+            hole_area.emplace_back(std::move(hole_outer));
+            if (!bottom_clearance_areas.empty() && !intersection_ex(hole_area, bottom_clearance_areas).empty()) {
+                ++hole_it;
+                continue;
+            }
+            const ExPolygons overlap      = intersection_ex(hole_area, other_solids);
+            double           overlap_area = 0.;
             for (const ExPolygon &island : overlap)
                 overlap_area += island.area();
             if (overlap_area > degenerate_overlap_area) {
@@ -505,6 +523,11 @@ public:
     };
     std::map<const ExPolygon*, OverhangType> overhang_types;
     std::vector<std::pair<Vec3f, Vec3f>>      m_vertical_enforcer_points;
+
+    // Support top interface speed split (horizontal contact groups only): valid when
+    // flat_split_active, collected from the object meshes once per generate().
+    bool              flat_split_active = false;
+    FlatContactPatches flat_patches;
 
 private:
     /*!

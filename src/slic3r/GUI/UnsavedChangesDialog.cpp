@@ -1,6 +1,7 @@
 #include "UnsavedChangesDialog.hpp"
 
 #include <cstddef>
+#include <set>
 #include <string>
 #include <vector>
 #include <boost/algorithm/string.hpp>
@@ -765,6 +766,30 @@ std::vector<std::string> DiffViewCtrl::selected_options()
             ret.emplace_back(get_pure_opt_key(item.second.opt_key));
 
     return ret;
+}
+
+// Collect the raw option keys of the ticked rows (with the "#index" suffix
+// deep_diff produces for per-extruder rows) and un-tick the rows whose key is
+// absent from opt_keys. Every ChangeValue goes through item_value_changed(),
+// so the transfer-button state follows the restored set.
+std::vector<std::string> DiffViewCtrl::selected_raw_keys()
+{
+    std::vector<std::string> ret;
+
+    for (const auto& item : m_items_map)
+        if (model->IsEnabledItem(item.first))
+            ret.emplace_back(item.second.opt_key);
+
+    return ret;
+}
+
+void DiffViewCtrl::restore_selection(const std::vector<std::string>& opt_keys)
+{
+    const std::set<std::string> keys(opt_keys.begin(), opt_keys.end());
+
+    for (const auto& item : m_items_map)
+        if (model->IsEnabledItem(item.first) && !keys.count(item.second.opt_key))
+            model->ChangeValue(wxVariant(false), item.first, DiffModel::colToggle);
 }
 
 
@@ -2416,6 +2441,25 @@ void DiffPresetDialog::on_dpi_changed(const wxRect&)
 
 void DiffPresetDialog::on_sys_color_changed()
 {
+#ifndef __WINDOWS__
+    // The OS appearance flip reaches this dialog only through its own
+    // wxEVT_SYS_COLOUR_CHANGED (bound by the DPIAware base): the wxTopLevelWindows
+    // loop in update_ui_from_settings() is Windows-only and never visits
+    // a foreign top level window there.
+    wxGetApp().init_label_colours();
+    wxGetApp().UpdateDlgDarkUI(this);
+    // Item text colours are baked into the cell markup when the nodes are
+    // created (def_text_color() reads m_color_label_default) and the view
+    // renders the cached strings: re-fill the tree or every row keeps the
+    // previous mode's colours. The baking exists on this platform only, and
+    // the re-fill resets the per-option checkboxes, so keep the saved set.
+#if defined(SUPPORTS_MARKUP) && !defined(__APPLE__)
+    const std::vector<std::string> transfer_selection = m_tree->selected_raw_keys();
+    update_tree();
+    m_tree->restore_selection(transfer_selection);
+#endif
+#endif
+
 #ifdef _WIN32
     wxGetApp().UpdateAllStaticTextDarkUI(this);
     wxGetApp().UpdateDarkUI(m_show_all_presets);

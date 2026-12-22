@@ -1444,6 +1444,9 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(FillAdaptive::Oc
         params.lateral_lattice_angle_2   = surface_fill.params.lateral_lattice_angle_2;
         params.infill_overhang_angle   = surface_fill.params.infill_overhang_angle;
         params.multiline         = surface_fill.params.multiline;
+        // Match the connection policy used by make_fills when predicting bridge anchors.
+        params.extrusion_role    = surface_fill.params.extrusion_role;
+        params.can_reverse       = surface_fill.params.pattern != ipGrid;
 
         for (ExPolygon &expoly : surface_fill.expolygons) {
             // Spacing is modified by the filler to indicate adjustments. Reset it for each expolygon.

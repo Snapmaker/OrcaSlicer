@@ -398,12 +398,14 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
             TriangleMesh temp_tool_mesh = m_tool.mv->mesh();
             temp_tool_mesh.transform(m_tool.trafo, true);
             std::vector<TriangleMesh> temp_mesh_resuls;
-            Slic3r::MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "INTERSECTION");
+            MeshBoolean::mcut::IntersectionOffsets offsets;
+            MeshBoolean::mcut::make_boolean(temp_src_mesh, temp_tool_mesh, temp_mesh_resuls, "INTERSECTION",
+                                            wxGetApp().app_config->get_bool("keep_painting") ? &offsets : nullptr);
             if (temp_mesh_resuls.size() != 0) {
                 // Both operands contribute original surfaces, including unpainted areas.
                 std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings{m_src.save_painting(true),
                                                                                             m_tool.save_painting(true)};
-                generate_new_volume(m_inter_delete_input, *temp_mesh_resuls.begin(), saved_paintings);
+                generate_new_volume(m_inter_delete_input, *temp_mesh_resuls.begin(), saved_paintings, &offsets);
                 wxGetApp().notification_manager()->close_plater_warning_notification(warning_text);
             }
             else {
@@ -441,8 +443,11 @@ void GLGizmoMeshBoolean::on_save(cereal::BinaryOutputArchive &ar) const
     ar(m_enable, m_operation_mode, m_selecting_state, m_diff_delete_input, m_inter_delete_input, m_src, m_tool);
 }
 
-void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMesh& mesh_result, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings) {
-
+void GLGizmoMeshBoolean::generate_new_volume(const bool                                                         delete_input,
+                                             TriangleMesh&                                                      mesh_result,
+                                             const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings,
+                                             const MeshBoolean::mcut::IntersectionOffsets*                      intersection_offsets)
+{
     wxGetApp().plater()->take_snapshot("Mesh Boolean");
 
     ModelObject* curr_model_object = m_c->selection_info()->model_object();
@@ -472,7 +477,7 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     new_volume->set_material_id(old_volume->material_id());
     if ((m_operation_mode == MeshBooleanOperation::Union || m_operation_mode == MeshBooleanOperation::Intersection) &&
         wxGetApp().app_config->get_bool("keep_painting")) {
-        new_volume->restore_boolean_painting(saved_paintings);
+        new_volume->restore_boolean_painting(saved_paintings, {Transform3d::Identity()}, intersection_offsets);
     } else {
         for (const auto& saved_painting : saved_paintings)
             new_volume->restore_painting(saved_painting, true);
@@ -514,6 +519,5 @@ void GLGizmoMeshBoolean::generate_new_volume(const bool delete_input, TriangleMe
     m_tool.reset();
     m_selecting_state = MeshBooleanSelectingState::SelectSource;
 }
-
 
 }}

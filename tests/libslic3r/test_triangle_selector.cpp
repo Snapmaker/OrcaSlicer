@@ -475,14 +475,16 @@ TEST_CASE("Boolean union keeps both operands base colors after recentering", "[M
 
 
 namespace {
-std::vector<TriangleMesh> boolean_result(const TriangleSelector::SavedPainting& a,
-                                         const TriangleSelector::SavedPainting& b, const char* operation)
+std::vector<TriangleMesh> boolean_result(const TriangleSelector::SavedPainting&  a,
+                                         const TriangleSelector::SavedPainting&  b,
+                                         const char*                             operation,
+                                         MeshBoolean::mcut::IntersectionOffsets* offsets = nullptr)
 {
     TriangleMesh ma = a.mesh, mb = b.mesh;
     ma.transform(a.mesh_transform, true);
     mb.transform(b.mesh_transform, true);
     std::vector<TriangleMesh> results;
-    MeshBoolean::mcut::make_boolean(ma, mb, results, operation);
+    MeshBoolean::mcut::make_boolean(ma, mb, results, operation, offsets);
     return results;
 }
 }
@@ -491,11 +493,13 @@ TEST_CASE("Boolean intersection keeps both base filaments and explicit paint", "
 {
     const bool reverse = GENERATE(false, true);
     const bool painted = GENERATE(false, true);
-    CAPTURE(reverse, painted);
+    const double edge    = GENERATE(20., 120., 180.);
+    const double side    = edge / 2.;
+    CAPTURE(reverse, painted, edge);
     Model model;
     auto* object = model.add_object();
-    auto* a      = object->add_volume(make_cube(20., 20., 20.), false);
-    auto* b      = object->add_volume(make_cube(20., 20., 20.), false);
+    auto* a      = object->add_volume(make_cube(edge, edge, edge), false);
+    auto* b      = object->add_volume(make_cube(edge, edge, edge), false);
     a->config.set_key_value("extruder", new ConfigOptionInt(1));
     b->config.set_key_value("extruder", new ConfigOptionInt(2));
     if (painted) {
@@ -510,35 +514,83 @@ TEST_CASE("Boolean intersection keeps both base filaments and explicit paint", "
     auto sa = a->save_painting(true), sb = b->save_painting(true);
     REQUIRE(sa);
     REQUIRE(sb);
-    sb->transform(Geometry::translation_transform(Vec3d(10., 10., 10.)));
+    sb->transform(Geometry::translation_transform(Vec3d(side, side, side)));
     if (reverse)
         std::swap(sa, sb);
-    auto results = boolean_result(*sa, *sb, "INTERSECTION");
+    MeshBoolean::mcut::IntersectionOffsets offsets;
+    auto                                   results = boolean_result(*sa, *sb, "INTERSECTION", &offsets);
     REQUIRE(results.size() == 1);
     auto* result = object->add_volume(std::move(results.front()));
     result->config.apply((reverse ? b : a)->config);
-    result->restore_boolean_painting({sa, sb});
+    result->restore_boolean_painting({sa, sb}, {Transform3d::Identity()}, &offsets);
     CHECK(result->extruder_id() == (reverse ? 2 : 1));
 
     TriangleSelector colors(result->mesh());
     colors.deserialize(result->mmu_segmentation_facets.get_data());
     colors.fill_unpainted(static_cast<EnforcerBlockerType>(result->extruder_id()));
-    // Each cube supplies three 10 x 10 faces. Explicit paint replaces one face per cube.
+    // Each cube supplies three faces. Allow for MCUT perturbations, which scale with the tool.
     auto check_region = [&](EnforcerBlockerType state, double area, const Vec3d& center) {
         TriangleMesh region(colors.get_facets(state));
         region.transform(result->get_matrix());
         const auto stats = paint_region_stats(region.its);
-        CHECK_THAT(stats.area, Catch::Matchers::WithinAbs(area, 0.5));
-        CHECK((stats.centroid - center).norm() < 0.01);
+        CHECK_THAT(stats.area, Catch::Matchers::WithinRel(area, 0.002));
+        CHECK((stats.centroid - center).norm() < edge * 0.0005);
     };
-    const double offset = painted ? 2.5 : 5. / 3.;
+    const double face_area = side * side;
+    const double base_area = (painted ? 2. : 3.) * face_area;
+    const double offset    = painted ? side / 4. : side / 6.;
+    const Vec3d  center    = Vec3d::Constant(1.5 * side);
     const Vec3d  delta(offset, offset, painted ? 0. : offset);
-    check_region(EnforcerBlockerType::Extruder1, painted ? 200. : 300., Vec3d::Constant(15.) + delta);
-    check_region(EnforcerBlockerType::Extruder2, painted ? 200. : 300., Vec3d::Constant(15.) - delta);
+    check_region(EnforcerBlockerType::Extruder1, base_area, center + delta);
+    check_region(EnforcerBlockerType::Extruder2, base_area, center - delta);
     if (painted) {
-        check_region(EnforcerBlockerType::Extruder3, 100., Vec3d(15., 15., 20.));
-        check_region(EnforcerBlockerType::Extruder4, 100., Vec3d(15., 15., 10.));
+        check_region(EnforcerBlockerType::Extruder3, face_area, Vec3d(center.x(), center.y(), edge));
+        check_region(EnforcerBlockerType::Extruder4, face_area, Vec3d(center.x(), center.y(), side));
     }
+}
+
+TEST_CASE("Disjoint intersections compensate each tool shift without moving the result", "[MeshBoolean][BooleanIntersectionPaint]")
+{
+    Model model;
+    auto* object       = model.add_object();
+    auto  paired_cubes = [](bool tool) {
+        TriangleMesh big   = make_cube(180., 180., 180.);
+        TriangleMesh small = make_cube(20., 20., 20.);
+        small.translate(300.f, 0.f, 0.f);
+        if (tool) {
+            big.translate(90.f, 90.f, 90.f);
+            small.translate(10.f, 10.f, 10.f);
+        }
+        big.merge(small);
+        return big;
+    };
+    auto* a = object->add_volume(paired_cubes(false), false);
+    auto* b = object->add_volume(paired_cubes(true), false);
+    a->config.set_key_value("extruder", new ConfigOptionInt(1));
+    b->config.set_key_value("extruder", new ConfigOptionInt(2));
+    auto sa = a->save_painting(true), sb = b->save_painting(true);
+    REQUIRE(sa);
+    REQUIRE(sb);
+    MeshBoolean::mcut::IntersectionOffsets offsets;
+    auto                                   results = boolean_result(*sa, *sb, "INTERSECTION", &offsets);
+    REQUIRE(results.size() == 1);
+    auto* result = object->add_volume(std::move(results.front()));
+    result->config.apply(a->config);
+    const auto vertices = result->mesh().its.vertices;
+    result->restore_boolean_painting({sa, sb}, {Transform3d::Identity()}, &offsets);
+    CHECK(result->mesh().its.vertices == vertices);
+    TriangleSelector colors(result->mesh());
+    colors.deserialize(result->mmu_segmentation_facets.get_data());
+    TriangleMesh tool_faces(colors.get_facets(EnforcerBlockerType::Extruder2));
+    tool_faces.transform(result->get_matrix());
+    double big_area = 0., small_area = 0.;
+    for (const auto& face : tool_faces.its.indices) {
+        const auto& v = tool_faces.its.vertices;
+        const auto& p = v[face[0]];
+        (p.x() < 250.f ? big_area : small_area) += 0.5 * (v[face[1]] - p).cross(v[face[2]] - p).norm();
+    }
+    CHECK_THAT(big_area, Catch::Matchers::WithinRel(3. * 90. * 90., 0.002));
+    CHECK_THAT(small_area, Catch::Matchers::WithinRel(3. * 10. * 10., 0.002));
 }
 
 TEST_CASE("Boolean base colors cannot overwrite the exposed painted step after rotation", "[MeshBoolean][MR819]")

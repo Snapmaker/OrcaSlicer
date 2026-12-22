@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
-#include <sstream>
 
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Fill/Fill.hpp"
@@ -24,14 +22,30 @@ namespace {
 
 ExPolygon make_square(double size = 100.0)
 {
-    Points pts = { Point::new_scale(0, 0), Point::new_scale(size, 0), Point::new_scale(size, size), Point::new_scale(0, size) };
+    Points pts = {
+        Point::new_scale(0, 0),
+        Point::new_scale(size, 0),
+        Point::new_scale(size, size),
+        Point::new_scale(0, size),
+    };
     return ExPolygon(pts);
 }
 
 ExPolygon make_square_with_hole()
 {
-    Points sq = { Point::new_scale(0, 0), Point::new_scale(100, 0), Point::new_scale(100, 100), Point::new_scale(0, 100) };
-    Points hl = { Point::new_scale(30, 30), Point::new_scale(70, 30), Point::new_scale(70, 70), Point::new_scale(30, 70) };
+    Points sq = {
+        Point::new_scale(0, 0),
+        Point::new_scale(100, 0),
+        Point::new_scale(100, 100),
+        Point::new_scale(0, 100),
+    };
+    // CW hole (ExPolygon convention: contour CCW, holes CW).
+    Points hl = {
+        Point::new_scale(30, 30),
+        Point::new_scale(30, 70),
+        Point::new_scale(70, 70),
+        Point::new_scale(70, 30),
+    };
     return ExPolygon(sq, hl);
 }
 
@@ -43,10 +57,18 @@ double paths_length(const Polylines &paths)
     return len;
 }
 
-double paths_length_mm(const Polylines &paths) { return paths_length(paths) * SCALING_FACTOR; }
-double area_mm2(const ExPolygon &e) { return area(e) * SCALING_FACTOR * SCALING_FACTOR; }
+double paths_length_mm(const Polylines &paths)
+{
+    return paths_length(paths) * SCALING_FACTOR;
+}
 
-Polylines fill(const ExPolygon &e, const char *pattern, double spacing, double angle = 0.0, double density = 1.0, bool dont_adjust = true, int layer_id = 0)
+double area_mm2(const ExPolygon &e)
+{
+    return area(e) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+Polylines fill(const ExPolygon &e, const char *pattern, double spacing, double angle = 0.0,
+               double density = 1.0, bool dont_adjust = true, int layer_id = 0)
 {
     std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
     REQUIRE(filler != nullptr);
@@ -72,7 +94,9 @@ double coverage_fraction(const ExPolygon &e, double spacing, const char *pattern
     ExPolygons uncovered = diff_ex(offset(e, -float(0.2 * scale_(spacing))), grown, ApplySafetyOffset::Yes);
     const double scaled_flow_spacing = std::pow(scale_(spacing), 2);
     uncovered.erase(std::remove_if(uncovered.begin(), uncovered.end(),
-                                   [scaled_flow_spacing](const ExPolygon &poly) { return poly.area() < scaled_flow_spacing; }),
+                                   [scaled_flow_spacing](const ExPolygon &poly) {
+                                       return poly.area() < scaled_flow_spacing;
+                                   }),
                     uncovered.end());
     double uncovered_area = 0;
     for (const ExPolygon &p : uncovered)
@@ -108,6 +132,13 @@ double max_adjacent_jump(const Polylines &paths)
         maxjump = std::max(maxjump, (paths[i].first_point() - paths[i - 1].last_point()).cast<double>().norm());
     return maxjump * SCALING_FACTOR; // scaled -> mm
 }
+
+// Patterns exercised by the bleed / coverage / extrusion-length scenarios.
+const char *const regular_patterns[] = {
+    "gyroid", "honeycomb", "3dhoneycomb", "tpmsd", "tpmsfk",
+    "concentric", "crosshatch", "monotonicline", "hilbertcurve",
+    "archimedeanchords", "octagramspiral",
+};
 
 } // namespace
 
@@ -278,14 +309,11 @@ TEST_CASE("Fill: rectilinear continuity across shapes", "[Fill]") {
     }
 }
 
-TEST_CASE("Fill patterns: no bleed outside the region or into a hole", "[Fill]")
-{
-    const char *patterns[] = { "gyroid", "honeycomb", "3dhoneycomb", "tpmsd", "tpmsfk", "concentric", "crosshatch", "monotonicline", "hilbertcurve", "archimedeanchords", "octagramspiral" };
+TEST_CASE("Fill patterns: no bleed outside the region or into a hole", "[Fill]") {
     const double spacing = 0.5;
 
-    for (const char *pattern : patterns) {
-        DYNAMIC_SECTION(pattern)
-        {
+    for (const char *pattern : regular_patterns) {
+        DYNAMIC_SECTION(pattern) {
             // Plain square: the paths must not bleed outside.
             ExPolygon e = make_square();
             Polylines paths = fill(e, pattern, spacing, 0.0, 1.0);
@@ -301,14 +329,11 @@ TEST_CASE("Fill patterns: no bleed outside the region or into a hole", "[Fill]")
     }
 }
 
-TEST_CASE("Fill patterns: coverage at full density", "[Fill]")
-{
-    const char *patterns[] = { "gyroid", "honeycomb", "3dhoneycomb", "tpmsd", "tpmsfk", "concentric", "crosshatch", "monotonicline", "hilbertcurve", "archimedeanchords", "octagramspiral" };
+TEST_CASE("Fill patterns: coverage at full density", "[Fill]") {
     const double spacing = 0.5;
 
-    for (const char *pattern : patterns) {
-        DYNAMIC_SECTION(pattern)
-        {
+    for (const char *pattern : regular_patterns) {
+        DYNAMIC_SECTION(pattern) {
             ExPolygon e = make_square();
             double frac = coverage_fraction(e, spacing, pattern);
             // Full-density fill should cover most of the region. Measured on a 100mm
@@ -318,14 +343,11 @@ TEST_CASE("Fill patterns: coverage at full density", "[Fill]")
     }
 }
 
-TEST_CASE("Fill patterns: extrusion length grows with density", "[Fill]")
-{
-    const char *patterns[] = { "gyroid", "honeycomb", "3dhoneycomb", "tpmsd", "tpmsfk", "concentric", "crosshatch", "monotonicline", "hilbertcurve", "archimedeanchords", "octagramspiral" };
+TEST_CASE("Fill patterns: extrusion length grows with density", "[Fill]") {
     const double spacing = 0.5;
 
-    for (const char *pattern : patterns) {
-        DYNAMIC_SECTION(pattern)
-        {
+    for (const char *pattern : regular_patterns) {
+        DYNAMIC_SECTION(pattern) {
             ExPolygon e = make_square();
             double l02 = paths_length_mm(fill(e, pattern, spacing, 0.0, 0.2));
             double l10 = paths_length_mm(fill(e, pattern, spacing, 0.0, 1.0));
@@ -336,8 +358,7 @@ TEST_CASE("Fill patterns: extrusion length grows with density", "[Fill]")
     }
 }
 
-TEST_CASE("Fill patterns: straight-line patterns follow area * density / spacing", "[Fill]")
-{
+TEST_CASE("Fill patterns: straight-line patterns follow area * density / spacing", "[Fill]") {
     // Only straight-line patterns obey length ~ area * density / spacing cleanly.
     // honeycomb (hexagonal walls) and crosshatch (crossing diagonals) have extra
     // length whose spacing semantics differ, so they are covered by the monotonic
@@ -346,8 +367,7 @@ TEST_CASE("Fill patterns: straight-line patterns follow area * density / spacing
     const double spacing = 0.5;
 
     for (const char *pattern : patterns) {
-        DYNAMIC_SECTION(pattern)
-        {
+        DYNAMIC_SECTION(pattern) {
             ExPolygon e = make_square();
             const double a = area_mm2(e);
             for (double density : { 0.2, 0.5, 1.0 }) {
@@ -361,8 +381,7 @@ TEST_CASE("Fill patterns: straight-line patterns follow area * density / spacing
     }
 }
 
-TEST_CASE("Fill patterns: monotonicline lines are ordered without long jumps", "[Fill]")
-{
+TEST_CASE("Fill patterns: monotonicline lines are ordered without long jumps", "[Fill]") {
     // monotonicline keeps each fill line as its own polyline; consecutive lines must
     // be adjacent (no long backtracking). Note: (a) ipMonotonic ("monotonic") connects
     // the lines into one path and is degenerate on a convex square (identical to
@@ -371,8 +390,7 @@ TEST_CASE("Fill patterns: monotonicline lines are ordered without long jumps", "
     // to a single convex region — a holed case would need a gap-skipping or median
     // criterion instead.
     for (double angle : { 0.0, PI / 2.0 }) {
-        DYNAMIC_SECTION("angle " << angle)
-        {
+        DYNAMIC_SECTION("angle " << angle) {
             ExPolygon e = make_square();
             Polylines paths = fill(e, "monotonicline", 0.5, angle, 1.0);
             REQUIRE(paths.size() > 10);
@@ -383,12 +401,10 @@ TEST_CASE("Fill patterns: monotonicline lines are ordered without long jumps", "
     }
 }
 
-TEST_CASE("Fill patterns: fill direction rotates 90 degrees across layers", "[Fill]")
-{
+TEST_CASE("Fill patterns: fill direction rotates 90 degrees across layers", "[Fill]") {
     const char *patterns[] = { "rectilinear", "monotonicline" };
     for (const char *pattern : patterns) {
-        DYNAMIC_SECTION(pattern)
-        {
+        DYNAMIC_SECTION(pattern) {
             ExPolygon e = make_square();
             double d0 = dominant_line_angle(fill(e, pattern, 0.5, 0.0, 1.0, true, 0));
             double d1 = dominant_line_angle(fill(e, pattern, 0.5, 0.0, 1.0, true, 1));

@@ -1,6 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
+#include <utility>
+#include <vector>
+
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -119,6 +122,7 @@ SCENARIO("PrintObject: disjoint volumes are attributed to separate regions", "[P
             print.get_object(0)->slice();
 
             THEN("each volume lands in its own region") {
+                REQUIRE_FALSE(print.get_object(0)->layers().empty());   // guard against empty layers
                 const Layer *layer = print.get_object(0)->layers()[print.get_object(0)->layers().size() / 2];
                 REQUIRE(layer->region_count() == 2);
 

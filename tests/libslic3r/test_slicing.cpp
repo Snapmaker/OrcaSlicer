@@ -6,7 +6,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
-#include <cmath>
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -42,7 +43,7 @@ struct MeshFixture {
     explicit MeshFixture(TriangleMesh mesh)
     {
         object = model.add_object();
-        object->add_volume(std::move(mesh), false); // keep our z positioning
+        object->add_volume(std::move(mesh), ModelVolumeType::MODEL_PART, false); // keep our z positioning
         object->add_instance();
     }
 };
@@ -77,20 +78,16 @@ TriangleMesh make_frustum_mesh()
 
 } // namespace
 
-SCENARIO("Slicing: generate_object_layers produces a monotonic clamped z-list", "[Slicing]")
-{
-    GIVEN("a fixed 0.2mm layer height profile over a 10mm object")
-    {
+SCENARIO("Slicing: generate_object_layers produces a monotonic clamped z-list", "[Slicing]") {
+    GIVEN("a fixed 0.2mm layer height profile over a 10mm object") {
         SlicingParameters sp = make_params(10.0);
         // [z, height, z, height, ...] — a constant 0.2mm profile.
         std::vector<coordf_t> profile = { 0.0, 0.2, 10.0, 0.2 };
 
-        WHEN("generating object layers")
-        {
+        WHEN("generating object layers") {
             std::vector<coordf_t> layers = generate_object_layers(sp, profile, false);
 
-            THEN("the z-list is monotonic, starts at 0, and keeps every layer within [min,max]")
-            {
+            THEN("the z-list is monotonic, starts at 0, and keeps every layer within [min,max]") {
                 REQUIRE(layers.size() % 2 == 0);
                 REQUIRE_FALSE(layers.empty());
                 REQUIRE(layers.front() == 0.0);
@@ -104,32 +101,30 @@ SCENARIO("Slicing: generate_object_layers produces a monotonic clamped z-list", 
                     const coordf_t h = hi - lo;
                     CHECK(h >= sp.min_layer_height - EPSILON); // min clamp
                     CHECK(h <= sp.max_layer_height + EPSILON); // max clamp
+                    CHECK_THAT(h, WithinRel(sp.layer_height, 1e-6)); // constant 0.2mm profile -> every layer == 0.2
                 }
 
-                THEN("the first layer uses the fixed first-layer height")
-                {
+                THEN("the first layer uses the fixed first-layer height") {
                     CHECK_THAT(layers[1] - layers[0], WithinRel(sp.first_object_layer_height, 1e-6));
                 }
 
-                THEN("the top reaches the object height")
-                {
+                THEN("the top reaches the object height") {
                     CHECK_THAT(layers.back(), WithinRel(sp.object_print_z_height(), 1e-6));
                 }
             }
         }
     }
 
-    GIVEN("a valid stepped profile touching min and max layer height")
-    {
+    GIVEN("a valid stepped profile touching min and max layer height") {
         SlicingParameters sp = make_params(10.0);
-        // Steps of 0.1 (min), 0.4 (max) and 0.2 — all within [min_layer_height, max_layer_height].
+        // Steps of 0.1 (min), 0.4 (max) and 0.2 — all within
+        // [min_layer_height, max_layer_height].
         std::vector<coordf_t> profile = { 0.0, 0.2, 3.0, 0.2, 3.0, 0.1, 6.0, 0.1, 6.0, 0.4, 9.0, 0.4, 9.0, 0.2, 10.0, 0.2 };
 
-        WHEN("generating")
-        {
+        WHEN("generating") {
             std::vector<coordf_t> layers = generate_object_layers(sp, profile, false);
-            THEN("every layer height stays within [min_layer_height, max_layer_height]")
-            {
+            THEN("every layer height stays within [min_layer_height, max_layer_height]") {
+                REQUIRE_FALSE(layers.empty());
                 for (size_t i = 0; i + 1 < layers.size(); i += 2) {
                     const coordf_t h = layers[i + 1] - layers[i];
                     CHECK(h >= sp.min_layer_height - EPSILON);
@@ -140,19 +135,15 @@ SCENARIO("Slicing: generate_object_layers produces a monotonic clamped z-list", 
     }
 }
 
-SCENARIO("Slicing: layer_height_profile_adaptive on a sphere produces a valid varied profile", "[Slicing]")
-{
-    GIVEN("a sphere of radius 10 on z=0..20")
-    {
+SCENARIO("Slicing: layer_height_profile_adaptive on a sphere produces a valid varied profile", "[Slicing]") {
+    GIVEN("a sphere of radius 10 on z=0..20") {
         SlicingParameters sp = make_params(20.0);
         MeshFixture fixture(make_sphere_mesh());
 
-        WHEN("computing the adaptive profile at quality 0.5")
-        {
+        WHEN("computing the adaptive profile at quality 0.5") {
             std::vector<double> profile = layer_height_profile_adaptive(sp, *fixture.object, 0.5f);
 
-            THEN("it starts at the first layer, ends at the object height, and every height is in [min,max]")
-            {
+            THEN("it starts at the first layer, ends at the object height, and every height is in [min,max]") {
                 REQUIRE_FALSE(profile.empty());
                 REQUIRE(profile.size() % 2 == 0);
 
@@ -178,10 +169,8 @@ SCENARIO("Slicing: layer_height_profile_adaptive on a sphere produces a valid va
     }
 }
 
-SCENARIO("Slicing: SlicingAdaptive::next_layer_height is monotonic in quality", "[Slicing]")
-{
-    GIVEN("a sphere, at a fixed height in the sloped region")
-    {
+SCENARIO("Slicing: SlicingAdaptive::next_layer_height is monotonic in quality", "[Slicing]") {
+    GIVEN("a sphere, at a fixed height in the sloped region") {
         SlicingParameters sp = make_params(20.0);
         MeshFixture fixture(make_sphere_mesh());
 
@@ -189,8 +178,7 @@ SCENARIO("Slicing: SlicingAdaptive::next_layer_height is monotonic in quality", 
         as.set_slicing_parameters(sp);
         as.prepare(*fixture.object);
 
-        WHEN("computing next_layer_height for quality 0, 0.5, 1")
-        {
+        WHEN("computing next_layer_height for quality 0, 0.5, 1") {
             const float z = 15.0f; // sloped region between equator and top pole
             float h[3];
             size_t facet = 0;
@@ -200,8 +188,7 @@ SCENARIO("Slicing: SlicingAdaptive::next_layer_height is monotonic in quality", 
             facet = 0;
             h[2] = as.next_layer_height(z, 1.0f, facet);
 
-            THEN("a larger quality factor (closer to 1) yields a higher layer height")
-            {
+            THEN("a larger quality factor (closer to 1) yields a higher layer height") {
                 // quality_factor: 0 = highest print quality (lowest layer height),
                 // 1 = lowest print quality (highest layer height).
                 CHECK(h[0] <= h[1] + 1e-6f);
@@ -213,10 +200,8 @@ SCENARIO("Slicing: SlicingAdaptive::next_layer_height is monotonic in quality", 
     }
 }
 
-SCENARIO("Slicing: next_layer_height avoids the horizontal cliff (frustum top)", "[Slicing]")
-{
-    GIVEN("a frustum with a flat horizontal top at z=10")
-    {
+SCENARIO("Slicing: next_layer_height avoids the horizontal cliff (frustum top)", "[Slicing]") {
+    GIVEN("a frustum with a flat horizontal top at z=10") {
         SlicingParameters sp = make_params(10.0);
         MeshFixture fixture(make_frustum_mesh());
 
@@ -224,8 +209,7 @@ SCENARIO("Slicing: next_layer_height avoids the horizontal cliff (frustum top)",
         as.set_slicing_parameters(sp);
         as.prepare(*fixture.object);
 
-        WHEN("computing next_layer_height just below the top vs mid-height")
-        {
+        WHEN("computing next_layer_height just below the top vs mid-height") {
             size_t facet = 0;
             float h_mid  = as.next_layer_height(5.0f, 0.5f, facet);
             facet = 0;
@@ -233,8 +217,7 @@ SCENARIO("Slicing: next_layer_height avoids the horizontal cliff (frustum top)",
             // so the height is cut to the remaining distance.
             float h_top  = as.next_layer_height(9.8f, 0.5f, facet);
 
-            THEN("the height drops near the horizontal top")
-            {
+            THEN("the height drops near the horizontal top") {
                 CHECK(h_top < h_mid);
             }
         }

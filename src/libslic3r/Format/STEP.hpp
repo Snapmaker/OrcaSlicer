@@ -13,6 +13,7 @@ namespace fs = boost::filesystem;
 namespace Slic3r {
 
 class TriangleMesh;
+class Model;
 class ModelObject;
 
 // load step stage
@@ -75,9 +76,9 @@ class StepProgressIncdicator : public Message_ProgressIndicator
 public:
     StepProgressIncdicator(std::atomic<bool>& stop_flag) : should_stop(stop_flag){}
 
-    Standard_Boolean UserBreak() override { return should_stop.load(); }
+    bool UserBreak() override { return should_stop.load(); }
 
-    void Show(const Message_ProgressScope&, const Standard_Boolean) override {
+    void Show(const Message_ProgressScope&, const bool) override {
         std::cout << "Progress: " << GetPosition() << "%" << std::endl;
     }
 private:
@@ -94,7 +95,7 @@ public:
     unsigned int get_triangle_num_tbb(double linear_defletion, double angle_defletion);
     void clean_mesh_data();
 
-    std::atomic<bool> m_stop_mesh;
+    std::atomic<bool> m_stop_mesh{false};
 private:
     std::string m_path;
     ImportStepProgressFn m_stepFn;

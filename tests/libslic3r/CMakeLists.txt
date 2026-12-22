@@ -96,6 +96,17 @@ if (WIN32)
 endif()
 set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
 
+# Standalone STEP import benchmark (console app, no Catch2 main). Build explicitly:
+#   cmake --build <build-dir> --config Release --target step_bench
+add_executable(step_bench step_bench.cpp)
+set_target_properties(step_bench PROPERTIES WIN32_EXECUTABLE FALSE FOLDER "tests")
+set(_step_bench_link_libs ${TEST_LINK_LIBS})
+list(REMOVE_ITEM _step_bench_link_libs test_common)
+target_link_libraries(step_bench PRIVATE ${_step_bench_link_libs})
+if (WIN32)
+    target_link_libraries(step_bench PRIVATE bcrypt.lib crypt32.lib)
+endif()
+
 if (WIN32)
 	if ("${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
 	Snapmaker_Orca_copy_dlls(COPY_DLLS "Debug" "d" output_dlls_Debug)

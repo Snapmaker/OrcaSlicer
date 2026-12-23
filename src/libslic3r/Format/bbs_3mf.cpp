@@ -2046,7 +2046,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     while (model_object->instances.size() > 1) {
                         ModelObject* new_model_object = m_model->add_object(*model_object);
                         new_model_object->clear_instances();
-                        new_model_object->add_instance(*model_object->instances.back());
+                        ModelInstance* src_instance = model_object->instances.back();
+                        ModelInstance* new_instance = new_model_object->add_instance(*src_instance);
+                        if (src_instance->is_assemble_initialized()) {
+                            new_instance->set_assemble_transformation(src_instance->get_assemble_transformation());
+                            new_instance->set_offset_to_assembly(src_instance->get_offset_to_assembly());
+                        }
                         model_object->delete_last_instance();
                         if (!_generate_volumes_new(*new_model_object, object_id_list, *volumes_ptr, config_substitutions))
                             return false;
@@ -2209,7 +2214,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         // Correct all instances/volumes for which this does not hold
         for (int obj_id = 0; obj_id < int(model.objects.size()); ++obj_id) {
             ModelObject *o = model.objects[obj_id];
-            if (o->volumes.size() == 1) {
+            if (o->volumes.size() == 1 && !o->instances.empty()) {
                 ModelVolume *                           v                 = o->volumes.front();
                 const Slic3r::Geometry::Transformation &first_inst_trafo  = o->instances.front()->get_transformation();
                 const Vec3d                             world_vol_offset  = (first_inst_trafo * v->get_transformation()).get_offset();
@@ -2221,6 +2226,23 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         ModelInstance *                         i          = o->instances[inst_id];
                         const Slic3r::Geometry::Transformation &inst_trafo = i->get_transformation();
                         i->set_offset((inst_trafo * vol_trafo).get_offset());
+                        if (i->is_assemble_initialized()) {
+                            Slic3r::Geometry::Transformation assemble_trafo = i->get_assemble_transformation();
+                            const Vec3d assemble_offset = (assemble_trafo * vol_trafo).get_offset();
+                            assemble_trafo.set_offset(assemble_offset);
+                            if (assemble_offset.allFinite()
+                                && assemble_offset.cwiseAbs().maxCoeff() <= ASSEMBLY_TRANSFORM_SANITY_LIMIT
+                                && assemble_transform_is_sane(assemble_trafo.get_matrix())) {
+                                i->set_assemble_offset(assemble_offset);
+                            } else {
+                                BOOST_LOG_TRIVIAL(error) << __FUNCTION__
+                                    << ": folded assemble transform exceeds sanity limit, obj_id=" << obj_id
+                                    << ", inst_id=" << inst_id
+                                    << ", offset=(" << assemble_offset.x() << ", " << assemble_offset.y() << ", " << assemble_offset.z() << ")";
+                                i->set_assemble_transformation(i->get_transformation());
+                                i->set_offset_to_assembly(Vec3d::Zero());
+                            }
+                        }
                     }
                     v->set_offset(Vec3d::Zero());
                 }
@@ -5110,14 +5132,14 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             volume->calculate_convex_hull();
 
             //set transform from 3mf
-            Slic3r::Geometry::Transformation comp_transformatino(sub_comp.transform);
-            volume->set_transformation(comp_transformatino * volume->get_transformation());
             if (shared_volume) {
                 const TriangleMesh& trangle_mesh = volume->mesh();
                 Vec3d shift = trangle_mesh.get_init_shift();
                 if (!shift.isApprox(Vec3d::Zero()))
                     volume->translate(shift);
             }
+            Slic3r::Geometry::Transformation comp_transformatino(sub_comp.transform);
+            volume->set_transformation(comp_transformatino * volume->get_transformation());
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
             {

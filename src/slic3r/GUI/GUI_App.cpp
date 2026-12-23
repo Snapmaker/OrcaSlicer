@@ -6280,8 +6280,6 @@ bool GUI_App::start_gateway_service(bool restart)
     try {
         Gateway::GatewayService::Dependencies dependencies;
         Gateway::ConnectionProcessManager::Config process_config;
-        process_config.executable =
-            boost::filesystem::path{Slic3r::resources_dir()} / Gateway::ConnectionProcessManager::cli_executable_name();
 #ifdef __APPLE__
         const std::string_view cli_bundle_name = Gateway::ConnectionProcessManager::cli_bundle_name();
         if (cli_bundle_name.empty()) {
@@ -6291,8 +6289,11 @@ bool GUI_App::start_gateway_service(bool restart)
         process_config.app_bundle = boost::filesystem::path{Slic3r::resources_dir()}.parent_path() / "Helpers" /
                                     std::string{cli_bundle_name};
         process_config.executable = process_config.app_bundle / "Contents" / "MacOS" /
-                                    std::string{Gateway::ConnectionProcessManager::cli_bundle_executable_name()};
+                                    std::string{Gateway::ConnectionProcessManager::cli_executable_name()};
         process_config.timeout    = std::chrono::milliseconds{15000};
+#else
+        process_config.executable = boost::filesystem::path{Slic3r::resources_dir()} /
+                                    Gateway::ConnectionProcessManager::cli_executable_name();
 #endif
         dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
         dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();

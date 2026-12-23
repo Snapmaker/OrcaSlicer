@@ -150,7 +150,7 @@ std::string process_executable_path(std::uint64_t pid)
 #if defined(__APPLE__)
 std::optional<std::uint64_t> verified_owner_pid(std::uint16_t port);
 
-bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expected_executable, bool bundled)
+bool process_name_matches(std::uint64_t pid)
 {
     // proc_name requires a buffer large enough for pbi_name and does not distinguish it from pbi_comm.
     struct proc_bsdinfo info{};
@@ -163,14 +163,7 @@ bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expe
 
     const std::string_view full_name{info.pbi_name, strnlen(info.pbi_name, sizeof(info.pbi_name))};
     const std::string_view short_name{info.pbi_comm, strnlen(info.pbi_comm, sizeof(info.pbi_comm))};
-    bool                   matches = false;
-    if (bundled) {
-        matches = ConnectionProcessManager::macos_owner_name_matches(full_name, short_name);
-    } else {
-        const auto name = expected_executable.filename().string();
-        matches = full_name.empty() ? ConnectionProcessManager::truncated_process_name_matches(short_name, name) :
-                                      full_name == name;
-    }
+    const bool             matches = ConnectionProcessManager::macos_owner_name_matches(full_name, short_name);
     BOOST_LOG_TRIVIAL(warning)
         << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path is unavailable; process-name fallback "
            "matched="
@@ -187,7 +180,7 @@ bool process_executable_name_matches(std::uint64_t                  pid,
     if (executable_path.empty()) {
 #if defined(__APPLE__)
         // proc_pidpath fails for a live process whose executable volume was unmounted, such as a CLI launched from an ejected DMG.
-        return process_name_matches(pid, expected_executable, !app_bundle.empty());
+        return process_name_matches(pid);
 #else
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path is unavailable: pid=" << pid
                                    << ", expected=" << expected_executable.filename().string();
@@ -818,15 +811,15 @@ bool ConnectionProcessManager::truncated_process_name_matches(std::string_view p
 
 struct ConnectionProcessManager::ChildProcessTracker
 {
+    std::atomic<bool> stop_requested{false};
+#if defined(__APPLE__)
+    // A new helper can claim the same port while GatewayService checks the previous owner's health.
+    std::atomic<std::uint64_t> discovered_owner_pid{0};
+#else
     // Detached children survive the runner's local child object, so the manager keeps the
     // handles here until the next terminate() call reaps them.
     std::mutex                                          mutex;
     std::vector<std::shared_ptr<boost::process::child>> children;
-    std::atomic<bool>                                   stop_requested{false};
-#if defined(__APPLE__)
-    // A new helper can claim the same port while GatewayService checks the previous owner's health.
-    std::atomic<std::uint64_t> discovered_owner_pid{0};
-#endif
 
     void track(std::shared_ptr<boost::process::child> child)
     {
@@ -845,6 +838,7 @@ struct ConnectionProcessManager::ChildProcessTracker
         }
         children.clear();
     }
+#endif
 };
 
 ConnectionProcessManager::ConnectionProcessManager(Config config, ProcessRunner runner)
@@ -868,15 +862,10 @@ void ConnectionProcessManager::reset_stop()
 
 void ConnectionProcessManager::terminate()
 {
-#if defined(__APPLE__)
-    // The app-bundle CLI is a shared single-instance service. Orca cannot prove which
-    // process its own `open` request started (LaunchServices does not report the PID), so
-    // terminate() must not kill an inferred lock owner. Stale shared owners are handled by
-    // terminate_port_owner after a health timeout.
-    if (!config_.app_bundle.empty())
-        return;
-#endif
+    // LaunchServices does not identify which process an open request started.
+#if !defined(__APPLE__)
     tracker_->terminate_all();
+#endif
 }
 
 PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint16_t port)
@@ -931,8 +920,10 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
         return PortOwnerTakeoverResult::NotTakenOver;
 
 #if defined(__APPLE__)
+    if (config_.app_bundle.empty())
+        return PortOwnerTakeoverResult::NotTakenOver;
     const auto pid = verified_owner_pid(port);
-    if (!config_.app_bundle.empty() && pid && *pid != tracker_->discovered_owner_pid.load(std::memory_order_relaxed)) {
+    if (pid && *pid != tracker_->discovered_owner_pid.load(std::memory_order_relaxed)) {
         BOOST_LOG_TRIVIAL(warning) << "connection CLI owner changed since discovery: port=" << port;
         return PortOwnerTakeoverResult::NotTakenOver;
     }
@@ -1047,13 +1038,7 @@ std::string_view ConnectionProcessManager::cli_executable_name()
 #error "unsupported Windows architecture for the snapmaker_control CLI"
 #endif
 #elif defined(__APPLE__)
-#if defined(__x86_64__)
-    return SnapmakerControl::kX64;
-#elif defined(__arm64__) || defined(__aarch64__)
-    return SnapmakerControl::kArm64;
-#else
-#error "unsupported macOS architecture for the snapmaker_control CLI"
-#endif
+    return SnapmakerControl::kLauncher;
 #elif defined(__linux__)
 #if defined(__x86_64__)
     return "snapmaker_control_linux_x64";
@@ -1071,15 +1056,6 @@ std::string_view ConnectionProcessManager::cli_bundle_name()
 {
 #if defined(__APPLE__)
     return "SnapmakerControl.app";
-#else
-    return {};
-#endif
-}
-
-std::string_view ConnectionProcessManager::cli_bundle_executable_name()
-{
-#if defined(__APPLE__)
-    return SnapmakerControl::kLauncher;
 #else
     return {};
 #endif
@@ -1181,28 +1157,30 @@ ConnectionProcessManager::ProcessRunner ConnectionProcessManager::default_runner
 {
     return [config = std::move(config), tracker](const std::vector<std::string>& arguments) -> ProcessRunResult {
 #if defined(__APPLE__)
-        if (!config.app_bundle.empty()) {
-            ProcessRunResult   result;
-            AppDiscoveryResult discovery = discover_via_app_bundle(config, arguments, [tracker] {
-                return tracker && tracker->stop_requested.load(std::memory_order_relaxed);
-            });
-            tracker->discovered_owner_pid.store(discovery.owner_pid, std::memory_order_relaxed);
-            if (discovery.launch_failed) {
-                result.launch_failed = true;
-                result.error         = discovery.error;
-                return result;
-            }
-            if (discovery.timed_out) {
-                result.timed_out = true;
-                result.error     = discovery.error;
-                result.invalid_card_owner_pid = discovery.invalid_card_owner_pid;
-                return result;
-            }
-            result.stdout_data = "PORT:" + std::to_string(discovery.port) + "\r\n\r\n";
+        ProcessRunResult result;
+        if (config.app_bundle.empty()) {
+            result.launch_failed = true;
+            result.error         = "connection app bundle path is empty";
             return result;
         }
-#endif
-
+        const auto discovery = discover_via_app_bundle(config, arguments, [tracker] {
+            return tracker && tracker->stop_requested.load(std::memory_order_relaxed);
+        });
+        tracker->discovered_owner_pid.store(discovery.owner_pid, std::memory_order_relaxed);
+        if (discovery.launch_failed) {
+            result.launch_failed = true;
+            result.error         = discovery.error;
+            return result;
+        }
+        if (discovery.timed_out) {
+            result.timed_out              = true;
+            result.error                  = discovery.error;
+            result.invalid_card_owner_pid = discovery.invalid_card_owner_pid;
+            return result;
+        }
+        result.stdout_data = "PORT:" + std::to_string(discovery.port) + "\r\n\r\n";
+        return result;
+#else
         ProcessRunResult           result;
         boost::asio::io_context    io_context;
         boost::process::async_pipe stdout_pipe(io_context);
@@ -1277,6 +1255,7 @@ ConnectionProcessManager::ProcessRunner ConnectionProcessManager::default_runner
         boost::system::error_code pipe_error;
         stdout_pipe.close(pipe_error);
         return result;
+#endif
     };
 }
 

@@ -51,7 +51,7 @@ public:
     struct Config
     {
         boost::filesystem::path executable;
-        // macOS: .app bundle launched through LaunchServices instead of a direct child process.
+        // Required by the default macOS runner to launch the helper through LaunchServices.
         boost::filesystem::path   app_bundle;
         std::chrono::milliseconds timeout{std::chrono::milliseconds{5000}};
         std::size_t               max_stdout_bytes{64 * 1024};
@@ -83,11 +83,8 @@ public:
 
     DiscoveryResult discover_port(const std::string& locale);
 
-    // Force-terminates the CLI process spawned by the most recent discover_port() call
-    // (TerminateProcess on Windows, SIGKILL elsewhere). On macOS with an app bundle this is
-    // a no-op: the CLI is a shared single-instance service, and a stale owner is taken over
-    // by terminate_port_owner only after a health timeout. No-op when the injected runner is
-    // used or no process has been spawned.
+    // Terminates tracked child processes on Windows and Linux. The shared macOS helper
+    // has no child handle and can only be taken over after verifying its lock ownership.
     virtual void terminate();
 
     // Cancels an in-flight discover_port() call. The macOS app-bundle handshake waits for
@@ -128,14 +125,10 @@ public:
     static bool macos_owner_path_matches(const boost::filesystem::path& executable,
                                          const boost::filesystem::path& app_bundle);
     static bool truncated_process_name_matches(std::string_view process_name, std::string_view expected_name);
-    // File name of the snapmaker_control CLI binary for the current platform and architecture.
-    // Windows/Linux: next to the resources directory. macOS: Contents/MacOS inside the helper .app.
-    // The binary itself is placed locally and not tracked in git.
+    // Universal launcher inside the macOS helper app, or the platform CLI on Windows and Linux.
     static std::string_view cli_executable_name();
     // macOS .app bundle name for the CLI inside the Orca app bundle. Empty on other platforms.
     static std::string_view cli_bundle_name();
-    // Executable name inside the macOS .app bundle. Empty on other platforms.
-    static std::string_view cli_bundle_executable_name();
 
 private:
     struct ChildProcessTracker;

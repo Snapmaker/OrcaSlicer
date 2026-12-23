@@ -96,13 +96,7 @@ TEST_CASE("ConnectionProcessManager selects the platform-specific CLI executable
 #error "unsupported Windows architecture for the snapmaker_control CLI"
 #endif
 #elif defined(__APPLE__)
-#if defined(__x86_64__)
-    constexpr std::string_view expected = "snapmaker_control_macos_x64";
-#elif defined(__arm64__) || defined(__aarch64__)
-    constexpr std::string_view expected = "snapmaker_control_macos_arm64";
-#else
-#error "unsupported macOS architecture for the snapmaker_control CLI"
-#endif
+    constexpr std::string_view expected = "SnapmakerControl";
 #elif defined(__linux__)
 #if defined(__x86_64__)
     constexpr std::string_view expected = "snapmaker_control_linux_x64";
@@ -127,14 +121,19 @@ TEST_CASE("ConnectionProcessManager selects the macOS app bundle name", "[gatewa
 #endif
 }
 
-TEST_CASE("ConnectionProcessManager selects the macOS app executable name", "[gateway][process]")
-{
 #if defined(__APPLE__)
-    REQUIRE(ConnectionProcessManager::cli_bundle_executable_name() == "SnapmakerControl");
-#else
-    REQUIRE(ConnectionProcessManager::cli_bundle_executable_name().empty());
-#endif
+TEST_CASE("ConnectionProcessManager refuses direct CLI launch on macOS", "[gateway][process]")
+{
+    ConnectionProcessManager::Config config;
+    config.executable = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path();
+    ConnectionProcessManager manager(config);
+
+    const auto result = manager.discover_port("en-US");
+    REQUIRE(result.error == ProcessDiscoveryError::LaunchFailed);
+    REQUIRE(result.message == "connection app bundle path is empty");
+    REQUIRE(result.port == 0);
 }
+#endif
 
 TEST_CASE("ConnectionProcessManager reads a serving lock card", "[gateway][process][lock]")
 {

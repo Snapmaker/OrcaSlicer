@@ -229,7 +229,8 @@ function build_slicer() {
         if [ -d "./Snapmaker Orca.app/Contents/Resources/SnapmakerControl.app" ]; then
             mkdir -p "./Snapmaker Orca.app/Contents/Helpers"
             rm -rf "./Snapmaker Orca.app/Contents/Helpers/SnapmakerControl.app"
-            mv "./Snapmaker Orca.app/Contents/Resources/SnapmakerControl.app" "./Snapmaker Orca.app/Contents/Helpers/SnapmakerControl.app"
+            mv "./Snapmaker Orca.app/Contents/Resources/SnapmakerControl.app" \
+                "./Snapmaker Orca.app/Contents/Helpers/SnapmakerControl.app"
         fi
         # delete .DS_Store file
         find "./Snapmaker Orca.app/" -name '.DS_Store' -delete

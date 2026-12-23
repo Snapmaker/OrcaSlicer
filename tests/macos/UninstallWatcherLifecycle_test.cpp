@@ -226,15 +226,20 @@ bool test_connection_cli_ownership()
     bool           ok       = true;
     for (const char* name : {"SnapmakerControl", "snapmaker_control_macos_arm64", "snapmaker_control_macos_x64"}) {
         ok = check(matches_registered_cli(moved / name, "1:2", identify), "registered helper after rename") && ok;
-        ok = check(!matches_registered_cli(fs::path("/Applications/Snapmaker Orca.app") / relative / name, "1:2", identify),
+        ok = check(!matches_registered_cli(fs::path("/Applications/Snapmaker Orca.app") / relative / name, "1:2",
+                                           identify),
                    "another installation of the same app is protected") &&
              ok;
     }
-    ok = check(!matches_registered_cli("/Applications/SnapmakerControl.app/Contents/MacOS/SnapmakerControl", "1:2", identify),
+    ok = check(!matches_registered_cli("/Applications/SnapmakerControl.app/Contents/MacOS/SnapmakerControl", "1:2",
+                                       identify),
                "standalone helper is protected") &&
          ok;
-    ok = check(!matches_registered_cli(moved / "OtherTool", "1:2", identify), "unexpected executable is protected") && ok;
-    ok = check(!matches_registered_cli(moved / "SnapmakerControl", "", identify), "legacy state cannot terminate a helper") && ok;
+    ok = check(!matches_registered_cli(moved / "OtherTool", "1:2", identify), "unexpected executable is protected") &&
+         ok;
+    ok = check(!matches_registered_cli(moved / "SnapmakerControl", "", identify),
+               "legacy state cannot terminate a helper") &&
+         ok;
     ok = check(!matches_registered_cli(moved / "SnapmakerControl", "1:2", [](const fs::path&) { return ""; }),
                "unreadable directory fails closed") &&
          ok;
@@ -256,15 +261,21 @@ bool test_connection_cli_move()
     const std::string id       = "11111111-1111-4111-8111-111111111111";
     fs::create_directories(bundle / relative);
     const std::string identity = cli_directory_identity(bundle / relative);
-    bool              ok       = check(!identity.empty() && watch_state_text(bundle, id).find(identity) != std::string::npos,
-                                       "watcher registration records the directory identity");
+    bool              ok = check(!identity.empty() && watch_state_text(bundle, id).find(identity) != std::string::npos,
+                                 "watcher registration records the directory identity");
     fs::rename(bundle, moved);
     fs::create_directory_symlink(moved, bundle);
-    ok = check(watch_state_text(bundle, id).find("\"cli_directory_id\"") == std::string::npos, "redirected bundle is not registered") && ok;
+    ok = check(watch_state_text(bundle, id).find("\"cli_directory_id\"") == std::string::npos,
+               "redirected bundle is not registered") &&
+         ok;
     fs::remove(bundle);
     fs::create_directories(bundle / relative);
-    ok = check(matches_registered_cli(moved / relative / "SnapmakerControl", identity), "moved helper still belongs to installation") && ok;
-    ok = check(!matches_registered_cli(bundle / relative / "SnapmakerControl", identity), "replacement install is protected") && ok;
+    ok = check(matches_registered_cli(moved / relative / "SnapmakerControl", identity),
+               "moved helper still belongs to installation") &&
+         ok;
+    ok = check(!matches_registered_cli(bundle / relative / "SnapmakerControl", identity),
+               "replacement install is protected") &&
+         ok;
     return ok;
 }
 #endif

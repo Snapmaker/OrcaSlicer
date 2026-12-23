@@ -22,7 +22,8 @@ void write_lock_card(const boost::filesystem::path& path, const std::string& con
 
 boost::filesystem::path temporary_lock_path()
 {
-    return boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("snapmaker_control_test_%%%%.lock");
+    return boost::filesystem::temp_directory_path() /
+           boost::filesystem::unique_path("snapmaker_control_test_%%%%.lock");
 }
 
 } // namespace

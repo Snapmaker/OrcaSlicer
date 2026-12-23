@@ -738,7 +738,9 @@ else ()
             add_custom_command(TARGET Snapmaker_Orca POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers"
                 COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
-                COMMAND ${CMAKE_COMMAND} -E copy_directory "${SLIC3R_RESOURCES_DIR}/SnapmakerControl.app" "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${SLIC3R_RESOURCES_DIR}/SnapmakerControl.app"
+                    "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
                 COMMAND /usr/bin/xattr -cr "$<TARGET_FILE_DIR:Snapmaker_Orca>/../Helpers/SnapmakerControl.app"
                 COMMENT "Copying the CLI helper app into Contents/Helpers"
                 VERBATIM)

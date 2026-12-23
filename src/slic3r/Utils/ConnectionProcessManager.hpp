@@ -125,7 +125,8 @@ public:
     static std::optional<std::uint64_t> owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port);
     // For a macOS CLI on an ejected volume, prefer the full process name over the short kernel name.
     static bool macos_owner_name_matches(std::string_view full_name, std::string_view short_name);
-    static bool macos_owner_path_matches(const boost::filesystem::path& executable, const boost::filesystem::path& app_bundle);
+    static bool macos_owner_path_matches(const boost::filesystem::path& executable,
+                                         const boost::filesystem::path& app_bundle);
     static bool truncated_process_name_matches(std::string_view process_name, std::string_view expected_name);
     // File name of the snapmaker_control CLI binary for the current platform and architecture.
     // Windows/Linux: next to the resources directory. macOS: Contents/MacOS inside the helper .app.

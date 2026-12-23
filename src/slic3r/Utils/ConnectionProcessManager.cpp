@@ -168,7 +168,8 @@ bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expe
         matches = ConnectionProcessManager::macos_owner_name_matches(full_name, short_name);
     } else {
         const auto name = expected_executable.filename().string();
-        matches = full_name.empty() ? ConnectionProcessManager::truncated_process_name_matches(short_name, name) : full_name == name;
+        matches = full_name.empty() ? ConnectionProcessManager::truncated_process_name_matches(short_name, name) :
+                                      full_name == name;
     }
     BOOST_LOG_TRIVIAL(warning)
         << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path is unavailable; process-name fallback "
@@ -342,7 +343,8 @@ bool lock_card_serving(const LockCard& card)
 #if defined(__APPLE__)
 std::string normalize_locale(std::string value)
 {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     std::replace(value.begin(), value.end(), '_', '-');
     return value;
 }
@@ -405,7 +407,8 @@ LockProbeResult probe_lock(const boost::filesystem::path& lock_path)
     if (fd.get() < 0) {
         if (errno == ENOENT)
             return {LockProbe::Free, std::nullopt};
-        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock open failed: path=" << lock_path << ", error=" << errno;
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock open failed: path=" << lock_path
+                                   << ", error=" << errno;
         return {LockProbe::Unavailable, std::nullopt};
     }
 
@@ -416,7 +419,8 @@ LockProbeResult probe_lock(const boost::filesystem::path& lock_path)
     lock.l_len    = 1;
     if (::fcntl(fd.get(), F_GETLK, &lock) != 0) {
         const int error = errno;
-        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock probe failed: path=" << lock_path << ", error=" << error;
+        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection lock probe failed: path=" << lock_path
+                                   << ", error=" << error;
         return {LockProbe::Unavailable, std::nullopt};
     }
 
@@ -475,7 +479,8 @@ bool launch_app_bundle(const boost::filesystem::path&  app_bundle,
     std::vector<std::string> open_arguments{"-n", "-g", "-a", app_bundle.string(), "--args"};
     open_arguments.insert(open_arguments.end(), arguments.begin(), arguments.end());
 
-    BOOST_LOG_TRIVIAL(info) << "connection app launch: bundle=" << app_bundle << ", arguments=" << format_arguments(arguments);
+    BOOST_LOG_TRIVIAL(info) << "connection app launch: bundle=" << app_bundle
+                            << ", arguments=" << format_arguments(arguments);
 
     if (cancelled && cancelled()) {
         error = "cancelled";
@@ -485,7 +490,8 @@ bool launch_app_bundle(const boost::filesystem::path&  app_bundle,
     bp::ipstream    stderr_stream;
     std::error_code launch_error;
     bp::child       child;
-    child = bp::child("/usr/bin/open", bp::args = open_arguments, bp::std_out > bp::null, bp::std_err > stderr_stream, launch_error);
+    child = bp::child("/usr/bin/open", bp::args = open_arguments, bp::std_out > bp::null, bp::std_err > stderr_stream,
+                      launch_error);
     if (launch_error) {
         error = launch_error.message();
         return false;
@@ -531,7 +537,8 @@ bool launch_app_bundle(const boost::filesystem::path&  app_bundle,
         }
         // open is only the launcher; the lock card is the source of truth. Do not block the
         // handshake on it, but make sure it cannot linger as a zombie.
-        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection open did not exit within 5s; continuing with lock polling";
+        BOOST_LOG_TRIVIAL(warning)
+            << "[FLUTTER_FLOW][gateway]connection open did not exit within 5s; continuing with lock polling";
         std::error_code terminate_error;
         child.terminate(terminate_error);
         if (!reap_launcher(child, status, std::chrono::milliseconds{200})) {
@@ -588,7 +595,7 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
     // "starting"), a handoff or a release breaks the streak even between timeout snapshots.
     std::optional<std::uint64_t> observed_owner;
     bool                         only_invalid_cards = true;
-    const auto                   observe_card       = [&](const LockProbeResult& probe, const std::optional<LockCard>& card) {
+    const auto                   observe_card = [&](const LockProbeResult& probe, const std::optional<LockCard>& card) {
         if (observed_owner && observed_owner != probe.pid)
             only_invalid_cards = false;
         if (probe.state == LockProbe::Held && probe.pid) {
@@ -644,7 +651,8 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
         const LockProbeResult probe = probe_lock(lock_path);
         const auto            card  = ConnectionProcessManager::read_lock_card(lock_path);
         observe_card(probe, card);
-        if (probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_ready(*card, requested_locale)) {
+        if (probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid &&
+            lock_card_ready(*card, requested_locale)) {
             result.port = card->port;
             result.owner_pid = card->pid;
             return result;
@@ -657,7 +665,8 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
             launched      = true;
             lock_was_free = true;
         }
-        if (!launched && probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_serving(*card)) {
+        if (!launched && probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid &&
+            lock_card_serving(*card)) {
             // The incumbent was still starting when we began; now request the locale handoff.
             if (!launch_app_bundle(config.app_bundle, arguments, cancelled, result.error)) {
                 result.launch_failed = true;
@@ -676,7 +685,8 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
     if (only_invalid_cards)
         result.invalid_card_owner_pid = observed_owner;
     BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection app discovery timed out: launched=" << launched
-                               << ", lock_was_free=" << lock_was_free << ", probe=" << lock_probe_name(final_probe.state)
+                               << ", lock_was_free=" << lock_was_free
+                               << ", probe=" << lock_probe_name(final_probe.state)
                                << ", lock_pid=" << (final_probe.pid ? std::to_string(*final_probe.pid) : "none")
                                << ", card_pid=" << (final_card ? std::to_string(final_card->pid) : "none")
                                << ", card_state=" << (final_card ? final_card->state : "none")
@@ -755,7 +765,8 @@ bool LockCard::matches_takeover(std::uint64_t lock_pid, std::uint16_t expected_p
     return port == expected_port && lock_card_serving(*this);
 }
 
-std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port)
+std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const boost::filesystem::path& lock_path,
+                                                                           std::uint16_t                  port)
 {
     const std::optional<LockCard> card = read_lock_card(lock_path);
     if (!card || card->port != port || card->mode != "orca" || !lock_card_serving(*card))
@@ -773,7 +784,8 @@ bool ConnectionProcessManager::macos_owner_name_matches(std::string_view full_na
            truncated_process_name_matches(short_name, SnapmakerControl::kX64);
 }
 
-bool ConnectionProcessManager::macos_owner_path_matches(const boost::filesystem::path& executable, const boost::filesystem::path& app_bundle)
+bool ConnectionProcessManager::macos_owner_path_matches(const boost::filesystem::path& executable,
+                                                        const boost::filesystem::path& app_bundle)
 {
     namespace fs = boost::filesystem;
     if (!executable.is_absolute() || !app_bundle.is_absolute() || app_bundle.parent_path().filename() != "Helpers")

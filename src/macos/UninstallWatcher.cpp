@@ -511,8 +511,9 @@ void remove_helper_dir()
 void terminate_connection_cli(const WatchState& confirmed)
 {
     const WatchState current = load_state();
-    if (!current.valid || !current.seen || current.registration_id != confirmed.registration_id || current.bundle != confirmed.bundle ||
-        confirmed.cli_directory_id.empty() || current.cli_directory_id != confirmed.cli_directory_id)
+    if (!current.valid || !current.seen || current.registration_id != confirmed.registration_id ||
+        current.bundle != confirmed.bundle || confirmed.cli_directory_id.empty() ||
+        current.cli_directory_id != confirmed.cli_directory_id)
         return;
 
     std::vector<pid_t>                         pids(8192);

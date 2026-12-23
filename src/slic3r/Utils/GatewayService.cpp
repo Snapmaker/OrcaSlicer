@@ -476,7 +476,8 @@ GatewayService::~GatewayService()
 bool GatewayService::start(const std::string& locale)
 {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
-    if (worker_.joinable() && (!stop_requested_.load(std::memory_order_relaxed) || worker_.get_id() == std::this_thread::get_id()))
+    if (worker_.joinable() &&
+        (!stop_requested_.load(std::memory_order_relaxed) || worker_.get_id() == std::this_thread::get_id()))
         return false;
     if (worker_.joinable())
         worker_.join();
@@ -775,7 +776,8 @@ void GatewayService::run(const std::string locale)
 {
     const auto wait_for_stop = [this](std::chrono::milliseconds delay) {
         std::unique_lock<std::mutex> lock(state_mutex_);
-        return state_condition_.wait_for(lock, delay, [this] { return stop_requested_.load(std::memory_order_relaxed); });
+        return state_condition_.wait_for(lock, delay,
+                                         [this] { return stop_requested_.load(std::memory_order_relaxed); });
     };
     std::optional<std::uint64_t> invalid_card_owner;
     std::uint32_t                invalid_card_attempts = 0;
@@ -858,11 +860,12 @@ void GatewayService::run(const std::string locale)
         // single-instance state. On macOS the app-bundle CLI is shared, terminate() is a
         // no-op, and the next health check takes over a stale owner if needed.
         if (invalid_card_owner) {
-            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]invalid lock card, retrying discovery: pid=" << *invalid_card_owner
-                                       << ", attempt=" << invalid_card_attempts << "/" << invalid_card_max_attempts;
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]invalid lock card, retrying discovery: pid="
+                                       << *invalid_card_owner << ", attempt=" << invalid_card_attempts << "/"
+                                       << invalid_card_max_attempts;
         } else {
-            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection gateway reconnect attempt failed: " << error.message
-                                       << "; requesting a connection CLI restart check";
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection gateway reconnect attempt failed: "
+                                       << error.message << "; requesting a connection CLI restart check";
             dependencies_.process_manager->terminate();
         }
 
@@ -894,7 +897,8 @@ GatewayError GatewayService::connect_once(const ConnectionProcessManager::Discov
                     if (!stop_requested_.load(std::memory_order_relaxed) &&
                         dependencies_.process_manager->terminate_starting_owner(expected_pid)) {
                         BOOST_LOG_TRIVIAL(warning)
-                            << "[FLUTTER_FLOW][gateway]connection terminated a helper stuck in starting state: pid=" << expected_pid;
+                            << "[FLUTTER_FLOW][gateway]connection terminated a helper stuck in starting state: pid="
+                            << expected_pid;
                     }
                 }
             } else {
@@ -965,18 +969,19 @@ GatewayError GatewayService::connect_once(const ConnectionProcessManager::Discov
                 if (current_health_error.code == GatewayErrorCode::HealthNotReady) {
                     if (stop_requested_.load(std::memory_order_relaxed))
                         return websocket_error;
-                    const PortOwnerTakeoverResult takeover = dependencies_.process_manager->terminate_port_owner(discovery.port);
-                    BOOST_LOG_TRIVIAL(warning)
-                        << "[FLUTTER_FLOW][gateway]connection websocket and health failed; requested stale owner takeover: port="
-                        << discovery.port << ", result=" << takeover_result_name(takeover);
+                    const PortOwnerTakeoverResult takeover = dependencies_.process_manager->terminate_port_owner(
+                        discovery.port);
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket and health failed; "
+                                                  "requested stale owner takeover: port="
+                                               << discovery.port << ", result=" << takeover_result_name(takeover);
                 } else if (current_health_error.code == GatewayErrorCode::None) {
-                    BOOST_LOG_TRIVIAL(warning)
-                        << "[FLUTTER_FLOW][gateway]connection websocket failed but health is still ok; skip takeover: port="
-                        << discovery.port;
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket failed but health is "
+                                                  "still ok; skip takeover: port="
+                                               << discovery.port;
                 } else {
-                    BOOST_LOG_TRIVIAL(warning)
-                        << "[FLUTTER_FLOW][gateway]connection websocket failed and health re-check did not confirm a takeover: port="
-                        << discovery.port << ", error=" << current_health_error.message;
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket failed and health "
+                                                  "re-check did not confirm a takeover: port="
+                                               << discovery.port << ", error=" << current_health_error.message;
                 }
             }
         }

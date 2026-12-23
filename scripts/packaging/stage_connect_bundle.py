@@ -21,8 +21,6 @@ RELEASE_REPOSITORY = "Snapmaker/snapmaker_control"
 ASSET_KEYS = {
     "windows-x64": ("zip", "snapmaker_control_windows_x64.exe"),
     "windows-arm64": ("zip", "snapmaker_control_windows_arm64.exe"),
-    "macos-x64": ("zip", "SnapmakerControl.app"),
-    "macos-arm64": ("zip", "SnapmakerControl.app"),
     "macos-universal": ("zip", "SnapmakerControl.app"),
     "linux-x64": ("tar.gz", "snapmaker_control_linux_x64"),
     "linux-arm64": ("tar.gz", "snapmaker_control_linux_arm64"),
@@ -111,7 +109,8 @@ def load_lock(path: Path, asset_keys: tuple[str, ...]) -> tuple[str, dict[str, s
 
 def asset_filename(tag: str, asset_key: str) -> str:
     archive_format, _ = ASSET_KEYS[asset_key]
-    return f"snapmaker_control-{tag[1:]}-{asset_key}.{archive_format}"
+    suffix = "-app" if asset_key == "macos-universal" else ""
+    return f"snapmaker_control-{tag[1:]}-{asset_key}{suffix}.{archive_format}"
 
 
 def download_url(tag: str, filename: str) -> str:

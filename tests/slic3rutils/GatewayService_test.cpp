@@ -538,7 +538,7 @@ TEST_CASE("GatewayService passively probes invalid lock cards without takeover",
         return result;
     };
     const ConnectionProcessManager::Config process_config{"SnapmakerControl", "SnapmakerControl.app"};
-    auto                                   manager = std::make_shared<RecordingProcessManager>(process_config, discover);
+    auto manager = std::make_shared<RecordingProcessManager>(process_config, discover);
     GatewayService::Config                 config;
     config.reconnect.initial_delay = std::chrono::milliseconds{1};
     config.reconnect.max_delay     = std::chrono::milliseconds{2};
@@ -581,7 +581,8 @@ TEST_CASE("GatewayService passively probes invalid lock cards without takeover",
         REQUIRE(config.invalid_card_probe_interval == std::chrono::seconds{30});
         GatewayService service(config, std::move(dependencies));
         service.set_state_callback([&](ConnectionState state, const GatewayError& error) {
-            if (state == ConnectionState::Disconnected && error.code == GatewayErrorCode::ReconnectFailed && attempts.load() == 3)
+            if (state == ConnectionState::Disconnected && error.code == GatewayErrorCode::ReconnectFailed &&
+                attempts.load() == 3)
                 waiting.set_value();
         });
         REQUIRE(service.start("en-US"));

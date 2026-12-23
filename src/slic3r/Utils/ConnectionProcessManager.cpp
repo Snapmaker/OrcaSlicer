@@ -1,4 +1,5 @@
 #include "ConnectionProcessManager.hpp"
+#include "macos/ConnectionCliIdentity.hpp"
 
 #undef pid_t
 
@@ -23,6 +24,7 @@
 #include <libproc.h>
 #include <signal.h>
 #include <sys/param.h>
+#include <sys/proc_info.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #elif defined(__linux__)
@@ -146,24 +148,32 @@ std::string process_executable_path(std::uint64_t pid)
 }
 
 #if defined(__APPLE__)
-bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expected_executable)
+std::optional<std::uint64_t> verified_owner_pid(std::uint16_t port);
+
+bool process_name_matches(std::uint64_t pid, const boost::filesystem::path& expected_executable, bool bundled)
 {
-    // p_comm survives unmounted executable volumes, but the kernel truncates it to MAXCOMLEN bytes.
-    char      process_name[MAXCOMLEN]{};
-    const int name_length = proc_name(static_cast<pid_t>(pid), process_name, sizeof(process_name));
-    if (name_length <= 0) {
+    // proc_name requires a buffer large enough for pbi_name and does not distinguish it from pbi_comm.
+    struct proc_bsdinfo info{};
+    const int           bytes = proc_pidinfo(static_cast<pid_t>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof(info));
+    if (bytes != static_cast<int>(sizeof(info)) || info.pbi_uid != geteuid()) {
         BOOST_LOG_TRIVIAL(warning)
             << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path and process name are unavailable: pid=" << pid;
         return false;
     }
 
-    const std::string      expected_name = expected_executable.filename().string();
-    const std::string_view actual_name{process_name, strnlen(process_name, sizeof(process_name))};
-    const bool             matches = ConnectionProcessManager::truncated_process_name_matches(actual_name, expected_name);
+    const std::string_view full_name{info.pbi_name, strnlen(info.pbi_name, sizeof(info.pbi_name))};
+    const std::string_view short_name{info.pbi_comm, strnlen(info.pbi_comm, sizeof(info.pbi_comm))};
+    bool                   matches = false;
+    if (bundled) {
+        matches = ConnectionProcessManager::macos_owner_name_matches(full_name, short_name);
+    } else {
+        const auto name = expected_executable.filename().string();
+        matches = full_name.empty() ? ConnectionProcessManager::truncated_process_name_matches(short_name, name) : full_name == name;
+    }
     BOOST_LOG_TRIVIAL(warning)
         << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path is unavailable; process-name fallback "
            "matched="
-        << matches << ": pid=" << pid << ", actual_name=" << actual_name << ", expected_name=" << expected_name;
+        << matches << ": pid=" << pid << ", actual_name=" << (full_name.empty() ? short_name : full_name);
     return matches;
 }
 #endif
@@ -176,7 +186,7 @@ bool process_executable_name_matches(std::uint64_t                  pid,
     if (executable_path.empty()) {
 #if defined(__APPLE__)
         // proc_pidpath fails for a live process whose executable volume was unmounted, such as a CLI launched from an ejected DMG.
-        return process_name_matches(pid, expected_executable);
+        return process_name_matches(pid, expected_executable, !app_bundle.empty());
 #else
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner executable path is unavailable: pid=" << pid
                                    << ", expected=" << expected_executable.filename().string();
@@ -185,31 +195,16 @@ bool process_executable_name_matches(std::uint64_t                  pid,
     }
 
     const boost::filesystem::path actual_executable{executable_path};
-    if (actual_executable.filename() == expected_executable.filename())
-        return true;
-
-    if (!app_bundle.empty()) {
-        // A universal CLI launcher may exec an architecture-specific binary from the same
-        // Contents/MacOS directory. Accept any executable inside the app bundle.
-        boost::system::error_code error;
-        const auto                actual = boost::filesystem::canonical(actual_executable, error);
-        if (error)
-            return false;
-        const auto bundle_macos = boost::filesystem::canonical(app_bundle / "Contents" / "MacOS", error);
-        if (error)
-            return false;
-        return actual.parent_path() == bundle_macos;
-    }
-    return false;
+    if (!app_bundle.empty())
+        return ConnectionProcessManager::macos_owner_path_matches(actual_executable, app_bundle);
+    return actual_executable.filename() == expected_executable.filename();
 }
 
 bool process_exited(std::uint64_t pid)
 {
 #if defined(__APPLE__)
-    char path[PROC_PIDPATHINFO_MAXSIZE]{};
-    if (proc_pidpath(static_cast<pid_t>(pid), path, sizeof(path)) <= 0)
-        return true;
-    return false;
+    // A missing executable path can also mean the process is still running from an ejected DMG.
+    return ::kill(static_cast<pid_t>(pid), 0) == -1 && errno == ESRCH;
 #else
     return process_executable_path(pid).empty();
 #endif
@@ -267,6 +262,13 @@ bool terminate_process(std::uint64_t                  pid,
         return false;
     }
 
+#if defined(__APPLE__)
+    // A shared helper can hand off the lock while its executable identity is being checked.
+    if (verified_owner_pid(port) != pid) {
+        BOOST_LOG_TRIVIAL(warning) << "connection CLI no longer owns the expected lock: pid=" << pid;
+        return false;
+    }
+#endif
     if (::kill(static_cast<pid_t>(pid), SIGKILL) != 0) {
         const int error = errno;
         BOOST_LOG_TRIVIAL(warning) << "connection gateway stale owner cannot be signaled: pid=" << pid << ", port=" << port
@@ -428,6 +430,20 @@ LockProbeResult probe_lock(const boost::filesystem::path& lock_path)
     return {LockProbe::Held, static_cast<std::uint64_t>(lock.l_pid)};
 }
 
+/** @brief Check both the lock card and the live kernel owner. Port zero is reserved for starting helpers. */
+std::optional<std::uint64_t> verified_owner_pid(std::uint16_t port)
+{
+    const auto path = shared_cli_lock_path();
+    const auto card = ConnectionProcessManager::read_lock_card(path);
+    if (!card)
+        return std::nullopt;
+
+    const auto probe = probe_lock(path);
+    if (probe.state != LockProbe::Held || !probe.pid || !card->matches_takeover(*probe.pid, port))
+        return std::nullopt;
+    return card->pid;
+}
+
 const char* lock_probe_name(LockProbe state)
 {
     switch (state) {
@@ -554,6 +570,7 @@ struct AppDiscoveryResult
     bool          launch_failed{false};
     bool          timed_out{false};
     std::uint16_t port{0};
+    std::uint64_t owner_pid{0};
     std::string   error;
 };
 
@@ -584,6 +601,7 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
         const auto card = ConnectionProcessManager::read_lock_card(lock_path);
         if (card && initial_probe.pid && card->pid == *initial_probe.pid && lock_card_ready(*card, requested_locale)) {
             result.port = card->port;
+            result.owner_pid = card->pid;
             return result;
         }
         if (card && initial_probe.pid && card->pid == *initial_probe.pid && lock_card_serving(*card)) {
@@ -614,6 +632,7 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
         const auto            card  = ConnectionProcessManager::read_lock_card(lock_path);
         if (probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_ready(*card, requested_locale)) {
             result.port = card->port;
+            result.owner_pid = card->pid;
             return result;
         }
         if (probe.state == LockProbe::Free && !launched) {
@@ -693,11 +712,27 @@ std::optional<LockCard> ConnectionProcessManager::read_lock_card(const boost::fi
     if (mode == lock.end() || !mode->is_string())
         return std::nullopt;
     card.mode = mode->get<std::string>();
-    if (state != lock.end() && state->is_string())
+    // Only a missing key denotes a legacy card. Never interpret an invalid state as "serving".
+    if (state != lock.end()) {
+        if (!state->is_string() || (*state != "starting" && *state != "serving"))
+            return std::nullopt;
         card.state = state->get<std::string>();
-    if (locale != lock.end() && locale->is_string())
+    }
+    if (locale != lock.end()) {
+        if (!locale->is_string())
+            return std::nullopt;
         card.locale = locale->get<std::string>();
+    }
     return card;
+}
+
+bool LockCard::matches_takeover(std::uint64_t lock_pid, std::uint16_t expected_port) const
+{
+    if (lock_pid == 0 || lock_pid != pid || mode != "orca")
+        return false;
+    if (expected_port == 0)
+        return state == "starting";
+    return port == expected_port && lock_card_serving(*this);
 }
 
 std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port)
@@ -706,6 +741,38 @@ std::optional<std::uint64_t> ConnectionProcessManager::owner_pid_from_lock(const
     if (!card || card->port != port || card->mode != "orca" || !lock_card_serving(*card))
         return std::nullopt;
     return card->pid;
+}
+
+bool ConnectionProcessManager::macos_owner_name_matches(std::string_view full_name, std::string_view short_name)
+{
+    // The universal launcher and the process holding the lock have different names.
+    if (!full_name.empty())
+        return SnapmakerControl::is_helper_executable(full_name);
+    return truncated_process_name_matches(short_name, SnapmakerControl::kLauncher) ||
+           truncated_process_name_matches(short_name, SnapmakerControl::kArm64) ||
+           truncated_process_name_matches(short_name, SnapmakerControl::kX64);
+}
+
+bool ConnectionProcessManager::macos_owner_path_matches(const boost::filesystem::path& executable, const boost::filesystem::path& app_bundle)
+{
+    namespace fs = boost::filesystem;
+    if (!executable.is_absolute() || !app_bundle.is_absolute() || app_bundle.parent_path().filename() != "Helpers")
+        return false;
+
+    // An in-place upgrade can remove the old executable while its process is still holding the lock.
+    boost::system::error_code error;
+    const auto                actual = fs::weakly_canonical(executable, error);
+    if (error || !SnapmakerControl::is_helper_executable(actual.filename().string()))
+        return false;
+    // Resolve the installation root only. A symlink from Helpers to a different installation is not ours.
+    const auto contents = fs::canonical(app_bundle.parent_path().parent_path(), error);
+    if (error)
+        return false;
+    if (actual.parent_path() == contents / "Helpers" / app_bundle.filename() / "Contents" / "MacOS")
+        return true;
+
+    // Only the old architecture-specific CLI in this same Orca installation is eligible.
+    return actual.filename() != SnapmakerControl::kLauncher && actual.parent_path() == contents / "Resources";
 }
 
 bool ConnectionProcessManager::truncated_process_name_matches(std::string_view process_name, std::string_view expected_name)
@@ -724,6 +791,10 @@ struct ConnectionProcessManager::ChildProcessTracker
     std::mutex                                          mutex;
     std::vector<std::shared_ptr<boost::process::child>> children;
     std::atomic<bool>                                   stop_requested{false};
+#if defined(__APPLE__)
+    // A new helper can claim the same port while GatewayService checks the previous owner's health.
+    std::atomic<std::uint64_t> discovered_owner_pid{0};
+#endif
 
     void track(std::shared_ptr<boost::process::child> child)
     {
@@ -827,7 +898,15 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
     if (port == 0 || config_.executable.empty())
         return PortOwnerTakeoverResult::NotTakenOver;
 
-    const std::optional<std::uint64_t> pid = owner_pid_from_lock(shared_cli_lock_path(), port);
+#if defined(__APPLE__)
+    const auto pid = verified_owner_pid(port);
+    if (!config_.app_bundle.empty() && pid && *pid != tracker_->discovered_owner_pid.load(std::memory_order_relaxed)) {
+        BOOST_LOG_TRIVIAL(warning) << "connection CLI owner changed since discovery: port=" << port;
+        return PortOwnerTakeoverResult::NotTakenOver;
+    }
+#else
+    const auto pid = owner_pid_from_lock(shared_cli_lock_path(), port);
+#endif
     if (!pid.has_value()) {
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner lock does not identify port " << port;
         return PortOwnerTakeoverResult::NotTakenOver;
@@ -853,13 +932,7 @@ std::optional<std::uint64_t> ConnectionProcessManager::starting_owner_pid() cons
 #if defined(__APPLE__)
     if (config_.app_bundle.empty())
         return std::nullopt;
-    const auto lock_path = shared_cli_lock_path();
-    const auto probe     = probe_lock(lock_path);
-    const auto card      = read_lock_card(lock_path);
-    if (probe.state != LockProbe::Held || !probe.pid || !card || card->pid != *probe.pid || card->state != "starting" ||
-        card->mode != "orca")
-        return std::nullopt;
-    return *probe.pid;
+    return verified_owner_pid(0);
 #else
     return std::nullopt;
 #endif
@@ -868,23 +941,8 @@ std::optional<std::uint64_t> ConnectionProcessManager::starting_owner_pid() cons
 bool ConnectionProcessManager::terminate_starting_owner(std::uint64_t expected_pid)
 {
 #if defined(__APPLE__)
-    if (config_.app_bundle.empty() || expected_pid == 0)
+    if (expected_pid == 0 || starting_owner_pid() != expected_pid)
         return false;
-    const auto lock_path = shared_cli_lock_path();
-    const auto probe     = probe_lock(lock_path);
-    const auto card      = read_lock_card(lock_path);
-    if (probe.state != LockProbe::Held || !probe.pid || *probe.pid != expected_pid || !card || card->pid != expected_pid ||
-        card->state != "starting" || card->mode != "orca")
-        return false;
-
-    // Re-verify immediately before signaling: the helper may have moved to serving or
-    // released the lock since the first read.
-    const auto current_probe = probe_lock(lock_path);
-    const auto current_card  = read_lock_card(lock_path);
-    if (current_probe.state != LockProbe::Held || !current_probe.pid || *current_probe.pid != expected_pid || !current_card ||
-        current_card->pid != expected_pid || current_card->state != "starting" || current_card->mode != "orca")
-        return false;
-
     return terminate_process(expected_pid, config_.executable, 0, config_.app_bundle);
 #else
     return false;
@@ -935,9 +993,9 @@ std::string_view ConnectionProcessManager::cli_executable_name()
 #endif
 #elif defined(__APPLE__)
 #if defined(__x86_64__)
-    return "snapmaker_control_macos_x64";
+    return SnapmakerControl::kX64;
 #elif defined(__arm64__) || defined(__aarch64__)
-    return "snapmaker_control_macos_arm64";
+    return SnapmakerControl::kArm64;
 #else
 #error "unsupported macOS architecture for the snapmaker_control CLI"
 #endif
@@ -966,7 +1024,7 @@ std::string_view ConnectionProcessManager::cli_bundle_name()
 std::string_view ConnectionProcessManager::cli_bundle_executable_name()
 {
 #if defined(__APPLE__)
-    return "SnapmakerControl";
+    return SnapmakerControl::kLauncher;
 #else
     return {};
 #endif
@@ -1072,6 +1130,7 @@ ConnectionProcessManager::ProcessRunner ConnectionProcessManager::default_runner
             AppDiscoveryResult discovery = discover_via_app_bundle(config, arguments, [tracker] {
                 return tracker && tracker->stop_requested.load(std::memory_order_relaxed);
             });
+            tracker->discovered_owner_pid.store(discovery.owner_pid, std::memory_order_relaxed);
             if (discovery.launch_failed) {
                 result.launch_failed = true;
                 result.error         = discovery.error;

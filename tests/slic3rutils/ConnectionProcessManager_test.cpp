@@ -181,6 +181,20 @@ TEST_CASE("ConnectionProcessManager rejects malformed lock cards", "[gateway][pr
         write_lock_card(lock_path, R"({"pid":1234,"port":70000,"mode":"orca","state":"serving"})");
         REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
     }
+    SECTION("a present but invalid state is not a legacy card")
+    {
+        for (const std::string value : {"false", "null", "42", "[]", "{}", R"("")", R"("stopping")"}) {
+            CAPTURE(value);
+            write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":)" + value + "}");
+            REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+            REQUIRE_FALSE(ConnectionProcessManager::owner_pid_from_lock(lock_path, 30996).has_value());
+        }
+    }
+    SECTION("invalid locale type")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"orca","state":"serving","locale":false})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
     SECTION("malformed json")
     {
         write_lock_card(lock_path, R"({"pid":1234,"port":30996,)");
@@ -230,6 +244,66 @@ TEST_CASE("ConnectionProcessManager owner_pid_from_lock requires a serving orca 
     }
 
     boost::filesystem::remove(lock_path);
+}
+
+TEST_CASE("Takeover requires the current Orca lock owner, state and port", "[gateway][process][lock]")
+{
+    LockCard card{42, 30996, "orca", "serving", "en-US"};
+    REQUIRE(card.matches_takeover(42, 30996));
+    REQUIRE_FALSE(card.matches_takeover(0, 30996));
+    REQUIRE_FALSE(card.matches_takeover(53, 30996));
+    REQUIRE_FALSE(card.matches_takeover(42, 30997));
+    REQUIRE_FALSE(card.matches_takeover(42, 0));
+    card.state.clear();
+    REQUIRE(card.matches_takeover(42, 30996));
+    card.mode = "standalone";
+    REQUIRE_FALSE(card.matches_takeover(42, 30996));
+    card.state = "starting";
+    REQUIRE_FALSE(card.matches_takeover(42, 0));
+    card.mode = "orca";
+    REQUIRE(card.matches_takeover(42, 0));
+    REQUIRE_FALSE(card.matches_takeover(53, 0));
+    REQUIRE_FALSE(card.matches_takeover(42, 30996));
+}
+
+TEST_CASE("macOS checks the helper name when its volume is gone", "[gateway][process][macos]")
+{
+    const auto matches = ConnectionProcessManager::macos_owner_name_matches;
+    REQUIRE(matches("snapmaker_control_macos_arm64", "snapmaker_contr"));
+    REQUIRE(matches("snapmaker_control_macos_x64", "snapmaker_contr"));
+    REQUIRE(matches("SnapmakerControl", "SnapmakerContro"));
+    REQUIRE(matches("", "snapmaker_contr"));
+    REQUIRE(matches("", "SnapmakerContro"));
+    REQUIRE_FALSE(matches("snapmaker_control_unrelated", "snapmaker_contr"));
+    REQUIRE_FALSE(matches("SnapmakerControlExtra", "SnapmakerContro"));
+    REQUIRE_FALSE(matches("", "snapmaker_conne"));
+    REQUIRE_FALSE(matches("", ""));
+}
+
+TEST_CASE("macOS takeover is scoped to the installed helper and its legacy CLI", "[gateway][process][macos]")
+{
+    namespace fs    = boost::filesystem;
+    const auto root = fs::temp_directory_path() / fs::unique_path("orca-cli-%%%%-%%%%");
+    REQUIRE(fs::create_directory(root));
+    const auto contents  = root / "Snapmaker Orca.app" / "Contents";
+    const auto bundle    = contents / "Helpers" / "SnapmakerControl.app";
+    const auto macos     = bundle / "Contents" / "MacOS";
+    const auto resources = contents / "Resources";
+    const auto other     = root / "Other.app" / "Contents";
+    REQUIRE(fs::create_directories(macos));
+    REQUIRE(fs::create_directories(resources));
+    REQUIRE(fs::create_directories(other / "Resources"));
+    const auto matches = ConnectionProcessManager::macos_owner_path_matches;
+    CHECK(matches(macos / "SnapmakerControl", bundle));
+    CHECK(matches(macos / "snapmaker_control_macos_arm64", bundle));
+    CHECK(matches(macos / "snapmaker_control_macos_x64", bundle));
+    CHECK(matches(resources / "snapmaker_control_macos_arm64", bundle));
+    CHECK_FALSE(matches(resources / "SnapmakerControl", bundle));
+    CHECK_FALSE(matches(other / "Resources" / "snapmaker_control_macos_arm64", bundle));
+    CHECK_FALSE(matches(other / "MacOS" / "SnapmakerControl", bundle));
+    CHECK_FALSE(matches(macos / "OtherTool", bundle));
+    CHECK_FALSE(matches({}, bundle));
+    fs::remove_all(root);
 }
 
 TEST_CASE("ConnectionProcessManager parses one PORT frame after noise", "[gateway][process]")

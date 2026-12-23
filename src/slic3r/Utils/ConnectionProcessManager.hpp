@@ -40,6 +40,9 @@ struct LockCard
     std::string   mode;
     std::string   state; // "starting" or "serving"; empty for older CLI builds.
     std::string   locale;
+
+    // Only the current Orca lock owner can be taken over. Port zero requests a stuck starting helper.
+    bool matches_takeover(std::uint64_t lock_pid, std::uint16_t expected_port) const;
 };
 
 class ConnectionProcessManager
@@ -113,7 +116,9 @@ public:
     // truncated, or contains invalid identifiers.
     static std::optional<LockCard>      read_lock_card(const boost::filesystem::path& lock_path);
     static std::optional<std::uint64_t> owner_pid_from_lock(const boost::filesystem::path& lock_path, std::uint16_t port);
-    // macOS truncates the kernel process name (p_comm) to MAXCOMLEN bytes, so only the common prefix is comparable.
+    // For a macOS CLI on an ejected volume, prefer the full process name over the short kernel name.
+    static bool macos_owner_name_matches(std::string_view full_name, std::string_view short_name);
+    static bool macos_owner_path_matches(const boost::filesystem::path& executable, const boost::filesystem::path& app_bundle);
     static bool truncated_process_name_matches(std::string_view process_name, std::string_view expected_name);
     // File name of the snapmaker_control CLI binary for the current platform and architecture.
     // Windows/Linux: next to the resources directory. macOS: Contents/MacOS inside the helper .app.

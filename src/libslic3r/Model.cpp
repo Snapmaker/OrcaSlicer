@@ -1605,6 +1605,17 @@ void ModelObject::delete_volume(size_t idx)
         for (ModelInstance* inst : this->instances)
         {
             inst->set_transformation(Geometry::Transformation(inst->get_transformation().get_matrix() * v_t));
+            if (inst->is_assemble_initialized()) {
+                const Transform3d folded_assemble = inst->get_assemble_transformation().get_matrix() * v_t;
+                if (assemble_transform_is_sane(folded_assemble)) {
+                    inst->set_assemble_transformation(Geometry::Transformation(folded_assemble));
+                } else {
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__
+                        << ": folded assemble transform exceeds sanity limit for object '" << this->name << "'";
+                    inst->set_assemble_transformation(inst->get_transformation());
+                    inst->set_offset_to_assembly(Vec3d::Zero());
+                }
+            }
         }
         Geometry::Transformation t;
         v->set_transformation(t);

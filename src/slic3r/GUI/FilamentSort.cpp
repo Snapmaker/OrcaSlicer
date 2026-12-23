@@ -229,6 +229,40 @@ std::string canonical_vendor(const std::string &vendor)
     return vendor;
 }
 
+UserFilamentGrouping user_filament_grouping_from_config(const std::string &value)
+{
+    if (value == "1")
+        return UserFilamentGrouping::None;
+    if (value == "2")
+        return UserFilamentGrouping::ByType;
+    if (value == "3")
+        return UserFilamentGrouping::ByVendor;
+    // "0", an unset key and anything unexpected keep the single "Custom" submenu this popup always used.
+    return UserFilamentGrouping::All;
+}
+
+std::string user_filament_group_key(UserFilamentGrouping grouping, const std::string &vendor, const std::string &type)
+{
+    switch (grouping) {
+    case UserFilamentGrouping::ByVendor: {
+        const std::string owner = trimmed(vendor);
+        return owner == g_undefined_vendor ? std::string() : canonical_vendor(owner);
+    }
+    case UserFilamentGrouping::ByType: return trimmed(type);
+    case UserFilamentGrouping::All:
+    case UserFilamentGrouping::None: return std::string();
+    }
+    return std::string();
+}
+
+bool user_filament_group_less(const std::string &left, const std::string &right)
+{
+    // Unspecified goes last, like upstream's user-preset grouping.
+    if (left.empty() != right.empty())
+        return right.empty();
+    return wxString::FromUTF8(left.c_str()).CmpNoCase(wxString::FromUTF8(right.c_str())) < 0;
+}
+
 std::string filament_product_key(const std::string &preset_name, const std::string &vendor)
 {
     std::string product = trimmed(preset_name);

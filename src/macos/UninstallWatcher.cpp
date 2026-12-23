@@ -8,10 +8,12 @@
 #include "macos/UninstallWatcherState.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -24,8 +26,10 @@
 
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <libproc.h>
 #include <signal.h>
 #include <sys/event.h>
+#include <sys/proc_info.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -139,6 +143,7 @@ struct WatchState
 {
     std::filesystem::path bundle;
     std::string           registration_id;
+    std::string           cli_directory_id;
     bool                  seen = false;
     bool                  valid = false;
 };
@@ -155,6 +160,7 @@ WatchState load_state()
         return state;
     state.bundle          = std::filesystem::path(*bundle).lexically_normal();
     state.registration_id = SnapmakerUninstall::registration_id_from_state(text);
+    state.cli_directory_id = json_string_field(text, "cli_directory_id").value_or("");
     state.seen            = json_bool_true(text, "seen_bundle");
     state.valid           = SnapmakerUninstall::is_managed_install_path(state.bundle) &&
                             SnapmakerUninstall::valid_registration_id(state.registration_id);
@@ -501,6 +507,38 @@ void remove_helper_dir()
         log_line("failed to remove helper dir " + dir.string() + ": " + dir_ec.message());
 }
 
+/** @brief Stop only the registered installation's helper while the lifecycle lock is held. */
+void terminate_connection_cli(const WatchState& confirmed)
+{
+    const WatchState current = load_state();
+    if (!current.valid || !current.seen || current.registration_id != confirmed.registration_id ||
+        current.bundle != confirmed.bundle || confirmed.cli_directory_id.empty() ||
+        current.cli_directory_id != confirmed.cli_directory_id)
+        return;
+
+    std::vector<pid_t>                         pids(8192);
+    std::array<char, PROC_PIDPATHINFO_MAXSIZE> path{};
+    for (const int signal : {SIGTERM, SIGKILL}) {
+        if (signal == SIGKILL)
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        if (!bundle_missing(confirmed.bundle))
+            return;
+        const int capacity = static_cast<int>(pids.size() * sizeof(pid_t));
+        const int bytes    = proc_listpids(PROC_UID_ONLY, geteuid(), pids.data(), capacity);
+        if (bytes <= 0)
+            return;
+        const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(bytes) / sizeof(pid_t), pids.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            const pid_t pid = pids[i];
+            if (pid <= 0 || proc_pidpath(pid, path.data(), static_cast<std::uint32_t>(path.size())) <= 0 ||
+                !SnapmakerUninstall::matches_registered_cli(path.data(), confirmed.cli_directory_id))
+                continue;
+            if (::kill(pid, signal) == 0)
+                log_line("terminating SnapmakerControl pid " + std::to_string(pid));
+        }
+    }
+}
+
 void remove_user_data_dir(const std::filesystem::path& path)
 {
     if (!SnapmakerUninstall::safe_remove_exact(path)) {
@@ -528,8 +566,9 @@ struct CleanupSignalGuard
 /**
  * @brief Attempts cleanup under the lifecycle lock; returns a reason to retry.
  * @param delete_user_data Whether the confirmed cleanup should also remove personal data.
+ * @param confirmed Installation snapshot from before the uninstall dialog.
  */
-SnapmakerUninstall::CleanupResult try_finish(bool delete_user_data)
+SnapmakerUninstall::CleanupResult try_finish(bool delete_user_data, const WatchState& confirmed)
 {
     const SnapmakerUninstall::LifecycleLock lock(std::chrono::steady_clock::now() + std::chrono::seconds(1));
     if (!lock.locked())
@@ -544,6 +583,7 @@ SnapmakerUninstall::CleanupResult try_finish(bool delete_user_data)
     {
         return SnapmakerUninstall::CleanupResult::CommandFailed;
     }
+    terminate_connection_cli(confirmed);
 
     if (delete_user_data) {
         log_line("removing Snapmaker Orca user data: Application Support, WebKit, caches, HTTP storage, preferences, saved state");
@@ -607,13 +647,12 @@ void terminal_self_removal(SnapmakerUninstall::CleanupResult result)
  * This function never returns: a successful attempt exits the helper via _exit(0), and a reached retry
  * limit ends in self-removal, also via _exit(0).
  */
-void finish(bool delete_user_data)
+void finish(bool delete_user_data, const WatchState& confirmed)
 {
     std::optional<SnapmakerUninstall::CleanupResult> reported_failure;
     SnapmakerUninstall::finish_confirmed_cleanup(
-        [delete_user_data]() { return try_finish(delete_user_data); },
-        [&reported_failure](SnapmakerUninstall::CleanupResult result)
-        {
+        [delete_user_data, &confirmed]() { return try_finish(delete_user_data, confirmed); },
+        [&reported_failure](SnapmakerUninstall::CleanupResult result) {
             if (!reported_failure.has_value() || *reported_failure != result)
             {
                 log_line(result == SnapmakerUninstall::CleanupResult::CommandFailed ?
@@ -669,12 +708,12 @@ int main()
         const Choice choice = ask_user();
         if (choice == Choice::DeleteData || choice == Choice::KeepData)
         {
-            finish(choice == Choice::DeleteData);
+            finish(choice == Choice::DeleteData, state);
         }
         if (++dialog_failed >= kMaxDialogFailures) {
             log_line("dialog failed " + std::to_string(dialog_failed) + " times; removing the watcher");
             syslog(LOG_ERR, "Snapmaker Orca Monitor: dialog failed %u times; removing the watcher", dialog_failed);
-            finish(false);
+            finish(false, state);
         }
         // Bound the retry log growth when the dialog keeps failing.
         std::this_thread::sleep_for(std::chrono::seconds(retry_delay));

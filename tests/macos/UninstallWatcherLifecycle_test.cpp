@@ -215,6 +215,71 @@ bool test_registration_identity()
     return ok;
 }
 
+/** @brief Only known executables in the registered helper directory may be stopped. */
+bool test_connection_cli_ownership()
+{
+    namespace fs = std::filesystem;
+    using SnapmakerUninstall::matches_registered_cli;
+    const fs::path relative = "Contents/Helpers/SnapmakerControl.app/Contents/MacOS";
+    const fs::path moved    = fs::path("/Trash/Snapmaker Orca 2.app") / relative;
+    const auto     identify = [&](const fs::path& path) { return path == moved ? "1:2" : "1:3"; };
+    bool           ok       = true;
+    for (const char* name : {"SnapmakerControl", "snapmaker_control_macos_arm64", "snapmaker_control_macos_x64"}) {
+        ok = check(matches_registered_cli(moved / name, "1:2", identify), "registered helper after rename") && ok;
+        ok = check(!matches_registered_cli(fs::path("/Applications/Snapmaker Orca.app") / relative / name, "1:2",
+                                           identify),
+                   "another installation of the same app is protected") &&
+             ok;
+    }
+    ok = check(!matches_registered_cli("/Applications/SnapmakerControl.app/Contents/MacOS/SnapmakerControl", "1:2",
+                                       identify),
+               "standalone helper is protected") &&
+         ok;
+    ok = check(!matches_registered_cli(moved / "OtherTool", "1:2", identify), "unexpected executable is protected") &&
+         ok;
+    ok = check(!matches_registered_cli(moved / "SnapmakerControl", "", identify),
+               "legacy state cannot terminate a helper") &&
+         ok;
+    ok = check(!matches_registered_cli(moved / "SnapmakerControl", "1:2", [](const fs::path&) { return ""; }),
+               "unreadable directory fails closed") &&
+         ok;
+    return ok;
+}
+
+#ifndef _WIN32
+/** @brief The registered identity survives a move to Trash and distinguishes a replacement install. */
+bool test_connection_cli_move()
+{
+    namespace fs = std::filesystem;
+    using namespace SnapmakerUninstall;
+    const TestHome home;
+    if (!check(home.ready(), "temporary HOME setup"))
+        return false;
+    const fs::path    bundle   = home_path() / "Applications" / kAppBundleName;
+    const fs::path    relative = "Contents/Helpers/SnapmakerControl.app/Contents/MacOS";
+    const fs::path    moved    = home_path() / "Renamed.app";
+    const std::string id       = "11111111-1111-4111-8111-111111111111";
+    fs::create_directories(bundle / relative);
+    const std::string identity = cli_directory_identity(bundle / relative);
+    bool              ok = check(!identity.empty() && watch_state_text(bundle, id).find(identity) != std::string::npos,
+                                 "watcher registration records the directory identity");
+    fs::rename(bundle, moved);
+    fs::create_directory_symlink(moved, bundle);
+    ok = check(watch_state_text(bundle, id).find("\"cli_directory_id\"") == std::string::npos,
+               "redirected bundle is not registered") &&
+         ok;
+    fs::remove(bundle);
+    fs::create_directories(bundle / relative);
+    ok = check(matches_registered_cli(moved / relative / "SnapmakerControl", identity),
+               "moved helper still belongs to installation") &&
+         ok;
+    ok = check(!matches_registered_cli(bundle / relative / "SnapmakerControl", identity),
+               "replacement install is protected") &&
+         ok;
+    return ok;
+}
+#endif
+
 /**
  * @brief Checks the confirmed-cleanup retry policy consumes no watch.json state: rewriting the registration
  * UUID mid-retry changes neither the retry count nor the terminal result.
@@ -331,6 +396,10 @@ int main()
     ok = test_persistent_reload_recovery() && ok;
     ok = test_invalid_reload_marker() && ok;
     ok = test_registration_identity() && ok;
+    ok      = test_connection_cli_ownership() && ok;
+#ifndef _WIN32
+    ok = test_connection_cli_move() && ok;
+#endif
     ok = test_retry_policy_ignores_watch_json_rewrites() && ok;
 #ifdef __APPLE__
     ok = test_lock_lifecycle() && ok;

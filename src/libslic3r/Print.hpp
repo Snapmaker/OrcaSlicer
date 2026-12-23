@@ -527,7 +527,6 @@ public:
     void         set_shared_object(PrintObject *object);
     void         clear_shared_object();
     void         copy_layers_from_shared_object();
-    void         copy_layers_overhang_from_shared_object();
 
     // BBS: Boundingbox of the first layer
     BoundingBox                 firstLayerObjectBrimBoundingBox;
@@ -1109,6 +1108,9 @@ public:
     // ORCA: parameter below is now back to being a user option (min_skirt_length)
     //static float min_skirt_length;
 };
+
+// BBS: map print object with its first layer's first extruder
+std::map<ObjectID, unsigned int> getObjectExtruderMap(const Print& print);
 
 
 } /* slic3r_Print_hpp_ */

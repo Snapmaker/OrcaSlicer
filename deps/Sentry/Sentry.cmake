@@ -79,10 +79,19 @@ else()
   )
 endif()
 
+set(DEP_SENTRY_SOURCE_DIR "" CACHE PATH "Optional local sentry-native source directory (skips GitHub git clone when set)")
+if (DEP_SENTRY_SOURCE_DIR)
+  set(_sentry_source_args SOURCE_DIR "${DEP_SENTRY_SOURCE_DIR}")
+else ()
+  set(_sentry_source_args
+    GIT_REPOSITORY      https://github.com/getsentry/sentry-native.git
+    GIT_TAG             0.12.2
+    GIT_SHALLOW         ON
+  )
+endif ()
+
 Snapmaker_Orca_add_cmake_project(Sentry
-  GIT_REPOSITORY      https://github.com/getsentry/sentry-native.git
-  GIT_TAG             0.12.2
-  GIT_SHALLOW         ON
+  ${_sentry_source_args}
   PATCH_COMMAND       ${SENTRY_PATCH_COMMAND}
   CMAKE_ARGS
     ${_sentry_cmake_generator}

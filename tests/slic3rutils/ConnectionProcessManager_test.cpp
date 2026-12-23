@@ -181,6 +181,15 @@ TEST_CASE("ConnectionProcessManager rejects malformed lock cards", "[gateway][pr
         write_lock_card(lock_path, R"({"pid":1234,"port":70000,"mode":"orca","state":"serving"})");
         REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
     }
+    SECTION("an unusable card cannot trigger a locale handoff")
+    {
+        write_lock_card(lock_path, R"({"pid":1234,"port":0,"mode":"orca","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+        write_lock_card(lock_path, R"({"pid":1234,"port":0,"mode":"orca"})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+        write_lock_card(lock_path, R"({"pid":1234,"port":30996,"mode":"unknown","state":"serving"})");
+        REQUIRE_FALSE(ConnectionProcessManager::read_lock_card(lock_path).has_value());
+    }
     SECTION("a present but invalid state is not a legacy card")
     {
         for (const std::string value : {"false", "null", "42", "[]", "{}", R"("")", R"("stopping")"}) {

@@ -366,10 +366,7 @@ std::string locale_from_arguments(const std::vector<std::string>& arguments)
 }
 
 bool lock_card_ready(const LockCard& card, const std::string& requested_locale)
-{
-    return lock_card_serving(card) && card.port > 0 && (card.mode == "orca" || card.mode == "standalone") &&
-           locale_matches(card.locale, requested_locale);
-}
+{ return lock_card_serving(card) && locale_matches(card.locale, requested_locale); }
 
 constexpr off_t lock_sentinel_offset = 1 << 20;
 
@@ -572,6 +569,7 @@ struct AppDiscoveryResult
     std::uint16_t port{0};
     std::uint64_t owner_pid{0};
     std::string   error;
+    std::optional<std::uint64_t> invalid_card_owner_pid;
 };
 
 AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Config& config,
@@ -586,6 +584,20 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
     bool                  launched         = false;
     bool                  lock_was_free    = false;
 
+    // Count a full timeout only for one continuously held lock. A valid card (including
+    // "starting"), a handoff or a release breaks the streak even between timeout snapshots.
+    std::optional<std::uint64_t> observed_owner;
+    bool                         only_invalid_cards = true;
+    const auto                   observe_card       = [&](const LockProbeResult& probe, const std::optional<LockCard>& card) {
+        if (observed_owner && observed_owner != probe.pid)
+            only_invalid_cards = false;
+        if (probe.state == LockProbe::Held && probe.pid) {
+            observed_owner = probe.pid;
+            if (card && card->pid == *probe.pid)
+                only_invalid_cards = false;
+        }
+    };
+
     if (cancelled && cancelled()) {
         result.timed_out = true;
         result.error     = "cancelled";
@@ -599,6 +611,7 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
 
     if (initial_probe.state == LockProbe::Held) {
         const auto card = ConnectionProcessManager::read_lock_card(lock_path);
+        observe_card(initial_probe, card);
         if (card && initial_probe.pid && card->pid == *initial_probe.pid && lock_card_ready(*card, requested_locale)) {
             result.port = card->port;
             result.owner_pid = card->pid;
@@ -630,6 +643,7 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
         }
         const LockProbeResult probe = probe_lock(lock_path);
         const auto            card  = ConnectionProcessManager::read_lock_card(lock_path);
+        observe_card(probe, card);
         if (probe.state == LockProbe::Held && probe.pid && card && card->pid == *probe.pid && lock_card_ready(*card, requested_locale)) {
             result.port = card->port;
             result.owner_pid = card->pid;
@@ -658,6 +672,9 @@ AppDiscoveryResult discover_via_app_bundle(const ConnectionProcessManager::Confi
     result.error                      = "timed out waiting for a serving connection lock card";
     const LockProbeResult final_probe = probe_lock(lock_path);
     const auto            final_card  = ConnectionProcessManager::read_lock_card(lock_path);
+    observe_card(final_probe, final_card);
+    if (only_invalid_cards)
+        result.invalid_card_owner_pid = observed_owner;
     BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection app discovery timed out: launched=" << launched
                                << ", lock_was_free=" << lock_was_free << ", probe=" << lock_probe_name(final_probe.state)
                                << ", lock_pid=" << (final_probe.pid ? std::to_string(*final_probe.pid) : "none")
@@ -718,6 +735,9 @@ std::optional<LockCard> ConnectionProcessManager::read_lock_card(const boost::fi
             return std::nullopt;
         card.state = state->get<std::string>();
     }
+    // Only a usable service can request a locale handoff. A starting CLI may not have a port yet.
+    if ((card.mode != "orca" && card.mode != "standalone") || (card.port == 0 && card.state != "starting"))
+        return std::nullopt;
     if (locale != lock.end()) {
         if (!locale->is_string())
             return std::nullopt;
@@ -1095,6 +1115,7 @@ ConnectionProcessManager::DiscoveryResult ConnectionProcessManager::discover_por
     if (process_result.timed_out) {
         result.error   = ProcessDiscoveryError::Timeout;
         result.message = process_result.error.empty() ? "timed out waiting for PORT frame" : process_result.error;
+        result.invalid_card_owner_pid = process_result.invalid_card_owner_pid;
         return result;
     }
     if (!process_result.error.empty()) {
@@ -1139,6 +1160,7 @@ ConnectionProcessManager::ProcessRunner ConnectionProcessManager::default_runner
             if (discovery.timed_out) {
                 result.timed_out = true;
                 result.error     = discovery.error;
+                result.invalid_card_owner_pid = discovery.invalid_card_owner_pid;
                 return result;
             }
             result.stdout_data = "PORT:" + std::to_string(discovery.port) + "\r\n\r\n";

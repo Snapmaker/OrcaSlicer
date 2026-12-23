@@ -169,7 +169,7 @@ private:
     };
 
     void         run(const std::string locale);
-    GatewayError connect_once(const std::string& locale);
+    GatewayError connect_once(const ConnectionProcessManager::DiscoveryResult& discovery);
     GatewayError wait_for_health(std::uint16_t port, HealthInfo& health);
     GatewayError connect_websocket(std::uint16_t port);
     void         handle_websocket_message(const std::string& message);

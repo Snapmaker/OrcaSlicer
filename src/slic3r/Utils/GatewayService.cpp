@@ -35,6 +35,7 @@ std::int64_t wall_now_ms()
 
 constexpr std::chrono::milliseconds websocket_close_timeout{1000};
 constexpr std::uint32_t             starting_owner_grace_attempts{2};
+constexpr std::uint32_t             invalid_card_max_attempts{3};
 
 GatewayError transport_error(const std::string& message) { return {GatewayErrorCode::TransportError, message}; }
 
@@ -475,7 +476,7 @@ GatewayService::~GatewayService()
 bool GatewayService::start(const std::string& locale)
 {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
-    if (worker_.joinable() && !stop_requested_.load(std::memory_order_relaxed))
+    if (worker_.joinable() && (!stop_requested_.load(std::memory_order_relaxed) || worker_.get_id() == std::this_thread::get_id()))
         return false;
     if (worker_.joinable())
         worker_.join();
@@ -493,6 +494,8 @@ bool GatewayService::start(const std::string& locale)
         websocket_error_.clear();
         websocket_failure_port_  = 0;
         websocket_failures_      = 0;
+        stale_owner_port_        = 0;
+        stale_owner_failures_    = 0;
         starting_owner_timeouts_ = 0;
         starting_owner_pid_.reset();
     }
@@ -770,6 +773,8 @@ PreprintStoreResult GatewayService::store_preprint_context(const std::string& id
 
 void GatewayService::run(const std::string locale)
 {
+    std::optional<std::uint64_t> invalid_card_owner;
+    std::uint32_t                invalid_card_attempts = 0;
     while (true) {
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
@@ -779,7 +784,20 @@ void GatewayService::run(const std::string locale)
         }
         dispatch_state(ConnectionState::Connecting, {});
 
-        GatewayError error = connect_once(locale);
+        const auto discovery = dependencies_.process_manager->discover_port(locale);
+        if (invalid_card_owner != discovery.invalid_card_owner_pid) {
+            invalid_card_owner    = discovery.invalid_card_owner_pid;
+            invalid_card_attempts = 0;
+        }
+        if (invalid_card_owner)
+            ++invalid_card_attempts;
+        const bool   exhausted = invalid_card_attempts >= invalid_card_max_attempts;
+        GatewayError error     = connect_once(discovery);
+        if (exhausted) {
+            error.message = "connection lock card remained invalid for " + std::to_string(invalid_card_attempts) +
+                            " discovery attempts, stopping retries for pid=" + std::to_string(*invalid_card_owner);
+            BOOST_LOG_TRIVIAL(error) << "[FLUTTER_FLOW][gateway] " << error.message;
+        }
         if (!error) {
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
@@ -800,10 +818,16 @@ void GatewayService::run(const std::string locale)
         reconnect_policy_.record_failure(dependencies_.now_ms());
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
+            if (exhausted)
+                stop_requested_.store(true, std::memory_order_relaxed);
             state_          = ConnectionState::Disconnected;
             port_           = 0;
             health_         = HealthInfo{};
             websocket_open_ = false;
+        }
+        if (exhausted) {
+            reconnect_policy_.reset();
+            state_condition_.notify_all();
         }
         fail_pending({GatewayErrorCode::NotConnected, "gateway connection was lost"});
         dependencies_.websocket->close();
@@ -816,10 +840,14 @@ void GatewayService::run(const std::string locale)
         // terminate() targets that child, force-kill it so the retry starts from a clean
         // single-instance state. On macOS the app-bundle CLI is shared, terminate() is a
         // no-op, and the next health check takes over a stale owner if needed.
-        BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection gateway reconnect attempt failed: " << error.message
-                                   << "; requesting a connection CLI restart check";
-        if (dependencies_.process_manager)
+        if (invalid_card_owner) {
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]invalid lock card, retrying discovery: pid=" << *invalid_card_owner
+                                       << ", attempt=" << invalid_card_attempts << "/" << invalid_card_max_attempts;
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection gateway reconnect attempt failed: " << error.message
+                                       << "; requesting a connection CLI restart check";
             dependencies_.process_manager->terminate();
+        }
 
         static thread_local std::mt19937       random_generator{std::random_device{}()};
         std::uniform_real_distribution<double> distribution{0.0, 1.0};
@@ -829,12 +857,12 @@ void GatewayService::run(const std::string locale)
     }
 }
 
-GatewayError GatewayService::connect_once(const std::string& locale)
+GatewayError GatewayService::connect_once(const ConnectionProcessManager::DiscoveryResult& discovery)
 {
-    const ConnectionProcessManager::DiscoveryResult discovery = dependencies_.process_manager->discover_port(locale);
     if (discovery.error != ProcessDiscoveryError::None) {
-        if (discovery.error == ProcessDiscoveryError::Timeout && !stop_requested_.load(std::memory_order_relaxed) &&
-            dependencies_.process_manager && !dependencies_.process_manager->config().app_bundle.empty()) {
+        if (discovery.error == ProcessDiscoveryError::Timeout && !discovery.invalid_card_owner_pid &&
+            !stop_requested_.load(std::memory_order_relaxed) && dependencies_.process_manager &&
+            !dependencies_.process_manager->config().app_bundle.empty()) {
             const auto starting_pid = dependencies_.process_manager->starting_owner_pid();
             if (starting_pid.has_value()) {
                 if (starting_owner_pid_ != starting_pid) {
@@ -856,7 +884,7 @@ GatewayError GatewayService::connect_once(const std::string& locale)
                 starting_owner_timeouts_ = 0;
                 starting_owner_pid_.reset();
             }
-        } else if (discovery.error != ProcessDiscoveryError::Timeout) {
+        } else {
             starting_owner_timeouts_ = 0;
             starting_owner_pid_.reset();
         }

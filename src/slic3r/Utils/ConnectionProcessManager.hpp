@@ -63,6 +63,8 @@ public:
         bool        timed_out{false};
         std::string stdout_data;
         std::string error;
+        // Set only when the same macOS lock holder never published a valid card during discovery.
+        std::optional<std::uint64_t> invalid_card_owner_pid;
     };
 
     struct DiscoveryResult
@@ -71,6 +73,7 @@ public:
         std::uint16_t            port{0};
         std::string              message;
         std::vector<std::string> arguments;
+        std::optional<std::uint64_t> invalid_card_owner_pid;
     };
 
     using ProcessRunner = std::function<ProcessRunResult(const std::vector<std::string>& arguments)>;

@@ -515,6 +515,59 @@ TEST_CASE("GatewayService force-kills the stale CLI process when a reconnect att
     service.stop();
 }
 
+TEST_CASE("GatewayService bounds invalid lock card discovery per owner without takeover", "[gateway][service][lock]")
+{
+    // Each entry represents a completed discovery attempt. Zero simulates a probe failure.
+    std::vector<std::uint64_t> owners;
+    std::atomic<std::size_t>   attempts{0};
+    auto                       discover = [&](const std::vector<std::string>&) {
+        const auto                                 index = attempts.fetch_add(1);
+        ConnectionProcessManager::ProcessRunResult result;
+        if (index >= owners.size())
+            result.stdout_data = "PORT:8888\r\n\r\n";
+        else if (owners[index] == 0)
+            result.launch_failed = true;
+        else {
+            result.timed_out              = true;
+            result.invalid_card_owner_pid = owners[index];
+        }
+        return result;
+    };
+    const ConnectionProcessManager::Config process_config{"SnapmakerControl", "SnapmakerControl.app"};
+    auto                                   manager = std::make_shared<RecordingProcessManager>(process_config, discover);
+    GatewayService::Config                 config;
+    config.reconnect.initial_delay = std::chrono::milliseconds{1};
+    config.reconnect.max_delay     = std::chrono::milliseconds{2};
+    GatewayService::Dependencies dependencies;
+    dependencies.process_manager = manager;
+    dependencies.http            = std::make_shared<FakeHttp>();
+    dependencies.websocket       = std::make_shared<FakeWebSocket>();
+    GatewayService service(config, std::move(dependencies));
+
+    SECTION("stop after three timeouts and start a fresh cycle on explicit restart")
+    {
+        owners = {42, 42, 42, 42, 42};
+        REQUIRE(service.start("en-US"));
+        REQUIRE_FALSE(service.wait_for_connected(std::chrono::seconds{2}));
+        REQUIRE(service.state() == ConnectionState::Disconnected);
+        REQUIRE(attempts.load() == 3);
+        REQUIRE(service.start("en-US"));
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{2}));
+        REQUIRE(attempts.load() == 6);
+        CHECK(manager->terminate_calls.load() == 0);
+    }
+    SECTION("a new PID or another discovery error resets the streak")
+    {
+        owners = {42, 42, 53, 53, 0, 0, 0, 0, 53, 53};
+        REQUIRE(service.start("en-US"));
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{2}));
+        REQUIRE(attempts.load() == owners.size() + 1);
+        CHECK(manager->terminate_calls.load() == 4);
+    }
+    CHECK(manager->takeover_calls.load() == 0);
+    service.stop();
+}
+
 TEST_CASE("GatewayService clears cached endpoints after websocket disconnect", "[gateway][service]")
 {
     std::shared_ptr<ConnectionProcessManager> process;

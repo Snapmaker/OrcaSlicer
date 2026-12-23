@@ -30,9 +30,9 @@ endif()
 set(_occt_toolkits
     TKDESTEP TKDE TKXCAF TKXSBase TKVCAF TKCAF TKLCAF TKCDF TKV3d TKService TKMesh TKBO
     TKPrim TKHLR TKShHealing TKTopAlgo TKGeomAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel)
-if (SLIC3R_CAD)
-    list(APPEND _occt_toolkits TKFillet TKOffset TKBool)
-endif ()
+# if (SLIC3R_CAD)
+#     list(APPEND _occt_toolkits TKFillet TKOffset TKBool)
+# endif ()
 # OCCT reads BUILD_ADDITIONAL_TOOLKITS as a space-separated string.
 string(REPLACE ";" " " _occt_toolkits "${_occt_toolkits}")
 

@@ -561,11 +561,11 @@ TEST_CASE("BBS importer keeps assemble transform aligned when normalizing single
 
     SECTION("Rotated assemble item folds volume offset through assemble linear transform")
     {
-        // 90 deg rotation around Z: (x, y, z) -> (-y + 30, x - 10, z - 150)
-        // Maps [10,20]x[20,30]x[150,170] -> [0,10]x[0,10]x[0,20].
+        // 90 deg rotation around Z: (x, y, z) -> (-y + 40, x - 10, z - 150)
+        // Maps [10,20]x[20,30]x[150,170] -> [10,20]x[0,10]x[0,20], distinct from build bbox [0,10]x[0,10]x[0,20].
         make_archive(path,
                      "1 0 0 0 1 0 0 0 1 -10 -20 -150",
-                     R"(<assemble_item object_id="1" instance_id="0" transform="0 1 0 -1 0 0 0 0 1 30 -10 -150" offset="0 0 0"/>)");
+                     R"(<assemble_item object_id="1" instance_id="0" transform="0 1 0 -1 0 0 0 0 1 40 -10 -150" offset="0 0 0"/>)");
 
         Model model;
         load_archive(path, model);
@@ -580,9 +580,184 @@ TEST_CASE("BBS importer keeps assemble transform aligned when normalizing single
         CHECK(vol->get_offset().isApprox(Vec3d::Zero(), 1e-4));
         REQUIRE(const_cast<ModelInstance*>(inst)->is_assemble_initialized());
 
+        const BoundingBoxf3 build_bbox    = compute_world_bbox(*vol, inst->get_matrix());
         const BoundingBoxf3 assemble_bbox = compute_world_bbox(*vol, inst->get_assemble_transformation().get_matrix());
-        CHECK(assemble_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
-        CHECK(assemble_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+        CHECK(build_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+        CHECK(assemble_bbox.min.isApprox(Vec3d(10.0, 0.0, 0.0), 1e-3));
+        CHECK(assemble_bbox.max.isApprox(Vec3d(20.0, 10.0, 20.0), 1e-3));
+
+        // Verify rotation is preserved (not overwritten by plate transform or lost).
+        const Transform3d assemble_world = inst->get_assemble_transformation().get_matrix() * vol->get_matrix();
+        CHECK((assemble_world.linear() * Vec3d(1.0, 0.0, 0.0)).isApprox(Vec3d(0.0, 1.0, 0.0), 1e-4));
+        CHECK((assemble_world.linear() * Vec3d(0.0, 1.0, 0.0)).isApprox(Vec3d(-1.0, 0.0, 0.0), 1e-4));
+        // Raw corner (10, 20, 150) has centered local coord (-5, -5, -10) -> (-20 + 40, 10 - 10, 150 - 150) = (20, 0, 0).
+        CHECK((assemble_world * Vec3d(-5.0, -5.0, -10.0)).isApprox(Vec3d(20.0, 0.0, 0.0), 1e-3));
+    }
+
+    SECTION("Shared mesh reused by rotated component aligns both plate and assemble coordinates")
+    {
+        {
+            Zipper zip(path.string());
+            zip.add_entry("_rels/.rels");
+            zip << R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)";
+            zip.add_entry("3D/3dmodel.model");
+            // Shared non-origin mesh id="1": [10,20]x[20,30]x[150,170] (center = (15, 25, 160)).
+            // Object 2 uses identity rotation component; Object 3 rotates 90 deg around Z and centers mesh at origin:
+            // (x, y, z) -> (-y + 25, x - 15, z - 160), mapping [10,20]x[20,30]x[150,170] -> [-5,5]x[-5,5]x[-10,10].
+            zip << R"(<model unit="millimeter"><resources><object id="1" type="model"><mesh><vertices>)"
+                   R"(<vertex x="10" y="20" z="150"/><vertex x="20" y="20" z="150"/>)"
+                   R"(<vertex x="20" y="30" z="150"/><vertex x="10" y="30" z="150"/>)"
+                   R"(<vertex x="10" y="20" z="170"/><vertex x="20" y="20" z="170"/>)"
+                   R"(<vertex x="20" y="30" z="170"/><vertex x="10" y="30" z="170"/>)"
+                   R"(</vertices><triangles>)"
+                   R"(<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>)"
+                   R"(<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>)"
+                   R"(<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>)"
+                   R"(<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>)"
+                   R"(<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>)"
+                   R"(<triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/>)"
+                   R"(</triangles></mesh></object>)"
+                   R"(<object id="2" type="model"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 -10 -20 -150"/></components></object>)"
+                   R"(<object id="3" type="model"><components><component objectid="1" transform="0 1 0 -1 0 0 0 0 1 25 -15 -160"/></components></object>)"
+                   R"(</resources><build>)"
+                   R"(<item objectid="2" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>)"
+                   R"(<item objectid="3" transform="1 0 0 0 1 0 0 0 1 20 30 10"/>)"
+                   R"(</build></model>)";
+            zip.add_entry("Metadata/model_settings.config");
+            zip << R"(<config><assemble>)"
+                   R"(<assemble_item object_id="2" instance_id="0" transform="1 0 0 0 1 0 0 0 1 0 0 0" offset="0 0 0"/>)"
+                   R"(<assemble_item object_id="3" instance_id="0" transform="1 0 0 0 1 0 0 0 1 50 50 10" offset="0 0 0"/>)"
+                   R"(</assemble></config>)";
+            zip.finalize();
+        }
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 2);
+        const ModelObject*   obj2  = model.objects[0];
+        const ModelObject*   obj3  = model.objects[1];
+        REQUIRE(obj2->volumes.size() == 1);
+        REQUIRE(obj2->instances.size() == 1);
+        REQUIRE(obj3->volumes.size() == 1);
+        REQUIRE(obj3->instances.size() == 1);
+
+        const ModelVolume*   vol3  = obj3->volumes.front();
+        const ModelInstance* inst3 = obj3->instances.front();
+        CHECK(vol3->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        REQUIRE(const_cast<ModelInstance*>(inst3)->is_assemble_initialized());
+
+        const BoundingBoxf3 build_bbox3    = compute_world_bbox(*vol3, inst3->get_matrix());
+        const BoundingBoxf3 assemble_bbox3 = compute_world_bbox(*vol3, inst3->get_assemble_transformation().get_matrix());
+        CHECK(build_bbox3.center().isApprox(Vec3d(20.0, 30.0, 10.0), 1e-3));
+        CHECK(build_bbox3.min.isApprox(Vec3d(15.0, 25.0, 0.0), 1e-3));
+        CHECK(build_bbox3.max.isApprox(Vec3d(25.0, 35.0, 20.0), 1e-3));
+        CHECK(assemble_bbox3.center().isApprox(Vec3d(50.0, 50.0, 10.0), 1e-3));
+        CHECK(assemble_bbox3.min.isApprox(Vec3d(45.0, 45.0, 0.0), 1e-3));
+        CHECK(assemble_bbox3.max.isApprox(Vec3d(55.0, 55.0, 20.0), 1e-3));
+
+        const Transform3d assemble_world3 = inst3->get_assemble_transformation().get_matrix() * vol3->get_matrix();
+        CHECK((assemble_world3.linear() * Vec3d(1.0, 0.0, 0.0)).isApprox(Vec3d(0.0, 1.0, 0.0), 1e-4));
+    }
+
+    SECTION("Non-BBL multi-instance split preserves assemble transforms for all instances")
+    {
+        {
+            Zipper zip(path.string());
+            zip.add_entry("_rels/.rels");
+            zip << R"(<Relationships><Relationship Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" Target="/3D/3dmodel.model"/></Relationships>)";
+            zip.add_entry("3D/3dmodel.model");
+            zip << R"(<model unit="millimeter"><resources><object id="1" type="model"><mesh><vertices>)"
+                   R"(<vertex x="10" y="20" z="150"/><vertex x="20" y="20" z="150"/>)"
+                   R"(<vertex x="20" y="30" z="150"/><vertex x="10" y="30" z="150"/>)"
+                   R"(<vertex x="10" y="20" z="170"/><vertex x="20" y="20" z="170"/>)"
+                   R"(<vertex x="20" y="30" z="170"/><vertex x="10" y="30" z="170"/>)"
+                   R"(</vertices><triangles>)"
+                   R"(<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>)"
+                   R"(<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>)"
+                   R"(<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>)"
+                   R"(<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>)"
+                   R"(<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>)"
+                   R"(<triangle v1="3" v2="0" v3="4"/><triangle v1="3" v2="4" v3="7"/>)"
+                   R"(</triangles></mesh></object></resources><build>)"
+                   R"(<item objectid="1" transform="1 0 0 0 1 0 0 0 1 -10 -20 -150"/>)"
+                   R"(<item objectid="1" transform="1 0 0 0 1 0 0 0 1 10 -20 -150"/>)"
+                   R"(</build></model>)";
+            zip.add_entry("Metadata/model_settings.config");
+            zip << R"(<config><assemble>)"
+                   R"(<assemble_item object_id="1" instance_id="0" transform="1 0 0 0 1 0 0 0 1 -10 -20 -150" offset="0 0 0"/>)"
+                   R"(<assemble_item object_id="1" instance_id="1" transform="1 0 0 0 1 0 0 0 1 50 50 10" offset="0 0 0"/>)"
+                   R"(</assemble></config>)";
+            zip.finalize();
+        }
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 2);
+        const ModelObject* obj0 = model.objects[0];
+        const ModelObject* obj1 = model.objects[1];
+        REQUIRE(obj0->volumes.size() == 1);
+        REQUIRE(obj0->instances.size() == 1);
+        REQUIRE(obj1->volumes.size() == 1);
+        REQUIRE(obj1->instances.size() == 1);
+
+        const ModelVolume*   vol0  = obj0->volumes.front();
+        const ModelInstance* inst0 = obj0->instances.front();
+        const ModelVolume*   vol1  = obj1->volumes.front();
+        const ModelInstance* inst1 = obj1->instances.front();
+
+        CHECK(vol0->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        CHECK(vol1->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        REQUIRE(const_cast<ModelInstance*>(inst0)->is_assemble_initialized());
+        REQUIRE(const_cast<ModelInstance*>(inst1)->is_assemble_initialized());
+
+        const BoundingBoxf3 build_bbox0    = compute_world_bbox(*vol0, inst0->get_matrix());
+        const BoundingBoxf3 assemble_bbox0 = compute_world_bbox(*vol0, inst0->get_assemble_transformation().get_matrix());
+        CHECK(build_bbox0.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox0.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+        CHECK(assemble_bbox0.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(assemble_bbox0.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+
+        const BoundingBoxf3 build_bbox1    = compute_world_bbox(*vol1, inst1->get_matrix());
+        const BoundingBoxf3 assemble_bbox1 = compute_world_bbox(*vol1, inst1->get_assemble_transformation().get_matrix());
+        CHECK(build_bbox1.min.isApprox(Vec3d(20.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox1.max.isApprox(Vec3d(30.0, 10.0, 20.0), 1e-3));
+        // Raw box [10,20]x[20,30]x[150,170] + assemble translation (50, 50, 10) -> [60,70]x[70,80]x[160,180].
+        CHECK(assemble_bbox1.min.isApprox(Vec3d(60.0, 70.0, 160.0), 1e-3));
+        CHECK(assemble_bbox1.max.isApprox(Vec3d(70.0, 80.0, 180.0), 1e-3));
+    }
+
+    SECTION("Folded assemble translation exceeding sanity limit falls back to valid plate transform")
+    {
+        // Raw Z translation 999900 passes initial import check (<= 1e6),
+        // but folding mesh center Z=160 produces 1000060 > ASSEMBLY_TRANSFORM_SANITY_LIMIT.
+        make_archive(path,
+                     "1 0 0 0 1 0 0 0 1 -10 -20 -150",
+                     R"(<assemble_item object_id="1" instance_id="0" transform="1 0 0 0 1 0 0 0 1 0 0 999900" offset="1 2 3"/>)");
+
+        Model model;
+        load_archive(path, model);
+
+        REQUIRE(model.objects.size() == 1);
+        const ModelObject*   obj  = model.objects.front();
+        REQUIRE(obj->volumes.size() == 1);
+        REQUIRE(obj->instances.size() == 1);
+        const ModelVolume*   vol  = obj->volumes.front();
+        const ModelInstance* inst = obj->instances.front();
+
+        CHECK(vol->get_offset().isApprox(Vec3d::Zero(), 1e-4));
+        CHECK(assemble_transform_is_sane(inst->get_assemble_transformation().get_matrix()));
+        CHECK(inst->get_assemble_offset().cwiseAbs().maxCoeff() <= ASSEMBLY_TRANSFORM_SANITY_LIMIT);
+        CHECK(inst->get_offset_to_assembly().isApprox(Vec3d::Zero(), 1e-4));
+
+        const BoundingBoxf3 build_bbox    = compute_world_bbox(*vol, inst->get_matrix());
+        const BoundingBoxf3 assemble_bbox = compute_world_bbox(*vol, inst->get_assemble_transformation().get_matrix());
+        CHECK(build_bbox.min.isApprox(Vec3d(0.0, 0.0, 0.0), 1e-3));
+        CHECK(build_bbox.max.isApprox(Vec3d(10.0, 10.0, 20.0), 1e-3));
+        CHECK(assemble_bbox.min.isApprox(build_bbox.min, 1e-3));
+        CHECK(assemble_bbox.max.isApprox(build_bbox.max, 1e-3));
     }
 
     SECTION("Archive without assemble section leaves assemble state uninitialized")

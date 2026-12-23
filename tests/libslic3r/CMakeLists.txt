@@ -37,6 +37,7 @@ add_executable(${_TEST_NAME}_tests
 	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_minimum_spanning_tree.cpp
 	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp
@@ -48,6 +49,7 @@ add_executable(${_TEST_NAME}_tests
 	test_meshboolean.cpp
 	test_marchingsquares.cpp
 	test_timeutils.cpp
+	test_tree_support_landing.cpp
 	test_tree_support_wall.cpp
 	test_wipe_tower_toolchange.cpp
 	test_voronoi.cpp

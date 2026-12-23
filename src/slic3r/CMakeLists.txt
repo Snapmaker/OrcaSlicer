@@ -680,6 +680,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/WxFontUtils.hpp
     Utils/MQTT.hpp
     Utils/MQTT.cpp
+    Utils/HostAddress.cpp
+    Utils/HostAddress.hpp
     Utils/MoonRaker.cpp
     Utils/MoonRaker.hpp
     Utils/TimeSyncManager.cpp

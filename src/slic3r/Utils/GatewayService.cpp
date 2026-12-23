@@ -773,6 +773,10 @@ PreprintStoreResult GatewayService::store_preprint_context(const std::string& id
 
 void GatewayService::run(const std::string locale)
 {
+    const auto wait_for_stop = [this](std::chrono::milliseconds delay) {
+        std::unique_lock<std::mutex> lock(state_mutex_);
+        return state_condition_.wait_for(lock, delay, [this] { return stop_requested_.load(std::memory_order_relaxed); });
+    };
     std::optional<std::uint64_t> invalid_card_owner;
     std::uint32_t                invalid_card_attempts = 0;
     while (true) {
@@ -791,12 +795,12 @@ void GatewayService::run(const std::string locale)
         }
         if (invalid_card_owner)
             ++invalid_card_attempts;
-        const bool   exhausted = invalid_card_attempts >= invalid_card_max_attempts;
+        const bool   probe_only = invalid_card_attempts >= invalid_card_max_attempts;
         GatewayError error     = connect_once(discovery);
-        if (exhausted) {
+        if (probe_only) {
             error.message = "connection lock card remained invalid for " + std::to_string(invalid_card_attempts) +
-                            " discovery attempts, stopping retries for pid=" + std::to_string(*invalid_card_owner);
-            BOOST_LOG_TRIVIAL(error) << "[FLUTTER_FLOW][gateway] " << error.message;
+                            " discovery attempts, polling lock for pid=" + std::to_string(*invalid_card_owner);
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway] " << error.message;
         }
         if (!error) {
             {
@@ -805,6 +809,8 @@ void GatewayService::run(const std::string locale)
                     break;
                 state_ = ConnectionState::Connected;
             }
+            // The socket-open notification can precede this state change. Wake wait_for_connected() now.
+            state_condition_.notify_all();
             reconnect_policy_.record_connected(dependencies_.now_ms());
             dispatch_state(ConnectionState::Connected, {});
 
@@ -818,16 +824,10 @@ void GatewayService::run(const std::string locale)
         reconnect_policy_.record_failure(dependencies_.now_ms());
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
-            if (exhausted)
-                stop_requested_.store(true, std::memory_order_relaxed);
             state_          = ConnectionState::Disconnected;
             port_           = 0;
             health_         = HealthInfo{};
             websocket_open_ = false;
-        }
-        if (exhausted) {
-            reconnect_policy_.reset();
-            state_condition_.notify_all();
         }
         fail_pending({GatewayErrorCode::NotConnected, "gateway connection was lost"});
         dependencies_.websocket->close();
@@ -835,6 +835,23 @@ void GatewayService::run(const std::string locale)
 
         if (stop_requested_ || !reconnect_policy_.should_retry())
             break;
+
+        if (probe_only) {
+            // Stay disconnected without launching or terminating a helper. Each probe reads
+            // the current lock once, outside the state mutex, and stop() interrupts the wait.
+            do {
+                if (wait_for_stop(config_.invalid_card_probe_interval))
+                    return;
+            } while (!dependencies_.process_manager->should_resume_discovery(*invalid_card_owner));
+            invalid_card_owner.reset();
+            invalid_card_attempts = 0;
+            // A different helper can reuse the same port. Do not carry its predecessor's failures forward.
+            stale_owner_failures_ = 0;
+            websocket_failures_   = 0;
+            if (config_.reconnect.max_attempts == 0)
+                reconnect_policy_.reset();
+            continue;
+        }
 
         // discover_port() may leave a CLI child from the failed attempt. On platforms where
         // terminate() targets that child, force-kill it so the retry starts from a clean
@@ -852,8 +869,8 @@ void GatewayService::run(const std::string locale)
         static thread_local std::mt19937       random_generator{std::random_device{}()};
         std::uniform_real_distribution<double> distribution{0.0, 1.0};
         const auto                             delay = reconnect_policy_.next_delay(distribution(random_generator));
-        std::unique_lock<std::mutex>           lock(state_mutex_);
-        state_condition_.wait_for(lock, delay, [this] { return stop_requested_.load(std::memory_order_relaxed); });
+        if (wait_for_stop(delay))
+            break;
     }
 }
 

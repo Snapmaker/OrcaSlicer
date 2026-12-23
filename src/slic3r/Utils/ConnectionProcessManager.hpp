@@ -102,6 +102,10 @@ public:
     // paths also validate the executable name before terminating the process.
     virtual PortOwnerTakeoverResult terminate_port_owner(std::uint16_t port);
 
+    // Read-only macOS probe after repeated invalid cards. Resume normal discovery only
+    // when the lock is free, the owner changed or that owner's card is valid again.
+    virtual bool should_resume_discovery(std::uint64_t expected_pid) const;
+
     // Returns the PID of the helper that holds the shared lock but is still starting.
     // macOS app bundle only; nullopt elsewhere or when the owner is already serving.
     std::optional<std::uint64_t> starting_owner_pid() const;

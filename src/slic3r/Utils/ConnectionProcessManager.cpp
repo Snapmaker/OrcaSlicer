@@ -947,6 +947,29 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
 #endif
 }
 
+bool ConnectionProcessManager::should_resume_discovery(std::uint64_t expected_pid) const
+{
+#if defined(__APPLE__)
+    if (config_.app_bundle.empty() || expected_pid == 0)
+        return false;
+
+    const auto path  = shared_cli_lock_path();
+    const auto probe = probe_lock(path);
+    if (probe.state == LockProbe::Free)
+        return true;
+    if (probe.state != LockProbe::Held || !probe.pid)
+        return false;
+    if (*probe.pid != expected_pid)
+        return true;
+
+    const auto card = read_lock_card(path);
+    return card && card->pid == expected_pid;
+#else
+    (void) expected_pid;
+    return false;
+#endif
+}
+
 std::optional<std::uint64_t> ConnectionProcessManager::starting_owner_pid() const
 {
 #if defined(__APPLE__)

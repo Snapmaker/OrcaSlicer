@@ -108,6 +108,7 @@ public:
         std::chrono::milliseconds       health_timeout{std::chrono::milliseconds{5000}};
         std::uint32_t                   stale_owner_grace_attempts{2};
         detail::ReconnectPolicy::Config reconnect;
+        std::chrono::milliseconds       invalid_card_probe_interval{std::chrono::seconds{30}};
     };
 
     struct Dependencies

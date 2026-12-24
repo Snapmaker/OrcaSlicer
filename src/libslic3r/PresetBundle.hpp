@@ -168,6 +168,14 @@ public:
     // Filament preset names for a multi-extruder or multi-material print.
     // extruders.size() should be the same as printers.get_edited_preset().config.nozzle_diameter.size()
     std::vector<std::string>    filament_presets;
+    struct SlotCalibrationSource
+    {
+        std::string preset;
+        std::string library_color;
+        std::string library_material_id;
+        double      library_td{0.0};
+    };
+    std::vector<SlotCalibrationSource> calibration_sources;
     // BBS: ams
     std::map<int, DynamicPrintConfig> filament_ams_list;
     std::vector<std::vector<std::string>> ams_multi_color_filment;
@@ -318,7 +326,7 @@ public:
 
         std::vector<size_t> dependent = mixed_filaments.mixed_filaments_using_physical(from_1based);
         size_t visible = 0;
-        const auto& mfs_ref = mixed_filaments.mixed_filaments();
+        const auto&         mfs_ref   = mixed_filaments.mixed_filament_legacy_rows();
         for (size_t k = 0; k < mfs_ref.size(); ++k) {
             if (!mfs_ref[k].enabled || mfs_ref[k].deleted) continue;
             if (std::find(dependent.begin(), dependent.end(), k) != dependent.end())
@@ -423,6 +431,16 @@ public:
             return  { Preset::TYPE_PRINTER, Preset::TYPE_PRINT, Preset::TYPE_FILAMENT };
         return      { Preset::TYPE_PRINTER, Preset::TYPE_SLA_PRINT, Preset::TYPE_SLA_MATERIAL };
     }
+
+    // Print-preset mixed-filament / Local-Z options loaded from filament_rules.json
+    // (mixed_filament.print_project_sync_options), excluding project-level recipes.
+    static const t_config_option_keys& print_mixed_project_option_keys();
+    static bool                        is_print_mixed_project_option(const std::string &opt_key);
+
+    // Sync print-preset mixed-filament / Local-Z options into project_config so
+    // full_fff_config() (which applies project_config last) reflects preset resets
+    // and preset switches without overwriting project-level mixed_filament_definitions.
+    bool                        sync_print_mixed_options_to_project_config();
 
     // Orca: for validation only
     bool has_errors() const;

@@ -102,7 +102,18 @@ jobs:
         echo "ver_pure=$ver_pure" >> $GITHUB_ENV
         echo "date=$(date +'%Y%m%d')" >> $GITHUB_ENV
       shell: bash
+    - name: "Validate SnapLog secret for Flatpak build"
+      shell: bash
+      env:
+        SNAP_LOG_PUBLIC_HMAC_SECRET: ${{ secrets.SNAP_LOG_PUBLIC_HMAC_SECRET }}
+      run: |
+        if [ -z "${SNAP_LOG_PUBLIC_HMAC_SECRET}" ]; then
+          echo "::error::Missing SNAP_LOG_PUBLIC_HMAC_SECRET"
+          exit 1
+        fi
     - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+      env:
+        SNAP_LOG_PUBLIC_HMAC_SECRET: ${{ secrets.SNAP_LOG_PUBLIC_HMAC_SECRET }}
       with:
         bundle: Snapmaker_Orca-Linux-flatpak_${{ env.ver }}_${{ matrix.variant.arch }}.flatpak
         manifest-path: scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.yml

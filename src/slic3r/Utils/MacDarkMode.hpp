@@ -10,6 +10,7 @@ namespace GUI {
 extern bool mac_dark_mode();
 extern double mac_max_scaling_factor();
 extern void set_miniaturizable(void * window);
+extern void set_dialog_dark_appearance(void * window);
 void WKWebView_evaluateJavaScript(void * web, wxString const & script, void (*callback)(wxString const &));
 void WKWebView_setTransparentBackground(void * web);
 void set_tag_when_enter_full_screen(bool isfullscreen);

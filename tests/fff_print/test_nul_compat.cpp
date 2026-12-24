@@ -1,11 +1,109 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <algorithm>
+#include <iterator>
+#include "test_data.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/GCode/CoolingBuffer.hpp"
 #include "libslic3r/GCode/FanMover.hpp"
 #include "libslic3r/GCode/PressureEqualizer.hpp"
 #include "libslic3r/GCode/SpiralVase.hpp"
+#include "libslic3r/Utils.hpp"
 using namespace Slic3r;
+
+static std::string export_with_preview(Print& print, GCodeProcessorResult& preview)
+{
+    namespace fs    = boost::filesystem;
+    const auto path = fs::temp_directory_path() / fs::unique_path("nul-script-%%%%-%%%%.gcode");
+    ScopeGuard cleanup([&] {
+        boost::system::error_code ec;
+        fs::remove(path, ec);
+        fs::remove(path.string() + ".tmp", ec);
+    });
+    GCode      generator;
+    generator.do_export(&print, path.string().c_str(), &preview);
+    boost::nowide::ifstream file(path.string(), std::ios::binary);
+    REQUIRE(file.good());
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+TEST_CASE("Export stops at a custom script NUL and resumes with the next script", "[NulCompatibility][GCodeExport]")
+{
+    const std::string setting = GENERATE("machine_start_gcode", "layer_change_gcode", "filament_end_gcode");
+    auto              config  = Test::default_print_config();
+    const std::string script  = std::string("G90\nG1 X137.25 Y7 F600") + '\0' + "\nG1 X138.5 Y7 F600\n{invalid_placeholder}";
+    if (setting == "filament_end_gcode")
+        config.set_key_value(setting, new ConfigOptionStrings{script});
+    else
+        config.set_key_value(setting, new ConfigOptionString(script));
+    config.set_key_value("machine_end_gcode", new ConfigOptionString("G90\nG1 X139.75 Y7 F600\n"));
+    Print print;
+    Model model;
+    Test::init_print({make_cube(2, 2, 0.4)}, print, model, config);
+    CHECK((setting == "filament_end_gcode" ? config.opt_string(setting, 0u) : config.opt_string(setting)) == script);
+    print.process();
+
+    GCodeProcessorResult preview;
+    const std::string    text = export_with_preview(print, preview);
+    CHECK(text.find('\0') == std::string::npos);
+    CHECK(text.find("\nG1 X137.25 Y7 F600\n") != std::string::npos);
+    CHECK(text.find("X138.5") == std::string::npos);
+    CHECK(text.find("\nG1 X139.75 Y7 F600\n") != std::string::npos);
+    const auto has_move = [&](float x) {
+        return std::any_of(preview.moves.begin(), preview.moves.end(), [x](const auto& move) { return move.position.x() == x; });
+    };
+    CHECK(has_move(137.25f));
+    CHECK_FALSE(has_move(138.5f));
+    CHECK(has_move(139.75f));
+}
+
+TEST_CASE("A NUL in a placeholder preserves subsequent G-code and extruder state", "[NulCompatibility][GCodeExport]")
+{
+    auto              config = Test::default_print_config();
+    const std::string tail   = std::string(1, '\0') + "ignored\nG1 X138.5 Y7 F600";
+    config.set_key_value("printer_notes", new ConfigOptionString("printer" + tail));
+    config.set_key_value("filament_notes", new ConfigOptionStrings{"filament" + tail});
+    config.set_key_value("use_relative_e_distances", new ConfigOptionBool(false));
+    config.set_key_value("machine_start_gcode", new ConfigOptionString("G90\nM82\n;modern={printer_notes + \"-ok\"}/{filament_notes[0]}!\n"
+                                                                       ";legacy=[printer_notes]/[filament_notes_0]!\n"
+                                                                       "G92 E17\n{e_position[0]=17}\nG1 X137.25 Y7 E17 F600\n"));
+    config.set_key_value("before_layer_change_gcode", new ConfigOptionString(";writer E={e_position[0]}"));
+    Model model;
+    Print print;
+    Test::init_print({make_cube(2, 2, 0.4)}, print, model, config);
+    print.process();
+
+    GCodeProcessorResult preview;
+    const std::string    text = export_with_preview(print, preview);
+    CHECK(text.find('\0') == std::string::npos);
+    CHECK(text.find("\n;modern=printer-ok/filament!\n;legacy=printer/filament!\nG92 E17\n") != std::string::npos);
+    CHECK(text.find("\nG1 X137.25 Y7 E17 F600\n") != std::string::npos);
+    CHECK(text.find("\n;writer E=17\n") != std::string::npos);
+    CHECK(text.find("\nG1 X138.5 Y7 F600") == std::string::npos);
+    const auto move = std::find_if(preview.moves.begin(), preview.moves.end(), [](const auto& m) { return m.position.x() == 137.25f; });
+    REQUIRE(move != preview.moves.end());
+    CHECK(move->delta_extruder == 0.f);
+    CHECK(std::none_of(preview.moves.begin(), preview.moves.end(), [](const auto& m) { return m.position.x() == 138.5f; }));
+}
+
+TEST_CASE("G-code config keeps later filament notes after a NUL in one note", "[NulCompatibility][GCodeExport]")
+{
+    const std::vector<std::string> notes{std::string("A") + '\0' + "tail", "B", "C", "D"};
+    auto                           config = Test::default_print_config();
+    config.set_key_value("filament_notes", new ConfigOptionStrings(notes));
+    Model model;
+    Print print;
+    Test::init_print({make_cube(2, 2, 0.4)}, print, model, config);
+    print.process();
+
+    GCodeProcessorResult preview;
+    const auto           text = export_with_preview(print, preview);
+    CHECK(text.find("\n; filament_notes = A;B;C;D\n") != std::string::npos);
+    CHECK(text.find('\0') == std::string::npos);
+    CHECK(print.full_print_config().option<ConfigOptionStrings>("filament_notes")->values == notes);
+}
 
 static std::string nul_layer(bool before_boundary, bool at_line_start, bool mid_number = false)
 {

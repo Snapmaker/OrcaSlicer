@@ -25,15 +25,19 @@ class WallToolPathsParams
 public:
     float   min_bead_width;
     float   min_feature_size;
-    float   min_length_factor;
+    // Concentric fills omit the perimeter length factor and layer flag.
+    float   min_length_factor{0.5f};
     float   wall_transition_length;
     float   wall_transition_angle;
     float   wall_transition_filter_deviation;
     int     wall_distribution_count;
-    bool    is_top_or_bottom_layer;
+    bool    is_top_or_bottom_layer{false};
 };
 
 WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfig &print_object_config, const PrintConfig &print_config);
+
+// Offset the outline used to generate wall centerlines, preserving the integer-grid rounding of inset edges.
+ExPolygons offset_wall_outline_ex(const Polygons& outline, float delta);
 
 class WallToolPaths
 {

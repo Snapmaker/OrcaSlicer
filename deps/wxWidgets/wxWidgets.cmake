@@ -32,9 +32,20 @@ else ()
     )
 endif ()
 
+set(_wx_patch_args "")
+if (APPLE)
+    set(_wx_patch_args
+        PATCH_COMMAND ${CMAKE_COMMAND}
+            "-DWX_SOURCE_DIR:PATH=<SOURCE_DIR>"
+            "-DGIT_EXECUTABLE:FILEPATH=${GIT_EXECUTABLE}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/apply_macos_startup_patch.cmake"
+    )
+endif ()
+
 Snapmaker_Orca_add_cmake_project(
     wxWidgets
     ${_wx_source_args}
+    ${_wx_patch_args}
     DEPENDS ${PNG_PKG} ${ZLIB_PKG} ${EXPAT_PKG} ${JPEG_PKG}
     CMAKE_ARGS
         -DwxBUILD_PRECOMP=ON
@@ -48,6 +59,10 @@ Snapmaker_Orca_add_cmake_project(
         -DwxUSE_UNICODE=ON
         ${_wx_private_font}
         -DwxUSE_OPENGL=ON
+        # GLX, not EGL. wxGLCanvasEGL takes the first eglChooseConfig() match without checking it against
+        # the X visual of its GTK window; NVIDIA's EGL then refuses the window surface (EGL_BAD_CONFIG)
+        # and the 3D canvas stays blank without any error. Keep deps/GLEW on GLX too.
+        -DwxUSE_GLCANVAS_EGL=OFF
         -DwxUSE_WEBREQUEST=ON
         -DwxUSE_WEBVIEW=ON
         ${_wx_edge}
@@ -65,6 +80,13 @@ Snapmaker_Orca_add_cmake_project(
         -DwxUSE_NANOSVG=OFF
         -DwxUSE_EXPAT=sys
 )
+
+if (APPLE)
+    ExternalProject_Add_StepDependencies(dep_wxWidgets patch
+        "${CMAKE_CURRENT_LIST_DIR}/apply_macos_startup_patch.cmake"
+        "${CMAKE_CURRENT_LIST_DIR}/0001-macos-startup-wakeup.patch"
+    )
+endif ()
 
 if (MSVC)
     add_debug_dep(dep_wxWidgets)

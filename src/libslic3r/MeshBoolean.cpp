@@ -148,6 +148,16 @@ template<class _Mesh> void triangle_mesh_to_cgal(const TriangleMesh& M, _Mesh& o
     CGALProc::orient_polygon_soup(points, indices);
     CGALProc::polygon_soup_to_polygon_mesh(points, indices, out);
 
+    // polygon_soup_to_polygon_mesh() adds every point of the soup as a vertex, so
+    // points no polygon references anymore become isolated vertices. The volume
+    // orientation calls below dereference the halfedge of EVERY vertex, and a vertex
+    // without an incident face holds the null halfedge index (size_t(-1)), which
+    // crashes volume_connected_components() with an out-of-bounds read.
+    if (CGALProc::remove_isolated_vertices(out) > 0)
+    {
+        out.collect_garbage();
+    }
+
     // Number the faces because 'orient_to_bound_a_volume' needs a face <--> index map
     unsigned index = 0;
     for (auto face : out.faces()) face = CGAL::SM_Face_index(index++);
@@ -176,6 +186,13 @@ void triangle_mesh_to_cgal(const std::vector<stl_vertex> &                 V,
     using VI = typename _Mesh::Vertex_index;
     for (auto &f : F)
         out.add_face(VI(f(0)), VI(f(1)), VI(f(2)));
+
+    // V is added vertex by vertex, including vertices that no face of F references
+    // (e.g. a vertex of an OBJ file no face uses). Such isolated vertices crash
+    // does_bound_a_volume()/booleans - see the soup overload above.
+    if (CGALProc::remove_isolated_vertices(out) > 0) {
+        out.collect_garbage();
+    }
 }
 
 inline Vec3f to_vec3f(const _EpicMesh::Point& v)
@@ -619,9 +636,10 @@ MCAPI_ATTR void MCAPI_CALL mcDebugOutput(McDebugSource source,
         }
 }
 
-
-bool do_boolean_single(McutMesh &srcMesh, const McutMesh &cutMesh, const std::string &boolean_opts)
+bool do_boolean_single(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts, Vec3d* tool_offset)
 {
+    if (tool_offset)
+        tool_offset->setZero();
     // create context
     McContext context = MC_NULL_HANDLE;
     McResult  err     = mcCreateContext(&context, 0);
@@ -689,6 +707,19 @@ bool do_boolean_single(McutMesh &srcMesh, const McutMesh &cutMesh, const std::st
 
     std::vector<McConnectedComponent> connectedComponents(numConnComps, MC_NULL_HANDLE);
     err = mcGetConnectedComponents(context, MC_CONNECTED_COMPONENT_TYPE_FRAGMENT, (uint32_t) connectedComponents.size(), connectedComponents.data(), NULL);
+
+    // All fragments of one dispatch share the same perturbation of the cut mesh.
+    if (tool_offset && err == MC_NO_ERROR) {
+        // MCUT checks the size of its internal vec3, which may include padding.
+        constexpr auto key   = MC_CONNECTED_COMPONENT_DATA_DISPATCH_PERTURBATION_VECTOR;
+        McSize         bytes = 0;
+        if (mcGetConnectedComponentData(context, connectedComponents.front(), key, 0, nullptr, &bytes) == MC_NO_ERROR &&
+            bytes >= 3 * sizeof(McDouble)) {
+            std::vector<McDouble> delta((bytes + sizeof(McDouble) - 1) / sizeof(McDouble));
+            if (mcGetConnectedComponentData(context, connectedComponents.front(), key, bytes, delta.data(), nullptr) == MC_NO_ERROR)
+                *tool_offset = Vec3d(delta[0], delta[1], delta[2]);
+        }
+    }
 
     McutMesh outMesh;
     int N_vertices = 0;
@@ -759,8 +790,10 @@ bool do_boolean_single(McutMesh &srcMesh, const McutMesh &cutMesh, const std::st
     return true;
 }
 
-void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts)
+void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts, IntersectionOffsets* offsets)
 {
+    if (offsets)
+        offsets->ranges.clear();
     TriangleMesh tri_src = mcut_to_triangle_mesh(srcMesh);
     std::vector<indexed_triangle_set> src_parts = its_split(tri_src.its);
 
@@ -793,9 +826,11 @@ void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& b
             for (size_t j = 0; j < cut_parts.size(); j++) {
                 auto src_part = triangle_mesh_to_mcut(src_parts[i]);
                 auto cut_part = triangle_mesh_to_mcut(cut_parts[j]);
-                bool success = do_boolean_single(*src_part, *cut_part, boolean_opts);
-                if (success) {
+                Vec3d offset   = Vec3d::Zero();
+                if (do_boolean_single(*src_part, *cut_part, boolean_opts, offsets ? &offset : nullptr)) {
                     TriangleMesh tri_part = mcut_to_triangle_mesh(*src_part);
+                    if (offsets && !offset.isZero() && !tri_part.empty())
+                        offsets->ranges.push_back({all_its.vertices.size(), tri_part.its.vertices.size(), offset});
                     its_merge(all_its, tri_part.its);
                 }
             }
@@ -804,13 +839,17 @@ void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& b
     srcMesh = *triangle_mesh_to_mcut(all_its);
 }
 
-void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, std::vector<TriangleMesh> &dst_mesh, const std::string &boolean_opts)
+void make_boolean(const TriangleMesh&        src_mesh,
+                  const TriangleMesh&        cut_mesh,
+                  std::vector<TriangleMesh>& dst_mesh,
+                  const std::string&         boolean_opts,
+                  IntersectionOffsets*       offsets)
 {
     McutMesh srcMesh, cutMesh;
     triangle_mesh_to_mcut(src_mesh, srcMesh);
     triangle_mesh_to_mcut(cut_mesh, cutMesh);
     //dst_mesh = make_boolean(srcMesh, cutMesh, boolean_opts);
-    do_boolean(srcMesh, cutMesh, boolean_opts);
+    do_boolean(srcMesh, cutMesh, boolean_opts, offsets);
     TriangleMesh tri_src = mcut_to_triangle_mesh(srcMesh);
     if (!tri_src.empty())
         dst_mesh.push_back(std::move(tri_src));

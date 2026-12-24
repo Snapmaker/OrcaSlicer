@@ -7919,7 +7919,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr ""
+msgstr "Hideg lap"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -7929,7 +7929,7 @@ msgstr ""
 "filament nem támogatja a Cool Plate-re történő nyomtatást"
 
 msgid "Textured Cool Plate"
-msgstr ""
+msgstr "Texturált hideg lap"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -7937,7 +7937,7 @@ msgid ""
 msgstr ""
 
 msgid "Engineering Plate"
-msgstr ""
+msgstr "Mérnöki lap"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -7959,7 +7959,7 @@ msgstr ""
 "Temperature tálcára történő nyomtatást"
 
 msgid "Textured PEI Plate"
-msgstr ""
+msgstr "Texturált PEI-lap"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -7968,6 +7968,12 @@ msgstr ""
 "Asztalhőmérséklet a texturált PEI tálca használatával. A 0 érték azt "
 "jelenti, hogy a filament nem támogatja a High Temp Plate-re történő "
 "nyomtatást"
+
+msgid "Smooth PEI Plate"
+msgstr "Sima PEI-lap"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafikus effektusú lap (szénszál)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrikus sebességhatár"
@@ -8487,9 +8493,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -9845,7 +9852,7 @@ msgid "Bed types supported by the printer."
 msgstr "Nyomtató által támogatott asztaltípusok"
 
 msgid "Smooth Cool Plate"
-msgstr ""
+msgstr "Sima hideg lap"
 
 msgid "Smooth High Temp Plate"
 msgstr ""
@@ -18263,3 +18270,22 @@ msgstr ""
 
 #~ msgid "Orient the model"
 #~ msgstr "Modell orientációja"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Ugrás ide: csak a nyomtatótálcán lévő támasz"
+
+msgid "Jump to: Support"
+msgstr "Ugrás ide: Támasz"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr "Nem támogatott túlnyúlások észlelhetők. A(z) „%1%” modell %2% túlnyúlási területet tartalmaz. Mivel a „Csak a nyomtatótálcán lévő támasz” beállítás engedélyezve van, a támaszok nem tudnak lenyúlni a nyomtatótálcáig. Próbáld kikapcsolni ezt a beállítást."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr "Nem támogatott túlnyúlások észlelhetők. A(z) „%1%” modellben %2% olyan túlnyúlási terület található, amelynél nincs támasz. Próbáld meg módosítani a támaszbeállításokat vagy másképp tájolni az objektumot."
+

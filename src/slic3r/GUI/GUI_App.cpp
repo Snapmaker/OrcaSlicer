@@ -1,8 +1,10 @@
 #include "libslic3r/Technologies.hpp"
-#include "libslic3r/AllowlistManager.hpp"
+#include "app_common/SentryWrapper.hpp"
+#include "libslic3r/FilamentRulesManager.hpp"
 #include "libslic3r/FilamentHotBedNozzleRules.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Init.hpp"
+#include "WidgetInspector.hpp"
 #include "GUI_ObjectList.hpp"
 #include "GUI_Factories.hpp"
 #include "slic3r/GUI/UserManager.hpp"
@@ -16,6 +18,9 @@
 #include "slic3r/GUI/SSWCP.hpp"
 #include "slic3r/GUI/DownloadManager.hpp"
 #include "slic3r/Utils/PresetUpdater.hpp"
+#ifdef __APPLE__
+#include "slic3r/Utils/MacUninstallWatcher.hpp"
+#endif
 #include "slic3r/Config/Version.hpp"
 #include "libslic3r/MixedFilament.hpp"
 
@@ -39,7 +44,6 @@
 #include <thread>
 #include <string_view>
 #include <cstdio>
-#include <random>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/algorithm/string.hpp>
@@ -70,6 +74,7 @@
 #include <wx/textctrl.h>
 #include <wx/splash.h>
 #include <wx/fontutil.h>
+#include <GL/glew.h>
 #include <wx/glcanvas.h>
 #include <wx/utils.h>
 #include <wx/thread.h>
@@ -87,6 +92,7 @@
 
 #include "GUI.hpp"
 #include "GUI_Utils.hpp"
+#include "widgets/UiAppearance.hpp"
 #include "3DScene.hpp"
 #include "MainFrame.hpp"
 #include "Plater.hpp"
@@ -100,6 +106,7 @@
 #include "../Utils/GatewayProtocol.hpp"
 #include "../Utils/GatewayService.hpp"
 #include "../Utils/GatewayDevice.hpp"
+#include "../Utils/MoonRaker.hpp"
 #include "../Utils/Http.hpp"
 #include "../Utils/InstanceID.hpp"
 #include "../Utils/SnapLogClient.hpp"
@@ -135,7 +142,7 @@
 #include "PrivacyUpdateDialog.hpp"
 #include "ModelMall.hpp"
 #include "HintNotification.hpp"
-#include "bury_cfg/bury_point.hpp"
+#include "app_common/bury_point.hpp"
 //#ifdef WIN32
 //#include "BaseException.h"
 //#endif
@@ -166,7 +173,7 @@ typedef BOOL (WINAPI *LPFN_ISWOW64PROCESS2)(
 #endif
 
 #ifdef WIN32
-#include "dev-utils/BaseException.h"
+#include "app_common/BaseException.h"
 #endif
 
 #if ENABLE_THUMBNAIL_GENERATOR_DEBUG
@@ -652,11 +659,11 @@ static const FileWildcards file_wildcards_by_type[FT_SIZE] = {
 #ifdef __APPLE__
     /* FT_MODEL */
     {"Supported files"sv,
-     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".usd"sv, ".usda"sv, ".usdc"sv, ".usdz"sv, ".abc"sv,
-      ".ply"sv}},
+     {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".fbx"sv, ".gltf"sv, ".glb"sv, ".usd"sv, ".usda"sv,
+      ".usdc"sv, ".usdz"sv, ".abc"sv, ".ply"sv}},
 #else
     /* FT_MODEL */
-    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv}},
+    {"Supported files"sv, {".3mf"sv, ".stl"sv, ".oltp"sv, ".stp"sv, ".step"sv, ".svg"sv, ".amf"sv, ".obj"sv, ".fbx"sv, ".gltf"sv, ".glb"sv}},
 #endif
     /* FT_ZIP */ {"ZIP files"sv, {".zip"sv}},
     /* FT_PROJECT */ {"Project files"sv, {".3mf"sv}},
@@ -956,11 +963,25 @@ static void generic_exception_handle()
         // bad_alloc in main thread is most likely fatal. Report immediately to the user (wxLogError would be delayed)
         // and terminate the app so it is at least certain to happen now.
         BOOST_LOG_TRIVIAL(error) << boost::format("std::bad_alloc exception: %1%") % ex.what();
+        // The OOM report lives at the catch sites (not in the new handler):
+        // the stack has unwound here, so running the Sentry SDK is safe.
+        try {
+            Slic3r::sentryReportLog(Slic3r::SENTRY_LOG_FATAL,
+                                    "memory allocation failed (out of memory, main thread)",
+                                    "generic_exception_handle", "out_of_memory", "true");
+        } catch (...) {
+        }
         flush_logs();
-        wxString errmsg = wxString::Format(_L("Snapmaker Orca will terminate because of running out of memory."
-                                              "It may be a bug. It will be appreciated if you report the issue to our team."));
-        wxMessageBox(errmsg + "\n\n" + wxString(ex.what()), _L("Fatal error"), wxOK | wxICON_ERROR);
+        wxString errmsg = wxString::Format(_L("Snapmaker Orca has run out of memory and must close.\n\n"
+                                              "Your project may be too large for the available memory. Try closing other applications, reducing the model complexity or plate count, and restart."));
+        wxMessageBox(errmsg, wxString::Format(_(L("%s error")), SLIC3R_APP_FULL_NAME), wxOK | wxICON_ERROR);
 
+        // terminate() gives the SDK no flush of its own; give the queued
+        // report the same bounded delivery window as the farewell path.
+        try {
+            Slic3r::flushSentry(5000);
+        } catch (...) {
+        }
         std::terminate();
         //throw;
      } catch (const boost::io::bad_format_string& ex) {
@@ -980,7 +1001,13 @@ static void generic_exception_handle()
 //#endif
 }
 
-std::atomic<bool> GUI_App::m_app_alive{true};
+// Written only on the main thread: set true at the top of on_init_inner()
+// (wxTheApp is valid from wxEntryStart on), cleared first thing in ~GUI_App.
+// Initializing false keeps worker-thread guards (SSWCP/Moonraker/versions
+// check) rejecting during the pre-OnInit startup window and in processes that
+// never run OnInit (the GUI-less gateway binary), where wxTheApp stays null.
+std::atomic<bool> GUI_App::m_app_alive{false};
+std::atomic<int>  GUI_App::m_version_check_cbs_inflight{0};
 
 void GUI_App::toggle_show_gcode_window()
 {
@@ -1041,7 +1068,7 @@ void GUI_App::post_init()
                     input_files.push_back(wxString::FromUTF8(file));
                 }
                 this->plater()->set_project_filename(_L("Untitled"));
-                this->plater()->load_files(input_files);
+                this->plater()->load_files(input_files, "command_line");
                 try {
                     if (!input_files.empty()) {
                         std::string           file_path = input_files.front().ToStdString();
@@ -1259,6 +1286,7 @@ void GUI_App::post_init()
 
 wxDEFINE_EVENT(EVT_ENTER_FORCE_UPGRADE, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_NO_NEW_VERSION, wxCommandEvent);
+wxDEFINE_EVENT(EVT_CHECK_NEW_VERSION_SF, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SHOW_DIALOG, wxCommandEvent);
 wxDEFINE_EVENT(EVT_CONNECT_LAN_MODE_PRINT, wxCommandEvent);
 IMPLEMENT_APP(GUI_App)
@@ -1306,6 +1334,13 @@ void GUI_App::shutdown(bool isRecreate)
 {
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown enter";
 
+#ifdef __APPLE__
+    if (!isRecreate)
+    {
+        m_uninstall_watcher_registration.stop();
+    }
+#endif
+
     if (!m_is_recreating_gui)
         m_is_closing = true;
     stop_gateway_service();
@@ -1323,13 +1358,13 @@ void GUI_App::shutdown(bool isRecreate)
 
     if (web_device_dialog != nullptr) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": web device dialog");
-        delete web_device_dialog;
+        web_device_dialog->Destroy();
         web_device_dialog = nullptr;
     }
 
     if (web_preprint_dialog != nullptr) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": web preprint dialog");
-        delete web_preprint_dialog;
+        web_preprint_dialog->Destroy();
         web_preprint_dialog = nullptr;
     }
 
@@ -2062,7 +2097,18 @@ void GUI_App::init_networking_callbacks()
 
 GUI_App::~GUI_App()
 {
+#ifdef __APPLE__
+    m_uninstall_watcher_registration.stop();
+#endif
     GUI_App::m_app_alive.store(false);
+    // Close the check-then-act window of the m_app_alive guards in the
+    // version-check Http callbacks: drain every callback that already passed
+    // its guard before any member is destroyed. Bounded wait — the guarded
+    // sections only queue an event or copy strings, so 2s is ample.
+    for (int i = 0; i < 2000 && GUI_App::m_version_check_cbs_inflight.load() > 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (GUI_App::m_version_check_cbs_inflight.load() > 0)
+        BOOST_LOG_TRIVIAL(warning) << "~GUI_App: version-check callbacks still in flight, proceeding with teardown";
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
     if (app_config != nullptr) {
@@ -2080,7 +2126,7 @@ GUI_App::~GUI_App()
         delete preset_updater;
     }
 
-    AllowlistManager::uninit();
+    FilamentRulesManager::uninit();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": exit");
 
@@ -2387,8 +2433,52 @@ void GUI_App::init_single_instance_checker(const std::string &name, const std::s
     m_single_instance_checker = std::make_unique<wxSingleInstanceChecker>(boost::nowide::widen(name), boost::nowide::widen(path));
 }
 
+namespace {
+// Appearance seam for the widgets static library: forwards every query to
+// the existing GUI_App implementation, so the main application behaves
+// exactly as before (see Widgets/UiAppearance.hpp).
+class GuiAppAppearance : public Slic3r::GUI::UiAppearance
+{
+public:
+    int em_unit() const override { return wxGetApp().em_unit(); }
+    int em_unit_of(wxWindow *win) const override
+    {
+        if (!win)
+            return 0;
+        wxTopLevelWindow *toplevel = Slic3r::GUI::find_toplevel_parent(win);
+        if (auto *dlg = dynamic_cast<Slic3r::GUI::DPIDialog *>(toplevel))
+            return dlg->em_unit();
+        if (auto *frame = dynamic_cast<Slic3r::GUI::DPIFrame *>(toplevel))
+            return frame->em_unit();
+        return 0;
+    }
+    bool dark_mode() const override { return wxGetApp().dark_mode(); }
+    bool menu_dark_mode() const override { return Slic3r::GUI::check_dark_mode(); }
+    void update_dark_ui(wxWindow *win, bool highlited) const override { wxGetApp().UpdateDarkUI(win, highlited); }
+    const wxFont &bold_font() const override { return wxGetApp().bold_font(); }
+    const wxFont &normal_font() const override { return wxGetApp().normal_font(); }
+    wxWindow *mainframe() const override { return wxGetApp().mainframe; }
+    int dpi_for_window(wxWindow *win) const override { return Slic3r::GUI::get_dpi_for_window(win); }
+    wxFont default_font_for_dpi(wxWindow *win, int dpi) const override { return Slic3r::GUI::get_default_font_for_dpi(win, dpi); }
+    void update_dark_config() const override { Slic3r::GUI::update_dark_config(); }
+};
+} // namespace
+
 bool GUI_App::OnInit()
 {
+#if defined(__linux__) && defined(__WXGTK__) && wxCHECK_VERSION(3, 3, 2) && defined(wxHAS_GLX) && defined(wxHAS_EGL)
+    // Match the linked GLEW before wx caches the backend on the first GL probe.
+    #if defined(ORCA_GLEW_USE_GLX)
+    wxGLCanvas::PreferGLX();
+    #elif defined(ORCA_GLEW_USE_EGL) && wxUSE_SYSTEM_OPTIONS
+    wxSystemOptions::SetOption("opengl.egl", 1);
+    #endif
+#endif
+
+    // Install the appearance seam before any widget is created.
+    static GuiAppAppearance s_ui_appearance;
+    Slic3r::GUI::set_ui_appearance(&s_ui_appearance);
+
     try {
         return on_init_inner();
     } catch (const std::exception& e) {
@@ -2400,10 +2490,23 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+#ifdef __APPLE__
+    m_uninstall_watcher_registration.stop();
+#endif
+    WidgetInspector::disable();
+    GUI::unregister_modal_dialog_hook();
+
     ::Slic3r::SnapLog::v1::SnapLogClient::instance().shutdown();
 
     stop_gateway_service();
     stop_sync_user_preset();
+
+    // Join the SSWCP / MoonRaker TimeoutMap workers while the app is still
+    // alive: their timeout callbacks dereference wxGetApp(), and the static
+    // maps otherwise live until process-exit static destruction, past the app
+    // object's lifetime (Sentry SNAPMAKER_ORCA-MG).
+    SSWCP::shutdown_timeout_workers();
+    Moonraker_Mqtt::shutdown_timeout_workers();
 
     if (m_device_manager) {
         delete m_device_manager;
@@ -2464,14 +2567,64 @@ class wxBoostLog : public wxLog
     }
 };
 
+void GUI_App::initialize_snaplog()
+{
+    namespace snap = ::Slic3r::SnapLog::v1;
+    snap::SnapLogConfig snap_cfg;
+    const std::string snap_cc = app_config ? app_config->get_country_code() : "";
+    snap::apply_production_snaplog_site(snap_cfg, snap_cc);
+    snap_cfg.spool_dir = (boost::filesystem::path(data_dir()) / "log_upload_spool").string();
+    // Prefer the OS/hardware machine id so SnapLog and Sentry identify the
+    // same physical machine. getMachineId() is empty on Linux and can fail on
+    // Windows/macOS; fall back to the per-install instance id so X-Client-Id
+    // stays non-empty and uploads keep working.
+    std::string machine_id = common::getMachineId();
+    while (!machine_id.empty() && (machine_id.back() == '\0' || machine_id.back() == '\r' || machine_id.back() == '\n' ||
+                                   machine_id.back() == ' ' || machine_id.back() == '\t'))
+        machine_id.pop_back();
+    if (machine_id.empty() && app_config) {
+        machine_id = ::Slic3r::instance_id::ensure(*app_config);
+    }
+
+    snap::SnapLogDeps deps;
+    deps.do_request            = snap::make_production_do_request(snap_cfg);
+    const bool privacy_consent = app_config && app_config->get("app", PRIVACY_POLICY_FLAGS) == "true";
+    deps.consent_ok            = [privacy_consent]() { return privacy_consent; };
+    deps.machine_id            = [mid = std::move(machine_id)]() -> std::string { return mid; };
+    deps.now_ms                = []() -> int64_t {
+        return static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    };
+
+    snap_cfg.app_version = SLIC3R_BUILD_ID;
+    snap_cfg.profile_version = common::get_profile_version();
+    snap_cfg.control_version = read_cli_version_from_resources();
+    const wxScopedCharBuffer os_buffer = wxGetOsDescription().ToUTF8();
+    snap_cfg.os_version.assign(os_buffer.data(), os_buffer.length());
+    snap_cfg.process_id = std::to_string(get_current_pid());
+    snap_cfg.home_for_redact = data_dir();
+    snap_cfg.public_hmac_secret = SNAP_LOG_PUBLIC_HMAC_SECRET;
+    snap_cfg.now_ms = deps.now_ms;
+
+    snap::SnapLogClient::instance().init(std::move(deps), std::move(snap_cfg));
+}
+
+void GUI_App::reconfigure_snaplog_site()
+{
+    if (!app_config)
+        return;
+    ::Slic3r::SnapLog::v1::SnapLogClient::instance().reconfigure_site(app_config->get_country_code());
+}
+
 bool GUI_App::on_init_inner()
 {
 #if defined(__linux__) || defined(__LINUX__)
     // Set the C library locale from environment variables so that character
-    // encoding conversions work correctly for non-ASCII text (e.g. Chinese).
+    // encoding conversions work correctly for non-ASCII text (e.g., Chinese).
     // This must be done early before any wxWidgets locale-sensitive operations.
     std::setlocale(LC_ALL, "");
 #endif
+    m_app_alive.store(true); // guards in worker threads accept calls from here on (single atomic, main-thread writes only)
     StartupProfiler profiler("GUI_App::on_init_inner");
 
     wxLog::SetActiveTarget(new wxBoostLog());
@@ -2506,6 +2659,21 @@ bool GUI_App::on_init_inner()
     CBaseException::set_log_folder(data_dir());
 #endif
 
+    GUI::register_modal_dialog_hook();
+
+#ifdef __WINDOWS__
+    m_session_end_reset_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) { reset_session_end(); }, m_session_end_reset_timer.GetId());
+
+    // wxApp::OnEndSession deletes all top-level windows under open modal dialogs and corrupts the heap (Sentry SNAPMAKER_ORCA-1H6).
+    wxGetApp().Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent&) {
+        m_in_session_end = true;
+        GUI::abort_all_modal_dialogs();
+        m_session_end_reset_timer.StartOnce(60000);
+    });
+
+    wxGetApp().Bind(wxEVT_END_SESSION, [this](wxCloseEvent&) { ::ExitProcess(0); });
+#else
     wxGetApp().Bind(wxEVT_QUERY_END_SESSION, [this](auto & e) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< "received wxEVT_QUERY_END_SESSION";
         if (mainframe) {
@@ -2517,9 +2685,9 @@ bool GUI_App::on_init_inner()
                 return;
             }
         }
-        for (auto d : dialogStack)
-            d->EndModal(wxID_ABORT);
+        GUI::abort_all_modal_dialogs();
     });
+#endif
 
     // Verify resources path
     const wxString resources_dir = from_u8(Slic3r::resources_dir());
@@ -2598,6 +2766,10 @@ bool GUI_App::on_init_inner()
     if (!start_gateway_service())
         BOOST_LOG_TRIVIAL(warning) << "failed to start connection gateway during application startup";
     profiler.mark("gateway_service.start");
+#ifdef __APPLE__
+    m_uninstall_watcher_registration.start();
+    profiler.mark("macos uninstall watcher");
+#endif
 #ifdef _MSW_DARK_MODE
 
 #ifndef __WINDOWS__
@@ -2717,6 +2889,17 @@ bool GUI_App::on_init_inner()
         preset_updater = new PresetUpdater();
         // filament_hot_bed_nozzles.json is copied here; FilamentHotBedNozzleRules reloads in load_current_presets() (startup, recreate_GUI, preset UI sync).
         Bind(EVT_SLIC3R_VERSION_ONLINE, [this](const wxCommandEvent& evt) {
+            if (m_is_closing)
+                return;
+            if (m_recreate_in_progress) {
+                // Defer the update prompt until recreate_GUI() finishes; creating
+                // a dialog against the old frame would lose it with that frame.
+                m_pending_version_event = true;
+                m_pending_version_by_user = evt.GetInt();
+                m_pending_version_url = evt.GetString();
+                return;
+            }
+            m_updateDialogByUser = evt.GetInt();
             if (this->plater_ != nullptr) {
 
                 std::string skip_version_str = this->app_config->get("app", "skip_version");
@@ -2732,14 +2915,21 @@ bool GUI_App::on_init_inner()
                 }
                 if (!skip_this_version || evt.GetInt() != 0) {
                     wxString            extmsg = wxString::FromUTF8(version_info.description);
-                    if(!m_updateDialog)
-                        return;
+                    // The dialog is cached by wx; on macOS re-showing it after Hide()
+                    // leaves a blank zombie window, so always build a fresh one.
+                    destroy_update_dialog();
+                    create_update_dialog();
                     m_updateDialog->update_version_info(extmsg, version_info.version_str);
                     if (evt.GetInt() != 0) {
                         m_updateDialog->m_button_skip_version->Hide();
                     }
-                    m_updateDialog->Raise();
                     m_updateDialog->Show();
+#ifndef __WXOSX__
+                    // On macOS Show() already attaches the dialog as a child window
+                    // of the fullscreen parent; Raise() would make it key outside the
+                    // fullscreen space and pull the app out of fullscreen.
+                    m_updateDialog->Raise();
+#endif
                     m_updateDialog->setUrl(version_info.url);
 
                 }
@@ -2747,18 +2937,30 @@ bool GUI_App::on_init_inner()
             });
 
         Bind(EVT_ENTER_FORCE_UPGRADE, [this](const wxCommandEvent& evt) {
+                if (m_is_closing)
+                    return;
+                // The upgrade payload is written to AppConfig here on the main thread;
+                // the HTTP callbacks only queue this event because AppConfig is
+                // main-thread-only data (concurrent set/save races the map walk).
+                wxGetApp().app_config->set_bool("force_upgrade", version_info.force_upgrade);
+                wxGetApp().app_config->set("upgrade", "force_upgrade", true);
+                wxGetApp().app_config->set("upgrade", "description", version_info.description);
+                wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
+                wxGetApp().app_config->set("upgrade", "url", version_info.url);
                 wxString      version_str = wxString::FromUTF8(this->app_config->get("upgrade", "version"));
                 wxString      description_text = wxString::FromUTF8(this->app_config->get("upgrade", "description"));
                 std::string   download_url = this->app_config->get("upgrade", "url");
                 wxString tips = wxString::Format(_L("Click to download new version in default browser: %s"), version_str);
-                DownloadDialog dialog(this->mainframe,
-                    tips,
-                    _L("The Snapmaker Orca needs an upgrade"),
-                    false,
-                    wxCENTER | wxICON_INFORMATION);
-                dialog.SetExtendedMessage(description_text);
-
-                int result = dialog.ShowModal();
+                int result = wxID_CANCEL;
+                {
+                    DownloadDialog dialog(this->mainframe,
+                        tips,
+                        _L("The Snapmaker Orca needs an upgrade"),
+                        false,
+                        wxCENTER | wxICON_INFORMATION);
+                    dialog.SetExtendedMessage(description_text);
+                    result = dialog.ShowModal();
+                }
                 switch (result)
                 {
                  case wxID_YES:
@@ -2780,6 +2982,15 @@ bool GUI_App::on_init_inner()
             wxString msg = _L("This is the newest version.");
             InfoDialog dlg(nullptr, _L("Info"), msg);
             dlg.ShowModal();
+        });
+
+        // Static version.json fallback, deferred from the config/get HTTP callback:
+        // check_new_version_sf reads AppConfig on entry, which must stay on the main thread.
+        Bind(EVT_CHECK_NEW_VERSION_SF, [this](const wxCommandEvent& evt) {
+            if (m_is_closing)
+                return;
+            const int flags = evt.GetInt();
+            this->check_new_version_sf((flags & 0x1) != 0, (flags & 0x2) != 0);
         });
 
         Bind(EVT_SHOW_DIALOG, [this](const wxCommandEvent& evt) {
@@ -2877,15 +3088,6 @@ bool GUI_App::on_init_inner()
 
     BOOST_LOG_TRIVIAL(info) << "create the main window";
     mainframe = new MainFrame();
-    if (!m_updateDialog)
-    {
-        m_updateDialog = new UpdateVersionDialog(mainframe);
-        m_updateDialog->Hide();
-        m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
-            auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
-        });
-    }
     profiler.mark("mainframe construction");
 
     // hide settings tabs after first Layout
@@ -2981,6 +3183,13 @@ bool GUI_App::on_init_inner()
 #endif
             this->post_init();
 
+#ifdef __APPLE__
+            for (const auto& url : m_pending_mac_open_urls)
+                start_download(into_u8(url));
+            m_pending_mac_open_urls.clear();
+            report_app_launch();
+#endif // __APPLE__
+
             update_publish_status();
         }
 
@@ -2988,6 +3197,8 @@ bool GUI_App::on_init_inner()
             app_config->save();
 
     });
+
+    WidgetInspector::enable();
 
     m_initialized = true;
 
@@ -3002,63 +3213,69 @@ bool GUI_App::on_init_inner()
                        "configuration file.\nPlease note, application settings will be lost, but printer profiles will not be affected."));
     }
 
-    namespace snap = ::Slic3r::SnapLog::v1;
-    snap::SnapLogConfig snap_cfg;
-    std::string snap_cc   = app_config ? app_config->get_country_code() : "";
-    snap_cfg.gateway_base = (snap_cc.find("CN") != std::string::npos) ?
-                                "https://api.snapmaker.cn"
-                                :
-                                "https://api.snapmaker.com";
-    snap_cfg.hmac_secret = SNAP_LOG_HMAC_SECRET;
-    snap_cfg.spool_dir = (boost::filesystem::path(data_dir()) / "log_upload_spool").string();
-    std::string machine_id;
-    if (app_config) {
-        machine_id = ::Slic3r::instance_id::ensure(*app_config);
-    }
-
-    snap::SnapLogDeps deps;
-    deps.do_request            = snap::make_production_do_request(snap_cfg);
-    const bool privacy_consent = app_config && app_config->get("app", PRIVACY_POLICY_FLAGS) == "true";
-    deps.consent_ok            = [privacy_consent]() { return privacy_consent; };
-    deps.machine_id            = [mid = std::move(machine_id)]() -> std::string { return mid; };
-    deps.now_ms                = []() -> int64_t {
-        return static_cast<int64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-    };
-
-    snap_cfg.app_version = SLIC3R_BUILD_ID;
-    snap_cfg.app_build   = GIT_COMMIT_HASH;
-#if defined(_WIN32)
-    snap_cfg.platform = "Windows";
-#elif defined(__APPLE__)
-    snap_cfg.platform = "macOS";
-#elif defined(__linux__)
-    snap_cfg.platform = "Linux";
-#else
-    snap_cfg.platform = "Unknown";
-#endif
-    snap_cfg.os_version  = wxGetOsDescription().ToUTF8().data();
-    {
-        std::random_device                          rd;
-        std::uniform_int_distribution<unsigned int> dist(0, 255);
-        char                                        hex[33];
-        for (int i = 0; i < 16; ++i) {
-            std::snprintf(hex + i * 2, 3, "%02x", dist(rd));
-        }
-        snap_cfg.session_id.assign(hex, 32);
-    }
-    snap_cfg.process_id = std::to_string(get_current_pid());
-    if (app_config) {
-        snap_cfg.region = app_config->get_country_code();
-    }
-    snap_cfg.home_for_redact = data_dir();
-
-    snap::SnapLogClient::instance().init(std::move(deps), std::move(snap_cfg));
+    initialize_snaplog();
     BOOST_LOG_TRIVIAL(info) << "SnapLogClient initialized";
+
+#ifndef __APPLE__
+    // macOS reports after pending MacOpenURLs are consumed in the idle handler.
+    report_app_launch();
+#endif
 
     profiler.mark("on_init_inner return");
 
     return true;
+}
+
+void GUI_App::report_app_launch()
+{
+    const bool  launched_with_file = this->init_params && !this->init_params->input_files.empty();
+    std::string launch_file_type   = "none";
+    std::string open_method        = "normal";
+    if (launched_with_file) {
+        const std::string& first_file = this->init_params->input_files.front();
+        const bool         is_url     = is_supported_open_protocol(first_file) || boost::algorithm::starts_with(first_file, "http://") ||
+                                        boost::algorithm::starts_with(first_file, "https://");
+        open_method                   = is_url ? "url" : "file";
+        if (!is_url) {
+            const std::string filename = boost::to_lower_copy(boost::filesystem::path(first_file).filename().string());
+            static const std::vector<std::string_view> allowed_extensions = {"3mf", "stl",   "oltp",      "stp",     "step", "svg", "amf",
+                                                                             "obj", "gcode", "gcode.3mf", "zip.amf", "xml",  "ply"};
+            for (const auto allowed : allowed_extensions) {
+                if (filename.size() >= allowed.size()) {
+                    const size_t pos = filename.size() - allowed.size();
+                    if ((pos == 0 || filename[pos - 1] == '.') && filename.compare(pos, allowed.size(), allowed) == 0) {
+                        launch_file_type = std::string(allowed);
+                        break;
+                    }
+                }
+            }
+            if (launch_file_type == "none")
+                launch_file_type = "unknown";
+        }
+    }
+#ifdef __APPLE__
+    if (m_url_open_pending) {
+        open_method      = "url";
+        launch_file_type = "none";
+    }
+#endif
+
+    const SnapLog::v1::SnapLogExt ext{{
+        {"firstLaunch", m_app_conf_exists ? "false" : "true"},
+        {"openMethod", open_method},
+        {"launchFileType", launch_file_type},
+        {"language", into_u8(current_language_code_safe())},
+        {"userMode", get_mode_str()},
+    }};
+    // On first run the privacy wizard grants consent after on_init_inner,
+    // so keep the launch payload until consent becomes true.
+    const bool privacy_consent = app_config && app_config->get("app", PRIVACY_POLICY_FLAGS) == "true";
+    if (privacy_consent) {
+        SNAP_LOG_INFO(SnapLog::v1::SnapEvent::APP_LAUNCH, ext, "app launch");
+    } else {
+        m_pending_app_launch     = true;
+        m_pending_app_launch_ext = ext;
+    }
 }
 
 void GUI_App::copy_network_if_available()
@@ -3378,6 +3595,196 @@ static bool is_default(wxWindow* win)
 }
 #endif
 
+#ifdef __WINDOWS__
+// Colours of a wxDataViewCtrl that live outside the window attributes and therefore do not
+// follow a colour-mode switch: the alternate row colour used for the odd rows (the wx
+// generic data view paints them from its own m_alternateRowColour, not from the window
+// background) and the native column header, themed through NppDarkMode.
+//
+// The header helper is state driven (SetDarkListViewHeader() reads IsEnabled() and passes
+// L"ItemsView" or nullptr to SetWindowTheme, GetTextColor() returns the system text colour
+// when disabled), so running this on the way back restores the light header as well. The
+// alternate row colour is NOT state driven: it is the caller's m_color_highlight_default,
+// which only init_label_colours() updates - at start-up and from the colour-mode switch
+// itself, so the value handed in is always the one for the current mode.
+// Returns true when anything was (re)applied.
+static bool update_dark_dataview(wxDataViewCtrl* dvc, const wxColour& alternate_row_colour, const wxFont& header_font)
+{
+    bool changed = false;
+
+    if (dvc->HasFlag(wxDV_ROW_LINES) && dvc->GetAlternateRowColour() != alternate_row_colour) {
+        dvc->SetAlternateRowColour(alternate_row_colour);
+        changed = true;
+    }
+
+#ifdef _MSW_DARK_MODE
+    if (!dvc->HasFlag(wxDV_NO_HEADER) && dvc->GenericGetHeader() != nullptr) {
+        HWND hwnd_header = static_cast<HWND>(dvc->GenericGetHeader()->GetHandle());
+        hwnd_header = GetWindow(hwnd_header, GW_CHILD);
+        if (hwnd_header)
+            NppDarkMode::SetDarkListViewHeader(hwnd_header);
+        wxItemAttr attr;
+        attr.SetTextColour(NppDarkMode::GetTextColor());
+        attr.SetFont(header_font);
+        dvc->SetHeaderAttr(attr);
+        // No readable state here: wxDataViewCtrl exposes only SetHeaderAttr(), and
+        // NppDarkMode has no getter, so this is unconditional. The call is idempotent; the
+        // extra Refresh() is the price of not missing a mode change.
+        changed = true;
+    }
+#endif //_MSW_DARK_MODE
+
+    return changed;
+}
+#endif // __WINDOWS__
+
+// Dark counterpart of a foreground colour, kept readable against the dark background of
+// the same widget: the table alone can land on a colour too close to that background.
+static wxColour dark_mode_foreground(const wxColour& bg_col, const wxColour& light_fg_col)
+{
+    wxColour fg_col = StateColor::darkModeColorFor(light_fg_col);
+    const auto fg_l = StateColor::GetLightness(fg_col);
+
+    // fallback and sanity check with LAB
+    // color difference of less than 2 or 3 is not normally visible, and even less than 30-40 doesn't stand out
+    if (StateColor::GetColorDifference(bg_col, fg_col) < 10)
+        fg_col = StateColor::SetLightness(fg_col, 90);
+    // some of the stock colors have a lightness of ~49
+    if (fg_l < 45)
+        fg_col = StateColor::SetLightness(fg_col, 70);
+    // at this point it shouldn't be possible that fg_col is the same as bg_col, but let's be safe
+    if (fg_col == bg_col)
+        fg_col = StateColor::SetLightness(fg_col, 70);
+
+    return fg_col;
+}
+
+// Restores the colours a window had before it was darkened, using the reminders collected on
+// the way in. Returns true when a colour actually changed (the caller then repaints).
+// A stale entry (see same_window()) does not touch m_dark_mode_bound: that set describes the
+// destroy handler attached to an address, not the entry, and a lambda cannot be unbound.
+static bool restore_dark_mode_colours(wxWindow* window,
+                                      std::unordered_map<wxWindow*, DarkModeColourReminder>& orig_bg,
+                                      std::unordered_map<wxWindow*, DarkModeColourReminder>& orig_fg)
+{
+    bool changed = false;
+
+    const wxColour  current_bg = window->GetBackgroundColour();
+    const wxColour  current_fg = window->GetForegroundColour();
+    const wxUIntPtr current_handle = reinterpret_cast<wxUIntPtr>(window->GetHandle());
+
+    // Does this entry describe *this* window? An entry normally dies with the window
+    // (wxEVT_DESTROY), but wx stops dispatching dynamic handlers at the first one that does
+    // not Skip(), so a handler bound after ours can suppress that cleanup and a new window
+    // can be allocated at the same address. The colour values cannot tell the two apart -
+    // the dark values are shared by many windows - so the entry carries the native handle.
+    // A window that had no handle when it was recorded cannot be identified at all; its entry
+    // is discarded rather than trusted: writing a dead window's colour onto a new one in that
+    // address is the residual-tint class this change exists to remove.
+    auto same_window = [&current_handle](const DarkModeColourReminder& reminder) {
+        return reminder.handle != 0 && reminder.handle == current_handle;
+    };
+
+    // --- foreground ---
+    // The theme flag belongs to the window, not to one channel: read it from whichever reminder
+    // exists, because a window can have been darkened in the foreground only (a background the
+    // table does not remap, e.g. the #009688 button, is left alone and therefore never recorded).
+    DarkModeColourReminder theme_reminder{};
+    bool has_theme_reminder = false;
+
+    auto it_fg = orig_fg.find(window);
+    if (it_fg != orig_fg.end()) {
+        const DarkModeColourReminder reminder = it_fg->second;
+        orig_fg.erase(it_fg);
+        if (same_window(reminder) && reminder.applied == current_fg) {
+            // Only a reminder that belongs to this window may dictate the theme flag, and the
+            // exact colour is trustworthy only while the window still carries what we wrote -
+            // a widget that repainted itself from its own StateColor table during the dark
+            // session (SpinInput::Enable() does exactly that for its text control) must not be
+            // restored to the snapshot taken before that.
+            theme_reminder = reminder;
+            has_theme_reminder = true;
+            const wxColour restore = reminder.original.IsOk() ? reminder.original : wxNullColour;
+            if (restore != current_fg) {
+                window->SetForegroundColour(restore);
+                changed = true;
+            }
+        }
+        else {
+            // Entry belongs to another window, or this window re-coloured itself: the marker
+            // stays (it describes the handler attached to this address), and the colour falls
+            // back to the state-aware reverse table.
+            const wxColour fg_col = StateColor::lightModeColorFor(current_fg);
+            if (fg_col != current_fg) {
+                window->SetForegroundColour(fg_col);
+                changed = true;
+            }
+        }
+    }
+    else {
+        const wxColour fg_col = StateColor::lightModeColorFor(current_fg);
+        if (fg_col != current_fg) {
+            window->SetForegroundColour(fg_col);
+            changed = true;
+        }
+    }
+
+    // --- background ---
+    auto it_bg = orig_bg.find(window);
+    wxColour bg_col;
+    if (it_bg != orig_bg.end()) {
+        const DarkModeColourReminder reminder = it_bg->second;
+        orig_bg.erase(it_bg);
+        if (same_window(reminder) && reminder.applied == current_bg) {
+            // As for the foreground: the theme flag and the exact colour are only taken when the
+            // window still carries what this walk wrote.
+            theme_reminder = reminder;
+            has_theme_reminder = true;
+            bg_col = reminder.original.IsOk() ? reminder.original : wxNullColour;
+        }
+        else {
+            // Entry belongs to another window, or the window re-coloured itself: the marker
+            // stays and the colour goes through the state-aware reverse table.
+            bg_col = StateColor::lightModeColorFor(current_bg);
+        }
+    }
+    else
+        bg_col = StateColor::lightModeColorFor(current_bg);
+
+    if (bg_col != current_bg) {
+        window->SetBackgroundColour(bg_col);
+        changed = true;
+    }
+
+    // Clearing an explicit colour makes the wx setters call SetThemeEnabled(true), while a
+    // freshly created window starts with theme support off. Put the recorded value back so a
+    // light/dark round trip does not leave the widget behind in a different drawing mode.
+    if (changed && has_theme_reminder && window->GetThemeEnabled() != theme_reminder.theme_enabled)
+        window->SetThemeEnabled(theme_reminder.theme_enabled);
+
+    return changed;
+}
+
+// True only while update_ui_from_settings() walks the existing windows for a colour-mode
+// switch. That walk repaints every window it visits, and it has to do so even when no colour
+// was written here, for two reasons:
+// - some colours are computed at paint time only (the controls below that return early keep
+//   their palette in a StateColor table), and their pixels are stale after a switch;
+// - a window's colours may already have been applied before the walk arrives -
+//   MainFrame::on_sys_color_changed() calls UpdateDarkUI(m_tabpanel) itself, through
+//   force_color_changed() which runs earlier on this path.
+// Calls from anywhere else (creation path, or widgets that call UpdateDarkUI() from their own
+// paint handler, e.g. TabButtonsListCtrl::OnPaint) refresh only when a colour was written,
+// because a Refresh() there would schedule yet another paint.
+static bool g_dark_mode_switching = false;
+
+// Repaint a window that the colour-mode walk visited but did not re-colour itself.
+static void repaint_on_switch(wxWindow* window)
+{
+    if (g_dark_mode_switching)
+        window->Refresh();
+}
+
 void GUI_App::UpdateDarkUI(wxWindow* window, bool highlited/* = false*/, bool just_font/* = false*/)
 {
     // SideButton manages its own per-state colors via StateColor and adapts
@@ -3387,12 +3794,18 @@ void GUI_App::UpdateDarkUI(wxWindow* window, bool highlited/* = false*/, bool ju
     // touch it permanently flattens the enabled/disabled/hover colors —
     // seen when toggling dark mode off: the slice/print buttons keep a
     // washed-out single background until the app restarts.
-    if (dynamic_cast<SideButton*>(window))
+    // Nothing to re-colour here, but the pixels are from the previous mode until the
+    // control paints again, so the switch walk still invalidates it.
+    if (dynamic_cast<SideButton*>(window)) {
+        repaint_on_switch(window);
         return;
+    }
 
     if (wxButton *btn = dynamic_cast<wxButton*>(window)) {
-        if (btn->GetWindowStyleFlag() & wxBU_AUTODRAW)
+        if (btn->GetWindowStyleFlag() & wxBU_AUTODRAW) {
+            repaint_on_switch(window);
             return;
+        }
         else {
 #ifdef _WIN32
             if (btn->GetId() == wxID_OK || btn->GetId() == wxID_CANCEL) {
@@ -3412,11 +3825,34 @@ void GUI_App::UpdateDarkUI(wxWindow* window, bool highlited/* = false*/, bool ju
                 };
 
                 // hovering
-                btn->Bind(wxEVT_ENTER_WINDOW, [mark_button](wxMouseEvent& event) { mark_button(true); event.Skip(); });
-                btn->Bind(wxEVT_LEAVE_WINDOW, [mark_button, btn](wxMouseEvent& event) { mark_button(is_focused(btn->GetHWND())); event.Skip(); });
-                // focusing
-                btn->Bind(wxEVT_SET_FOCUS, [mark_button](wxFocusEvent& event) { mark_button(true); event.Skip(); });
-                btn->Bind(wxEVT_KILL_FOCUS, [mark_button](wxFocusEvent& event) { mark_button(false); event.Skip(); });
+                // Bound once per button: the walk reaches the same OK/Cancel button on every
+                // colour-mode switch (and now every live window, not just the main frame), so
+                // re-binding each time would pile up four handlers per switch and wx cannot
+                // unbind a lambda. mark_button() below still runs on every pass, which is what
+                // repaints the button with the current mode's colours.
+                //
+                // The marker takes its destroy handler here, next to the insert, and not in
+                // remember(): remember() only runs when a colour actually changed, so in light
+                // mode a button would be marked without anything ever clearing the mark, and a
+                // later button allocated at that address would find the mark and never get its
+                // handlers.
+                if (m_mark_button_bound.find(btn) == m_mark_button_bound.end()) {
+                    m_mark_button_bound.insert(btn);
+                    btn->Bind(wxEVT_ENTER_WINDOW, [mark_button](wxMouseEvent& event) { mark_button(true); event.Skip(); });
+                    btn->Bind(wxEVT_LEAVE_WINDOW,
+                              [mark_button, btn](wxMouseEvent& event) { mark_button(is_focused(btn->GetHWND())); event.Skip(); });
+                    // focusing
+                    btn->Bind(wxEVT_SET_FOCUS, [mark_button](wxFocusEvent& event) { mark_button(true); event.Skip(); });
+                    btn->Bind(wxEVT_KILL_FOCUS, [mark_button](wxFocusEvent& event) { mark_button(false); event.Skip(); });
+                    // Drop the marker with the button. Same two guards as the colour handler in
+                    // remember(): only the window's own destroy (child destroys propagate), and
+                    // never after ~GUI_App has started tearing the members down.
+                    btn->Bind(wxEVT_DESTROY, [this, btn](wxWindowDestroyEvent& e) {
+                        if (e.GetEventObject() == btn && m_app_alive.load())
+                            m_mark_button_bound.erase(btn);
+                        e.Skip();
+                    });
+                }
 
                 is_focused_button = is_focused(btn->GetHWND());
                 is_default_button = is_default(btn);
@@ -3427,13 +3863,17 @@ void GUI_App::UpdateDarkUI(wxWindow* window, bool highlited/* = false*/, bool ju
     }
 
     if (Button* btn = dynamic_cast<Button*>(window)) {
-        if (btn->GetWindowStyleFlag() & wxBU_AUTODRAW)
+        if (btn->GetWindowStyleFlag() & wxBU_AUTODRAW) {
+            repaint_on_switch(window);
             return;
+        }
     }
 
 
     /*if (m_is_dark_mode != dark_mode() )
         m_is_dark_mode = dark_mode();*/
+
+    bool colors_changed = false;
 
     if (m_is_dark_mode) {
 
@@ -3441,61 +3881,115 @@ void GUI_App::UpdateDarkUI(wxWindow* window, bool highlited/* = false*/, bool ju
         auto bg_col = StateColor::darkModeColorFor(orig_col);
         // there are cases where the background color of an item is bright, specifically:
         // * the background color of a button: #009688  -- 73
+        // Remember exactly what this window had: the reverse lookup used on the way back
+        // cannot reproduce it, because the table is not one-to-one (the entries
+        // {"#DFDFDF", "#3E3E45"} and {"#E8E8E8", "#3E3E45"} in
+        // src/slic3r/GUI/Widgets/StateColor.cpp share one dark value). A window with no
+        // own background/foreground (most labels) is recorded as "no colour", so the
+        // light branch clears the explicit colour again instead of freezing the
+        // inherited default into a strip that a freshly created dialog does not have.
+        //
+        // The entries are keyed by the window pointer, so they must die with the window:
+        // wxEVT_DESTROY is the choke point every teardown path goes through. The handler
+        // is bound at most once per window - m_dark_mode_bound tracks that separately,
+        // because the colour maps are emptied on the way back to light and "no entry"
+        // therefore cannot stand for "not bound yet".
+        //
+        // wx stops dispatching an event at the first dynamic handler that does not call
+        // Skip(), so a handler bound after ours on the same window can hide this one and
+        // leave the entry behind. InfoDialog in this file binds one such handler
+        // (GUI_App.cpp:2852, a bare lambda with no e.Skip()).
+        auto remember = [this](wxWindow* w, std::unordered_map<wxWindow*, DarkModeColourReminder>& map,
+                               const wxColour& original, const wxColour& applied) {
+            const wxUIntPtr handle = reinterpret_cast<wxUIntPtr>(w->GetHandle());
+            auto it = map.find(w);
+            // Refresh the entry when this address now belongs to another window (different
+            // handle) or had none yet; a plain re-visit keeps the original it was darkened
+            // from. The marker stays authoritative for "a destroy handler is attached to this
+            // address": re-binding would only pile up handlers, because wx cannot unbind a
+            // lambda and the handler of a destroyed window is gone with the window object.
+            if (it == map.end() || it->second.handle != handle)
+                map[w] = DarkModeColourReminder{original, applied, handle, w->GetThemeEnabled()};
+            if (m_dark_mode_bound.find(w) != m_dark_mode_bound.end())
+                return;
+            m_dark_mode_bound.insert(w);
+            w->Bind(wxEVT_DESTROY, [this, w](wxWindowDestroyEvent& e) {
+                // wxWindowDestroyEvent propagates from child windows too; only the
+                // window's own destroy may drop its entry.
+                if (e.GetEventObject() != w) {
+                    e.Skip();
+                    return;
+                }
+                // Windows can outlive ~GUI_App's teardown of the members below: stop
+                // touching them as soon as the app is being destroyed.
+                if (!m_app_alive.load()) {
+                    e.Skip();
+                    return;
+                }
+                m_dark_mode_orig_bg.erase(w);
+                m_dark_mode_orig_fg.erase(w);
+                m_dark_mode_bound.erase(w);
+                // m_mark_button_bound is not erased here: the marker is added together with its
+                // own destroy handler in the OK/Cancel branch of UpdateDarkUI(), which runs
+                // whether or not a colour changed, so it owns its cleanup.
+                e.Skip();
+            });
+        };
+
         if (bg_col != orig_col) {
+            remember(window, m_dark_mode_orig_bg, window->UseBgCol() ? orig_col : wxColour(), bg_col);
             window->SetBackgroundColour(bg_col);
+            colors_changed = true;
         }
 
         orig_col = window->GetForegroundColour();
-        auto fg_col = StateColor::darkModeColorFor(orig_col);
-        auto fg_l = StateColor::GetLightness(fg_col);
+        const wxColour fg_col = dark_mode_foreground(bg_col, orig_col);
 
-        auto color_difference = StateColor::GetColorDifference(bg_col, fg_col);
-
-        // fallback and sanity check with LAB
-        // color difference of less than 2 or 3 is not normally visible, and even less than 30-40 doesn't stand out
-        if (color_difference < 10) {
-            fg_col = StateColor::SetLightness(fg_col, 90);
+        if (fg_col != orig_col) {
+            remember(window, m_dark_mode_orig_fg,
+                     window->UseForegroundColour() ? orig_col : wxColour(), fg_col);
+            window->SetForegroundColour(fg_col);
+            colors_changed = true;
         }
-        // some of the stock colors have a lightness of ~49
-        if (fg_l < 45) {
-            fg_col = StateColor::SetLightness(fg_col, 70);
-        }
-        // at this point it shouldn't be possible that fg_col is the same as bg_col, but let's be safe
-        if (fg_col == bg_col) {
-            fg_col = StateColor::SetLightness(fg_col, 70);
-        }
-
-        window->SetForegroundColour(fg_col);
     }
     else {
-        auto original_col = window->GetBackgroundColour();
-        auto bg_col = StateColor::lightModeColorFor(original_col);
-
-        if (bg_col != original_col) {
-            window->SetBackgroundColour(bg_col);
-        }
-
-        original_col = window->GetForegroundColour();
-        auto fg_col = StateColor::lightModeColorFor(original_col);
-
-        if (fg_col != original_col) {
-            window->SetForegroundColour(fg_col);
-        }
+        colors_changed |= restore_dark_mode_colours(window, m_dark_mode_orig_bg, m_dark_mode_orig_fg);
     }
+
+    // SetBackgroundColour()/SetForegroundColour() only store the colour
+    // (wxWindowBase::SetBackgroundColour() assigns the value and returns, it does not
+    // repaint); a window that is already on screen keeps painting the old pixels until
+    // something invalidates it, so a colour-mode switch has to ask for a repaint.
+#ifdef __WINDOWS__
+    // A data view keeps the alternate row colour and the native header outside the window
+    // attributes, see update_dark_dataview().
+    if (wxDataViewCtrl* dvc = dynamic_cast<wxDataViewCtrl*>(window))
+        colors_changed |= update_dark_dataview(dvc, m_color_highlight_default, m_normal_font);
+#endif
+
+    if (colors_changed || g_dark_mode_switching)
+        window->Refresh();
 }
 
 // recursive function for scaling fonts for all controls in Window
-static void update_dark_children_ui(wxWindow* window, bool just_buttons_update = false)
+// `visited` (optional) makes one traversal visit every window at most once, which matters
+// for the colour-mode switch: a top level window can be the descendant of another top
+// level window, and a dialog created with the main frame as parent is registered in its
+// child list on wxMSW, so the same subtree can be reachable from more than one root.
+static void update_dark_children_ui(wxWindow* window, bool just_buttons_update = false,
+                                    std::unordered_set<wxWindow*>* visited = nullptr)
 {
     /*bool is_btn = dynamic_cast<wxButton*>(window) != nullptr;
     is_btn = false;*/
     if (!window) return;
+    if (visited != nullptr && !visited->insert(window).second)
+        return;
 
     wxGetApp().UpdateDarkUI(window);
 
     auto children = window->GetChildren();
     for (auto child : children) {
-        update_dark_children_ui(child);
+        update_dark_children_ui(child, just_buttons_update, visited);
     }
 }
 
@@ -3532,23 +4026,11 @@ void GUI_App::UpdateFrameDarkUI(wxFrame* dlg)
 void GUI_App::UpdateDVCDarkUI(wxDataViewCtrl* dvc, bool highlited/* = false*/)
 {
 #ifdef __WINDOWS__
+    // Everything colour related - background/foreground, the native column header and
+    // the alternate row colour - is applied by UpdateDarkUI(), so that a control created
+    // in one mode and a runtime colour-mode switch end up in the same state. Only the
+    // border style is specific to the creation path.
     UpdateDarkUI(dvc, highlited ? dark_mode() : false);
-#ifdef _MSW_DARK_MODE
-    //dvc->RefreshHeaderDarkMode(&m_normal_font);
-    HWND hwnd;
-    if (!dvc->HasFlag(wxDV_NO_HEADER)) {
-        hwnd = (HWND) dvc->GenericGetHeader()->GetHandle();
-        hwnd = GetWindow(hwnd, GW_CHILD);
-        if (hwnd != NULL)
-            NppDarkMode::SetDarkListViewHeader(hwnd);
-        wxItemAttr attr;
-        attr.SetTextColour(NppDarkMode::GetTextColor());
-        attr.SetFont(m_normal_font);
-        dvc->SetHeaderAttr(attr);
-    }
-#endif //_MSW_DARK_MODE
-    if (dvc->HasFlag(wxDV_ROW_LINES))
-        dvc->SetAlternateRowColour(m_color_highlight_default);
     if (dvc->GetBorder() != wxBORDER_SIMPLE)
         dvc->SetWindowStyle(dvc->GetWindowStyle() | wxBORDER_SIMPLE);
 #endif
@@ -3749,10 +4231,48 @@ void GUI_App::schedule_recreate_gui_when_no_modal(const wxString &msg_name)
     });
 }
 
+void GUI_App::reset_session_end()
+{
+    m_session_end_reset_timer.Stop();
+    m_in_session_end = false;
+}
+
+void GUI_App::create_update_dialog()
+{
+    m_updateDialog = new UpdateVersionDialog(mainframe);
+    m_updateDialogParent = mainframe;
+    m_updateDialog->Hide();
+}
+
+void GUI_App::destroy_update_dialog()
+{
+    if (m_updateDialog) {
+        m_updateDialog->Destroy();
+        m_updateDialog = nullptr;
+    }
+    m_updateDialogParent = nullptr;
+    if (m_recreate_in_progress) {
+        // The user closed the prompt while the GUI was rebuilding; do not
+        // re-post the deferred event and resurrect a dialog they dismissed.
+        m_pending_version_event = false;
+    }
+}
+
 void GUI_App::recreate_GUI(const wxString &msg_name)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "recreate_GUI enter";
     m_is_recreating_gui = true;
+    m_recreate_in_progress = true;
+
+    if (m_updateDialog && m_updateDialog->IsShown()) {
+        // The open dialog is a child of the old mainframe and will be destroyed
+        // with it; remember to show a fresh one after the rebuild.
+        m_pending_version_event = true;
+        m_pending_version_by_user = m_updateDialogByUser;
+        // Read the URL cached by the dialog on the main thread; version_info is
+        // also written by Http worker threads, so reading it here would race.
+        m_pending_version_url = wxString::FromUTF8(m_updateDialog->getUrl());
+    }
 
     update_http_extra_header();
 
@@ -3773,14 +4293,6 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
     switch_window_pools();
     mainframe = new MainFrame();
 
-    if (!m_updateDialog) {
-        m_updateDialog = new UpdateVersionDialog(mainframe);
-        m_updateDialog->Hide();
-        m_updateDialog->Bind(EVT_DOWN_URL_PACK, [this](wxCommandEvent& event) {
-            auto downloadUlr = m_updateDialog->getUrl();
-            wxLaunchDefaultBrowser(downloadUlr);
-        });
-    }
     if (is_editor())
         // hide settings tabs after first Layout
         mainframe->select_tab(size_t(MainFrame::tp3DEditor));
@@ -3790,6 +4302,14 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
 
     dlg.Update(30, _L("Rebuild") + dots);
     old_main_frame->Destroy();
+    // Defensive: the version event is deferred for the whole rebuild, so in
+    // practice the dialog should not be created against the new frame mid-rebuild.
+    // If it was created against the old frame, it was destroyed with it; drop the
+    // stale pointer. A dialog created against the new frame stays valid/closable.
+    if (m_updateDialogParent == static_cast<wxWindow*>(old_main_frame)) {
+        m_updateDialog = nullptr;
+        m_updateDialogParent = nullptr;
+    }
 
     dlg.Update(80, _L("Loading current presets") + dots);
     m_printhost_job_queue.reset(new PrintHostJobQueue(mainframe->printhost_queue_dlg()));
@@ -3832,6 +4352,15 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
             auto url = wxString::Format("%s/web/orca/missing_connection.html", from_u8(base_url));
             mainframe->load_printer_url(url);
         }
+    }
+
+    m_recreate_in_progress = false;
+    if (m_pending_version_event) {
+        m_pending_version_event = false;
+        wxCommandEvent* evt = new wxCommandEvent(EVT_SLIC3R_VERSION_ONLINE);
+        evt->SetInt(m_pending_version_by_user);
+        evt->SetString(m_pending_version_url);
+        QueueEvent(evt);
     }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "recreate_GUI exit";
@@ -4010,8 +4539,60 @@ void GUI_App::update_ui_from_settings()
             mainframe->force_color_changed();
             update_scrolls(mainframe);
             update_scrolls(&mainframe->m_settings_dialog);
-#endif //_MSW_DARK_MODE
-            update_dark_children_ui(mainframe);
+#endif // __WINDOWS__
+            // Top level windows that are not the main frame: their client area is not part
+            // of the main frame's child tree, so it has to be recoloured explicitly, and
+            // their title bar needs the dark-mode flag re-applied (DWM draws it, so no
+            // window colour or repaint reaches it; force_color_changed() only does the
+            // main frame). Both steps are kept in one loop so a window's title bar and
+            // client area can never end up in different modes.
+            // Windows-only on purpose: the whole colour-mode path that this fixes (title
+            // bar, data view header, alternate row colour) is Windows-only, and dark mode
+            // on the other ports has never been exercised. Walking extra top level windows
+            // there would change behaviour on platforms nobody has tested.
+            // One visit per window per switch: the main frame is walked first, then every
+            // top level window that the walk did not reach yet (a parented dialog is part
+            // of its parent's child list on wxMSW, which is a per-port fact, so dedup on
+            // what was actually visited instead of on the parent chain).
+            std::unordered_set<wxWindow*> visited;
+            // The walk below allocates (map insertions, Bind), so it can throw. Clear the flag
+            // from a destructor rather than from the next statement: an exception would otherwise
+            // leave it set, and from then on every UpdateDarkUI() called from a paint handler
+            // (TabButtonsListCtrl::OnPaint, Tabbook.cpp) would repaint on every pass.
+            const struct SwitchingScope
+            {
+                SwitchingScope() { g_dark_mode_switching = true; }
+                ~SwitchingScope() { g_dark_mode_switching = false; }
+            } switching_scope;
+            update_dark_children_ui(mainframe, false, &visited);
+#ifdef __WINDOWS__
+            for (wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst(); node; node = node->GetNext()) {
+                wxTopLevelWindow* tlw = dynamic_cast<wxTopLevelWindow*>(node->GetData());
+                if (!tlw || tlw == mainframe)
+                    continue;
+                if (tlw->GetHandle() != nullptr)
+                    NppDarkMode::SetDarkTitleBar(static_cast<HWND>(tlw->GetHandle()));
+                update_dark_children_ui(tlw, false, &visited);
+            }
+#endif // __WINDOWS__
+            // g_dark_mode_switching is cleared by switching_scope's destructor.
+            // A reminder whose key is not in the visited set belongs to a window that this walk
+            // cannot reach any more: either it is gone (its destroy handler was suppressed by a
+            // later handler that did not Skip() - InfoDialog binds one), or it is a top level
+            // window outside the main frame's tree, which only the Windows-only loop above
+            // visits. Pruning is therefore Windows-only as well - elsewhere "not visited" does
+            // not mean "dead", and dropping a live window's reminder would send it through the
+            // reverse table (the lossy path this change removes).
+#ifdef __WINDOWS__
+            for (auto it = m_dark_mode_orig_bg.begin(); it != m_dark_mode_orig_bg.end();)
+                it = visited.find(it->first) == visited.end() ? m_dark_mode_orig_bg.erase(it) : std::next(it);
+            for (auto it = m_dark_mode_orig_fg.begin(); it != m_dark_mode_orig_fg.end();)
+                it = visited.find(it->first) == visited.end() ? m_dark_mode_orig_fg.erase(it) : std::next(it);
+            for (auto it = m_dark_mode_bound.begin(); it != m_dark_mode_bound.end();)
+                it = visited.find(*it) == visited.end() ? m_dark_mode_bound.erase(it) : std::next(it);
+            for (auto it = m_mark_button_bound.begin(); it != m_mark_button_bound.end();)
+                it = visited.find(*it) == visited.end() ? m_mark_button_bound.erase(it) : std::next(it);
+#endif // __WINDOWS__
         }
     }
 
@@ -4125,8 +4706,19 @@ void GUI_App::apply_gateway_account(const Gateway::AccountSnapshot& snapshot)
     BOOST_LOG_TRIVIAL(info) << "[gateway][account] " << (login_changed ? "login state changed: " : "account updated: ")
                             << (snapshot.is_login ? "online" : "offline") << ", userid=" << snapshot.userid
                             << ", nickname_present=" << std::boolalpha << !snapshot.nickname.empty();
-    ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_user_token(snapshot.token);
-    ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_user_id(snapshot.userid);
+    // An offline frame is anonymous even if it carries a stale userid.
+    ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_user_id(snapshot.is_login ? snapshot.userid : std::string{});
+
+    if (login_changed) {
+        if (snapshot.is_login) {
+            SNAP_LOG_INFO(SnapLog::v1::SnapEvent::USER_LOGIN_RESULT,
+                {
+                    {"source", "gateway"},
+                    {"success", "true"},
+                },
+                "user login success");
+        }
+    }
 }
 
 void GUI_App::refresh_gateway_account()
@@ -4142,14 +4734,14 @@ void GUI_App::refresh_gateway_account()
             if (m_is_closing || generation != m_gateway_account_refresh_generation.load())
                 return;
             if (result.error) {
-                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] GET /api/account failed: " << result.error.message;
+                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] GET /api/account/profile failed: " << result.error.message;
                 return;
             }
             Gateway::AccountSnapshot snapshot;
             if (Gateway::GatewayAccount::parse(result.value, snapshot))
                 apply_gateway_account(snapshot);
             else
-                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] invalid /api/account response";
+                BOOST_LOG_TRIVIAL(warning) << "[gateway][account] invalid /api/account/profile response";
         });
     });
 }
@@ -4869,6 +5461,16 @@ void GUI_App::check_preset_version()
     if (preset_updater != nullptr)
         preset_updater->sync_config_async();
 }
+namespace {
+// Counts a version-check Http callback as in-flight for its whole body, so that
+// ~GUI_App can drain callbacks that already passed the m_app_alive guard
+// before destroying members (the flag alone is check-then-act).
+struct VersionCheckCbScope {
+    VersionCheckCbScope()  { GUI_App::m_version_check_cbs_inflight.fetch_add(1); }
+    ~VersionCheckCbScope() { GUI_App::m_version_check_cbs_inflight.fetch_sub(1); }
+};
+} // namespace
+
 void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
 {
     std::string update_url = app_config->get_version_upgrade_url();
@@ -4876,7 +5478,10 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
     AppConfig* app_config = wxGetApp().app_config;
 
     Http::get(update_url)
-        .on_error([&, by_user](std::string body, std::string error, unsigned http_status) {
+        .on_error([by_user](std::string body, std::string error, unsigned http_status) {
+          VersionCheckCbScope inflight_cb;
+          if (!GUI_App::m_app_alive.load())
+              return;
           (void)body;
 
             wxCommandEvent* evt = new wxCommandEvent(EVT_REQUEST_SERVER_FAIL);
@@ -4891,6 +5496,9 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
         .timeout_connect(TIMEOUT_CONNECT)
         .on_complete([this,by_user](std::string body, unsigned http_status) {
         // Http response OK
+        VersionCheckCbScope inflight_cb;
+        if (!GUI_App::m_app_alive.load())
+            return;
         if (http_status != 200) {
             BOOST_LOG_TRIVIAL(error) << format("status not 200 with: `%1%`: HTTP %2%", "check_new_version_sf", http_status);
             return;
@@ -4988,11 +5596,9 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
 
             if (isForceUpgrade)
             {
-                wxGetApp().app_config->set_bool("force_upgrade", version_info.force_upgrade);
-                wxGetApp().app_config->set("upgrade", "force_upgrade", true);
-                wxGetApp().app_config->set("upgrade", "description", version_info.description);
-                wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
-                wxGetApp().app_config->set("upgrade", "url", version_info.url);
+                // The "upgrade" section is persisted by the EVT_ENTER_FORCE_UPGRADE handler
+                // on the main thread; writing AppConfig from this HTTP callback would race
+                // concurrent main-thread set/save on the same map.
                 GUI::wxGetApp().enter_force_upgrade();
                 return;
             }
@@ -5008,6 +5614,16 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
           }
         })
         .perform();
+}
+
+// Queues the static version.json fallback for execution on the main thread.
+// The config/get HTTP callback must not call check_new_version_sf directly:
+// it reads AppConfig on entry, which is main-thread-only data.
+void GUI_App::defer_check_new_version_sf(bool show_tips, bool by_user)
+{
+    wxCommandEvent* evt = new wxCommandEvent(EVT_CHECK_NEW_VERSION_SF);
+    evt->SetInt((show_tips ? 0x1 : 0) | (by_user ? 0x2 : 0));
+    GUI::wxGetApp().QueueEvent(evt);
 }
 
 void GUI_App::request_version_from_config(bool show_tips, bool by_user)
@@ -5053,47 +5669,31 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
 
     auto http = Http::post(url);
     http.header("Content-Type", "application/json");
-    // Gateway auth (snapmaker-config): the SM account JWT goes in Authorization as a raw
-    // token, no "Bearer " prefix — same convention as the SM login requests. The gateway
-    // resolves the gray-rule variable userId from it; anonymous requests stay valid
-    // (update check must work without login) and rules evaluate with userId = nil.
-    // The account token must never travel over plaintext http — the orca_config_api_url
-    // override can point at any URL. Internal testing builds are the only exception,
-    // because the dev gateway has no TLS.
-    bool allow_http_auth = false;
-#if BBL_INTERNAL_TESTING
-    allow_http_auth = true;
-#endif
-    bool with_auth = false;
-    const Gateway::AccountSnapshot& account = m_gateway_account;
-    if (account.is_login) {
-        const std::string& auth_token = account.token;
-        if (!auth_token.empty()) {
-            if (url.rfind("https://", 0) == 0 || allow_http_auth) {
-                http.header("Authorization", auth_token);
-                with_auth = true;
-            } else {
-                BOOST_LOG_TRIVIAL(warning) << "config/get: refusing to send Authorization over non-https URL";
-            }
-        }
-    }
+    // The account profile no longer carries a token, so config/get is anonymous.
+    // The gateway resolves the gray-rule userId from its own session.
     // Normal-path diagnostics stay at info so the release warning stream is reserved
     // for anomalies; failure paths log at warning.
-    BOOST_LOG_TRIVIAL(info) << format("config/get: posting to `%1%` %2%, deviceId `%3%`", url, with_auth ? "with Authorization" : "anonymously", req["deviceId"].get<std::string>());
+    BOOST_LOG_TRIVIAL(info) << format("config/get: posting to `%1%` anonymously, deviceId `%2%`", url, req["deviceId"].get<std::string>());
     http.set_post_body(req_body)
         .timeout_connect(TIMEOUT_CONNECT)
         // Total timeout: a stalled transfer after a successful connect must still
         // trigger the static fallback (CURLOPT_TIMEOUT defaults to unlimited).
         .timeout_max(30)
         .on_error([this, show_tips, by_user](std::string body, std::string error, unsigned http_status) {
+            VersionCheckCbScope inflight_cb;
+            if (!GUI_App::m_app_alive.load())
+                return;
             (void)body;
             BOOST_LOG_TRIVIAL(warning) << format("Error posting: `%1%`: HTTP %2%, %3%, fallback to static version.json", "config/get", http_status, error);
-            check_new_version_sf(show_tips, by_user);
+            this->defer_check_new_version_sf(show_tips, by_user);
         })
         .on_complete([this, show_tips, by_user, str_field, flag_field, obj_field, client_platform_type](std::string body, unsigned http_status) {
+            VersionCheckCbScope inflight_cb;
+            if (!GUI_App::m_app_alive.load())
+                return;
             if (http_status != 200) {
                 BOOST_LOG_TRIVIAL(warning) << format("status not 200 with: `%1%`: HTTP %2%, fallback to static version.json", "config/get", http_status);
-                check_new_version_sf(show_tips, by_user);
+                this->defer_check_new_version_sf(show_tips, by_user);
                 return;
             }
             // allow_exceptions = false: a malformed or non-UTF-8 body yields a discarded value
@@ -5102,7 +5702,7 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
             json jsonObj = json::parse(body, nullptr, false);
             if (jsonObj.is_discarded() || !jsonObj.is_object()) {
                 BOOST_LOG_TRIVIAL(warning) << "config/get body is not valid JSON/UTF-8, fallback to static version.json";
-                check_new_version_sf(show_tips, by_user);
+                this->defer_check_new_version_sf(show_tips, by_user);
                 return;
             }
 
@@ -5113,7 +5713,7 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
                 errCode = code_it->get<int>();
             if (errCode != 200 || !jsonObj.contains("data") || !jsonObj["data"].is_object()) {
                 BOOST_LOG_TRIVIAL(warning) << format("config/get rejected: code %1%, msg %2%, fallback to static version.json", errCode, str_field(jsonObj, "msg"));
-                check_new_version_sf(show_tips, by_user);
+                this->defer_check_new_version_sf(show_tips, by_user);
                 return;
             }
 
@@ -5123,7 +5723,7 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
             // misconfigured gray release may never be worse than static-only behavior.
             auto reject_payload = [this, show_tips, by_user](const char* reason) {
                 BOOST_LOG_TRIVIAL(warning) << format("config/get payload rejected: %1%, fallback to static version.json", reason);
-                check_new_version_sf(show_tips, by_user);
+                this->defer_check_new_version_sf(show_tips, by_user);
             };
 
             const json dataObj = jsonObj["data"];
@@ -5210,11 +5810,9 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
 
             if (isForceUpgrade)
             {
-                wxGetApp().app_config->set_bool("force_upgrade", version_info.force_upgrade);
-                wxGetApp().app_config->set("upgrade", "force_upgrade", true);
-                wxGetApp().app_config->set("upgrade", "description", version_info.description);
-                wxGetApp().app_config->set("upgrade", "version", version_info.version_str);
-                wxGetApp().app_config->set("upgrade", "url", version_info.url);
+                // The "upgrade" section is persisted by the EVT_ENTER_FORCE_UPGRADE handler
+                // on the main thread; writing AppConfig from this HTTP callback would race
+                // concurrent main-thread set/save on the same map.
                 GUI::wxGetApp().enter_force_upgrade();
                 return;
             }
@@ -5667,17 +6265,8 @@ std::string GUI_App::gateway_locale() const
     if (locale.empty())
         locale = into_u8(current_language_code_safe());
 
-    const std::size_t separator = locale.find_first_of("-_");
-    std::string       language  = separator == std::string::npos ? locale : locale.substr(0, separator);
-    std::transform(language.begin(), language.end(), language.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (language != "zh")
-        language = "en";
-
     std::string region = app_config != nullptr ? app_config->get_country_code() : "US";
-    if (region != "CN")
-        region = "US";
-
-    return language + "-" + region;
+    return Gateway::ConnectionProcessManager::gateway_locale(locale, region);
 }
 
 bool GUI_App::start_gateway_service(bool restart)
@@ -5690,10 +6279,23 @@ bool GUI_App::start_gateway_service(bool restart)
 
     try {
         Gateway::GatewayService::Dependencies dependencies;
-        const boost::filesystem::path connection_cli_path =
-            boost::filesystem::path{Slic3r::resources_dir()} / Gateway::ConnectionProcessManager::cli_executable_name();
-        dependencies.process_manager =
-            std::make_shared<Gateway::ConnectionProcessManager>(Gateway::ConnectionProcessManager::Config{connection_cli_path});
+        Gateway::ConnectionProcessManager::Config process_config;
+#ifdef __APPLE__
+        const std::string_view cli_bundle_name = Gateway::ConnectionProcessManager::cli_bundle_name();
+        if (cli_bundle_name.empty()) {
+            BOOST_LOG_TRIVIAL(error) << "connection app bundle name is unavailable";
+            return false;
+        }
+        process_config.app_bundle = boost::filesystem::path{Slic3r::resources_dir()}.parent_path() / "Helpers" /
+                                    std::string{cli_bundle_name};
+        process_config.executable = process_config.app_bundle / "Contents" / "MacOS" /
+                                    std::string{Gateway::ConnectionProcessManager::cli_executable_name()};
+        process_config.timeout    = std::chrono::milliseconds{15000};
+#else
+        process_config.executable = boost::filesystem::path{Slic3r::resources_dir()} /
+                                    Gateway::ConnectionProcessManager::cli_executable_name();
+#endif
+        dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
         dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();
         dependencies.websocket = std::make_shared<Gateway::GatewayWebSocketTransport>();
         dependencies.dispatcher = [this](std::function<void()> task) {
@@ -5731,6 +6333,14 @@ void GUI_App::stop_gateway_service()
         if (worker.joinable())
             worker.join();
     m_gateway_account_refresh_workers.clear();
+
+    // Bump the generation first so queued model station pushes skip the PUT
+    // (the join below then only waits for at most one in-flight request).
+    ++m_model_station_push_generation;
+    for (std::thread& worker : m_model_station_push_workers)
+        if (worker.joinable())
+            worker.join();
+    m_model_station_push_workers.clear();
 
     if (m_gateway_service)
         m_gateway_service->stop();
@@ -5778,8 +6388,10 @@ void GUI_App::query_gateway_current_device()
                                    }
                                    m_gateway_device.serial_number = current_device->serial_number;
                                    m_gateway_device.connected     = true;
+                                   ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_print_sn(m_gateway_device.serial_number);
                                    BOOST_LOG_TRIVIAL(info)
-                                       << "[gateway][device-status] current device applied, sn=" << m_gateway_device.serial_number;
+                                       << "[gateway][device-status] current device applied, sn_present="
+                                       << !m_gateway_device.serial_number.empty();
 
                                    if (mainframe != nullptr && mainframe->plater() != nullptr)
                                        mainframe->plater()->sidebar().update_all_preset_comboboxes(false);
@@ -5791,15 +6403,13 @@ void GUI_App::query_gateway_current_device()
                                    m_gateway_device.watched_serial_number = serial_number;
                                    m_gateway_service->watch_device(nlohmann::json{{"sn", serial_number}},
                                                                    [serial_number](Gateway::GatewayError watch_error,
-                                                                                   const nlohmann::json& watch_result) {
+                                                   const nlohmann::json& /*watch_result*/) {
                                                                        if (watch_error)
                                                                            BOOST_LOG_TRIVIAL(warning)
-                                                                               << "[gateway][device-status] failed to watch device "
-                                                                               << serial_number << ": " << watch_error.message;
+                                                                               << "[gateway][device-status] failed to watch device: " << watch_error.message;
                                                                        else
                                                                            BOOST_LOG_TRIVIAL(info)
-                                                                               << "[gateway][device-status] watching device "
-                                                                               << serial_number << ", result=" << watch_result.dump();
+                                                                               << "[gateway][device-status] watch device succeeded";
                                                                    });
                                });
 }
@@ -5859,9 +6469,12 @@ void GUI_App::query_gateway_device_objects()
 void GUI_App::clear_gateway_device()
 {
     const bool          had_slots  = preset_bundle != nullptr && !preset_bundle->m_connect_machine_info_list.empty();
+    const bool          gateway_had_device = m_gateway_device.connected && !m_gateway_device.serial_number.empty();
     const std::uint64_t generation = m_gateway_device.generation + 1;
     m_gateway_device               = GatewayDeviceState{};
     m_gateway_device.generation    = generation;
+    if (gateway_had_device)
+        ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_print_sn("");
     if (preset_bundle != nullptr)
         clear_gateway_machine_slots();
     if (had_slots)
@@ -5896,15 +6509,21 @@ void GUI_App::register_gateway_notifications()
     if (!m_gateway_service)
         return;
 
-    m_gateway_service->set_notification_handler("notify.account.changed", [this](const nlohmann::json& params) {
+    m_gateway_service->set_notification_handler("notify.account.profile_changed", [this](const nlohmann::json& params) {
         Gateway::AccountSnapshot snapshot;
         if (!Gateway::GatewayAccount::parse(params, snapshot)) {
-            BOOST_LOG_TRIVIAL(warning) << "[gateway][account] ignored invalid notify.account.changed frame";
+            BOOST_LOG_TRIVIAL(warning) << "[gateway][account] ignored invalid notify.account.profile_changed frame";
+            return;
+        }
+        const bool has_identity = params.contains("is_login") || params.contains("isLogin") || params.contains("status") ||
+                                  params.contains("stauts") || params.contains("userid");
+        if (!has_identity) {
+            // Some CLI builds send only {reason}; without identity fields this
+            // is a change signal, not a logout. Re-read the authoritative profile.
+            refresh_gateway_account();
             return;
         }
         apply_gateway_account(snapshot);
-        if (snapshot.is_login && snapshot.token.empty())
-            refresh_gateway_account();
     });
 
     m_gateway_service->set_notification_handler("notify.device.connected",
@@ -5921,6 +6540,27 @@ void GUI_App::register_gateway_notifications()
         if (serial_number.empty() || m_gateway_device.serial_number == serial_number)
             clear_gateway_device();
     });
+    // The CLI broadcasts config changes to every connected client (all Orca
+    // instances and the Flutter pages they host). Mirror the switch into the
+    // in-memory config so this instance reads the fresh value without a
+    // restart; the instance that changed it has already saved the shared
+    // config file, so there is nothing to persist here.
+    m_gateway_service->set_notification_handler("notify.config.changed", [this](const nlohmann::json& params) {
+        const auto apply = [this](const nlohmann::json& scope) {
+            const auto flag = scope.find("enable_model_station");
+            if (flag == scope.end() || !flag->is_boolean())
+                return false;
+            app_config->set_bool("enable_model_station", flag->get<bool>());
+            return true;
+        };
+        if (apply(params))
+            return;
+        for (const char* container : {"data", "config"}) {
+            const auto nested = params.find(container);
+            if (nested != params.end() && nested->is_object() && apply(*nested))
+                return;
+        }
+    });
 
     m_gateway_service->set_state_callback([this](Gateway::ConnectionState state, const Gateway::GatewayError& error) {
         if (state == Gateway::ConnectionState::Disconnected) {
@@ -5936,6 +6576,7 @@ void GUI_App::register_gateway_notifications()
             return;
 
         refresh_gateway_account();
+        push_model_station_to_gateway();
 
         const std::string base_url         = m_gateway_service->base_url();
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway] [connected] base_url=" << base_url;
@@ -6079,7 +6720,7 @@ static const wxLanguageInfo* linux_get_existing_locale_language(const wxLanguage
         if (! it->empty()) {
             const std::string &locale = *it;
             const wxLanguageInfo* lang = wxLocale::FindLanguageInfo(from_u8(locale));
-            if (wxLocale::IsAvailable(lang->Language))
+            if (lang != nullptr && wxLocale::IsAvailable(lang->Language))
                 return lang;
         }
     return language;
@@ -6280,6 +6921,8 @@ bool GUI_App::load_language(wxString language, bool initial)
     }
 #endif
 
+    // On Linux a missing locale is tolerated by the check below instead of rewriting the requested language.
+#ifndef __linux__
     if (! wxLocale::IsAvailable(language_info->Language)&&initial) {
         language_info = wxLocale::GetLanguageInfo(wxLANGUAGE_ENGLISH_UK);
         app_config->set("language", language_info->CanonicalName.ToUTF8().data());
@@ -6317,27 +6960,35 @@ bool GUI_App::load_language(wxString language, bool initial)
         //        app_config->erase("app", "language");
         //}
     }
+#endif
 
     if (! wxLocale::IsAvailable(language_info->Language)) {
+#ifdef __linux__
+        // Dictionaries ship with the application, so a missing system locale must not
+        // abort startup: keep the current locale and load the bundled dictionary below.
+        // Do not return early: callers ignore the result and expect m_wxLocale set.
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Locale %1% is not available on this system, "
+                                                    "keeping the current locale and loading the bundled dictionary.")
+                                    % language_info->CanonicalName.ToUTF8().data();
+#else
     	// Loading the language dictionary failed.
         wxString message = "Switching Snapmaker Orca to language " + language_info->CanonicalName + " failed.";
-#if !defined(_WIN32) && !defined(__APPLE__)
-        // likely some linux system
-        message += "\nYou may need to reconfigure the missing locales, likely by running the \"locale-gen\" and \"dpkg-reconfigure locales\" commands.\n";
-#endif
         if (initial)
-        	message + "\n\nApplication will close.";
+        	message += "\n\nApplication will close.";
         wxMessageBox(message, "Snapmaker Orca - Switching language failed", wxOK | wxICON_ERROR);
         if (initial)
 			std::exit(EXIT_FAILURE);
 		else
 			return false;
+#endif
     }
 
     // Release the old locales, create new locales.
     //FIXME wxWidgets cause havoc if the current locale is deleted. We just forget it causing memory leaks for now.
     m_wxLocale.release();
     m_wxLocale = Slic3r::make_unique<wxLocale>();
+    // Init may fail when the requested system locale is missing; keep the object anyway: the constructor
+    // installs the instance-owned wxTranslations, and Init() records the canonical name before setlocale.
     m_wxLocale->Init(language_info->Language);
     // Override language at the active wxTranslations class (which is stored in the active m_wxLocale)
     // to load possibly different dictionary, for example, load Czech dictionary for Slovak language.
@@ -6489,29 +7140,30 @@ void  GUI_App::show_ip_address_enter_dialog_handler(wxCommandEvent& evt)
 void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_option)
 {
     bool app_layout_changed = false;
+    bool need_recreate_gui = false;
+    std::string pending_language;
     {
-        // the dialog needs to be destroyed before the call to recreate_GUI()
-        // or sometimes the application crashes into wxDialogBase() destructor
-        // so we put it into an inner scope
+        // Keep PreferencesDialog in an inner scope. It must be destroyed before
+        // recreate_GUI() destroys the old MainFrame and its child windows.
         PreferencesDialog dlg(mainframe, open_on_tab, highlight_option);
         dlg.ShowModal();
-        GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
-        if (canvas)
-            canvas->force_set_focus();
-        // BBS
-        //app_layout_changed = dlg.settings_layout_changed();
-        // GPU accel toggle: applied once after the dialog closes instead of
-        // rebuilding the toolpaths inside every checkbox click. The full
-        // reload subsumes the seq-view refresh below, so run that only when
-        // the GPU toggle did not change (avoids a double rebuild).
-        if (dlg.gcode_gpu_accel_changed())
-            this->plater_->reload_gcode_preview();
+        need_recreate_gui = dlg.recreate_GUI();
+        pending_language = dlg.pending_language();
+
+        if (!need_recreate_gui) {
+            GLCanvas3D* canvas = this->plater_->get_current_canvas3D();
+            if (canvas)
+                canvas->force_set_focus();
+
+            if (dlg.gcode_gpu_accel_changed())
+                this->plater_->reload_gcode_preview();
 #if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-        else if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
+            else if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
 #else
-        else if (dlg.seq_top_layer_only_changed())
-#endif // ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            this->plater_->refresh_print();
+            else if (dlg.seq_top_layer_only_changed())
+#endif
+                this->plater_->refresh_print();
+        }
 #ifdef _WIN32
         if (is_editor()) {
             if (app_config->get("associate_3mf") == "true")
@@ -6529,17 +7181,20 @@ void GUI_App::open_preferences(size_t open_on_tab, const std::string& highlight_
             if (app_config->get("associate_gcode") == "true")
                 associate_files(L"gcode");
         }
-#endif // _WIN32
+#endif
     }
 
-    // BBS
-    /*
-    if (app_layout_changed) {
-        // hide full main_sizer for mainFrame
-        mainframe->GetSizer()->Show(false);
-        mainframe->update_layout();
-        mainframe->select_tab(size_t(0));
-    }*/
+    if (!pending_language.empty()) {
+        const std::string previous_language = app_config->get("language");
+        app_config->set("language", pending_language);
+        if (!load_language(wxString::FromUTF8(pending_language), false)) {
+            app_config->set("language", previous_language);
+            return;
+        }
+    }
+
+    if (need_recreate_gui)
+        recreate_GUI(_L("Changing application language"));
 }
 
 bool GUI_App::has_unsaved_preset_changes() const
@@ -6598,6 +7253,9 @@ std::vector<std::pair<unsigned int, std::string>> GUI_App::get_selected_presets(
 // - Taking snapshot
 bool GUI_App::check_and_save_current_preset_changes(const wxString& caption, const wxString& header, bool remember_choice/* = true*/, bool dont_save_insted_of_discard/* = false*/)
 {
+    if (m_in_session_end)
+        return true;
+
     if (has_current_preset_changes()) {
         int act_buttons = ActionButtons::SAVE;
         if (dont_save_insted_of_discard)
@@ -6730,6 +7388,9 @@ bool GUI_App::can_load_project()
 
 bool GUI_App::check_print_host_queue()
 {
+    if (m_in_session_end)
+        return true;
+
     wxString dirty;
     std::vector<std::pair<std::string, std::string>> jobs;
     // Get ongoing jobs from dialog
@@ -6795,26 +7456,8 @@ void GUI_App::load_current_presets(bool active_preset_combox/*= false*/, bool ch
         }
 
     if (printer_technology == ptFFF && preset_bundle != nullptr) {
-        static const t_config_option_keys mixed_project_option_keys = {
-            "mixed_filament_gradient_mode",
-            "mixed_filament_height_lower_bound",
-            "mixed_filament_height_upper_bound",
-            "mixed_filament_advanced_dithering",
-            "mixed_filament_component_bias_enabled",
-            "mixed_filament_surface_indentation",
-            "mixed_filament_region_collapse",
-            "mixed_color_layer_height_a",
-            "mixed_color_layer_height_b",
-            "dithering_z_step_size",
-            "dithering_local_z_mode",
-            "dithering_local_z_whole_objects",
-            "dithering_local_z_infill",
-            "dithering_local_z_direct_multicolor",
-            "dithering_step_painted_zones_only",
-            "mixed_filament_pointillism_pixel_size",
-            "mixed_filament_pointillism_line_gap",
-            "mixed_filament_definitions"
-        };
+        t_config_option_keys mixed_project_option_keys = PresetBundle::print_mixed_project_option_keys();
+        mixed_project_option_keys.emplace_back("mixed_filament_definitions");
 
         // Keep the Mixed Filaments sidebar state in sync when presets are reloaded
         // programmatically (for example after New Project). These options are also
@@ -6918,7 +7561,10 @@ void GUI_App::MacOpenURL(const wxString& url)
     // which is always empty here: macOS launches the app first and delivers the URL afterwards.
     // Without this flag post_init resets the project that this download is about to load.
     m_url_open_pending = true;
-    start_download(into_u8(url));
+    if (!m_post_initialized)
+        m_pending_mac_open_urls.push_back(url);
+    else
+        start_download(into_u8(url));
 }
 
 // wxWidgets override to get an event on open files.
@@ -6966,7 +7612,7 @@ void GUI_App::MacOpenFiles(const wxArrayString &fileNames)
                 for (size_t i = 0; i < non_gcode_files.size(); ++i) {
                     input_files.push_back(non_gcode_files[i]);
                 }
-                this->plater()->load_files(input_files);
+                this->plater()->load_files(input_files, "file_association");
             } else {
                 for (size_t i = 0; i < files.size(); ++i) {
                     this->init_params->input_files.emplace_back(files[i]);
@@ -7525,6 +8171,11 @@ void GUI_App::user_update_privacy_notify(const bool& res)
 {
     set_privacy_policy(res);
     ::Slic3r::SnapLog::v1::SnapLogClient::instance().set_consent(res);
+    if (res && m_pending_app_launch) {
+        m_pending_app_launch = false;
+        SNAP_LOG_INFO(SnapLog::v1::SnapEvent::APP_LAUNCH, m_pending_app_launch_ext, "app launch");
+        m_pending_app_launch_ext.clear();
+    }
 
     json data;
 
@@ -7538,6 +8189,54 @@ void GUI_App::user_update_privacy_notify(const bool& res)
         }
     }
 
+}
+
+// Push the model station switch to the connect CLI. The CLI serves the value
+// to the Flutter pages via GET /api/config and broadcasts notify.config.changed
+// on its websocket when it changes; both the pages and the other Orca
+// instances (handled in register_gateway_notifications) consume that broadcast.
+void GUI_App::model_station_notify(const bool& enabled)
+{
+    push_model_station_to_gateway_async(enabled);
+}
+
+// Re-sync the switch to the CLI after every (re)connect so a restarted CLI
+// never serves a stale value and pushes missed while disconnected self-heal.
+void GUI_App::push_model_station_to_gateway()
+{
+    push_model_station_to_gateway_async(app_config->get_bool("enable_model_station"));
+}
+
+// Gateway HTTP must stay off the wx event thread: a connected-but-unresponsive
+// CLI would otherwise block the UI for the full HTTP timeout (see
+// refresh_gateway_account for the same worker pattern). std::mutex alone does
+// not guarantee FIFO lock ownership, so every worker carries the generation of
+// its request and re-checks it under the lock before the PUT: only the newest
+// request ever delivers a value (a slow earlier request can never overwrite a
+// newer one, and rapid toggles coalesce into a single PUT). A failed newest
+// push self-heals on the next gateway reconnect, which re-pushes the current
+// value. Workers are joined in stop_gateway_service(); stop first bumps the
+// generation so queued-but-not-started workers skip and the join only waits
+// for at most one in-flight PUT.
+void GUI_App::push_model_station_to_gateway_async(bool enabled)
+{
+    const std::shared_ptr<Gateway::GatewayService> gateway = m_gateway_service;
+    if (!gateway) {
+        BOOST_LOG_TRIVIAL(warning) << "model station switch change not delivered: connection gateway is not running";
+        return;
+    }
+
+    const std::uint64_t generation = ++m_model_station_push_generation;
+    m_model_station_push_workers.emplace_back([this, gateway, enabled, generation]() {
+        std::lock_guard<std::mutex> lock(m_model_station_push_mutex);
+        if (generation != m_model_station_push_generation.load())
+            return; // superseded by a newer toggle/reconnect push
+        const auto result = gateway->set_app_config("enable_model_station", enabled);
+        if (result.error)
+            BOOST_LOG_TRIVIAL(warning) << "model station switch push failed: " << result.error.message;
+        else
+            BOOST_LOG_TRIVIAL(info) << "model station switch pushed to connection gateway: " << (enabled ? "true" : "false");
+    });
 }
 
 bool GUI_App::config_wizard_startup()
@@ -7569,6 +8268,12 @@ void GUI_App::check_updates(const bool verbose)
 	try {
 		updater_result = preset_updater->config_update(app_config->orig_version(), verbose ? PresetUpdater::UpdateParams::SHOW_TEXT_BOX : PresetUpdater::UpdateParams::SHOW_NOTIFICATION);
 		if (updater_result == PresetUpdater::R_INCOMPAT_EXIT) {
+			// This close may be vetoed by the modal-dialog guard when the
+			// update check completes while a dialog is open (CallAfter
+			// dispatches inside modal loops too); the user must then dismiss
+			// the dialog and quit again.
+			BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+				<< ": [R_INCOMPAT_EXIT] requesting app close after incompatible config update";
 			mainframe->Close();
 		}
 		else if (updater_result == PresetUpdater::R_INCOMPAT_CONFIGURED) {
@@ -7952,8 +8657,8 @@ bool check_pla_petg_support_pair(int extruder_id)
     if (filament == nullptr)
         return false;
 
-    const ConfigOptionStrings *ft_opt =
-        filament->config.option<ConfigOptionStrings>("filament_type");
+    const DynamicPrintConfig&  config = preset_bundle->filaments.get_config_for_preset(*filament);
+    const ConfigOptionStrings* ft_opt = config.option<ConfigOptionStrings>("filament_type");
     if (ft_opt == nullptr || ft_opt->values.empty())
         return false;
 

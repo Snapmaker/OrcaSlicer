@@ -16,7 +16,8 @@ target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${TEST_DATA_D
 target_include_directories(test_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_common INTERFACE Catch2::Catch2WithMain)
 if (MSVC)
-    target_compile_options(test_common INTERFACE /FI"${CMAKE_CURRENT_SOURCE_DIR}/catch_main.hpp")
+    # Keep the option and header path separate; let CMake escape paths containing spaces.
+    target_compile_options(test_common INTERFACE /FI "${CMAKE_CURRENT_SOURCE_DIR}/catch_main.hpp")
 else()
     target_compile_options(test_common INTERFACE -include "${CMAKE_CURRENT_SOURCE_DIR}/catch_main.hpp")
 endif()
@@ -46,8 +47,18 @@ add_library(test_nanosvg_impl OBJECT nanosvg_impl.cpp)
 target_link_libraries(test_nanosvg_impl PRIVATE libslic3r)
 
 # Common link libraries for all tests that depend on libslic3r.
-# libslic3r is a STATIC library; its PRIVATE dependencies are not propagated,
-# so every test executable must explicitly link them.
+# libslic3r is a STATIC library. CMake propagates its private archives to the final
+# executable link line, but tests repeat OCCT/freetype to control static archive order.
+if (ORCA_USE_OCCT_LINK_GROUP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(OCCT_TEST_LINK_LIBRARIES
+        "-Wl,--start-group"
+        ${OCCT_LIBS}
+        ${FREETYPE_LIBRARIES}
+        "-Wl,--end-group"
+    )
+else()
+    set(OCCT_TEST_LINK_LIBRARIES ${OCCT_LIBS} ${FREETYPE_LIBRARIES})
+endif()
 set(TEST_LINK_LIBS
     test_common
     libslic3r
@@ -56,7 +67,6 @@ set(TEST_LINK_LIBS
     TBB::tbb
     TBB::tbbmalloc
     OpenSSL::Crypto
-    clipper
     qhull
     mcut
     glu-libtess
@@ -68,8 +78,7 @@ set(TEST_LINK_LIBS
     semver
     libslic3r_cgal
     ${EXPAT_LIBRARIES}
-    ${OCCT_LIBS}
-    ${FREETYPE_LIBRARIES}
+    ${OCCT_TEST_LINK_LIBRARIES}
     test_nanosvg_impl
 )
 
@@ -92,5 +101,6 @@ add_subdirectory(libslic3r)
 add_subdirectory(slic3rutils)
 add_subdirectory(fff_print)
 add_subdirectory(sla_print)
+add_subdirectory(macos)
 add_subdirectory(cpp17 EXCLUDE_FROM_ALL)    # does not have to be built all the time
 # add_subdirectory(example)

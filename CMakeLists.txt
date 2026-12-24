@@ -71,6 +71,27 @@ endif()
 set(SLIC3R_RC_VERSION "${ORCA_VERSION_MAJOR},${ORCA_VERSION_MINOR},${ORCA_VERSION_PATCH},0")
 
 set(SLIC3R_RESOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+
+# Keep development and packaged resources in sync with the profiles submodule.
+set(SNAPMAKER_PROFILES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/submodules/Profiles")
+set(_profiles_sync_command "${CMAKE_COMMAND}"
+    "-DSUB=${SNAPMAKER_PROFILES_DIR}"
+    "-DDST=${SLIC3R_RESOURCES_DIR}/profiles"
+    "-DVERSION_STAMP=${CMAKE_CURRENT_BINARY_DIR}/snapmaker_profiles_version.txt"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SyncSnapmakerProfiles.cmake")
+
+execute_process(COMMAND ${_profiles_sync_command} RESULT_VARIABLE _profiles_sync_result)
+if(NOT _profiles_sync_result STREQUAL "0")
+    message(FATAL_ERROR "Snapmaker profiles preparation failed (${_profiles_sync_result})")
+endif()
+
+add_custom_target(sync_snapmaker_profiles ALL
+    COMMAND ${_profiles_sync_command}
+    COMMENT "Syncing Snapmaker profiles from submodules/Profiles into resources/profiles"
+    VERBATIM)
+unset(_profiles_sync_command)
+unset(_profiles_sync_result)
+
 file(TO_NATIVE_PATH "${SLIC3R_RESOURCES_DIR}" SLIC3R_RESOURCES_DIR_WIN)
 
 if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -100,12 +121,19 @@ else()
         endif()
 endif()
 
-set(SNAP_LOG_HMAC_SECRET "c25hcG1ha2VyLU9yY2E" CACHE STRING
-    "Public SnapLog gateway signing key (not a user credential)")
-add_definitions("-DSNAP_LOG_HMAC_SECRET=\"${SNAP_LOG_HMAC_SECRET}\"")
+unset(SNAP_LOG_PUBLIC_HMAC_SECRET CACHE)
+set(SNAP_LOG_PUBLIC_HMAC_SECRET "$ENV{SNAP_LOG_PUBLIC_HMAC_SECRET}")
+if(SNAP_LOG_PUBLIC_HMAC_SECRET MATCHES "[^A-Za-z0-9+/=_-]")
+    message(FATAL_ERROR "SNAP_LOG_PUBLIC_HMAC_SECRET contains characters that cannot be passed safely as a compile definition")
+endif()
+
+function(snapmaker_orca_apply_snaplog_definitions target)
+    target_compile_definitions(${target} PRIVATE SNAP_LOG_PUBLIC_HMAC_SECRET="${SNAP_LOG_PUBLIC_HMAC_SECRET}")
+endfunction()
 
 option(SLIC3R_STATIC 			"Compile Snapmaker_Orca with static libraries (Boost, TBB, glew)" ${SLIC3R_STATIC_INITIAL})
 option(SLIC3R_GUI    			"Compile Snapmaker_Orca with GUI components (OpenGL, wxWidgets)" 1)
+option(SLIC3R_BUILD_PERF_TEST   "Build the standalone slicer_perf_test CLI" ON)
 option(SLIC3R_FHS               "Assume Snapmaker_Orca is to be installed in a FHS directory structure" 0)
 option(SLIC3R_WX_STABLE         "Build against wxWidgets stable (3.0) as oppsed to dev (3.1) on Linux" 0)
 option(SLIC3R_PROFILE 			"Compile Snapmaker_Orca with an invasive Shiny profiler" 0)
@@ -165,7 +193,9 @@ endif ()
 # Proposal for C++ unit tests and sandboxes
 option(SLIC3R_BUILD_SANDBOXES   "Build development sandboxes" OFF)
 option(BUILD_TESTS       "Build unit tests" OFF)
+option(ORCA_USE_OCCT_LINK_GROUP "Use a Linux OCCT/freetype linker group for Clang sanitizer builds" OFF)
 option(ORCA_TOOLS       "Build Orca tools" OFF)
+option(SLIC3R_WIDGET_INSPECTOR "Build the opt-in wxWidgets widget inspector on Windows" OFF)
 
 if (IS_CROSS_COMPILE)
     message("Detected cross compilation setup. Tests and encoding checks will be forcedly disabled!")
@@ -393,8 +423,14 @@ if (NOT MSVC AND ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU" OR "${CMAKE_CXX_COMP
         add_compile_options(-Wno-deprecated-declarations)
     endif()
 
+    # The diagnostic was removed in newer clang (e.g. Apple clang 21), where passing the
+    # option is an unknown-warning error in targets built with -Werror.
     if((${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang" OR ${CMAKE_CXX_COMPILER_ID} STREQUAL "AppleClang") AND ${CMAKE_CXX_COMPILER_VERSION} VERSION_GREATER 15)
-        add_compile_options(-Wno-error=enum-constexpr-conversion)
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag(-Wno-error=enum-constexpr-conversion HAS_NO_ERROR_ENUM_CONSTEXPR_CONVERSION)
+        if(HAS_NO_ERROR_ENUM_CONSTEXPR_CONVERSION)
+            add_compile_options(-Wno-error=enum-constexpr-conversion)
+        endif()
     endif()
 
     #GCC generates loads of -Wunknown-pragmas when compiling igl. The fix is not easy due to a bug in gcc, see
@@ -581,6 +617,43 @@ if (SLIC3R_SENTRY)
     endif()
 endif()
 find_package(Freetype REQUIRED)
+
+# Configure OCCT in top-level scope so the imported targets are visible to both
+# sibling src/ and tests/ directories.
+set(OpenCASCADE_DIR "${CMAKE_PREFIX_PATH}/lib/cmake/occt")
+find_package(OpenCASCADE REQUIRED)
+
+# OCCT archive names are used by libslic3r and by test executables that must
+# explicitly place OCCT and freetype in a linker group. Define them at top-level
+# scope so the sibling src/ and tests/ directories see the same list.
+set(OCCT_LIBS
+    TKXDESTEP
+    TKSTEP
+    TKSTEP209
+    TKSTEPAttr
+    TKSTEPBase
+    TKXCAF
+    TKXSBase
+    TKVCAF
+    TKCAF
+    TKLCAF
+    TKCDF
+    TKV3d
+    TKService
+    TKMesh
+    TKBO
+    TKPrim
+    TKHLR
+    TKShHealing
+    TKTopAlgo
+    TKGeomAlgo
+    TKBRep
+    TKGeomBase
+    TKG3d
+    TKG2d
+    TKMath
+    TKernel
+)
 
 
 add_library(libcurl INTERFACE)
@@ -923,7 +996,9 @@ if(BUILD_TESTS)
     if(NOT TARGET tests)
         add_custom_target(tests)
     endif()
-    foreach(_t IN ITEMS libnest2d_tests libslic3r_tests slic3rutils_tests fff_print_tests sla_print_tests)
+    foreach(_t IN ITEMS libnest2d_tests libslic3r_tests slic3rutils_tests fff_print_tests sla_print_tests
+                        uninstall_watcher_lifecycle_tests uninstall_watcher_lifecycle_policy_tests
+                        uninstall_watcher_command_tests)
         if(TARGET ${_t})
             add_dependencies(tests ${_t})
         endif()

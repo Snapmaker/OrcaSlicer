@@ -4468,6 +4468,12 @@ msgstr "Hizalama seçenekleri"
 msgid "Spacing"
 msgstr "Boşluk"
 
+msgid "Count"
+msgstr "Adet"
+
+msgid "Gap"
+msgstr "Aralık"
+
 msgid "0 means auto spacing."
 msgstr "0 otomatik aralık anlamına gelir."
 
@@ -6198,10 +6204,7 @@ msgstr ""
 "muhafaza içinde bastırırken nozzle tıkanabilir. Lütfen ön kapağı açın ve/"
 "veya üst camı çıkarın."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Filamentin gerektirdiği nozul sertliği, yazıcının varsayılan nozul "
 "sertliğinden daha yüksektir. Lütfen sertleşmiş nozulu veya filamenti "
@@ -8164,7 +8167,7 @@ msgstr ""
 "Plate SuperTack üzerine baskıyı desteklemediği anlamına gelir."
 
 msgid "Cool Plate"
-msgstr "Soğuk plaka"
+msgstr "Soğuk Tabla"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8174,7 +8177,7 @@ msgstr ""
 "üzerine yazdırmayı desteklemediği anlamına gelir."
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Dokulu Soğuk Tabla"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8184,7 +8187,7 @@ msgstr ""
 "Plate üzerine yazdırmayı desteklemediği anlamına gelir."
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Mühendislik Malzemeleri Tablası"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8206,7 +8209,7 @@ msgstr ""
 "desteklemediği anlamına gelir."
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Dokulu PEI Tablası"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8214,6 +8217,12 @@ msgid ""
 msgstr ""
 "Textured PEI Plate takıldığın da yatak sıcaklığı. 0 Değeri, filamentin "
 "Textured PEI Plate üzerine yazdırmayı desteklemediği anlamına gelir."
+
+msgid "Smooth PEI Plate"
+msgstr "Pürüzsüz PEI Tablası"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafik Efektli Tabla (Karbon Fiber)"
 
 msgid "Volumetric speed limitation"
 msgstr "Hacimsel Hız Sınırlaması"
@@ -8753,12 +8762,13 @@ msgstr ""
 "Not: Renk seçildi, devam etmek için Tamam'ı seçebilirsiniz\n"
 "veya manuel olarak ayarlayabilirsiniz."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Uyarı: Yeni eklenen ve\n"
-"mevcut ekstrüderlerin sayısı 16'yı aşıyor."
+"mevcut ekstrüderlerin sayısı %u'yı aşıyor."
 
 msgid "Ramming customization"
 msgstr "Sıkıştırma özelleştirme"
@@ -10199,7 +10209,7 @@ msgid "Bed types supported by the printer."
 msgstr "Yazıcının desteklediği yatak türleri."
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Pürüzsüz Soğuk Tabla"
 
 msgid "Smooth High Temp Plate"
 msgstr "Smooth High Temp Plate"
@@ -21102,3 +21112,35 @@ msgstr ""
 #~ "Lütfen geçerli değerleri girin:\n"
 #~ "başlangıç > 10 adım >= 0\n"
 #~ "bitiş > başlangıç + adım)"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Şuraya atla: Sadece baskı tablası üzerinde destek"
+
+msgid "Jump to: Support"
+msgstr "Şuraya atla: Destek"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Desteksiz çıkıntılar tespit edildi.\n"
+"\"%1%\" modelinde %2% çıkıntı bölgesi var. \"Sadece baskı tablası üzerinde destek\" etkin olduğundan destekler baskı tablasına kadar uzanamaz. Bu seçeneği kapatmayı dene."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Desteksiz çıkıntılar tespit edildi.\n"
+"\"%1%\" modelinde destek oluşturulamayan %2% çıkıntı bölgesi var. Destek ayarlarını değiştirmeyi veya nesnenin yönünü değiştirmeyi dene."
+
+msgid "Print Preprocessing"
+msgstr "Yazdırma Ön İşleme"
+
+msgid "Upload Preprocessing"
+msgstr "Yükleme Ön İşleme"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Dosya adı aşağıdaki karakterleri içeremez: # * ; \\ / : \" < > |"
+

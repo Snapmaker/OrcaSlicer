@@ -5,10 +5,10 @@
 #
 # Default with no args: -F all -c -dsir -j 3 -I
 #
-# Branch and version:
-#   ./gitlab_pack_linux.sh -v "2.3.3" -b "dev_2.3.3_alves_packaged"
+# Branch and artifact label:
+#   ./gitlab_pack_linux.sh -v "test_package" -b "dev_2.3.3_alves_packaged"
 #   → fetch branch from GitLab + force -F all -c -dsir -j 3 -I
-#   → write version into source (version.inc / metainfo) and artifact names
+#   → product version stays in version.inc; -v is only an artifact-name suffix
 #   → copy artifacts to $SCRIPT_DIR
 #
 # AppImage: host gitlab_build/ compile + appimagetool
@@ -42,7 +42,7 @@ FORMAT="all"                # appimage | flatpak | all
 ARCH="$(uname -m)"
 [[ "$ARCH" == "amd64" ]] && ARCH="x86_64"
 
-VERSION_OVERRIDE=""         # -v: artifact naming and version.inc override
+ARTIFACT_LABEL=""           # -v: artifact-name suffix only; product version stays in version.inc
 GIT_BRANCH=""               # -b: GitLab branch name
 JOBS_EXPLICIT=false
 
@@ -75,9 +75,10 @@ Usage: $0 [OPTIONS]
 Package Snapmaker_Orca as AppImage and/or Flatpak.
 Default with no args: -F all -c -dsir -j 3 -I
 
-Version / branch (aligned with gitlab_build_release_macos.sh):
-  -v, --version VER        Release version, e.g. 2.3.3 (written to source and used
-                           for artifact names; required with -b unless parsed from branch)
+Version / branch (aligned with Mac/Windows Jenkins packaging):
+  -v, --version LABEL      Artifact-name suffix only, any string (test_package is fine).
+                           Product version is always read from version.inc and is
+                           not overwritten. Omitted label keeps the default filename.
   -b, --branch NAME        Fetch GitLab branch, then force full pack:
                            -F all -c -dsir -j 3 -I
                            Source dir:  \$SCRIPT_DIR/gitlab_\$BRANCH/OrcaSlicer
@@ -105,19 +106,19 @@ Flatpak:
       --flatpak-build-dir DIR   flatpak-builder output directory [default: gitlab_flatpak_pack]
       --flatpak-cache-dir DIR   flatpak-builder state cache [default: .gitlab_flatpak-builder-pack]
       --flatpak-cleanup         Clean flatpak output dir before build
-      --flatpak-force-clean     flatpak-builder --force-clean
+      --flatpak-force-clean     flatpak-builder --force-clean; also remove gitlab_vendor so deps are re-cloned
       --flatpak-ccache          flatpak-builder --ccache
   -I, --install-runtime         Install GNOME Platform/SDK (default on)
       --no-install-runtime      Do not auto-install Flatpak runtime
       --flatpak-no-stubs        Do not inject local zstd / FindDBus stubs
 
-Artifact names (-v or version.inc):
-  Snapmaker_Orca_Linux_V<ver>.AppImage
-  Snapmaker_Orca-Linux-flatpak_V<ver>_<arch>.flatpak
+Artifact names (version from version.inc, optional -v suffix):
+  Snapmaker_Orca_Linux_V<ver>[_LABEL].AppImage
+  Snapmaker_Orca-Linux-flatpak_V<ver>[_LABEL]_<arch>.flatpak
 
 Examples:
   $0
-  $0 -v "2.3.3" -b "dev_2.3.3_alves_packaged"
+  $0 -v "test_package" -b "dev_2.3.3_alves_packaged"
   $0 -F appimage --no-dsir
   $0 -F flatpak --flatpak-force-clean
 EOF
@@ -196,39 +197,6 @@ prepare_git_repo() {
     echo ""
 }
 
-extract_version_from_branch() {
-    local branch="$1"
-    if [[ "$branch" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-        echo "${BASH_REMATCH[1]}"
-    fi
-}
-
-apply_version_override() {
-    local ver="$1"
-    local version_inc="$REPO_DIR/version.inc"
-    local metainfo="$REPO_DIR/scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.metainfo.xml"
-
-    if [[ ! -f "$version_inc" ]]; then
-        echo -e "${RED}Missing version.inc: $version_inc${NC}"
-        exit 1
-    fi
-
-    if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo -e "${RED}Invalid version format: $ver (expected x.y.z)${NC}"
-        exit 1
-    fi
-
-    echo -e "${YELLOW}Writing version $ver → version.inc / Flatpak metainfo${NC}"
-    sed -i -E "s/set\\(Snapmaker_VERSION \"[^\"]*\"\\)/set(Snapmaker_VERSION \"$ver\")/" "$version_inc"
-
-    if [[ -f "$metainfo" ]]; then
-        sed -i -E \
-            -e "s/(<release version=\")[^\"]*(\")/\\1${ver}\\2/" \
-            -e "s/(<p>Version )[0-9]+\\.[0-9]+\\.[0-9]+( release)/\\1${ver}\\2/" \
-            "$metainfo"
-    fi
-}
-
 apply_remote_branch_profile() {
     echo -e "${BLUE}Remote branch mode: forcing full pack -F all -c -dsir -j ${JOBS} -I${NC}"
     FORMAT="all"
@@ -255,7 +223,15 @@ copy_artifacts_to_output_dir() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -v|--version) VERSION_OVERRIDE="$2"; shift 2 ;;
+        -v|--version)
+            if [[ -n "${2:-}" && "${2#-}" == "$2" ]]; then
+                ARTIFACT_LABEL="$2"
+                shift 2
+            else
+                echo -e "${YELLOW}No artifact label after -v; package names will not include a suffix${NC}"
+                shift
+            fi
+            ;;
         -b|--branch) GIT_BRANCH="$2"; shift 2 ;;
 
         -F|--format) FORMAT="$2"; shift 2 ;;
@@ -306,15 +282,6 @@ if [[ -n "$GIT_BRANCH" ]]; then
     apply_remote_branch_profile
 fi
 
-if [[ -n "$GIT_BRANCH" && -z "$VERSION_OVERRIDE" ]]; then
-    VERSION_OVERRIDE="$(extract_version_from_branch "$GIT_BRANCH" || true)"
-    if [[ -z "$VERSION_OVERRIDE" ]]; then
-        echo -e "${RED}-b requires -v <x.y.z> (could not parse version from branch name)${NC}"
-        exit 1
-    fi
-    echo -e "${YELLOW}-v not set; parsed version from branch name: ${VERSION_OVERRIDE}${NC}"
-fi
-
 # ---------------- Prepare build directory ----------------
 
 if [[ -n "$GIT_BRANCH" ]]; then
@@ -326,10 +293,6 @@ fi
 
 cd "$REPO_DIR"
 
-if [[ -n "$VERSION_OVERRIDE" ]]; then
-    apply_version_override "$VERSION_OVERRIDE"
-fi
-
 # ---------------- Version and artifact names ----------------
 
 if [[ ! -f "$REPO_DIR/version.inc" ]]; then
@@ -338,30 +301,38 @@ if [[ ! -f "$REPO_DIR/version.inc" ]]; then
 fi
 
 APP_KEY="$(grep 'set(SLIC3R_APP_KEY' "$REPO_DIR/version.inc" | cut -d '"' -f2)"
-if [[ -n "$VERSION_OVERRIDE" ]]; then
-    VER_PURE="$VERSION_OVERRIDE"
-else
-    VER_PURE="$(grep 'set(Snapmaker_VERSION' "$REPO_DIR/version.inc" | cut -d '"' -f2)"
-fi
+VER_PURE="$(grep 'set(Snapmaker_VERSION' "$REPO_DIR/version.inc" | cut -d '"' -f2)"
 if [[ -z "$APP_KEY" || -z "$VER_PURE" ]]; then
     echo -e "${RED}Cannot parse SLIC3R_APP_KEY / Snapmaker_VERSION${NC}"
     exit 1
 fi
 
+if [[ "$ARTIFACT_LABEL" == *"/"* || "$ARTIFACT_LABEL" == *"\\"* ]]; then
+    echo -e "${RED}Artifact label must not contain a path separator: $ARTIFACT_LABEL${NC}"
+    exit 1
+fi
+
 OUTPUT_DIR="${OUTPUT_DIR:-$REPO_DIR}"
 
+NAME_SUFFIX=""
+if [[ -n "$ARTIFACT_LABEL" ]]; then
+    NAME_SUFFIX="_${ARTIFACT_LABEL}"
+fi
 VER="V${VER_PURE}"
 APP_CMD="snapmaker-orca"
 
-APPIMAGE_NAME="Snapmaker_Orca_Linux_${VER}.AppImage"
-FLATPAK_BUNDLE_NAME="Snapmaker_Orca-Linux-flatpak_${VER}_${ARCH}.flatpak"
+APPIMAGE_NAME="Snapmaker_Orca_Linux_${VER}${NAME_SUFFIX}.AppImage"
+FLATPAK_BUNDLE_NAME="Snapmaker_Orca-Linux-flatpak_${VER}${NAME_SUFFIX}_${ARCH}.flatpak"
 
 echo -e "${BLUE}Snapmaker_Orca — Linux packaging${NC}"
 echo -e "Repo:           ${GREEN}${REPO_DIR}${NC}"
 [[ -n "$GIT_BRANCH" ]] && echo -e "Branch:         ${GREEN}${GIT_BRANCH}${NC}"
 echo -e "Output:         ${GREEN}${OUTPUT_DIR}${NC}"
 echo -e "Format:         ${GREEN}${FORMAT}${NC}"
-echo -e "Version:        ${GREEN}${VER_PURE}${NC}"
+echo -e "Version:        ${GREEN}${VER_PURE}${NC} (version.inc)"
+if [[ -n "$ARTIFACT_LABEL" ]]; then
+    echo -e "Artifact label: ${GREEN}${ARTIFACT_LABEL}${NC}"
+fi
 echo -e "Arch:           ${GREEN}${ARCH}${NC}"
 echo -e "Jobs:           ${GREEN}${JOBS}${NC}"
 echo -e "Host compile:   ${GREEN}$([ "$FULL_DSR" = true ] && echo "dsir$( [ "$CLEAN_BUILD" = true ] && echo '+clean' )" || echo "skip")${NC}"
@@ -431,6 +402,12 @@ pack_appimage() {
     fi
     echo -e "Using binary: ${GREEN}${BIN_PATH}${NC}"
 
+    local u1c_library="${BIN_PATH%/*}/lib3mf_engine.so"
+    if [[ ! -f "$u1c_library" ]]; then
+        echo "Missing U1C conversion library: $u1c_library" >&2
+        return 1
+    fi
+
     local APPIMAGETOOL_CACHE="${HOST_BUILD_DIR}/appimagetool.AppImage"
     local APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
     local APPIMAGE_RUNTIME_CACHE="${HOST_BUILD_DIR}/appimage-runtime-${ARCH}"
@@ -471,6 +448,7 @@ pack_appimage() {
     echo -e "${YELLOW}Copying resources/ ...${NC}"
     cp -Rf resources "$PACKAGE_DIR/resources"
     cp -f "$BIN_PATH" "$PACKAGE_DIR/bin/${APP_CMD}"
+    cp -fL "$u1c_library" "$PACKAGE_DIR/bin/lib3mf_engine.so"
     chmod +x "$PACKAGE_DIR/bin/${APP_CMD}"
 
     cat > "$PACKAGE_DIR/${APP_CMD}" <<EOF
@@ -560,8 +538,166 @@ EOF
 # Flatpak
 # ===============================================================
 
+# AppImage stages this inside gitlab_build_linux.sh. Flatpak compiles from the
+# source tree inside flatpak-builder and does not run that script, so stage the
+# same CLI here or /app/share/Snapmaker_Orca will not contain it.
+#
+# -F flatpak never configures CMake on the host. build_all.yml checks out
+# submodules before flatpak-builder; do the same so the sandbox can run
+# SyncSnapmakerProfiles.cmake against objects already stored in .git.
+init_snapmaker_profiles() {
+    if [[ ! -f "$REPO_DIR/.gitmodules" ]] || ! grep -q 'submodules/Profiles' "$REPO_DIR/.gitmodules"; then
+        echo -e "${YELLOW}No Snapmaker profiles submodule in this checkout; skipping${NC}"
+        return 0
+    fi
+    if [[ ! -d "$REPO_DIR/.git" && ! -f "$REPO_DIR/.git" ]]; then
+        echo -e "${RED}Profiles submodule requires a git checkout: $REPO_DIR${NC}"
+        exit 1
+    fi
+    echo -e "${YELLOW}Fetching Snapmaker profiles submodule...${NC}"
+    git -C "$REPO_DIR" submodule sync -- submodules/Profiles
+    git -C "$REPO_DIR" submodule update --init --checkout --recursive -- submodules/Profiles
+    if [[ ! -f "$REPO_DIR/submodules/Profiles/Snapmaker.json" ]]; then
+        echo -e "${RED}Profiles submodule is missing Snapmaker.json${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}Snapmaker profiles submodule ready${NC}"
+}
+
+stage_snapmaker_control() {
+    local platform cli
+    case "$ARCH" in
+        x86_64)
+            platform="linux-x64"
+            cli="snapmaker_control_linux_x64"
+            ;;
+        aarch64)
+            platform="linux-arm64"
+            cli="snapmaker_control_linux_arm64"
+            ;;
+        *)
+            echo -e "${RED}Unsupported architecture for snapmaker_control: $ARCH${NC}"
+            exit 1
+            ;;
+    esac
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo -e "${RED}python3 is required to stage snapmaker_control${NC}"
+        exit 1
+    fi
+    echo -e "${YELLOW}Staging snapmaker_control for ${platform}...${NC}"
+    python3 "${REPO_DIR}/scripts/packaging/stage_connect_bundle.py" \
+        --lock "${REPO_DIR}/.github/connect-bundle.lock.json" \
+        --platform "${platform}" \
+        --resources-dir "${REPO_DIR}/resources"
+    if [[ ! -f "${REPO_DIR}/resources/${cli}" ]]; then
+        echo -e "${RED}snapmaker_control was not staged: resources/${cli}${NC}"
+        exit 1
+    fi
+    chmod 755 "${REPO_DIR}/resources/${cli}"
+    echo -e "${GREEN}Staged resources/${cli}${NC}"
+}
+
+# gitlab_vendor.ref is key=value. No file, or an empty commitid,
+# uses the tip of vendor main. branch=main with a commitid checks
+# out that commit on main. Unknown keys are ignored.
+load_gitlab_vendor_pin() {
+    local root="$1"
+    local ref_file="${root}/gitlab_vendor.ref"
+    local line key value commit_len
+    VENDOR_PIN_BRANCH="main"
+    VENDOR_PIN_COMMIT=""
+    if [ ! -f "${ref_file}" ]; then
+        return 0
+    fi
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%%#*}"
+        line="$(printf '%s' "${line}" | tr -d '[:space:]')"
+        [ -z "${line}" ] && continue
+        case "${line}" in
+            *=*) ;;
+            *)
+                echo "Invalid gitlab_vendor.ref line '${line}'. Expected key=value." >&2
+                exit 1
+                ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "${key}" in
+            branch) VENDOR_PIN_BRANCH="${value}" ;;
+            commitid) VENDOR_PIN_COMMIT="${value}" ;;
+        esac
+    done < "${ref_file}"
+    case "${VENDOR_PIN_BRANCH}" in
+        ""|-*|.*|*..*|/*|*/|*//*|*[!A-Za-z0-9._/-]*)
+            echo "Invalid vendor branch '${VENDOR_PIN_BRANCH}' in gitlab_vendor.ref." >&2
+            exit 1
+            ;;
+    esac
+    if [ -n "${VENDOR_PIN_COMMIT}" ]; then
+        case "${VENDOR_PIN_COMMIT}" in
+            *[!0-9a-fA-F]*)
+                echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+                exit 1
+                ;;
+        esac
+        commit_len="$(printf '%s' "${VENDOR_PIN_COMMIT}" | wc -c | tr -d '[:space:]')"
+        if [ "${commit_len}" -lt 7 ] || [ "${commit_len}" -gt 40 ]; then
+            echo "Invalid vendor commitid '${VENDOR_PIN_COMMIT}' in gitlab_vendor.ref." >&2
+            exit 1
+        fi
+    fi
+}
+
+pin_gitlab_vendor_checkout() {
+    local dir="$1"
+    local branch="$2"
+    local commit="$3"
+    local branch_tip
+
+    pushd "${dir}" > /dev/null
+
+    # A plain fetch never changes an existing clone's depth.
+    git fetch origin "${branch}"
+    branch_tip="$(git rev-parse FETCH_HEAD)"
+
+    if [ -z "${commit}" ]; then
+        git checkout -f --detach "${branch_tip}"
+        echo -e "${GREEN}vendor: ${branch} @ ${branch_tip}${NC}"
+        popd > /dev/null
+        return 0
+    fi
+
+    # A shallow clone can only verify ancestry inside its fetched window.
+    if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+       ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+        if [ ! -f .git/shallow ]; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+        echo -e "${YELLOW}vendor: deepening the shallow clone to verify ${commit}${NC}"
+        git fetch --unshallow origin "${branch}"
+        branch_tip="$(git rev-parse FETCH_HEAD)"
+        if ! git cat-file -e "${commit}^{commit}" 2>/dev/null ||
+           ! git merge-base --is-ancestor "${commit}" "${branch_tip}"; then
+            echo "Vendor commitid ${commit} is not on branch ${branch}." >&2
+            exit 1
+        fi
+    fi
+
+    commit="$(git rev-parse "${commit}^{commit}")"
+    # Detach instead of reset: a pinned build must not move a local branch ref.
+    git checkout -f --detach "${commit}"
+    echo -e "${GREEN}vendor commitid on ${branch}: ${commit}${NC}"
+    popd > /dev/null
+}
+
 pack_flatpak() {
     echo -e "${BLUE}===== Flatpak =====${NC}"
+    init_snapmaker_profiles
+    # Populate the kernel checkout and Git objects before entering the offline build sandbox.
+    echo -e "${YELLOW}Preparing U1C kernel for Flatpak...${NC}"
+    cmake -P "$REPO_DIR/cmake/Sync3mfEngine.cmake" || return 1
+    stage_snapmaker_control
 
     local MANIFEST_REL="scripts/flatpak/io.github.Snapmaker.Snapmaker_Orca.gitlab.yml"
     local MANIFEST="$REPO_DIR/$MANIFEST_REL"
@@ -575,16 +711,35 @@ pack_flatpak() {
         exit 1
     fi
 
-    # Clone gitlab vendor for DL_CACHE deps (used by gitlab manifest)
+    # Clone gitlab vendor for DL_CACHE archives (used by gitlab manifest).
+    # Recipes and bundled sources come directly from main repo deps/ and deps_src/.
+    # --flatpak-force-clean only removed the flatpak build/cache dirs, so an
+    # existing gitlab_vendor was reused and never picked up new deps (e.g. GMP).
     if grep -q "gitlab_vendor" "$MANIFEST" 2>/dev/null; then
-        if [[ ! -d "$REPO_DIR/gitlab_vendor" ]]; then
-            echo -e "${YELLOW}Cloning gitlab vendor for Flatpak deps...${NC}"
-            git clone --depth 1 "http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git" "$REPO_DIR/gitlab_vendor" || {
+        local vendor_url
+        load_gitlab_vendor_pin "$REPO_DIR"
+        vendor_url="http://${GITLAB_BASE_URL}/${GITLAB_GROUP}/snapmaker_orca_vendor.git"
+        echo -e "${YELLOW}gitlab vendor branch: ${VENDOR_PIN_BRANCH}${NC}"
+        echo -e "${YELLOW}gitlab vendor commitid: ${VENDOR_PIN_COMMIT:-main tip}${NC}"
+        if [[ "$FLATPAK_FORCE_CLEAN" == true && -d "$REPO_DIR/gitlab_vendor" ]]; then
+            echo -e "${YELLOW}Removing gitlab_vendor (--flatpak-force-clean)...${NC}"
+            rm -rf "$REPO_DIR/gitlab_vendor"
+        fi
+        if [[ ! -d "$REPO_DIR/gitlab_vendor/.git" ]]; then
+            rm -rf "$REPO_DIR/gitlab_vendor"
+            echo -e "${YELLOW}Cloning gitlab vendor (${VENDOR_PIN_BRANCH}) for Flatpak deps...${NC}"
+            git clone --depth 1 -b "${VENDOR_PIN_BRANCH}" "${vendor_url}" "$REPO_DIR/gitlab_vendor" || {
                 echo -e "${RED}Failed to clone gitlab vendor${NC}"
                 exit 1
             }
-        else
-            echo -e "${GREEN}gitlab vendor already exists${NC}"
+        fi
+        pin_gitlab_vendor_checkout "$REPO_DIR/gitlab_vendor" "${VENDOR_PIN_BRANCH}" "${VENDOR_PIN_COMMIT}"
+        if [[ ! -f "$REPO_DIR/deps/CMakeLists.txt" \
+            || ! -f "$REPO_DIR/deps_src/CMakeLists.txt" \
+            || ! -d "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE" \
+            || ! -f "$REPO_DIR/gitlab_vendor/gitlab_deps/DL_CACHE/Assimp/v5.4.3.tar.gz" ]]; then
+            echo -e "${RED}Missing deps/, deps_src/, or gitlab_vendor/gitlab_deps/DL_CACHE (including Assimp archive)${NC}"
+            exit 1
         fi
     fi
 
@@ -656,6 +811,7 @@ pack_flatpak() {
         rm -f "${FLATPAK_LOCAL_MANIFEST}"
         rm -rf "${FLATPAK_LOCAL_STUBS_DIR}"
     }
+    trap cleanup_flatpak_artifacts EXIT
 
     local MANIFEST_TO_USE="$MANIFEST_REL"
 
@@ -782,6 +938,10 @@ EOF
     [[ "$FLATPAK_ENABLE_CCACHE" == true ]] && BUILDER_ARGS+=(--ccache)
 
     echo -e "${BLUE}Running flatpak-builder (sandbox compile; often 30+ minutes)...${NC}"
+    # The manifest forwards this host variable through build-options.secret-env.
+    if [[ -z "${SNAP_LOG_PUBLIC_HMAC_SECRET:-}" ]]; then
+        echo -e "${YELLOW}SNAP_LOG_PUBLIC_HMAC_SECRET is empty; SnapLog upload will be disabled${NC}"
+    fi
     flatpak-builder "${BUILDER_ARGS[@]}" "$FLATPAK_BUILD_DIR/build-dir" "$MANIFEST_TO_USE"
 
     if [[ ! -d "$FLATPAK_BUILD_DIR/repo" ]]; then

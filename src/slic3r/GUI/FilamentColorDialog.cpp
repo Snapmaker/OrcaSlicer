@@ -8,6 +8,7 @@
 #include "Widgets/StaticBox.hpp"
 #include "wxExtensions.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FullSpectrumKSPairResidual.hpp"
 
 #include <ColorSpaceConvert.hpp>
 #include <boost/log/trivial.hpp>
@@ -101,6 +102,25 @@ std::string GetLocalizedColorName(const FilamentColorItem& colorItem, const std:
     if (colors.size() > 1)
         return _L("Multiple Color").ToStdString(wxConvUTF8);
     return colors.empty() ? std::string() : colors.front();
+}
+
+/**
+ * @brief Gets a bundle's name in the given language, with English fallback.
+ */
+wxString GetLocalizedBundleName(const FilamentColorBundle& bundle, const std::string& languageCode)
+{
+    std::unordered_map<std::string, std::string>::const_iterator name = bundle.names.find(languageCode);
+    if (name == bundle.names.end() || name->second.empty())
+        name = bundle.names.find("en");
+    return name != bundle.names.end() ? FromStdString(name->second) : wxString();
+}
+
+/**
+ * @brief Names a color with its bundle, because bundles repeat color names.
+ */
+wxString WithBundleName(const wxString& bundleName, const wxString& colorName)
+{
+    return bundleName.empty() ? colorName : bundleName + " - " + colorName;
 }
 
 /**
@@ -516,6 +536,21 @@ FilamentColorDialog::FilamentColorDialog(wxWindow* parent, const FilamentColorIn
     , _filament(filament)
     , _languageCode(GetLanguageCode())
 {
+    // The catalog lists the bundles. A bundle color whose calibration record this build
+    // lacks is left to the grid of official colors.
+    for (const FilamentColorBundle& bundle : _filament.bundles) {
+        CalibratedBundle calibratedBundle;
+        calibratedBundle.name = GetLocalizedBundleName(bundle, _languageCode);
+        for (const std::string& sku : bundle.skus) {
+            const auto color = std::find_if(_filament.colors.begin(), _filament.colors.end(),
+                                            [&sku](const FilamentColorItem& item) { return item.sku == sku; });
+            if (color != _filament.colors.end() && full_spectrum_ks_profile_has_material(color->fullSpectrumMaterialId))
+                calibratedBundle.colors.emplace_back(&*color);
+        }
+        if (!calibratedBundle.colors.empty())
+            _calibratedBundles.emplace_back(std::move(calibratedBundle));
+    }
+
     const FilamentColor normalizedCurrent =
         FilamentColor::FromColors(currentColor.colors, currentColor.mode, "#26A69A");
     std::vector<FilamentColorItem>::const_iterator currentColorIt =
@@ -575,56 +610,109 @@ void FilamentColorDialog::BuildUi()
     cardSizer->AddSpacer(FromDIP(28));
     cardSizer->Add(currentRow, 0, wxEXPAND | wxLEFT | wxRIGHT, contentMargin);
 
-    wxStaticText* officialLabel = new wxStaticText(card, wxID_ANY, _L("Official Filaments"));
-    officialLabel->SetFont(DialogFont(wxFONTWEIGHT_MEDIUM));
-    officialLabel->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
-    officialLabel->SetMinSize(wxSize(-1, FromDIP(20)));
-    BindDragWindow(officialLabel);
-    cardSizer->AddSpacer(FromDIP(20));
-    cardSizer->Add(officialLabel, 0, wxLEFT | wxRIGHT, contentMargin);
-
-    wxPanel* swatchPanel = new wxPanel(card, wxID_ANY);
-    swatchPanel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
-    const int swatchColumns = 10;
     const int swatchColorSize = FromDIP(24);
     const int swatchFrameInset = FromDIP(3);
     const wxSize swatchSize(swatchColorSize + swatchFrameInset * 2, swatchColorSize + swatchFrameInset * 2);
     const int swatchHGap = FromDIP(5);
     const int swatchVGap = 0;
-    wxGridSizer* swatchSizer = new wxGridSizer(0, swatchColumns, swatchVGap, swatchHGap);
-    const std::vector<ColorSortItem> sortedItems = BuildSortedColorItems(_filament.colors);
-    for (const ColorSortItem& item : sortedItems)
-    {
-        if (item.colorItem == nullptr)
-            continue;
 
-        const FilamentColorItem* colorItem = item.colorItem;
-        FilamentColorSwatch* swatch = new FilamentColorSwatch(swatchPanel, *colorItem, _languageCode, swatchSize);
-        swatch->Bind(wxEVT_LEFT_UP, [this, colorItem](wxMouseEvent&)
+    // A color shown in a bundle row is left out of the grid of official colors, and
+    // the grid is dropped when the bundle rows hold every color.
+    std::vector<ColorSortItem> gridItems = BuildSortedColorItems(_filament.colors);
+    gridItems.erase(std::remove_if(gridItems.begin(), gridItems.end(),
+                                   [this](const ColorSortItem& item)
+                                   {
+                                       return item.colorItem == nullptr ||
+                                              std::any_of(_calibratedBundles.begin(), _calibratedBundles.end(),
+                                                          [&item](const CalibratedBundle& bundle)
+                                                          {
+                                                              return std::find(bundle.colors.begin(), bundle.colors.end(),
+                                                                               item.colorItem) != bundle.colors.end();
+                                                          });
+                                   }),
+                    gridItems.end());
+
+    if (!gridItems.empty() || _calibratedBundles.empty())
+    {
+        wxStaticText* officialLabel = new wxStaticText(card, wxID_ANY, _L("Official Filaments"));
+        officialLabel->SetFont(DialogFont(wxFONTWEIGHT_MEDIUM));
+        officialLabel->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
+        officialLabel->SetMinSize(wxSize(-1, FromDIP(20)));
+        BindDragWindow(officialLabel);
+        cardSizer->AddSpacer(FromDIP(20));
+        cardSizer->Add(officialLabel, 0, wxLEFT | wxRIGHT, contentMargin);
+
+        wxPanel* swatchPanel = new wxPanel(card, wxID_ANY);
+        swatchPanel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+        const int swatchColumns = 10;
+        wxGridSizer* swatchSizer = new wxGridSizer(0, swatchColumns, swatchVGap, swatchHGap);
+        for (const ColorSortItem& item : gridItems)
         {
-            if (colorItem != nullptr)
+            const FilamentColorItem* colorItem = item.colorItem;
+            FilamentColorSwatch* swatch = new FilamentColorSwatch(swatchPanel, *colorItem, _languageCode, swatchSize);
+            swatch->Bind(wxEVT_LEFT_UP, [this, colorItem](wxMouseEvent&)
+            {
                 SelectFilamentColor(*colorItem);
-        });
-        swatchSizer->Add(swatch, 0);
-        _swatchBySku.emplace_back(swatch, colorItem->sku);
+            });
+            swatchSizer->Add(swatch, 0);
+            _swatchBySku.emplace_back(swatch, colorItem->sku);
+        }
+        const size_t swatchCount = gridItems.size();
+        const size_t swatchColumnCount = static_cast<size_t>(swatchColumns);
+        int swatchRows = 0;
+        if (swatchCount > 0)
+            swatchRows = static_cast<int>((swatchCount + swatchColumnCount - 1) / swatchColumnCount);
+        const int swatchVisibleRows = std::max(2, swatchRows);
+        const int swatchPanelHeight = swatchVisibleRows * swatchSize.GetHeight() + (swatchVisibleRows - 1) * swatchVGap;
+        swatchPanel->SetMinSize(wxSize(contentWidth, swatchPanelHeight));
+        swatchPanel->SetSizer(swatchSizer);
+        cardSizer->AddSpacer(FromDIP(20));
+        cardSizer->Add(swatchPanel, 0, wxLEFT | wxRIGHT, contentMargin);
     }
-    const size_t swatchCount = _swatchBySku.size();
-    const size_t swatchColumnCount = static_cast<size_t>(swatchColumns);
-    int swatchRows = 0;
-    if (swatchCount > 0)
-        swatchRows = static_cast<int>((swatchCount + swatchColumnCount - 1) / swatchColumnCount);
-    const int swatchVisibleRows = std::max(2, swatchRows);
-    const int swatchPanelHeight = swatchVisibleRows * swatchSize.GetHeight() + (swatchVisibleRows - 1) * swatchVGap;
-    swatchPanel->SetMinSize(wxSize(contentWidth, swatchPanelHeight));
-    swatchPanel->SetSizer(swatchSizer);
-    cardSizer->AddSpacer(FromDIP(20));
-    cardSizer->Add(swatchPanel, 0, wxLEFT | wxRIGHT, contentMargin);
+
+    if (!_calibratedBundles.empty()) {
+        auto* calibratedLabel = new wxStaticText(card, wxID_ANY, _L("Calibrated Colors"));
+        calibratedLabel->SetFont(DialogFont(wxFONTWEIGHT_MEDIUM));
+        calibratedLabel->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
+        BindDragWindow(calibratedLabel);
+        cardSizer->AddSpacer(gridItems.empty() ? FromDIP(20) : FromDIP(12));
+        cardSizer->Add(calibratedLabel, 0, wxLEFT | wxRIGHT, contentMargin);
+
+        auto* calibratedPanel = new wxPanel(card, wxID_ANY);
+        calibratedPanel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+        calibratedPanel->SetMinSize(wxSize(contentWidth, -1));
+        // Two bundles side by side, four colors to a row: what fits the dialog width.
+        auto* calibratedSizer = new wxGridSizer(0, 2, FromDIP(12), FromDIP(16));
+        for (const CalibratedBundle& bundle : _calibratedBundles) {
+            auto* bundlePanel = new wxPanel(calibratedPanel, wxID_ANY);
+            bundlePanel->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#FFFFFF")));
+            auto* bundleSizer = new wxBoxSizer(wxVERTICAL);
+            auto* bundleLabel = new wxStaticText(bundlePanel, wxID_ANY, bundle.name);
+            bundleLabel->SetFont(DialogFont(wxFONTWEIGHT_MEDIUM));
+            bundleLabel->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#242424")));
+            BindDragWindow(bundleLabel);
+            bundleSizer->Add(bundleLabel, 0, wxBOTTOM, FromDIP(8));
+
+            auto* bundleSwatches = new wxGridSizer(0, 4, swatchVGap, swatchHGap);
+            for (const FilamentColorItem* colorItem : bundle.colors) {
+                auto*          swatch = new FilamentColorSwatch(bundlePanel, *colorItem, _languageCode, swatchSize);
+                const wxString name   = FromStdString(GetLocalizedColorName(*colorItem, _languageCode, colorItem->colorData.colors));
+                swatch->SetToolTip(WithBundleName(bundle.name, name) + " (" + FromStdString(colorItem->colorData.PrimaryColor()) + ")");
+                swatch->Bind(wxEVT_LEFT_UP, [this, colorItem](wxMouseEvent&) { SelectFilamentColor(*colorItem); });
+                bundleSwatches->Add(swatch, 0);
+                _swatchBySku.emplace_back(swatch, colorItem->sku);
+            }
+            bundleSizer->Add(bundleSwatches, 0);
+            bundlePanel->SetSizer(bundleSizer);
+            calibratedSizer->Add(bundlePanel, 0, wxEXPAND);
+        }
+        calibratedPanel->SetSizer(calibratedSizer);
+        cardSizer->AddSpacer(FromDIP(8));
+        cardSizer->Add(calibratedPanel, 0, wxLEFT | wxRIGHT, contentMargin);
+    }
 
     MoreColorPanel* moreButton = new MoreColorPanel(card, wxSize(contentWidth, FromDIP(40)));
-    moreButton->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&)
-    {
-        OpenMoreColorDialog();
-    });
+    moreButton->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { OpenMoreColorDialog(); });
     cardSizer->AddSpacer(FromDIP(20));
     cardSizer->Add(moreButton, 0, wxLEFT | wxRIGHT, contentMargin);
 
@@ -721,10 +809,17 @@ void FilamentColorDialog::UpdatePreview()
 
     _previewBitmap->SetBitmap(MakePreviewBitmap(_selection, FromDIP(60)));
 
-    const wxString name = FromStdString(GetSelectionDisplayName(_filament, _selection, _selectedSku, _languageCode));
+    wxString name   = FromStdString(GetSelectionDisplayName(_filament, _selection, _selectedSku, _languageCode));
+    wxString detail = _selectedSku.empty() ? wxString(wxEmptyString) : FromStdString("sku " + _selectedSku);
+    for (const CalibratedBundle& bundle : _calibratedBundles) {
+        const bool selected = std::any_of(bundle.colors.begin(), bundle.colors.end(),
+                                          [this](const FilamentColorItem* colorItem) { return colorItem->sku == _selectedSku; });
+        if (selected)
+            name = WithBundleName(bundle.name, name);
+    }
     _nameLabel->SetLabel(name);
-    _skuLabel->SetLabel(_selectedSku.empty() ? wxString(wxEmptyString) : FromStdString("sku " + _selectedSku));
-    _skuLabel->Show(!_selectedSku.empty());
+    _skuLabel->SetLabel(detail);
+    _skuLabel->Show(!detail.empty());
     Layout();
 }
 

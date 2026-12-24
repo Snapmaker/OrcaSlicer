@@ -3,6 +3,7 @@
 
 #include "../libslic3r.h"
 #include "../GCodeReader.hpp"
+#include "GCodeString.hpp"
 
 namespace Slic3r {
 
@@ -30,7 +31,7 @@ public:
     	m_enabled 		   = en;
     }
 
-    std::string process_layer(const std::string &gcode, bool last_layer);
+    GCodeString process_layer(GCodeString &&gcode, bool last_layer);
     void set_max_xy_smoothing(float max) {
         m_max_xy_smoothing = max;
     }

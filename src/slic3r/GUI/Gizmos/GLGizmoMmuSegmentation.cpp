@@ -73,6 +73,8 @@ void GLGizmoMmuSegmentation::on_opening()
 
 void GLGizmoMmuSegmentation::on_shutdown()
 {
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
     m_parent.use_slope(false);
     m_parent.toggle_model_objects_visibility(true);
 }
@@ -293,6 +295,17 @@ void GLGizmoMmuSegmentation::data_changed(bool is_serializing)
 }
 
 // BBS
+void GLGizmoMmuSegmentation::refresh_from_model()
+{
+    // Same reload pairing data_changed() uses on extruder-count changes, but
+    // unconditional: palette/painting rewrites that keep the total count must also
+    // re-deserialize the selector states, or the stale editing copy would keep
+    // rendering the old mapping and its next update_model_object() would write
+    // that stale copy back over the model.
+    init_extruders_data();
+    init_model_triangle_selectors();
+}
+
 bool GLGizmoMmuSegmentation::on_number_key_down(int number)
 {
     int extruder_idx = number - 1;
@@ -302,31 +315,34 @@ bool GLGizmoMmuSegmentation::on_number_key_down(int number)
     return true;
 }
 
-bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode) {
+bool GLGizmoMmuSegmentation::on_key_down_select_tool_type(int keyCode)
+{
+    wchar_t selectedTool = 0;
     switch (keyCode)
     {
     case 'F':
-        m_current_tool = ImGui::FillButtonIcon;
+        selectedTool = ImGui::FillButtonIcon;
         break;
     case 'T':
-        m_current_tool = ImGui::TriangleButtonIcon;
+        selectedTool = ImGui::TriangleButtonIcon;
         break;
     case 'S':
-        m_current_tool = ImGui::SphereButtonIcon;
+        selectedTool = ImGui::SphereButtonIcon;
         break;
     case 'C':
-        m_current_tool = ImGui::CircleButtonIcon;
+        selectedTool = ImGui::CircleButtonIcon;
         break;
     case 'H':
-        m_current_tool = ImGui::HeightRangeIcon;
+        selectedTool = ImGui::HeightRangeIcon;
         break;
     case 'G':
-        m_current_tool = ImGui::GapFillIcon;
+        selectedTool = ImGui::GapFillIcon;
         break;
     default:
         return false;
-        break;
     }
+
+    select_paint_tool(selectedTool);
     return true;
 }
 
@@ -434,7 +450,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     y = std::min(y, bottom_limit - approx_height);
     GizmoImguiSetNextWIndowPos(x, y, ImGuiCond_Always);
 
-    wchar_t old_tool = m_current_tool;
 
     // BBS
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
@@ -517,7 +532,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             size_t num_phys = static_cast<size_t>(std::max(wxGetApp().filaments_cnt(), 0));
             mf_data = pb->mixed_filaments.mixed_filament_from_id(actual_filament_id, num_phys);
         }
-        const bool is_gradient = mf_data && is_simple_gradient(*mf_data);
+        const bool is_gradient = mf_data && is_layer_gradient(*mf_data);
 
         float button_offset = start_pos_x;
         if (extruder_idx % max_filament_items_per_line != 0) {
@@ -577,7 +592,7 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             if (fill_h > 0.0f) {
                 for (int y_i = 0; y_i < int(std::round(fill_h)); ++y_i) {
                     double pos = 1.0 - double(y_i) / double(fill_h);
-                    ImU32 c = interpolate_ImU32(bottom_col, top_col, pos);
+                    ImU32  c   = physical_color_to_ImU32(mixed_gradient_display_color(*mf_data, m_mixed_display_context, pos));
                     draw_list->AddRectFilled(
                         ImVec2(fill_min.x, fill_min.y + float(y_i)),
                         ImVec2(fill_max.x, fill_min.y + float(y_i + 1)), c);
@@ -699,13 +714,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(1);
 
-        if (btn_clicked && m_current_tool != tool_ids[i]) {
-            m_current_tool = tool_ids[i];
-            for (auto &triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
-            }
-        }
+        if (btn_clicked)
+            select_paint_tool(tool_ids[i]);
 
         if (ImGui::IsItemHovered()) {
             m_imgui->tooltip(tool_tips[i], max_tooltip_width);
@@ -713,9 +723,6 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
     }
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
-
-    if (m_current_tool != old_tool)
-        this->tool_changed(old_tool, m_current_tool);
 
     if (m_current_tool == ImGui::CircleButtonIcon || m_current_tool == ImGui::SphereButtonIcon) {
         if (m_current_tool == ImGui::CircleButtonIcon)
@@ -784,7 +791,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
 
     } else if (m_current_tool == ImGui::FillButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::POINTER;
-        m_imgui->bbl_checkbox(m_desc["edge_detection"], m_detect_geometry_edge);
+        if (m_imgui->bbl_checkbox(m_desc["edge_detection"], m_detect_geometry_edge))
+            FinishPaintingInteraction();
         m_tool_type = ToolType::BUCKET_FILL;
 
         if (m_detect_geometry_edge) {
@@ -795,13 +803,11 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
             ImGui::SameLine(sliders_left_width);
             ImGui::PushItemWidth(sliders_width);
             if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax, format_str.data(), 1.0f, true))
-                for (auto &triangle_selector : m_triangle_selectors) {
-                    triangle_selector->seed_fill_unselect_all_triangles();
-                    triangle_selector->request_update_render_data();
-                }
+                FinishPaintingInteraction();
             ImGui::SameLine(drag_left_width + sliders_left_width);
             ImGui::PushItemWidth(1.5 * slider_icon_width);
-            ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+            if (ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f"))
+                FinishPaintingInteraction();
         } else {
             // set to negative value to disable edge detection
             m_smart_fill_angle = -1.f;
@@ -878,6 +884,45 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::PushItemWidth(1.5 * slider_icon_width);
         ImGui::BBLDragFloat("##gap_area_input", &TriangleSelectorPatch::gap_area, 0.05f, 0.0f, 0.0f, "%.2f");
     }
+
+    ImGui::Separator();
+    ImGui::AlignTextToFramePadding();
+    m_imgui->text(_L("Paint precision"));
+    ImGui::SameLine(sliders_left_width);
+    ImGui::PushItemWidth(sliders_width);
+    m_imgui->bbl_slider_float_style("##paint_precision", &m_precision_factor, PrecisionFactorMin, PrecisionFactorMax, "%.0fx", 1.f, true);
+    ImGui::SameLine(drag_left_width + sliders_left_width);
+    ImGui::PushItemWidth(1.5f * slider_icon_width);
+    ImGui::BBLDragFloat("##paint_precision_input", &m_precision_factor, 0.5f, PrecisionFactorMin, PrecisionFactorMax, "%.0fx");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s",
+                          _u8L("Subdivides the mesh more finely at painted boundaries. Higher values use more CPU and memory.").c_str());
+
+    if (m_imgui->bbl_checkbox(_L("Rectangle mask"), m_rectangle_mask_active)) {
+        FinishPaintingInteraction();
+        m_polygon_mask_active = false;
+        cancel_mask_gesture();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "%s",
+            _u8L("Drag a screen-space rectangle to paint front-facing facets inside it. Shift-drag erases; right-click cancels.").c_str());
+
+    if (m_imgui->bbl_checkbox(_L("Polygon mask"), m_polygon_mask_active)) {
+        FinishPaintingInteraction();
+        m_rectangle_mask_active = false;
+        cancel_mask_gesture();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "%s",
+            _u8L("Click to place vertices, drag an existing vertex to edit it, then click the first vertex to paint. Right-click cancels.")
+                .c_str());
+
+    if (m_rectangle_mask_active)
+        m_tool_type = ToolType::RECTANGLE;
+    else if (m_polygon_mask_active)
+        m_tool_type = ToolType::POLYGON;
 
     ImGui::Separator();
     if(m_imgui->bbl_checkbox(_L("Vertical"), m_vertical_only)){
@@ -1007,7 +1052,11 @@ void GLGizmoMmuSegmentation::update_model_object()
 void GLGizmoMmuSegmentation::init_model_triangle_selectors()
 {
     const ModelObject *mo = m_c->selection_info()->model_object();
+    // Model data replaces these selectors, so drop the active stroke instead of writing it back.
+    ResetPaintingStroke();
+    DetachTriangleSelectorGlResources();
     m_triangle_selectors.clear();
+    m_heightRangeIndices.clear();
     m_volumes_extruder_idxs.clear();
 
     // Don't continue when extruders colors are not initialized
@@ -1030,7 +1079,8 @@ void GLGizmoMmuSegmentation::init_model_triangle_selectors()
 
         // This mesh does not account for the possible Z up SLA offset.
         const TriangleMesh* mesh = &mv->mesh();
-        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors, 0.2));
+        m_triangle_selectors.emplace_back(
+            std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors, 0.2, true));
         // Reset of TriangleSelector is done inside TriangleSelectorMmGUI's constructor, so we don't need it to perform it again in deserialize().
         EnforcerBlockerType max_ebt = (EnforcerBlockerType)std::min(m_extruders_colors.size(), (size_t)EnforcerBlockerType::ExtruderMax);
         m_triangle_selectors.back()->deserialize(mv->mmu_segmentation_facets.get_data(), false, max_ebt);
@@ -1071,8 +1121,32 @@ void GLGizmoMmuSegmentation::update_from_model_object(bool first_update)
     this->init_model_triangle_selectors();
 }
 
+void GLGizmoMmuSegmentation::cancel_mask_gesture()
+{
+    m_rect_dragging = false;
+    m_polygon_points.clear();
+    m_polygon_dragged_vertex = -1;
+}
+
+void GLGizmoMmuSegmentation::select_paint_tool(wchar_t tool)
+{
+    if (tool == m_current_tool && !m_rectangle_mask_active && !m_polygon_mask_active)
+        return;
+    FinishPaintingInteraction();
+    const wchar_t previous  = m_current_tool;
+    m_current_tool          = tool;
+    m_rectangle_mask_active = m_polygon_mask_active = false;
+    cancel_mask_gesture();
+    if (previous != tool)
+        tool_changed(previous, tool);
+}
+
 void GLGizmoMmuSegmentation::tool_changed(wchar_t old_tool, wchar_t new_tool)
 {
+    const bool pointerPreviewEnabled = new_tool == ImGui::TriangleButtonIcon;
+    for (const std::unique_ptr<TriangleSelectorGUI>& triangleSelector : m_triangle_selectors)
+        triangleSelector->SetPointerPreviewEnabled(pointerPreviewEnabled);
+
     if ((old_tool == ImGui::GapFillIcon && new_tool == ImGui::GapFillIcon) ||
         (old_tool != ImGui::GapFillIcon && new_tool != ImGui::GapFillIcon))
         return;

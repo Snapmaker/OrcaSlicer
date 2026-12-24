@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <algorithm>
 #include <numeric>
 
 #include <cmath>
@@ -6,6 +7,7 @@
 #include "../EdgeGrid.hpp"
 #include "../Geometry.hpp"
 #include "../Geometry/Circle.hpp"
+#include "../KDTreeIndirect.hpp"
 #include "../Point.hpp"
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
@@ -28,6 +30,8 @@
 #include "FillConcentricInternal.hpp"
 #include "FillCrossHatch.hpp"
 // #define INFILL_DEBUG_OUTPUT
+
+#define LINE_WIDTH 520
 
 namespace Slic3r {
 
@@ -128,6 +132,285 @@ ThickPolylines Fill::fill_surface_arachne(const Surface* surface, const FillPara
     return thick_polylines_out;
 }
 
+namespace {
+
+constexpr int       kVerticalTol        = 10;          // scaled units: dy to treat the first line as vertical
+constexpr int       kRowJoinTol         = 10;          // x scale_width: dy below which a segment joins a scan row
+constexpr int       kAdjacentRowTol     = 20;          // x scale_width: dy within which points belong to one row
+constexpr long long kRowSplitGap        = 1800000;     // scaled units: x span excess that splits a scan row
+constexpr long long kRowAsymmetryGap    = 2000000;     // scaled units: end asymmetry that splits a scan row
+constexpr long long kRowEndpointGap     = 2800 * 1000; // scaled units: min x distance to extend the anchor range
+
+// Keep the fill angle if the first polyline already runs close to vertical in
+// the rotated frame, otherwise rotate the scan frame by a quarter turn.
+double top_reorder_scan_angle(const Polylines &polylines, float fill_angle)
+{
+    if (polylines.empty() || polylines.front().points.size() < 2)
+        return fill_angle;
+    Eigen::Vector2d point1(polylines[0].points[0][0], polylines[0].points[0][1]);
+    Eigen::Vector2d point2(polylines[0].points[1][0], polylines[0].points[1][1]);
+    Eigen::Rotation2D rotation(-(double) fill_angle);
+    Eigen::Vector2d rotated_point1 = rotation * point1;
+    Eigen::Vector2d rotated_point2 = rotation * point2;
+    return std::abs(rotated_point1[1] - rotated_point2[1]) < kVerticalTol ? fill_angle :
+           fill_angle < M_PI / 2.0 ? fill_angle + M_PI / 2.0 : fill_angle - M_PI / 2.0;
+}
+
+Polylines top_reorder_rotate(const Polylines &polylines, double angle)
+{
+    Eigen::Rotation2D rotation(angle);
+    Polylines out;
+    out.reserve(polylines.size());
+    for (const Polyline &src : polylines) {
+        Polyline &dst = out.emplace_back();
+        dst.points.reserve(src.points.size());
+        for (const Point &p : src.points) {
+            Eigen::Vector2d rotated = rotation * Eigen::Vector2d(p[0], p[1]);
+            dst.points.emplace_back(Point(rotated[0], rotated[1]));
+        }
+    }
+    return out;
+}
+
+// Split the rotated polylines into near-horizontal scan rows. Segments whose
+// vertical run is small are joined into the current row; a large x gap between
+// consecutive segments starts a new row.
+Polylines top_reorder_split_rows(const Polylines &scan_lines, float scale_width)
+{
+    Polylines rows;
+    for (const Polyline &line : scan_lines) {
+        Polyline &cur = rows.emplace_back();
+        if (line.points.size() < 2)
+            continue;
+        for (size_t j = 0; j < line.points.size(); ++j) {
+            if (j == 0) {
+                cur.points.push_back(line.points[j]);
+                cur.points.push_back(line.points[j + 1]);
+                ++j;
+                continue;
+            } else if (j == line.points.size() - 1) {
+                cur.points.push_back(line.points[j]);
+                continue;
+            }
+
+            long long distY = std::abs(line.points[j].y() - line.points[j + 1].y());
+            if (distY < kRowJoinTol * scale_width) {
+                cur.points.push_back(line.points[j]);
+                cur.points.push_back(line.points[j + 1]);
+                if (cur.points.size() >= 2) {
+                    long long d1 = std::abs(line.points[j].x() - line.points[j + 1].x());
+                    long long d2 = std::abs(cur.points.back().x() - cur.points[cur.points.size() - 2].x());
+                    std::vector<long long> dist = { line.points[j].x(), line.points[j + 1].x(),
+                                                    cur.points.back().x(), cur.points[cur.points.size() - 2].x() };
+                    std::sort(dist.begin(), dist.end());
+                    long long d = std::abs(dist.back() - dist.front());
+                    if (d >= d1 + d2 + kRowSplitGap || std::abs(d1 - d2) > kRowAsymmetryGap)
+                        cur = Polyline(); // gap too wide: start a new row
+                }
+                ++j;
+            } else {
+                cur.points.push_back(line.points[j]);
+            }
+        }
+    }
+    // A row needs at least one segment; drop point-only leftovers so the
+    // chaining and merging stages below can index points[size() - 2] / points[1] safely.
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Polyline &p) { return p.points.size() < 2; }), rows.end());
+    return rows;
+}
+
+// Greedy chaining: starting from row 0 (rows must be sorted by y), repeatedly
+// append the widest unvisited row whose entry point is vertically adjacent to
+// the current row's exit point and x-overlapping; when stuck, start a new chain.
+std::vector<std::vector<int>> top_reorder_chain_rows(const Polylines &rows, float scale_width)
+{
+    const double row_tol = LINE_WIDTH * scale_width * 1000.;
+    std::vector<bool>          marked(rows.size(), false);
+    std::vector<std::vector<int>> chains;
+    // Defensive: rows with fewer than two points cannot be chained; mark them as
+    // consumed so they are never selected as candidates or chain anchors.
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].points.size() < 2)
+            marked[i] = true;
+    int index_ptr = -1;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (!marked[i]) {
+            index_ptr = int(i);
+            break;
+        }
+    if (index_ptr < 0)
+        return chains;
+    marked[index_ptr] = true;
+    chains.push_back({ index_ptr });
+    while (1) {
+        // Collect unvisited rows whose first flat segment is vertically adjacent to the current row's tail.
+        std::vector<int> candidates;
+        std::vector<int> candidate_rows;
+        for (int i = 0; i < int(rows.size()); ++i) {
+            if (marked[i])
+                continue;
+            int pi = 0;
+            for (int j = 0; j < int(rows[i].points.size()) - 1; ++j) {
+                if (std::abs(rows[i].points[j].y() - rows[i].points[j + 1].y()) < kAdjacentRowTol * scale_width) {
+                    pi = j;
+                    break;
+                }
+            }
+            if (std::abs(rows[i].points[pi].y() - rows[index_ptr].points.back().y()) < row_tol) {
+                candidate_rows.push_back(pi);
+                candidates.push_back(i);
+            }
+        }
+
+        // Anchor x range of the current row's tail, possibly extended by the
+        // previous segment when its endpoints are far apart.
+        const int p_size = int(rows[index_ptr].points.size());
+        long long left  = rows[index_ptr].points.back().x();
+        long long right = rows[index_ptr].points[rows[index_ptr].points.size() - 2].x();
+        if (p_size >= 4) {
+            if (std::abs(rows[index_ptr].points[p_size - 3].y() - rows[index_ptr].points[p_size - 4].y()) < kAdjacentRowTol * scale_width) {
+                std::vector<long long> x1 = { rows[index_ptr].points[p_size - 1].x(), rows[index_ptr].points[p_size - 2].x() };
+                std::sort(x1.begin(), x1.end());
+                std::vector<long long> x2 = { rows[index_ptr].points[p_size - 3].x(), rows[index_ptr].points[p_size - 4].x() };
+                std::sort(x2.begin(), x2.end());
+                long long tail_span = std::abs(rows[index_ptr].points.back().x() - rows[index_ptr].points[rows[index_ptr].points.size() - 2].x());
+                if (std::abs(x1.front() - x2.front()) > kRowEndpointGap && std::abs(x1.front() - x2.front()) > tail_span) {
+                    left  = std::min(x1.front(), x2.front());
+                    right = std::max(x1.front(), x2.front());
+                }
+                if (std::abs(x1.back() - x2.back()) > kRowEndpointGap && std::abs(x1.back() - x2.back()) > tail_span) {
+                    left  = std::min(x1.back(), x2.back());
+                    right = std::max(x1.back(), x2.back());
+                }
+            }
+        }
+
+        // Keep candidates whose x span overlaps the anchor range, pick the widest one.
+        std::vector<int> matched;
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const Polyline &row = rows[candidates[i]];
+            int pi = candidate_rows[i];
+            long long bs = std::abs(row.points[pi].x() - row.points[pi + 1].x());
+            long long ts = std::abs(left - right);
+            std::vector<long long> x_sort = { row.points[pi].x(), row.points[pi + 1].x(), left, right };
+            std::sort(x_sort.begin(), x_sort.end());
+            long long dd = x_sort.back() - x_sort.front();
+            if (dd < bs + ts && (bs - ts) < ts)
+                matched.push_back(candidates[i]);
+        }
+
+        int index = -1;
+        long long max_x_span = std::numeric_limits<long long>::min();
+        for (int i : matched) {
+            long long x_span = std::abs(rows[i].points[0].x() - rows[i].points[1].x());
+            if (x_span > max_x_span) {
+                index = i;
+                max_x_span = x_span;
+            }
+        }
+        if (index != -1) {
+            chains.back().push_back(index);
+            marked[index] = true;
+            index_ptr = index;
+        }
+
+        // When no row matched, start a new chain at the first unvisited row.
+        bool done = true;
+        for (int i = 0; i < int(rows.size()); ++i) {
+            if (!marked[i]) {
+                if (index == -1) {
+                    index_ptr = i;
+                    chains.push_back({ i });
+                    marked[i] = true;
+                }
+                done = false;
+                break;
+            }
+        }
+        if (done)
+            break;
+    }
+    return chains;
+}
+
+// Splice chains together: when chain i's row n starts right above the tail of
+// an unconsumed chain j with overlapping x span, insert chain j between the
+// two halves of chain i.
+std::vector<std::vector<int>> top_reorder_merge_chains(const std::vector<std::vector<int>> &chains, const Polylines &rows, float scale_width)
+{
+    const double row_tol = LINE_WIDTH * scale_width * 1000.;
+    std::vector<std::vector<int>> merged;
+    std::vector<bool>             consumed(chains.size(), false);
+    for (int i = 0; i < int(chains.size()); ++i) {
+        bool spliced = false;
+        for (int n = 0; n < int(chains[i].size()) && !spliced; ++n) {
+            // Defensive: single-point rows carry no segment to splice on.
+            if (rows[chains[i][n]].points.size() < 2)
+                continue;
+            for (int j = 0; j < int(chains.size()); ++j) {
+                if (i == j || consumed[j] || rows[chains[j].back()].points.size() < 2)
+                    continue;
+                float by = rows[chains[i][n]].points[0].y();
+                float ty = rows[chains[j].back()].points.back().y();
+                if ((by - ty) < row_tol && (by - ty) > 0) {
+                    long long bs = std::abs(rows[chains[i][n]].points[0].x() - rows[chains[i][n]].points[1].x());
+                    const Polyline &tail = rows[chains[j].back()];
+                    long long ts = std::abs(tail.points.back().x() - tail.points[tail.points.size() - 2].x());
+                    std::vector<long long> x_sort = { rows[chains[i][n]].points[0].x(), rows[chains[i][n]].points[1].x(),
+                                                      tail.points.back().x(), tail.points[tail.points.size() - 2].x() };
+                    std::sort(x_sort.begin(), x_sort.end());
+                    if (x_sort.back() - x_sort.front() < bs + ts) {
+                        consumed[j] = true;
+                        merged.emplace_back(chains[i].begin(), chains[i].begin() + n);
+                        merged.emplace_back(chains[j]);
+                        merged.emplace_back(chains[i].begin() + n, chains[i].end());
+                        spliced = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!spliced && !consumed[i])
+            merged.push_back(chains[i]);
+    }
+    return merged;
+}
+
+} // namespace
+
+void reorder_top_infill_polylines(Polylines &polylines, float fill_angle, float scale_width)
+{
+    const double rot_angle = top_reorder_scan_angle(polylines, fill_angle);
+    Polylines rows = top_reorder_split_rows(top_reorder_rotate(polylines, -rot_angle), scale_width);
+    if (rows.empty())
+        return;
+    std::sort(rows.begin(), rows.end(), [](const Polyline &a, const Polyline &b) { return a.points[0].y() < b.points[0].y(); });
+
+    std::vector<std::vector<int>> chains = top_reorder_chain_rows(rows, scale_width);
+    std::vector<std::vector<int>> merged = top_reorder_merge_chains(chains, rows, scale_width);
+
+    // Rotate the rows back into the original frame and emit them in chained
+    // order, keeping the first occurrence of each row.
+    Eigen::Rotation2D rotation(rot_angle);
+    for (Polyline &row : rows){
+        for (Point& p : row.points) {
+            Eigen::Vector2d rotated = rotation * Eigen::Vector2d(p[0], p[1]);
+            p = Point(rotated[0], rotated[1]);
+        }
+    }
+
+    std::vector<bool> used(rows.size(), false);
+    polylines.clear();
+    for (const std::vector<int> &chain : merged){
+        for (int idx : chain) {
+            if (!used[idx]) {
+                used[idx] = true;
+                polylines.push_back(std::move(rows[idx]));
+            }
+        }
+    }
+}
+
 // BBS: this method is used to fill the ExtrusionEntityCollection. It call fill_surface by default
 void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& params, ExtrusionEntitiesPtr& out)
 {
@@ -140,6 +423,12 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
             polylines = this->fill_surface(surface, params);
     }
     catch (InfillFailedException&) {}
+
+    if (surface->is_top() && !surface->is_internal() && params.config->top_surface_pattern.value != ipLightning && !polylines.empty())
+        reorder_top_infill_polylines(polylines, this->angle, params.flow.width() / 0.45f);
+    else if (surface->surface_type == stInternalSolid && this->solid_under_top && !polylines.empty() &&
+             params.pattern != ipLightning)
+        reorder_top_infill_polylines(polylines, this->angle, params.flow.width() / 0.45f);
 
     if (!polylines.empty() || !thick_polylines.empty()) {
         // calculate actual flow from spacing (which might have been adjusted by the infill
@@ -163,21 +452,19 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         eec->no_sort = this->no_sort();
         // ORCA: special flag for flow rate calibration
         auto is_flow_calib = params.extrusion_role == erTopSolidInfill && this->print_object_config->has("calib_flowrate_topinfill_special_order") &&
-                             this->print_object_config->option("calib_flowrate_topinfill_special_order")->getBool();
+            this->print_object_config->option("calib_flowrate_topinfill_special_order")->getBool();
         if (is_flow_calib) {
             eec->no_sort = true;
         }
-        size_t idx   = eec->entities.size();
+        size_t idx = eec->entities.size();
         if (params.use_arachne) {
             Flow new_flow = params.flow.with_spacing(float(this->spacing));
             variable_width(thick_polylines, params.extrusion_role, new_flow, eec->entities);
             thick_polylines.clear();
         }
         else {
-            extrusion_entities_append_paths(
-                eec->entities, std::move(polylines),
-                params.extrusion_role,
-                flow_mm3_per_mm, float(flow_width), params.flow.height());
+            extrusion_entities_append_paths(eec->entities, std::move(polylines), 
+                params.extrusion_role, flow_mm3_per_mm, float(flow_width),params.flow.height());
         }
         if (!params.can_reverse || is_flow_calib) {
             for (size_t i = idx; i < eec->entities.size(); i++)
@@ -528,25 +815,21 @@ static inline double take_ccw_limited(Polyline &pl, const Points &contour, const
 // If clockwise, then a clockwise segment from idx_start to idx_end is taken, otherwise a counter-clockwise segment is being taken.
 static void take(Polyline &pl1, const Polyline &pl2, const Points &contour, size_t idx_start, size_t idx_end, bool clockwise)
 {
-#ifndef NDEBUG
-	assert(idx_start != idx_end);
-    assert(pl1.size() >= 2);
-    assert(pl2.size() >= 2);
-#endif /* NDEBUG */
+    assert(pl1.size() >= 2 && pl2.size() >= 2);
+    assert(pl1.points.back() == contour[idx_start] && pl2.points.front() == contour[idx_end]);
 
-	{
-		// Reserve memory at pl1 for the connecting contour and pl2.
-		int new_points = int(idx_end) - int(idx_start) - 1;
-		if (new_points < 0)
-			new_points += int(contour.size());
-		pl1.points.reserve(pl1.points.size() + size_t(new_points) + pl2.points.size());
-	}
-
-	if (clockwise)
-        take_cw_full(pl1, contour, idx_start, idx_end);
-	else
-        take_ccw_full(pl1, contour, idx_start, idx_end);
-
+    // Separate infill endpoints may share a boundary vertex. Walking from that
+    // index back to itself would extrude an entire contour for a zero-length arc.
+    if (idx_start != idx_end) {
+        const size_t from = clockwise ? idx_end : idx_start;
+        const size_t to   = clockwise ? idx_start : idx_end;
+        const size_t span = to > from ? to - from : contour.size() - from + to;
+        pl1.points.reserve(pl1.size() + span + pl2.size() - 1);
+        if (clockwise)
+            take_cw_full(pl1, contour, idx_start, idx_end);
+        else
+            take_ccw_full(pl1, contour, idx_start, idx_end);
+    }
     pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
 }
 
@@ -598,14 +881,10 @@ static void take_limited(
         pl1.points.clear();
     }
 
-    {
-        // Reserve memory at pl1 for the perimeter segment.
-        // Pessimizing - take the complete segment.
-        int new_points = int(cp_end->point_idx) - int(cp_start->point_idx) - 1;
-        if (new_points < 0)
-            new_points += int(contour.size());
-        pl1.points.reserve(pl1.points.size() + pl_tmp.size() + size_t(new_points));
-    }
+    // A short hook usually ends on its first edge. Reserving the whole contour
+    // for every clockwise hook can otherwise require quadratic storage.
+    if (add_at_start)
+        pl1.points.reserve(pl_tmp.size() + 1);
 
     double length = params.back();
     double length_to_go = take_max_length;
@@ -1575,22 +1854,51 @@ BoundingBox Fill::extended_object_bounding_box() const
     return out.scaled(sqrt(2.));
 }
 
-void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Polygon*> &boundary_src, const BoundingBox &bbox, Polylines &polylines_out, const double spacing, const FillParams &params)
+namespace {
+
+struct ConnectInfillArc
 {
-	assert(! infill_ordered.empty());
-    assert(params.anchor_length     >= 0.);
-    assert(params.anchor_length_max >= 0.01f);
-    assert(params.anchor_length_max >= params.anchor_length);
-    const double anchor_length     = scale_(params.anchor_length);
+    ContourIntersectionPoint* intersection;
+    double                    arc_length;
+};
+
+// Arcs are sorted by exact length. Only reorder complete connections, never
+// short anchors. The endpoint array is contiguous and follows input line order.
+std::vector<ConnectInfillArc> stabilized_arc_order(const std::vector<ConnectInfillArc>& arcs, double anchor_length_max)
+{
+    const auto end         = std::lower_bound(arcs.begin(), arcs.end(), anchor_length_max,
+                                              [](const ConnectInfillArc& arc, double limit) { return arc.arc_length < limit; });
+    const auto sweep_order = [](const ConnectInfillArc& a, const ConnectInfillArc& b) { return a.intersection < b.intersection; };
+
+    // Use the same geometric tolerance as endpoint projection. Offset rounding and
+    // rotation perturb nominally equal lengths. Reject the entire run if small
+    // adjacent differences chain together across a larger span.
+    const double                  tolerance = SCALED_EPSILON;
+    std::vector<ConnectInfillArc> candidate;
+    for (auto first = arcs.begin(); first != end;) {
+        auto last = first + 1;
+        while (last != end && last->arc_length - (last - 1)->arc_length <= tolerance)
+            ++last;
+        if (first->arc_length > tolerance && (last - 1)->arc_length - first->arc_length <= tolerance &&
+            !std::is_sorted(first, last, sweep_order)) {
+            if (candidate.empty())
+                candidate = arcs;
+            std::sort(candidate.begin() + (first - arcs.begin()), candidate.begin() + (last - arcs.begin()), sweep_order);
+        }
+        first = last;
+    }
+    return candidate;
+}
+
+void connect_infill_with_arcs(Polylines&&                          infill_ordered,
+                              BoundaryInfillGraph&                 graph,
+                              const std::vector<ConnectInfillArc>& arcs,
+                              Polylines&                           polylines_out,
+                              double                               spacing,
+                              const FillParams&                    params)
+{
+    const double        anchor_length     = scale_(params.anchor_length);
     const double anchor_length_max = scale_(params.anchor_length_max);
-
-#if 0
-    append(polylines_out, infill_ordered);
-    return;
-#endif
-
-    BoundaryInfillGraph graph = create_boundary_infill_graph(infill_ordered, boundary_src, bbox, spacing);
-
     std::vector<size_t> merged_with(infill_ordered.size());
     std::iota(merged_with.begin(), merged_with.end(), 0);
 
@@ -1685,28 +1993,15 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
 	}
 #endif
 
-    struct Arc {
-        ContourIntersectionPoint    *intersection;
-        double                       arc_length;
-    };
-    std::vector<Arc> arches;
-    if (!params.dont_sort) {
-        arches.reserve(graph.map_infill_end_point_to_boundary.size());
-        for (ContourIntersectionPoint& cp : graph.map_infill_end_point_to_boundary)
-            if (cp.contour_idx != boundary_idx_unconnected && cp.next_on_contour != &cp && cp.could_connect_next())
-                arches.push_back({ &cp, path_length_along_contour_ccw(&cp, cp.next_on_contour, graph.boundary_params[cp.contour_idx].back()) });
-        std::sort(arches.begin(), arches.end(), [](const auto& l, const auto& r) { return l.arc_length < r.arc_length; });
-    }
-
     //FIXME improve the Traveling Salesman problem with 2-opt and 3-opt local optimization.
-    for (Arc &arc : arches)
+    for (const ConnectInfillArc &arc : arcs)
         if (! arc.intersection->consumed && ! arc.intersection->next_on_contour->consumed) {
             // Indices of the polylines to be connected by a perimeter segment.
-            ContourIntersectionPoint *cp1            = arc.intersection;
-            ContourIntersectionPoint *cp2            = arc.intersection->next_on_contour;
-            size_t                    polyline_idx1  = get_and_update_merged_with(((cp1 - graph.map_infill_end_point_to_boundary.data()) / 2));
-            size_t                    polyline_idx2  = get_and_update_merged_with(((cp2 - graph.map_infill_end_point_to_boundary.data()) / 2));
-            const Points             &contour        = graph.boundary[cp1->contour_idx];
+            ContourIntersectionPoint  *cp1            = arc.intersection;
+            ContourIntersectionPoint  *cp2            = arc.intersection->next_on_contour;
+            size_t                     polyline_idx1  = get_and_update_merged_with(((cp1 - graph.map_infill_end_point_to_boundary.data()) / 2));
+            size_t                     polyline_idx2  = get_and_update_merged_with(((cp2 - graph.map_infill_end_point_to_boundary.data()) / 2));
+            const Points              &contour        = graph.boundary[cp1->contour_idx];
             const std::vector<double> &contour_params = graph.boundary_params[cp1->contour_idx];
             if (polyline_idx1 != polyline_idx2) {
                 Polyline &polyline1 = infill_ordered[polyline_idx1];
@@ -1754,11 +2049,11 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
             assert(! polyline.empty());
             assert(contour[contour_point.point_idx] == polyline.points.front() || contour[contour_point.point_idx] == polyline.points.back());
             bool connected = false;
-            for (double l : { std::min(lprev, lnext), std::max(lprev, lnext) }) {
-                if (l == std::numeric_limits<double>::max() || l > anchor_length_max)
+            // Try each side once, including when the two distances are equal.
+            const bool prev_first = lprev <= lnext;
+            for (bool reversed : {prev_first, !prev_first}) {
+                if ((reversed ? lprev : lnext) >= anchor_length_max)
                     break;
-                // Take the complete contour.
-                bool      reversed      = l == lprev;
                 ContourIntersectionPoint *cp2 = reversed ? contour_point.prev_on_contour : contour_point.next_on_contour;
                 // Identify which end of the polyline touches the boundary.
                 size_t    polyline_idx2 = get_and_update_merged_with(((cp2 - graph.map_infill_end_point_to_boundary.data()) / 2));
@@ -1803,10 +2098,125 @@ void Fill::connect_infill(Polylines &&infill_ordered, const std::vector<const Po
             }
         }
 
-    polylines_out.reserve(polylines_out.size() + std::count_if(infill_ordered.begin(), infill_ordered.end(), [](const Polyline &pl) { return ! pl.empty(); }));
-	for (Polyline &pl : infill_ordered)
-		if (! pl.empty())
-			polylines_out.emplace_back(std::move(pl));
+    polylines_out.reserve(polylines_out.size() + std::count_if(infill_ordered.begin(), infill_ordered.end(),
+                                                               [](const Polyline &pl) { return !pl.empty(); }));
+    for (Polyline &pl : infill_ordered)
+        if (!pl.empty())
+            polylines_out.emplace_back(std::move(pl));
+}
+
+struct InfillMotionCost
+{
+    double internal;
+    double total;
+};
+
+InfillMotionCost estimate_infill_motion(const Polylines& paths, bool can_reverse, const Polylines* baseline = nullptr)
+{
+    assert(!paths.empty());
+    double extrusion = 0.;
+    for (const Polyline& path : paths)
+        extrusion += path.length();
+
+    auto endpoint   = [&paths](size_t i) -> const Point& { return i % 2 == 0 ? paths[i / 2].points.front() : paths[i / 2].points.back(); };
+    auto coordinate = [&endpoint](size_t i, size_t axis) { return double(endpoint(i)[axis]); };
+    const KDTreeIndirect<2, double, decltype(coordinate)> tree(coordinate, 2 * paths.size());
+    double                                                sum[2] = {}, longest[2] = {};
+    if (paths.size() > 1) {
+        for (size_t i = 0; i < 2 * paths.size(); ++i) {
+            const Vec2d  p       = endpoint(i).cast<double>();
+            const size_t nearest = find_closest_point(tree, p, [i, can_reverse](size_t j) {
+                return i / 2 != j / 2 && (can_reverse || i % 2 != j % 2);
+            });
+            const double gap     = (p - endpoint(nearest).cast<double>()).norm();
+            sum[i % 2] += gap;
+            longest[i % 2] = std::max(longest[i % 2], gap);
+        }
+    }
+
+    if (can_reverse) {
+        // Each path can be entered at either end. Average the two directions
+        // over the n-1 internal moves, independent of individual path reversals.
+        const double motion = extrusion + 0.5 * (sum[0] + sum[1]) * double(paths.size() - 1) / double(paths.size());
+        return {motion, motion};
+    }
+
+    // Grid reverses all paths together on alternate layers, so consider both
+    // incoming and outgoing gaps. Only one start and one end can stay unmatched.
+    // Dropping the largest gap on each side gives a lower bound on internal travel.
+    const double internal = std::max(sum[0] - longest[0], sum[1] - longest[1]);
+
+    // Entry and exit are chosen later by the G-code planner. Estimate their
+    // displacement by the mean distance from each old end to the remaining ends,
+    // once for entry and once for exit. A single long chain can move both far away.
+    double displacement = 0.;
+    if (baseline != nullptr) {
+        for (const Polyline& path : *baseline)
+            for (const Point* pt : {&path.points.front(), &path.points.back()}) {
+                const Vec2d p = pt->cast<double>();
+                displacement += (p - endpoint(find_closest_point(tree, p)).cast<double>()).norm();
+            }
+        displacement /= double(baseline->size());
+    }
+    // Keep the unmatched gap in the second score as an allowance for returning
+    // from the chain. Both the open-chain and entry/exit estimates must improve.
+    return {extrusion + internal, extrusion + std::max(sum[0], sum[1]) + displacement};
+}
+
+} // namespace
+
+void Fill::connect_infill(Polylines&&                        infill_ordered,
+                          const std::vector<const Polygon*>& boundary_src,
+                          const BoundingBox&                 bbox,
+                          Polylines&                         polylines_out,
+                          const double                       spacing,
+                          const FillParams&                  params)
+{
+    assert(!infill_ordered.empty());
+    if (params.dont_connect()) {
+        // TPMS-FK calls the connector directly to retain its island order.
+        append(polylines_out, std::move(infill_ordered));
+        return;
+    }
+    assert(params.anchor_length >= 0.);
+    assert(params.anchor_length_max >= params.anchor_length);
+
+    BoundaryInfillGraph           graph = create_boundary_infill_graph(infill_ordered, boundary_src, bbox, spacing);
+    std::vector<ConnectInfillArc> arcs;
+    if (!params.dont_sort) {
+        arcs.reserve(graph.map_infill_end_point_to_boundary.size());
+        for (ContourIntersectionPoint& cp : graph.map_infill_end_point_to_boundary)
+            if (cp.contour_idx != boundary_idx_unconnected && cp.could_connect_next())
+                arcs.push_back({&cp, path_length_along_contour_ccw(&cp, cp.next_on_contour, graph.boundary_params[cp.contour_idx].back())});
+        std::sort(arcs.begin(), arcs.end(), [](const auto& l, const auto& r) { return l.arc_length < r.arc_length; });
+    }
+
+    std::vector<ConnectInfillArc> candidate_arcs;
+    if (params.extrusion_role == erInternalInfill && !params.full_infill() && !arcs.empty())
+        candidate_arcs = stabilized_arc_order(arcs, scale_(params.anchor_length_max));
+    if (candidate_arcs.empty()) {
+        connect_infill_with_arcs(std::move(infill_ordered), graph, arcs, polylines_out, spacing, params);
+        return;
+    }
+
+    // Both arc orders and the contour links point into the endpoint array.
+    // Restore the objects in place between trials so their addresses stay valid.
+    auto&      endpoints = graph.map_infill_end_point_to_boundary;
+    const auto saved     = endpoints;
+    Polylines  baseline;
+    connect_infill_with_arcs(Polylines(infill_ordered), graph, arcs, baseline, spacing, params);
+    if (baseline.size() > 1) {
+        std::copy(saved.begin(), saved.end(), endpoints.begin());
+        Polylines candidate;
+        connect_infill_with_arcs(std::move(infill_ordered), graph, candidate_arcs, candidate, spacing, params);
+        if (candidate.size() < baseline.size()) {
+            const auto before = estimate_infill_motion(baseline, params.can_reverse);
+            const auto after  = estimate_infill_motion(candidate, params.can_reverse, &baseline);
+            if (after.internal + SCALED_EPSILON < before.internal && after.total + SCALED_EPSILON < before.total)
+                baseline = std::move(candidate);
+        }
+    }
+    append(polylines_out, std::move(baseline));
 }
 
 void Fill::chain_or_connect_infill(Polylines &&infill_ordered, const ExPolygon &boundary, Polylines &polylines_out, const double spacing, const FillParams &params)

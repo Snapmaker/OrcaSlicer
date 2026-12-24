@@ -4408,6 +4408,12 @@ msgstr "Rangschik opties"
 msgid "Spacing"
 msgstr "Uitlijning"
 
+msgid "Count"
+msgstr "Aantal"
+
+msgid "Gap"
+msgstr "Tussenruimte"
+
 msgid "0 means auto spacing."
 msgstr ""
 
@@ -6107,10 +6113,7 @@ msgstr ""
 "raken bij het printen van dit filament in een gesloten omgeving. Open de "
 "voordeur en/of verwijder het bovenste glas."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "De door het filament vereiste hardheid van het mondstuk is hoger dan de "
 "standaard hardheid van het mondstuk van de printer. Vervang het geharde "
@@ -8046,7 +8049,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool (koud) printbed"
+msgstr "Koude bouwplaat"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8056,7 +8059,7 @@ msgstr ""
 "van 0 betekent dat het filament printen op de Cool Plate niet ondersteunt."
 
 msgid "Textured Cool Plate"
-msgstr ""
+msgstr "Getextureerde koelplaat"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8064,7 +8067,7 @@ msgid ""
 msgstr ""
 
 msgid "Engineering Plate"
-msgstr "Engineering plate (technisch printbed)"
+msgstr "Technische plaat"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8096,6 +8099,12 @@ msgstr ""
 "Bedtemperatuur wanneer een getextureerde PEI-plaat is geïnstalleerd. 0 "
 "betekent dat het filament niet wordt ondersteund op de getextureerde PEI-"
 "plaat"
+
+msgid "Smooth PEI Plate"
+msgstr "Gladde PEI-plaat"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Plaat met grafisch effect (koolstofvezel)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrische snelheidsbeperking"
@@ -8624,9 +8633,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -10006,7 +10016,7 @@ msgid "Bed types supported by the printer."
 msgstr "Printbedden ondersteund door de printer"
 
 msgid "Smooth Cool Plate"
-msgstr ""
+msgstr "Gladde koelplaat"
 
 msgid "Smooth High Temp Plate"
 msgstr ""
@@ -18689,3 +18699,26 @@ msgstr ""
 
 #~ msgid "Orient the model"
 #~ msgstr "Oriënteer het model"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Ga naar: Alleen ondersteuning op de bouwplaat"
+
+msgid "Jump to: Support"
+msgstr "Ga naar: Ondersteuning"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Niet-ondersteunde overhangen gedetecteerd.\n"
+"Model \"%1%\" heeft %2% overhangend(e) gebied(en). Omdat \"Alleen ondersteuning op de bouwplaat\" is ingeschakeld, kunnen de ondersteuningen niet vanaf de bouwplaat groeien. Probeer deze optie uit te schakelen."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Niet-ondersteunde overhangen gedetecteerd.\n"
+"Model \"%1%\" heeft %2% overhangend(e) gebied(en) waarvoor geen support kon worden gegenereerd. Probeer de ondersteuningsinstellingen aan te passen of het object opnieuw te oriënteren."
+

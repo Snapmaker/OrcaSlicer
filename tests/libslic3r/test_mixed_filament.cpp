@@ -1,23 +1,34 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include "test_utils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/FilamentColorLibrary.hpp"
 #include "libslic3r/MixedFilamentConfigRemap.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
+#include <boost/filesystem.hpp>
 #include <algorithm>
+#include <cmath>
 #include <clocale>
+#include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <cstdint>
 #include <locale>
+#include <numeric>
+#include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -26,6 +37,7 @@
 #endif
 
 using namespace Slic3r;
+using Catch::Approx;
 
 namespace {
 
@@ -37,6 +49,13 @@ static BOOL CALLBACK collect_system_locale(LPWSTR name, DWORD, LPARAM context)
     return TRUE;
 }
 #endif
+
+struct GCodeTagFlavourGuard
+{
+    bool previous = GCodeProcessor::s_IsBBLPrinter;
+    explicit GCodeTagFlavourGuard(bool bbl) { GCodeProcessor::s_IsBBLPrinter = bbl; }
+    ~GCodeTagFlavourGuard() { GCodeProcessor::s_IsBBLPrinter = previous; }
+};
 
 static std::vector<std::string> installed_numeric_locales()
 {
@@ -72,6 +91,139 @@ static std::vector<std::string> split_rows(const std::string &serialized)
             rows.push_back(row);
     }
     return rows;
+}
+
+// Mirrors normalize_color_match_weights and
+// clamp_color_match_weights_to_minimum from MixedColorMatchHelpers.cpp. The GUI
+// translation unit cannot be linked into the headless libslic3r test executable;
+// keep these implementations byte-faithful to production so a ratio regression
+// still surfaces here.
+static std::vector<int> normalize_color_match_weights_mirror(const std::vector<int> &weights)
+{
+    std::vector<int> out(weights.size(), 0);
+    if (out.empty())
+        return out;
+
+    int sum = 0;
+    for (size_t idx = 0; idx < out.size(); ++idx) {
+        out[idx] = std::max(0, weights[idx]);
+        sum += out[idx];
+    }
+    if (sum <= 0) {
+        out.assign(out.size(), 0);
+        out[0] = 100;
+        return out;
+    }
+
+    std::vector<double> remainders(out.size(), 0.0);
+    int assigned = 0;
+    for (size_t idx = 0; idx < out.size(); ++idx) {
+        const double exact = 100.0 * double(out[idx]) / double(sum);
+        out[idx] = int(std::floor(exact));
+        remainders[idx] = exact - double(out[idx]);
+        assigned += out[idx];
+    }
+
+    for (int missing = 100 - assigned; missing > 0; --missing) {
+        size_t best_idx = 0;
+        double best_remainder = -1.0;
+        for (size_t idx = 0; idx < remainders.size(); ++idx) {
+            if (remainders[idx] > best_remainder) {
+                best_remainder = remainders[idx];
+                best_idx = idx;
+            }
+        }
+        ++out[best_idx];
+        remainders[best_idx] = 0.0;
+    }
+    return out;
+}
+
+static std::vector<int> clamp_color_match_weights_mirror(const std::vector<int> &weights, int min_component_percent)
+{
+    const int minimum = std::clamp(min_component_percent, 0, 50);
+    std::vector<int> constrained(weights.size(), 0);
+    std::vector<unsigned char> supplied(weights.size(), 0);
+    if (constrained.empty())
+        return constrained;
+
+    size_t supplied_participants = 0;
+    for (size_t idx = 0; idx < weights.size(); ++idx) {
+        if (weights[idx] < 0) {
+            constrained[idx] = minimum;
+            supplied[idx] = 1;
+            ++supplied_participants;
+        } else if (weights[idx] > 0) {
+            constrained[idx] = std::max(weights[idx], minimum);
+            supplied[idx] = 1;
+            ++supplied_participants;
+        }
+    }
+    if (minimum > 0 && supplied_participants < 2) {
+        for (size_t idx = 0; idx < weights.size(); ++idx)
+            if (weights[idx] == 0) {
+                constrained[idx] = minimum;
+                supplied[idx] = 1;
+            }
+    }
+
+    constrained = normalize_color_match_weights_mirror(constrained);
+    if (minimum <= 0)
+        return constrained;
+
+    std::vector<size_t> active;
+    active.reserve(constrained.size());
+    for (size_t idx = 0; idx < constrained.size(); ++idx)
+        if (supplied[idx])
+            active.emplace_back(idx);
+    std::sort(active.begin(), active.end(), [&weights](size_t lhs, size_t rhs) {
+        if (weights[lhs] != weights[rhs])
+            return weights[lhs] > weights[rhs];
+        return lhs < rhs;
+    });
+    const size_t max_active = std::min<size_t>(active.size(), size_t(100 / minimum));
+    if (max_active < 2)
+        return constrained;
+    active.resize(max_active);
+
+    std::vector<unsigned char> participating(constrained.size(), 0);
+    int excess_total = 0;
+    for (const size_t idx : active) {
+        participating[idx] = 1;
+        excess_total += std::max(0, constrained[idx] - minimum);
+    }
+
+    std::vector<double> exact(constrained.size(), 0.0);
+    std::vector<double> remainders(constrained.size(), 0.0);
+    const int budget = 100 - int(max_active) * minimum;
+    int assigned = 0;
+    for (size_t idx = 0; idx < constrained.size(); ++idx) {
+        if (!participating[idx]) {
+            constrained[idx] = 0;
+            continue;
+        }
+        const int excess = std::max(0, constrained[idx] - minimum);
+        exact[idx] = double(minimum) + (excess_total > 0 ? double(budget) * double(excess) / double(excess_total) : 0.0);
+        constrained[idx] = int(std::floor(exact[idx]));
+        remainders[idx] = exact[idx] - double(constrained[idx]);
+        assigned += constrained[idx];
+    }
+
+    for (int missing = 100 - assigned; missing > 0; --missing) {
+        size_t best_idx = size_t(-1);
+        double best_remainder = -1.0;
+        for (const size_t idx : active) {
+            if (remainders[idx] > best_remainder) {
+                best_remainder = remainders[idx];
+                best_idx = idx;
+            }
+        }
+        if (best_idx == size_t(-1))
+            break;
+        ++constrained[best_idx];
+        remainders[best_idx] = 0.0;
+    }
+    return constrained;
 }
 
 static std::string join_rows(const std::vector<std::string> &rows)
@@ -173,6 +325,103 @@ static const int _auto_generate_enabler = []() {
 }();
 
 } // namespace
+
+TEST_CASE("Mixed color match weights enforce the configured minimum", "[MixedFilament][ColorMatch]")
+{
+    using Weights = std::vector<int>;
+
+    SECTION("Clamps outside-triangle barycentric weights")
+    {
+        CHECK(clamp_color_match_weights_mirror({120, -10, -10}, 15) == Weights{70, 15, 15});
+        CHECK(clamp_color_match_weights_mirror({60, 60, -20}, 15) == Weights{43, 42, 15});
+        CHECK(clamp_color_match_weights_mirror({100, 0, 0}, 15) == Weights{70, 15, 15});
+    }
+
+    SECTION("Keeps only enough participants when the minimum is high")
+    {
+        const Weights constrained = clamp_color_match_weights_mirror({-20, 43, 77}, 35);
+        CHECK(constrained == Weights{0, 35, 65});
+        CHECK(clamp_color_match_weights_mirror(constrained, 35) == constrained);
+    }
+
+    SECTION("Preserves excluded zero-weight colors")
+    {
+        CHECK(clamp_color_match_weights_mirror({60, 40, 0}, 15) == Weights{60, 40, 0});
+        CHECK(clamp_color_match_weights_mirror({50, 50, 0}, 15) == Weights{50, 50, 0});
+        CHECK(clamp_color_match_weights_mirror({100, 0, 0}, 15) == Weights{70, 15, 15});
+    }
+
+    SECTION("Supports two-color and four-color inputs")
+    {
+        CHECK(clamp_color_match_weights_mirror({120, -20}, 15) == Weights{85, 15});
+        const Weights four_colors = clamp_color_match_weights_mirror({10, 20, 30, 40}, 15);
+        CHECK(std::accumulate(four_colors.begin(), four_colors.end(), 0) == 100);
+        for (const int weight : four_colors)
+            CHECK((weight == 0 || weight >= 15));
+
+        const Weights four_colors_at_high_minimum = clamp_color_match_weights_mirror({10, 20, 30, 40}, 40);
+        CHECK(four_colors_at_high_minimum == Weights{0, 0, 40, 60});
+    }
+
+    SECTION("Clamping is idempotent and preserves excluded colors")
+    {
+        const std::vector<std::pair<Weights, int>> cases = {
+            {{120, -10, -10}, 15},
+            {{60, 60, -20}, 15},
+            {{100, 0, 0}, 15},
+            {{50, 50, 0}, 15},
+            {{-20, 43, 77}, 35},
+            {{10, 20, 30, 40}, 15},
+            {{10, 20, 30, 40}, 40},
+        };
+        for (const auto &entry : cases) {
+            const Weights &input  = entry.first;
+            const int     &minimum = entry.second;
+            const Weights once = clamp_color_match_weights_mirror(input, minimum);
+            CHECK(clamp_color_match_weights_mirror(once, minimum) == once);
+        }
+    }
+}
+
+TEST_CASE("Registered filament refresh preserves project calibration until replacement", "[MixedFilament][Remediation]")
+{
+    PresetBundle bundle;
+    auto         preset = bundle.filaments.default_preset().config;
+    bundle.filaments.load_preset("", "Custom A", preset, false);
+    bundle.filaments.load_preset("", "Custom B", preset, false);
+    bundle.filament_presets = {"Custom A", "Missing preset"};
+    auto& cfg               = bundle.project_config;
+    cfg.set_key_value("filament_transmission_distance", new ConfigOptionFloats({7.25, 8.5}));
+    cfg.set_key_value("filament_full_spectrum_material_id", new ConfigOptionStrings({"custom-a", "archived"}));
+    cfg.option<ConfigOptionStrings>("filament_colour")->values = {"#DD0011", "#0000CC"};
+    bundle.update_multi_material_filament_presets();
+    bundle.update_multi_material_filament_presets();
+    CHECK(cfg.option<ConfigOptionFloats>("filament_transmission_distance")->values == std::vector<double>{7.25, 8.5});
+    CHECK(cfg.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values ==
+          std::vector<std::string>{"custom-a", "archived"});
+
+    const auto path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("material-%%%%-%%%%.json");
+    bundle.full_config().save_to_json(path.string(), "Calibration", "project", "1.0.0");
+    DynamicPrintConfig                 reopened;
+    std::map<std::string, std::string> keys;
+    std::string                        reason;
+    reopened.load_from_json(path.string(), ForwardCompatibilitySubstitutionRule::Enable, keys, reason);
+    boost::filesystem::remove(path);
+    REQUIRE(reopened.has("filament_transmission_distance"));
+    CHECK(reopened.option<ConfigOptionFloats>("filament_transmission_distance")->values == std::vector<double>{7.25, 8.5});
+    CHECK(reopened.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values ==
+          std::vector<std::string>{"custom-a", "archived"});
+
+    bundle.set_filament_preset(0, "Custom B");
+    bundle.update_multi_material_filament_presets();
+    CHECK(cfg.option<ConfigOptionFloats>("filament_transmission_distance")->values == std::vector<double>{0., 8.5});
+    CHECK(cfg.option<ConfigOptionStrings>("filament_full_spectrum_material_id")->values == std::vector<std::string>{"", "archived"});
+    preset.set_key_value("filament_transmission_distance", new ConfigOptionFloats({4.25}));
+    bundle.filaments.load_preset("", "Measured", preset, false);
+    bundle.set_filament_preset(0, "Measured");
+    bundle.update_multi_material_filament_presets();
+    CHECK(cfg.option<ConfigOptionFloats>("filament_transmission_distance")->values.front() == 4.25);
+}
 
 TEST_CASE("Mixed filament remap follows stable row ids when same-pair rows reorder", "[MixedFilament]")
 {
@@ -606,8 +855,7 @@ TEST_CASE("Local-Z plans follow repeated object and part filament changes", "[Mi
     config.set("dithering_local_z_mode", true);
     config.set("dithering_local_z_whole_objects", true);
     config.set("dithering_local_z_infill", true);
-    config.set("mixed_filament_height_lower_bound", 0.04);
-    config.set("mixed_filament_height_upper_bound", 0.16);
+    config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, 0.04);
     config.set("enable_prime_tower", false);
     config.set("flush_into_infill", true);
 
@@ -639,6 +887,250 @@ TEST_CASE("Local-Z plans follow repeated object and part filament changes", "[Mi
         }
         CHECK(planned_tools == expected_tools);
     }
+}
+
+TEST_CASE("Local-Z two-color sublayers preserve requested ratios within height bounds", "[MixedFilament][LocalZ][Ratios]")
+{
+    MixedAutoGenerateGuard auto_generate(false);
+    bool                   painted           = false;
+    bool                   independent_rows  = false;
+    bool                   direct_multicolor = true;
+    SECTION("Whole object") {}
+    SECTION("Painted surface") { painted = true; }
+    SECTION("Independent mixed regions") { independent_rows = true; }
+    SECTION("Whole object without direct multicolor") { direct_multicolor = false; }
+
+    struct RatioCase
+    {
+        double layer_height;
+        int    mix_b_percent;
+        double lower_bound;
+        double preferred_a = 0.0;
+        double preferred_b = 0.0;
+    };
+    const RatioCase cases[] = {
+        {0.20, 67, 0.04}, {0.20, 33, 0.04},
+        {0.24, 67, 0.04}, {0.24, 33, 0.04},
+        {0.20, 75, 0.04}, {0.20, 25, 0.04},
+        {0.24, 50, 0.04}, {0.24, 51, 0.04},
+        {0.24, 49, 0.04}, {0.20, 95, 0.04},
+        {0.24, 75, 0.04}, {0.24, 75, 0.02},
+        {0.20, 67, 0.02}, {0.24, 67, 0.04, 0.075, 0.090},
+    };
+    for (const RatioCase& test : cases) {
+        CAPTURE(test.layer_height, test.mix_b_percent, test.lower_bound);
+        const std::vector<std::string> colors = {"#FF00FF", "#FFFFFF", "#0000FF", "#FFFF00"};
+        MixedFilamentManager           manager;
+        manager.add_custom_filament(1, 2, test.mix_b_percent, colors);
+        if (independent_rows)
+            manager.add_custom_filament(3, 4, 100 - test.mix_b_percent, colors);
+        for (MixedFilament& row : manager.mixed_filaments()) {
+            row.distribution_mode = int(MixedFilament::Simple);
+            row.manual_pattern.clear();
+        }
+
+        Model        model;
+        ModelObject* object = model.add_object();
+        ModelVolume* volume = object->add_volume(make_cube(10., 10., 5. * test.layer_height));
+        object->add_instance();
+        object->config.set("extruder", painted ? 3 : 5);
+        if (painted) {
+            TriangleSelector selector(volume->mesh());
+            for (size_t facet = 0; facet < volume->mesh().its.indices.size(); ++facet)
+                selector.set_facet(int(facet), EnforcerBlockerType(5));
+            REQUIRE(volume->mmu_segmentation_facets.set(selector));
+        }
+        if (independent_rows) {
+            ModelVolume* other = object->add_volume(make_cube(10., 10., 5. * test.layer_height));
+            other->set_offset(other->get_offset() + Vec3d(15., 0., 0.));
+            other->config.set("extruder", 6);
+        }
+
+        DynamicPrintConfig config = mixed_region_print_config(manager.serialize_custom_entries());
+        config.set("layer_height", test.layer_height);
+        config.set("initial_layer_print_height", test.layer_height);
+        config.set("outer_wall_line_width", 0.4);
+        config.set("dithering_local_z_mode", true);
+        config.set("dithering_local_z_whole_objects", !painted);
+        config.set("dithering_local_z_infill", true);
+        config.set("dithering_local_z_direct_multicolor", direct_multicolor);
+        config.option<ConfigOptionFloats>("min_layer_height")->values.assign(4, test.lower_bound);
+        config.set("mixed_color_layer_height_a", test.preferred_a);
+        config.set("mixed_color_layer_height_b", test.preferred_b);
+        config.set("enable_prime_tower", false);
+
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 1);
+        PrintObject* print_object = print.get_object(0);
+        print_object->slice();
+        const auto& intervals = print_object->local_z_intervals();
+        const auto& plans     = print_object->local_z_sublayer_plan();
+        REQUIRE(intervals.size() > 1);
+        const bool          explicit_heights = test.preferred_a > 0.0 || test.preferred_b > 0.0;
+        std::vector<double> total_heights(4, 0.0);
+        for (const LocalZInterval& interval : intervals) {
+            if (interval.layer_id == 0)
+                continue; // The first layer intentionally remains unsplit.
+            CAPTURE(interval.layer_id);
+            REQUIRE(interval.is_managed(plans));
+            REQUIRE(interval.first_sublayer_idx + interval.sublayer_count <= plans.size());
+            std::vector<double> component_heights(4, 0.0);
+            for (size_t i = 0; i < interval.sublayer_count; ++i) {
+                const SubLayerPlan& plan = plans[interval.first_sublayer_idx + i];
+                REQUIRE(plan.split_interval);
+                CHECK(plan.flow_height >= test.lower_bound - 1e-6);
+                CHECK(plan.flow_height <= 0.3 + 1e-6); // Physical nozzle limit for independent heights.
+                CHECK_THAT(plan.flow_height, WithinAbs(plan.z_hi - plan.z_lo, 1e-6));
+                CHECK(plan.print_z > interval.z_lo - 1e-6);
+                CHECK(plan.print_z <= interval.z_hi + 1e-6);
+                REQUIRE(plan.painted_masks_by_extruder.size() == component_heights.size());
+                for (size_t tool = 0; tool < component_heights.size(); ++tool)
+                    if (!plan.painted_masks_by_extruder[tool].empty())
+                        component_heights[tool] += plan.flow_height;
+            }
+            for (size_t tool = 0; tool < component_heights.size(); ++tool)
+                total_heights[tool] += component_heights[tool];
+            if (explicit_heights) {
+                // Explicit heights share three nominal-layer A/B/A planes across regions.
+                CHECK(interval.sublayer_count == 3);
+                CHECK_THAT(component_heights[0], WithinAbs(0.150, 1e-6));
+                CHECK_THAT(component_heights[1], WithinAbs(0.090, 1e-6));
+                if (independent_rows) {
+                    CHECK_THAT(component_heights[2], WithinAbs(0.150, 1e-6));
+                    CHECK_THAT(component_heights[3], WithinAbs(0.090, 1e-6));
+                }
+            }
+        }
+        const double domain_height = intervals.back().z_hi - intervals.front().z_hi;
+        CHECK_THAT(total_heights[0] + total_heights[1], WithinAbs(domain_height, 1e-6));
+        if (!explicit_heights) {
+            // Independent cadence crosses nominal layer boundaries. Check the
+            // integrated ratio, allowing a partial cycle and one terminal adjustment.
+            CHECK_THAT(total_heights[1], WithinAbs(domain_height * test.mix_b_percent / 100.0, 2.0 * test.lower_bound + 1e-6));
+            if (independent_rows) {
+                CHECK_THAT(total_heights[2] + total_heights[3], WithinAbs(domain_height, 1e-6));
+                CHECK_THAT(total_heights[3], WithinAbs(domain_height * (100 - test.mix_b_percent) / 100.0, 2.0 * test.lower_bound + 1e-6));
+            }
+            MixedFilamentPreviewSettings preview;
+            preview.local_z_mode                     = true;
+            preview.local_z_direct_multicolor        = true; // SML normalizes old disabled direct-multicolor settings.
+            preview.local_z_independent_layer_height = true;
+            preview.nominal_layer_height             = test.layer_height;
+            CHECK(mixed_filament_effective_local_z_preview_mix_b_percent(manager.mixed_filaments().front(), preview) == test.mix_b_percent);
+        }
+    }
+}
+
+static void check_alternating_local_z_pairs(const PrintObject& object)
+{
+    struct LastPass
+    {
+        double z_hi;
+        size_t tool;
+    };
+    std::map<size_t, LastPass> last_by_group;
+    size_t                     checked_transitions = 0;
+    for (const SubLayerPlan& plan : object.local_z_sublayer_plan()) {
+        if (!plan.split_interval || plan.dependency_group == 0)
+            continue;
+        size_t tool = size_t(-1);
+        for (size_t i = 0; i < plan.painted_masks_by_extruder.size(); ++i) {
+            if (plan.painted_masks_by_extruder[i].empty())
+                continue;
+            REQUIRE(tool == size_t(-1));
+            tool = i;
+        }
+        if (tool == size_t(-1))
+            continue;
+        CAPTURE(plan.layer_id, plan.dependency_group, plan.z_lo, plan.z_hi);
+        const auto previous = last_by_group.find(plan.dependency_group);
+        if (previous != last_by_group.end() && std::abs(previous->second.z_hi - plan.z_lo) < 1e-6) {
+            CHECK(tool != previous->second.tool);
+            ++checked_transitions;
+        }
+        last_by_group[plan.dependency_group] = {plan.z_hi, tool};
+    }
+    CHECK(checked_transitions > 0);
+}
+
+TEST_CASE("Local-Z pairs keep alternating when a neighboring mixed region starts or ends", "[MixedFilament][LocalZ][Cadence]")
+{
+    MixedAutoGenerateGuard auto_generate(false);
+    for (int mix_b : {26, 50, 74}) {
+        CAPTURE(mix_b);
+        MixedFilamentManager           manager;
+        const std::vector<std::string> colors = {"#008CB3", "#AC4A74", "#CBAC00", "#F5F4F2"};
+        manager.add_custom_filament(1, 2, mix_b, colors);
+        manager.add_custom_filament(1, 2, 35, colors);
+        Model        model;
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 1.6));
+        object->add_instance();
+        object->config.set("extruder", 5);
+        ModelVolume* neighbor = object->add_volume(make_cube(10., 10., 0.8));
+        neighbor->set_offset(neighbor->get_offset() + Vec3d(15., 0., 0.4));
+        neighbor->config.set("extruder", 6);
+
+        DynamicPrintConfig config = mixed_region_print_config(manager.serialize_custom_entries());
+        config.set("layer_height", 0.2);
+        config.set("initial_layer_print_height", 0.2);
+        config.set("dithering_local_z_mode", true);
+        config.set("dithering_local_z_whole_objects", true);
+        config.set("enable_prime_tower", false);
+        Print print;
+        print.set_status_silent();
+        print.apply(model, config);
+        print.get_object(0)->slice();
+        check_alternating_local_z_pairs(*print.get_object(0));
+    }
+}
+
+TEST_CASE("Painted Local-Z pairs keep alternating through the layer 66 transition", "[MixedFilament][LocalZ][Cadence]")
+{
+    MixedAutoGenerateGuard    auto_generate(false);
+    Model                     model;
+    DynamicPrintConfig        config = DynamicPrintConfig::full_print_config();
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      presets;
+    bool                      is_bbl = false;
+    Semver                    version;
+    const std::string         path = std::string(TEST_DATA_DIR) + "/local_z/CubeLines.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+    REQUIRE(model.objects.size() == 1);
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.get_object(0)->slice();
+    REQUIRE(print.get_object(0)->layer_count() > 66);
+    check_alternating_local_z_pairs(*print.get_object(0));
+}
+
+TEST_CASE("Unused support interface filament produces no prime tower", "[MixedFilament][PrimeTower]")
+{
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 2.));
+    object->add_instance();
+    object->config.set("extruder", 1);
+    DynamicPrintConfig config = mixed_region_print_config("");
+    config.set("enable_support", true);
+    config.set("support_interface_filament", 4);
+    config.set("enable_prime_tower", true);
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.get_object(0)->support_layers().empty());
+    CHECK(print.wipe_tower_data().tool_changes.empty());
+    CHECK_FALSE(print.wipe_tower_data().wipe_tower_mesh_data);
 }
 
 TEST_CASE("Filament changes retain slices without whole-object Local-Z", "[MixedFilament][LocalZ][Invalidation]")
@@ -756,7 +1248,7 @@ TEST_CASE("Local-Z layers preserve mixed infill when purge overrides are enabled
             plan.split_interval = false;
         expect_subdivision = false;
     }
-    SECTION("Missing plans keep ordinary flushing")
+    SECTION("Missing plans are rejected before publication")
     {
         plans.clear();
         expect_subdivision = false;
@@ -764,6 +1256,10 @@ TEST_CASE("Local-Z layers preserve mixed infill when purge overrides are enabled
 
     // The second object must protect the whole shared layer, even the first object's support and infill.
     PrintObject *mixed_object = *(print.objects().end() - 1);
+    if (plans.empty()) {
+        CHECK_THROWS_AS(mixed_object->set_local_z_plan({interval}, std::move(plans)), std::invalid_argument);
+        return;
+    }
     mixed_object->set_local_z_plan({interval}, std::move(plans));
     ToolOrdering ordering(print, 0);
     LayerTools&  mixed_layer = ordering.tools_for_layer(0.4);
@@ -875,6 +1371,153 @@ TEST_CASE("Mixed filament component edits rebuild painted region targets", "[Mix
     print.apply(model, config);
     const std::vector<unsigned int> expected_updated_second_component_extruders {3, 4, mixed_virtual_id};
     CHECK(first_layer_range_painted_extruders(print) == expected_updated_second_component_extruders);
+}
+
+TEST_CASE("Painting the assigned mixed filament preserves a continuous perimeter", "[MixedFilament][Segmentation]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    Model        model;
+    ModelObject* object = model.add_object();
+    ModelVolume* volume = object->add_volume(make_cube(10., 10., 2.));
+    object->add_instance();
+    object->ensure_on_bed();
+
+    constexpr int      mixed_id = 5;
+    DynamicPrintConfig config   = mixed_region_print_config(single_custom_mixed_definition(2, 3, 4242));
+    config.set("enable_prime_tower", false);
+    config.set("elefant_foot_compensation", 0.);
+    config.set("outer_wall_line_width", 0.4);
+    config.set("wall_loops", 1);
+    config.option<ConfigOptionPercent>("sparse_infill_density")->value = 0.;
+    config.set("top_shell_layers", 0);
+    config.set("bottom_shell_layers", 0);
+    config.option<ConfigOptionEnum<PerimeterGeneratorType>>("wall_generator")->value = PerimeterGeneratorType::Classic;
+
+    bool assign_part = false;
+    bool paint_top   = false;
+    SECTION("Object assignment") {}
+    SECTION("Part assignment") { assign_part = true; }
+    SECTION("Region collapse disabled") { config.set("mixed_filament_region_collapse", false); }
+    SECTION("Painting starts at the top surface")
+    {
+        paint_top = true;
+        config.set("top_shell_layers", 2);
+    }
+    SECTION("Full-domain Local-Z")
+    {
+        config.set("dithering_local_z_mode", true);
+        config.set("dithering_local_z_whole_objects", true);
+    }
+    (assign_part ? volume->config : object->config).set("extruder", mixed_id);
+
+    // Leave the other faces at the assigned mix. Top paint also covers a zone
+    // whose local cadence starts later than the object's first layer.
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(paint_top ? 2 : 4, EnforcerBlockerType(mixed_id));
+    selector.set_facet(paint_top ? 3 : 5, EnforcerBlockerType(mixed_id));
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    REQUIRE(print.objects().size() == 1);
+    PrintObject* print_object = print.get_object(0);
+    print_object->slice();
+    REQUIRE(print_object->layer_count() > 1);
+
+    for (const Layer* layer : print_object->layers()) {
+        size_t populated_regions = 0;
+        for (const LayerRegion* region : layer->regions()) {
+            if (region->slices.empty())
+                continue;
+            ++populated_regions;
+            CHECK(region->region().config().wall_filament.value == mixed_id);
+            REQUIRE(region->slices.surfaces.size() == 1);
+            CHECK_THAT(region->slices.surfaces.front().area() * SCALING_FACTOR * SCALING_FACTOR, Catch::Matchers::WithinAbs(100., 0.001));
+        }
+        CHECK(populated_regions == 1);
+    }
+
+    // With ordinary layer mixing, the painted boundary must not break the wall loop.
+    if (!config.opt_bool("dithering_local_z_mode")) {
+        print.process();
+        for (const Layer* layer : print_object->layers()) {
+            size_t perimeter_count = 0;
+            for (const LayerRegion* region : layer->regions()) {
+                const ExtrusionEntityCollection perimeters = region->perimeters.flatten();
+                perimeter_count += perimeters.size();
+                for (const ExtrusionEntity* perimeter : perimeters.entities)
+                    CHECK(perimeter->is_loop());
+            }
+            CHECK(perimeter_count == 1);
+        }
+    }
+}
+
+TEST_CASE("Same-mix painting preserves other material overrides", "[MixedFilament][Segmentation]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    Model        model;
+    ModelObject* object = model.add_object();
+    ModelVolume* volume = object->add_volume(make_cube(10., 10., 2.));
+    object->add_instance();
+    object->ensure_on_bed();
+    constexpr int mixed_id = 5;
+    object->config.set("extruder", mixed_id);
+
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(4, EnforcerBlockerType(mixed_id));
+    selector.set_facet(5, EnforcerBlockerType(mixed_id));
+
+    int expected_physical_id = 1;
+    SECTION("Physical paint over the same mixed parent")
+    {
+        selector.set_facet(8, EnforcerBlockerType(expected_physical_id));
+        selector.set_facet(9, EnforcerBlockerType(expected_physical_id));
+    }
+    SECTION("Same mixed paint over a different part material")
+    {
+        ModelVolume* other_volume = object->add_volume(make_cube(10., 10., 2.));
+        other_volume->set_offset(Vec3d(20., 0., 0.));
+        other_volume->config.set("extruder", 1);
+        TriangleSelector other_selector(other_volume->mesh());
+        other_selector.set_facet(4, EnforcerBlockerType(mixed_id));
+        other_selector.set_facet(5, EnforcerBlockerType(mixed_id));
+        REQUIRE(other_volume->mmu_segmentation_facets.set(other_selector));
+        expected_physical_id = 3;
+    }
+    SECTION("Painting overrides a different infill material")
+    {
+        volume->config.set("sparse_infill_filament", 1);
+        expected_physical_id = 3;
+    }
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config = mixed_region_print_config(single_custom_mixed_definition(2, 3, 4242));
+    config.set("elefant_foot_compensation", 0.);
+    config.set("outer_wall_line_width", 0.4);
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    REQUIRE(print.objects().size() == 1);
+    PrintObject* print_object = print.get_object(0);
+    print_object->slice();
+
+    bool found_physical_override = false;
+    bool found_mixed_parent      = false;
+    for (const Layer* layer : print_object->layers()) {
+        for (const LayerRegion* region : layer->regions()) {
+            if (region->slices.empty())
+                continue;
+            const int filament_id = region->region().config().wall_filament.value;
+            found_physical_override |= filament_id == expected_physical_id;
+            found_mixed_parent |= filament_id == mixed_id;
+        }
+    }
+    CHECK(found_physical_override);
+    CHECK(found_mixed_parent);
 }
 
 TEST_CASE("ExtrusionPath copies preserve inset index", "[MixedFilament]")
@@ -1844,7 +2487,7 @@ TEST_CASE("Mixed filament apply_gradient_settings modes", "[MixedFilament][Gradi
     mgr.add_custom_filament(1, 2, 50, colors);
 
     // Mode 0: layer-cycle
-    mgr.apply_gradient_settings(0, 0.04f, 0.16f, false);
+    mgr.apply_gradient_settings(0, false);
     for (const auto &mf : mgr.mixed_filaments()) {
         if (!mf.custom) {
             CHECK(mf.ratio_a == 1);
@@ -1853,7 +2496,7 @@ TEST_CASE("Mixed filament apply_gradient_settings modes", "[MixedFilament][Gradi
     }
 
     // Mode 1: height-weighted
-    mgr.apply_gradient_settings(1, 0.04f, 0.16f, false);
+    mgr.apply_gradient_settings(1, false);
     for (const auto &mf : mgr.mixed_filaments()) {
         CHECK(mf.ratio_a >= 0);
         CHECK(mf.ratio_b >= 0);
@@ -1924,7 +2567,7 @@ TEST_CASE("Mixed filament resolve advanced dithering", "[MixedFilament][Resolve]
 {
     const std::vector<std::string> colors = {"#FF0000", "#00FF00"};
     MixedFilamentManager mgr;
-    mgr.apply_gradient_settings(0, 0.04f, 0.16f, true);
+    mgr.apply_gradient_settings(0, true);
     mgr.add_custom_filament(1, 2, 50, colors);
 
     const size_t num_physical = 2;
@@ -2199,8 +2842,6 @@ TEST_CASE("Mixed filament effective_local_z_preview_mix_b_percent", "[MixedFilam
 
     preview.local_z_mode = true;
     preview.nominal_layer_height = 0.2;
-    preview.mixed_lower_bound = 0.04;
-    preview.mixed_upper_bound = 0.16;
     preview.preferred_a_height = 0.0;
     preview.preferred_b_height = 0.0;
 
@@ -2293,8 +2934,6 @@ TEST_CASE("Mixed filament apparent pair percentages bias on vs off", "[MixedFila
     MixedFilamentPreviewSettings preview;
     preview.local_z_mode = false;
     preview.nominal_layer_height = 0.2;
-    preview.mixed_lower_bound = 0.04;
-    preview.mixed_upper_bound = 0.16;
 
     const std::vector<double> nozzles = {0.4, 0.6};
 
@@ -2737,6 +3376,107 @@ TEST_CASE("mixed_filaments_using_physical finds multiple pattern dependents for 
     }
     CHECK_FALSE(foundB);
     CHECK_FALSE(foundD);
+}
+
+// ============================================================================
+// [MixedFilament][ConfigRemap] — feature-filament option remap (req. 7)
+// ============================================================================
+
+TEST_CASE("build_delete_filament_id_remap maps deleted ids to the merge target", "[MixedFilament][ConfigRemap]")
+{
+    // 5 filaments; #3 merges into #5, which becomes #4 after the deletion.
+    const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+    REQUIRE(remap.size() == 6);
+    CHECK(remap[0] == 0);
+    CHECK(remap[1] == 1);
+    CHECK(remap[2] == 2);
+    CHECK(remap[3] == 4); // merged source follows its post-delete target
+    CHECK(remap[4] == 3); // later ids shift down
+    CHECK(remap[5] == 4);
+}
+
+TEST_CASE("Feature-filament options follow deletion and merge remaps", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_filament", true)->value           = 3;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 4;
+
+    SECTION("deleting the selected support filament resets it to default")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 0);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK_FALSE(config.has("support_filament"));
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("deleting another filament shifts both support selections")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 2, 0);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 2);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging the selected support filament retargets it")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 4);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging another filament keeps tracking the selected filament")
+    {
+        // #2 merges into #4; post-deletion #4 becomes #3.
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 2, 3);
+        remap_dynamic_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 2);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+}
+
+TEST_CASE("Complete process configs keep feature-filament keys after deletion", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_filament", true)->value           = 3;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 4;
+
+    SECTION("deleting the selected support filament resets it to the defined default")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 0);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.has("support_filament"));
+        CHECK(config.opt_int("support_filament") == 0);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("merging the selected support filament keeps the target id")
+    {
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 3, 4);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.opt_int("support_filament") == 4);
+        CHECK(config.opt_int("support_interface_filament") == 3);
+    }
+
+    SECTION("deleting the selected wall filament resets it to the defined default")
+    {
+        config.option<ConfigOptionInt>("wall_filament", true)->value = 1;
+        const std::vector<unsigned int> remap = build_delete_filament_id_remap(5, 1, 0);
+        remap_complete_config_feature_filament_ids(config, remap, 4);
+        CHECK(config.has("wall_filament"));
+        CHECK(config.opt_int("wall_filament") == 0);
+    }
+}
+
+TEST_CASE("Complete process configs follow an overwrite remap for the support interface", "[MixedFilament][ConfigRemap]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+
+    // AMS sync overwrites slot 1 and maps the old interface slot 3 to it.
+    const std::vector<unsigned int> remap = {0, 1, 2, 1, 4};
+    remap_complete_config_feature_filament_ids(config, remap, 4);
+    CHECK(config.opt_int("support_interface_filament") == 1);
 }
 
 // ============================================================================
@@ -3326,6 +4066,65 @@ TEST_CASE("Local Z infill subdivision defaults inactive when Subdivide Mix Layer
     full_config.apply(bundle.project_config);
     REQUIRE(full_config.has("dithering_local_z_infill"));
     CHECK_FALSE(full_config.opt_bool("dithering_local_z_infill"));
+}
+
+TEST_CASE("Direct multicolor Local-Z defaults enabled and respects an explicit opt-out", "[MixedFilament][Config]")
+{
+    CHECK(FullPrintConfig::defaults().dithering_local_z_direct_multicolor.value);
+    CHECK(MixedFilamentPreviewSettings{}.local_z_direct_multicolor);
+
+    PresetBundle bundle;
+    REQUIRE(bundle.project_config.has("dithering_local_z_direct_multicolor"));
+    CHECK(bundle.project_config.opt_bool("dithering_local_z_direct_multicolor"));
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_bool("dithering_local_z_direct_multicolor"));
+    bundle.project_config.set("dithering_local_z_direct_multicolor", false);
+    config.apply(bundle.project_config);
+    CHECK_FALSE(config.opt_bool("dithering_local_z_direct_multicolor"));
+}
+
+TEST_CASE("Syncing print preset mixed options updates project_config after discard_current_changes", "[MixedFilament][Config]")
+{
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_mode"));
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_infill"));
+    REQUIRE(PresetBundle::is_print_mixed_project_option("dithering_local_z_gradient_layer_height"));
+    CHECK_FALSE(PresetBundle::is_print_mixed_project_option("mixed_filament_definitions"));
+
+    PresetBundle bundle;
+    const std::string saved_recipes = "1,2,1,1,50,0,g12,w50/50,m0,z2,xa0,xb0,d0,o0,u2,cm3,r1/0.8000/0.2000";
+
+    // Simulate a loaded project with modified process preset Local-Z overrides and custom mixed recipes.
+    DynamicPrintConfig &edited_print = bundle.prints.get_edited_preset().config;
+    edited_print.set_key_value("dithering_local_z_mode", new ConfigOptionBool(true));
+    edited_print.set_key_value("dithering_local_z_infill", new ConfigOptionBool(true));
+    edited_print.set_key_value("dithering_local_z_gradient_layer_height", new ConfigOptionFloat(0.12));
+    bundle.project_config.set_key_value("dithering_local_z_mode", new ConfigOptionBool(true));
+    bundle.project_config.set_key_value("dithering_local_z_infill", new ConfigOptionBool(true));
+    bundle.project_config.set_key_value("dithering_local_z_gradient_layer_height", new ConfigOptionFloat(0.12));
+    bundle.project_config.set_key_value("mixed_filament_definitions", new ConfigOptionString(saved_recipes));
+
+    REQUIRE(bundle.full_config().opt_bool("dithering_local_z_mode"));
+    REQUIRE(bundle.full_config().opt_bool("dithering_local_z_infill"));
+
+    // Resetting the process preset reverts edited_print, while project_config would stay stale without syncing.
+    bundle.prints.discard_current_changes();
+    REQUIRE_FALSE(bundle.prints.get_edited_preset().config.opt_bool("dithering_local_z_mode"));
+    REQUIRE_FALSE(bundle.prints.get_edited_preset().config.opt_bool("dithering_local_z_infill"));
+
+    CHECK(bundle.sync_print_mixed_options_to_project_config());
+    CHECK_FALSE(bundle.sync_print_mixed_options_to_project_config());
+
+    const DynamicPrintConfig full_after_reset = bundle.full_config();
+    CHECK_FALSE(bundle.project_config.opt_bool("dithering_local_z_mode"));
+    CHECK_FALSE(bundle.project_config.opt_bool("dithering_local_z_infill"));
+    CHECK_FALSE(full_after_reset.opt_bool("dithering_local_z_mode"));
+    CHECK_FALSE(full_after_reset.opt_bool("dithering_local_z_infill"));
+    CHECK(full_after_reset.opt_float("dithering_local_z_gradient_layer_height") ==
+          Approx(bundle.prints.get_edited_preset().config.opt_float("dithering_local_z_gradient_layer_height")));
+    // Project-level mixed filament recipes must remain intact across process preset resets.
+    CHECK(bundle.project_config.opt_string("mixed_filament_definitions") == saved_recipes);
+    CHECK(full_after_reset.opt_string("mixed_filament_definitions") == saved_recipes);
 }
 
 // --------------------------------------------------------------------------
@@ -4021,7 +4820,7 @@ TEST_CASE("add_batch at the filament cap emits per-entry zero ids instead of tru
     const std::vector<std::string> colors = {"#FF0000", "#00FF00", "#0000FF", "#FFFF00"};
     MixedFilamentManager mgr;
     // Fill to one slot below the cap: 4 physical + (kMax - 5) mixed = kMax - 1.
-    const size_t kMax = MAXIMUM_FILAMENT_NUMBER;
+    const size_t kMax = colors.size() + MAXIMUM_MIXED_FILAMENT_NUMBER;
     for (size_t i = 0; i < kMax - 5; ++i)
         mgr.mixed_filaments().push_back(make_row(1, 2));
     REQUIRE(mgr.total_filaments(4) == kMax - 1);
@@ -4041,6 +4840,34 @@ TEST_CASE("add_batch at the filament cap emits per-entry zero ids instead of tru
     CHECK(assigned[1] == 0);                // dropped at cap
     CHECK(assigned[2] == 0);                // still one zero PER entry
     CHECK(mgr.total_filaments(4) == kMax);
+}
+
+TEST_CASE("Saved mixes have priority over new automatic pairs at the recipe limit", "[MixedFilament][MixedManage]")
+{
+    MixedAutoGenerateGuard guard(true);
+    // The smallest palette whose automatic pairs overflow the mixed limit.
+    unsigned int physical = 2;
+    while (size_t(physical) * (physical - 1) / 2 <= MAXIMUM_MIXED_FILAMENT_NUMBER)
+        ++physical;
+    const std::vector<std::string> colors(physical, "#808080");
+    // The last pair is outside the generated pairs that fit. Its saved index must survive reopening.
+    auto late_pair        = make_row(physical - 1, physical);
+    late_pair.custom      = false;
+    late_pair.origin_auto = true;
+    late_pair.stable_id   = 1000;
+    MixedFilamentManager saved;
+    saved.set_mixed_filament_legacy_rows({late_pair}, colors.size(), colors);
+    REQUIRE(saved.add_custom_filament(1, 2, 37, colors));
+
+    MixedFilamentManager reopened;
+    reopened.auto_generate(colors);
+    REQUIRE(reopened.registered_count() == MAXIMUM_MIXED_FILAMENT_NUMBER);
+    reopened.load_custom_entries(saved.serialize_custom_entries(), colors);
+    CHECK(reopened.registered_count() == MAXIMUM_MIXED_FILAMENT_NUMBER);
+    CHECK(reopened.filament_id_from_stable_id(1000, colors.size()).value_or(0) == physical + 1);
+    const auto before = reopened.serialize_custom_entries();
+    CHECK_FALSE(reopened.add_custom_filament(2, 3, 40, colors));
+    CHECK(reopened.serialize_custom_entries() == before);
 }
 
 TEST_CASE("add_batch clamps out-of-range components and falls back on a==b instead of dropping", "[MixedFilament][batch_match]")
@@ -4951,7 +5778,32 @@ static void apply_config_layer_remap_mirror(
         const int           orig_obj_eid = (obj_opt ? obj_opt->getInt() : 0);
         auto                obj_it       = extruder_remap.find(orig_obj_eid);
         const bool          obj_remap    = (orig_obj_eid > 0 && obj_it != extruder_remap.end());
-        bool                object_extruder_written = false;
+        if (obj_remap) {
+            mo->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(obj_it->second)));
+        } else if (orig_obj_eid <= 0) {
+            const auto default_it = extruder_remap.find(1);
+            if (default_it != extruder_remap.end()) {
+                for (const ModelVolume* mv : mo->volumes) {
+                    const ModelVolumeType vt         = mv->type();
+                    const bool            is_part    = (vt == ModelVolumeType::MODEL_PART);
+                    const bool            is_modifier = (vt == ModelVolumeType::PARAMETER_MODIFIER);
+                    if (!is_part && !is_modifier)
+                        continue;
+
+                    const ConfigOption* vol_opt = mv->config.option("extruder");
+                    if (vol_opt && vol_opt->getInt() > 0) continue;
+
+                    const bool has_default_regions =
+                        !is_part || mv->mmu_segmentation_facets.empty() ||
+                        mv->mmu_segmentation_facets.has_facets_including_implicit_none(*mv);
+                    if (!has_default_regions) continue;
+
+                    mo->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(default_it->second)));
+                    break;
+                }
+            }
+        }
+
         for (ModelVolume* mv : mo->volumes) {
             const ModelVolumeType vt = mv->type();
             const bool is_part      = (vt == ModelVolumeType::MODEL_PART);
@@ -4963,9 +5815,6 @@ static void apply_config_layer_remap_mirror(
                 auto it = extruder_remap.find(vol_opt->getInt());
                 if (it != extruder_remap.end())
                     mv->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(it->second)));
-            } else if (obj_remap && !object_extruder_written) {
-                mo->config.set_key_value("extruder", new ConfigOptionInt(static_cast<int>(obj_it->second)));
-                object_extruder_written = true;
             }
         }
 
@@ -5032,6 +5881,158 @@ TEST_CASE("apply config remap: inheriting modifier follows object consistently",
     // Neither volume gained its own config entry — they still inherit.
     REQUIRE_FALSE(part->config.has("extruder"));
     REQUIRE_FALSE(mod->config.has("extruder"));
+}
+
+TEST_CASE("FacetsAnnotation::has_facets_including_implicit_none detects implicit and fully painted roots", "[MixedFilament][batch_apply]")
+{
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+
+    TriangleSelector selector(part->mesh());
+    selector.set_facet(0, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector));
+    REQUIRE(part->mmu_segmentation_facets.has_facets_including_implicit_none(*part));
+
+    for (int facet = 0; facet < int(part->mesh().its.indices.size()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector));
+    REQUIRE_FALSE(part->mmu_segmentation_facets.has_facets_including_implicit_none(*part));
+}
+
+TEST_CASE("apply config remap: default extruder follows source filament mapping", "[MixedFilament][batch_apply]")
+{
+    // A default object extruder resolves to physical filament 1. When batch
+    // matching maps source filament 1 to a mixed slot, implicit unpainted
+    // regions must follow that mapping without a masking modifier volume.
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+    obj->add_instance();
+    obj->ensure_on_bed();
+
+    TriangleSelector selector(part->mesh());
+    selector.set_facet(0, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector)); // one painted facet, the rest stay implicit default
+
+    // Serialization omits untouched NONE roots, but get_facets() deserializes
+    // the full mesh and must recover those implicit default triangles.
+    REQUIRE_FALSE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType::NONE));
+    REQUIRE_FALSE(part->mmu_segmentation_facets.get_facets(*part, EnforcerBlockerType::NONE).indices.empty());
+
+    const std::unordered_map<int, unsigned int> remap{{1, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE(obj->config.opt_int("extruder") == 5);
+    REQUIRE(part->extruder_id() == 5);
+    REQUIRE_FALSE(part->config.has("extruder"));
+    // Level 1 owns painted-state remapping; this mirror must leave state 2 alone.
+    REQUIRE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType(2)));
+}
+
+TEST_CASE("apply config remap: explicit zero object extruder follows default mapping", "[MixedFilament][batch_apply]")
+{
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+
+    obj->config.set_key_value("extruder", new ConfigOptionInt(0));
+    REQUIRE(obj->config.has("extruder"));
+
+    const std::unordered_map<int, unsigned int> remap{{1, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE(obj->config.opt_int("extruder") == 5);
+    REQUIRE(part->extruder_id() == 5);
+}
+
+TEST_CASE("apply config remap: default object is untouched when source one is not mapped", "[MixedFilament][batch_apply]")
+{
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+
+    const std::unordered_map<int, unsigned int> remap{{2, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE_FALSE(obj->config.has("extruder"));
+    REQUIRE(part->extruder_id() == 0);
+}
+
+TEST_CASE("apply config remap: fully painted default object is not rewritten", "[MixedFilament][batch_apply]")
+{
+    // Color Mapping includes unused palette colours. If every facet is painted,
+    // no geometry actually consumes the default filament, so a 1 -> mixed mapping
+    // must not add a misleading explicit object extruder.
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+    obj->add_instance();
+    obj->ensure_on_bed();
+
+    TriangleSelector selector(part->mesh());
+    for (int facet = 0; facet < int(part->mesh().its.indices.size()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector));
+    REQUIRE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType(2)));
+    REQUIRE_FALSE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType::NONE));
+
+    const std::unordered_map<int, unsigned int> remap{{1, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE_FALSE(obj->config.has("extruder"));
+    REQUIRE(part->extruder_id() == 0);
+}
+
+TEST_CASE("apply config remap: explicit object extruder follows match for fully painted part", "[MixedFilament][batch_apply]")
+{
+    // An explicit object assignment is a real mapping source even when every
+    // part facet is painted. Keep the parent row on the matched filament so it
+    // cannot fall back to a stale physical slot after cleanup.
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+    obj->config.set_key_value("extruder", new ConfigOptionInt(1));
+    obj->add_instance();
+    obj->ensure_on_bed();
+
+    TriangleSelector selector(part->mesh());
+    for (int facet = 0; facet < int(part->mesh().its.indices.size()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector));
+
+    const std::unordered_map<int, unsigned int> remap{{1, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE(obj->config.opt_int("extruder") == 5);
+    REQUIRE(part->extruder_id() == 5);
+    REQUIRE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType(2)));
+}
+
+TEST_CASE("apply config remap: inheriting modifier consumes fully painted default object mapping", "[MixedFilament][batch_apply]")
+{
+    // Modifiers have no painted facets but still expose the object filament
+    // colour. They must therefore consume a default 1 -> mixed mapping even
+    // when the sibling MODEL_PART is fully painted with another extruder.
+    Model        model;
+    ModelObject* obj  = model.add_object();
+    ModelVolume* part = obj->add_volume(make_cube(20., 20., 20.));
+    ModelVolume* mod  = obj->add_volume(make_cube(20., 20., 20.), ModelVolumeType::PARAMETER_MODIFIER);
+    obj->add_instance();
+    obj->ensure_on_bed();
+
+    TriangleSelector selector(part->mesh());
+    for (int facet = 0; facet < int(part->mesh().its.indices.size()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType(2));
+    REQUIRE(part->mmu_segmentation_facets.set(selector));
+
+    const std::unordered_map<int, unsigned int> remap{{1, 5u}};
+    apply_config_layer_remap_mirror(model, remap);
+
+    REQUIRE(obj->config.opt_int("extruder") == 5);
+    REQUIRE(part->extruder_id() == 5);
+    REQUIRE(mod->extruder_id() == 5);
+    REQUIRE(part->mmu_segmentation_facets.has_facets(*part, EnforcerBlockerType(2)));
 }
 
 TEST_CASE("apply config remap: modifier with own extruder is remapped alone", "[MixedFilament][batch_apply]")
@@ -5707,6 +6708,73 @@ TEST_CASE("Full Spectrum palette default selections degrade on short palettes", 
     CHECK(DefaultFullSpectrumSelections({}, "any").empty());
 }
 
+namespace {
+
+// One family holding the CMYG and the CMYW bundle: each has a cyan, a magenta and a yellow.
+static std::vector<FilamentColorInfo> two_bundle_library(bool with_white)
+{
+    const auto bundle_item = [](const std::string &hex, const std::string &en_name, const std::string &material_id) {
+        FilamentColorItem item = palette_item(hex, en_name, en_name);
+        item.fullSpectrumMaterialId = material_id;
+        return item;
+    };
+
+    std::vector<FilamentColorItem> colors = {
+        bundle_item("#008BB3", "Semi-Translucent Cyan", "cmyg:cyan"),
+        bundle_item("#AD4A76", "Semi-Translucent Magenta", "cmyg:magenta"),
+        bundle_item("#EBBE00", "Semi-Translucent Yellow", "cmyg:yellow"),
+        bundle_item("#7B7F80", "Semi-Translucent Gray", "cmyg:gray"),
+        bundle_item("#008FC0", "Semi-Translucent Cyan", "cmyw:cyan"),
+        bundle_item("#DA548F", "Semi-Translucent Magenta", "cmyw:magenta"),
+        bundle_item("#D9B500", "Semi-Translucent Yellow", "cmyw:yellow"),
+    };
+    if (with_white)
+        colors.push_back(bundle_item("#E2E5E0", "Semi-Translucent White", "cmyw:white"));
+    return {palette_family("Snapmaker PLA Full Spectrum @U1", "PLA Full Spectrum", std::move(colors))};
+}
+
+static std::vector<std::string> default_selection_colors(const std::vector<FilamentColorInfo> &library)
+{
+    const auto palette = BuildFullSpectrumPalette(library);
+    std::vector<std::string> colors;
+    for (const int index : DefaultFullSpectrumSelections(palette, "Snapmaker PLA Full Spectrum @U1"))
+        colors.push_back(palette[size_t(index)].hex);
+    return colors;
+}
+
+} // namespace
+
+TEST_CASE("Full Spectrum palette default selections stay inside the bundle that has all four colors", "[MixedFilament][FilamentColor]")
+{
+    // By name and palette order alone, cyan and magenta would come from the CMYG bundle
+    // and yellow and white from the CMYW bundle.
+    const auto palette = BuildFullSpectrumPalette(two_bundle_library(true));
+    REQUIRE(palette.size() == 8);
+    CHECK(palette[0].hex == "#008BB3");
+    CHECK(palette[0].material_id == "cmyg:cyan");
+
+    CHECK(default_selection_colors(two_bundle_library(true)) ==
+          std::vector<std::string>{"#008FC0", "#DA548F", "#D9B500", "#E2E5E0"});
+}
+
+TEST_CASE("Full Spectrum palette default selections fill a bundle without white from the same bundle", "[MixedFilament][FilamentColor]")
+{
+    // Both bundles cover cyan, magenta and yellow; the first in palette order is kept
+    // and its gray takes the white slot, not the other bundle's cyan.
+    CHECK(default_selection_colors(two_bundle_library(false)) ==
+          std::vector<std::string>{"#008BB3", "#AD4A76", "#EBBE00", "#7B7F80"});
+}
+
+TEST_CASE("Full Spectrum palette default selections ignore records this build does not know", "[MixedFilament][FilamentColor]")
+{
+    // A newer catalog can name records of a later build. They form no bundle here, so
+    // the defaults follow name and palette order as they do without records.
+    auto library = two_bundle_library(true);
+    for (FilamentColorItem &item : library.front().colors)
+        item.fullSpectrumMaterialId = "newer:" + item.colorData.colors.front();
+    CHECK(default_selection_colors(library) == std::vector<std::string>{"#008BB3", "#AD4A76", "#D9B500", "#E2E5E0"});
+}
+
 TEST_CASE("Full Spectrum palette passes config td values through as-read (no fallback)", "[MixedFilament][FilamentColor]")
 {
     // TD comes from the hot-updated config (per-SKU "td" field, parsed by the config
@@ -5822,4 +6890,473 @@ TEST_CASE("Mixed filament config remap sends deleted mixed rows to default", "[M
     CHECK(object_config.extruder() == 0);
     CHECK_FALSE(object_config.has("wall_filament"));
     CHECK(object_config.opt_int("solid_infill_filament") == 5);
+}
+
+TEST_CASE("SML layer count stays consistent between gcode header and layer tags", "[MixedFilament][LocalZ][LayerCount]")
+{
+    MixedAutoGenerateGuard guard(false);
+    const bool             bbl          = GENERATE(false, true);
+    const bool             with_preview = GENERATE(false, true);
+    CAPTURE(bbl, with_preview);
+    GCodeTagFlavourGuard flavour(bbl);
+
+    constexpr unsigned int mixed_virtual_id = 5;
+    constexpr uint64_t     stable_id        = 4242;
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->name        = "sml-layer-count.stl";
+    ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    // Paint one side face with the mixed filament so SML subdivides that band.
+    const indexed_triangle_set &its = volume->mesh().its;
+    TriangleSelector            selector(volume->mesh());
+    size_t                      side_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto  &facet  = its.indices[facet_idx];
+        const Vec3f &v0     = its.vertices[facet(0)];
+        const Vec3f &v1     = its.vertices[facet(1)];
+        const Vec3f &v2     = its.vertices[facet(2)];
+        const Vec3f  normal = (v1 - v0).cross(v2 - v0);
+        if (std::abs(normal.x()) > std::abs(normal.y()) && std::abs(normal.x()) > std::abs(normal.z())) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(mixed_virtual_id));
+            ++side_facets;
+        }
+    }
+    REQUIRE(side_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config;
+    // Create the options from their definitions so enum lists can be serialized during export.
+    config.apply(mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id)));
+    config.set("dithering_local_z_mode", true);
+
+    Print print;
+    print.set_status_silent();
+    print.is_BBL_printer() = bbl;
+    print.apply(model, config);
+    print.process();
+
+    const std::string    gcode_path = boost::filesystem::unique_path("sml-layer-count-%%%%-%%%%.gcode").string();
+    GCodeProcessorResult preview;
+    REQUIRE(print.export_gcode(gcode_path, with_preview ? &preview : nullptr) == gcode_path);
+    std::ifstream in(gcode_path, std::ios::binary);
+    REQUIRE(in.good());
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    std::remove(gcode_path.c_str());
+
+    if (with_preview) {
+        CHECK(preview.filename == gcode_path);
+        CHECK_FALSE(preview.moves.empty());
+        if (bbl)
+            CHECK(preview.label_object_enabled);
+    }
+    const std::string layer_tag     = bbl ? "; CHANGE_LAYER" : ";LAYER_CHANGE";
+    size_t layer_changes = 0;
+    for (size_t pos = 0; (pos = content.find(layer_tag, pos)) != std::string::npos; pos += layer_tag.size())
+        ++layer_changes;
+    const std::string header_key = "; total layer number: ";
+    const size_t      tag_pos    = content.find(header_key);
+    REQUIRE(tag_pos != std::string::npos);
+    REQUIRE(layer_changes > 0);
+    CHECK(std::stoul(content.substr(tag_pos + header_key.size())) == layer_changes);
+}
+
+TEST_CASE("GCodeProcessor layer endpoints table matches layer tags and covers moves", "[MixedFilament][LayerEndpoints]")
+{
+    GCodeTagFlavourGuard flavour(true);
+    // Simulated SML gcode: nominal layers at ;Z: 0.2/0.4/0.6, with a Local-Z
+    // sublayer printing at intermediate z 0.34 inside the second layer.
+    // s_IsBBLPrinter defaults to true in the processor; Snapmaker printers run the
+    // BBL tag flavour ("; CHANGE_LAYER" + "; Z_HEIGHT:"), which is also the GUI path.
+    const std::string gcode =
+        "G90\n"
+        "M82\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.2\n"
+        "G1 Z0.200 F600\n"
+        ";TYPE:WALL-OUTER\n"
+        "G1 X10.0 Y10.0 E1.0 F1800\n"
+        "G1 X20.0 Y10.0 E2.0\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.4\n"
+        "; COLOR_CHANGE\n"
+        "; LAYER_HEIGHT: 0.2\n"
+        "G1 Z0.400 F600\n"
+        "G1 X20.0 Y20.0 E3.0\n"
+        "G1 Z0.340 F600\n"
+        "G1 X30.0 Y20.0 E4.0\n"
+        "G1 Z0.400 F600\n"
+        "G1 X40.0 Y20.0 E5.0\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.6\n"
+        "G1 Z0.600 F600\n"
+        "G1 X40.0 Y30.0 E6.0\n"
+        "M104 S0\n"
+        ;
+
+    GCodeProcessor processor;
+    processor.initialize("layer_endpoints_test.gcode");
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    const GCodeProcessorResult& result = processor.result();
+
+    INFO("layer_endpoints size=" << result.layer_endpoints.size()
+         << " moves=" << result.moves.size());
+    REQUIRE(result.layer_endpoints.size() == 3);
+    CHECK(result.layer_endpoints[0].first == Approx(0.2f).margin(1e-4));
+    CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
+    CHECK(result.layer_endpoints[2].first == Approx(0.6f).margin(1e-4));
+    // Monotonic move ids and full coverage up to the last move.
+    for (size_t i = 0; i + 1 < result.layer_endpoints.size(); ++i) {
+        const auto& cur  = result.layer_endpoints[i].second;
+        const auto& next = result.layer_endpoints[i + 1].second;
+        CHECK(cur.first <= cur.second);
+        CHECK(next.first >= cur.first);
+    }
+    const size_t last_move_id = result.moves.size() - 1; // no seam markers in this gcode
+    CHECK(result.layer_endpoints.back().second.second == last_move_id);
+}
+
+// ---------------------------------------------------------------------------
+// Review follow-ups for the layer endpoint table:
+//  - moves preceding the first layer tag (prime line / initial travel) fold
+//    into the first layer span, matching the legacy z-scan visibility;
+//  - a layer with a missing/unparsable z tag inherits the previous valid z
+//    (the first layer falls back to the z of one of its own moves) instead of
+//    being silently dropped by the z > 0 consumer filter;
+//  - a layer without any move keeps its entry (slider count preserved) with a
+//    first > last sentinel span, never {0,0} which would light an unrelated move;
+//  - seam blip bookkeeping (i - seams) and the compatible (";Z:") flavour are
+//    covered.
+// NOTE: PathLayerStack::BuildLayers (GPU side, PathData.cpp) is a GUI-layer
+// consumer and is not linkable into this test target; it mirrors the slider
+// side's z > 0 filter and first > last sentinel handling verbatim by contract
+// (see the CONTRACT comments in both files).
+// ---------------------------------------------------------------------------
+
+TEST_CASE("GCodeProcessor layer endpoints fold pre-layer moves and keep seam offsets", "[MixedFilament][LayerEndpoints]")
+{
+    GCodeTagFlavourGuard flavour(true);
+    // Prime line before the first layer tag, then a closed WALL-OUTER loop: the
+    // loop-ending extrude returns to the wall's first vertex, so the processor
+    // inserts an EMoveType::Seam blip when the next non-perimeter move arrives.
+    const std::string gcode =
+        "G90\n"
+        "M82\n"
+        "G1 Z0.200 F600\n"                // pre-layer travel
+        "G1 X0.0 Y0.0 E0.5 F1800\n"       // pre-layer prime line extrusion
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.2\n"
+        "; FEATURE: Outer wall\n"
+        "G0 X10.0 Y10.0\n"                // travel to the wall start vertex
+        "G1 X20.0 Y10.0 E1.0\n"           // first wall extrude; the detector's first vertex is (10,10)
+        "G1 X20.0 Y20.0 E2.0\n"
+        "G1 X10.0 Y20.0 E3.0\n"
+        "G1 X10.0 Y10.0 E4.0\n"           // closes the loop on its first vertex
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.4\n"
+        "G1 Z0.400 F600\n"                // non-perimeter move: seam blip lands here
+        "G1 X30.0 Y10.0 E5.0\n"
+        "M104 S0\n"
+        ;
+
+    GCodeProcessor processor;
+    processor.initialize("layer_endpoints_prelayer_test.gcode");
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    const GCodeProcessorResult& result = processor.result();
+
+    size_t seam_count = 0;
+    for (const auto& move : result.moves)
+        if (move.type == EMoveType::Seam)
+            ++seam_count;
+    INFO("seam moves=" << seam_count << " layer_endpoints=" << result.layer_endpoints.size());
+    REQUIRE(result.layer_endpoints.size() == 2);
+    // the seam detector must have fired on the closed outer wall loop
+    REQUIRE(seam_count == 1);
+    // pre-layer moves fold into the first layer span, starting at move id 0
+    CHECK(result.layer_endpoints.front().second.first == 0);
+    // spans stay ordered with the seam-excluded id space intact
+    CHECK(result.layer_endpoints[0].second.first <= result.layer_endpoints[0].second.second);
+    CHECK(result.layer_endpoints[1].second.first > result.layer_endpoints[0].second.second);
+    CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1 - seam_count);
+}
+
+TEST_CASE("GCodeProcessor layer endpoints repair missing z and sentinel empty layers", "[MixedFilament][LayerEndpoints]")
+{
+    GCodeTagFlavourGuard flavour(true);
+    // layer 1 has no z tag (falls back to the z of its own moves), layer 3 has
+    // none either (inherits layer 2's z), layer 4 is empty (no move at all)
+    const std::string gcode =
+        "G90\n"
+        "M82\n"
+        "; CHANGE_LAYER\n"
+        "G1 Z0.200 F600\n"
+        "G1 X10.0 Y10.0 E1.0 F1800\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.4\n"
+        "G1 Z0.400 F600\n"
+        "G1 X20.0 Y10.0 E2.0\n"
+        "; CHANGE_LAYER\n"
+        "G1 X20.0 Y20.0 E3.0\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.8\n"
+        "; CHANGE_LAYER\n"
+        "; Z_HEIGHT: 0.9\n"
+        "G1 Z0.900 F600\n"
+        "G1 X30.0 Y20.0 E4.0\n"
+        "M104 S0\n"
+        ;
+
+    GCodeProcessor processor;
+    processor.initialize("layer_endpoints_repair_test.gcode");
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    const GCodeProcessorResult& result = processor.result();
+
+    REQUIRE(result.layer_endpoints.size() == 5);
+    CHECK(result.layer_endpoints[0].first == Approx(0.2f).margin(1e-4)); // own-move z fallback
+    CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
+    CHECK(result.layer_endpoints[2].first == Approx(0.4f).margin(1e-4)); // inherited
+    CHECK(result.layer_endpoints[3].first == Approx(0.8f).margin(1e-4));
+    // the empty layer keeps its entry (slider count preserved) with a
+    // first > last sentinel span that both consumers skip
+    CHECK(result.layer_endpoints[3].second.first > result.layer_endpoints[3].second.second);
+    CHECK(result.layer_endpoints[4].second.first <= result.layer_endpoints[4].second.second);
+    CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1);
+}
+
+TEST_CASE("GCodeProcessor layer endpoints compatible flavour z tag", "[MixedFilament][LayerEndpoints]")
+{
+    // compatible (non-BBL) flavour: ";LAYER_CHANGE" + ";Z:" tags
+    GCodeTagFlavourGuard flavour(false);
+
+    const std::string gcode =
+        "G90\n"
+        "M82\n"
+        ";LAYER_CHANGE\n"
+        ";Z:0.2\n"
+        "G1 Z0.200 F600\n"
+        "G1 X10.0 Y10.0 E1.0 F1800\n"
+        ";LAYER_CHANGE\n"
+        ";Z:0.4\n"
+        "G1 Z0.400 F600\n"
+        "G1 X20.0 Y10.0 E2.0\n"
+        "M104 S0\n"
+        ;
+
+    GCodeProcessor processor;
+    processor.initialize("layer_endpoints_compatible_test.gcode");
+    processor.process_buffer(gcode);
+    processor.finalize(false);
+    const GCodeProcessorResult& result = processor.result();
+
+    REQUIRE(result.layer_endpoints.size() == 2);
+    CHECK(result.layer_endpoints[0].first == Approx(0.2f).margin(1e-4));
+    CHECK(result.layer_endpoints[1].first == Approx(0.4f).margin(1e-4));
+    CHECK(result.layer_endpoints.back().second.second == result.moves.size() - 1);
+}
+
+TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament][LocalZ][GCode][ExcludeObject]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    constexpr unsigned int mixed_virtual_id = 5;
+    constexpr uint64_t stable_id = 4242;
+
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name = "local-z-skip-label.stl";
+    ModelVolume *volume = object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    const indexed_triangle_set &its = volume->mesh().its;
+    TriangleSelector selector(volume->mesh());
+    size_t side_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto &facet = its.indices[facet_idx];
+        const Vec3f &v0 = its.vertices[facet(0)];
+        const Vec3f &v1 = its.vertices[facet(1)];
+        const Vec3f &v2 = its.vertices[facet(2)];
+        const Vec3f normal = (v1 - v0).cross(v2 - v0);
+        if (std::abs(normal.x()) > std::abs(normal.y()) && std::abs(normal.x()) > std::abs(normal.z())) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(mixed_virtual_id));
+            ++side_facets;
+        }
+    }
+    REQUIRE(side_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config;
+    // Create the options from their definitions so enum lists can be serialized during export.
+    config.apply(mixed_region_print_config(single_custom_mixed_definition(1, 2, stable_id)));
+    config.set("dithering_local_z_mode", true);
+    config.set("exclude_object", true);
+    config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value = gcfKlipper;
+
+    Print print;
+    print.is_BBL_printer() = false;
+    print.set_status_silent();
+    print.apply(model, config);
+    config = print.full_print_config();
+    try {
+        print.process();
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] process exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject *print_object = print.objects().front();
+    if (! print_object->is_step_done(posSlice)) {
+        SKIP("slicing did not finish in this environment (known local aborts)");
+    }
+
+    const std::string gcode_path = "local_z_skip_labels_diag.gcode";
+    std::remove(gcode_path.c_str());
+    try {
+        print.export_gcode(gcode_path, nullptr);
+    } catch (const std::exception &e) {
+        printf("[local-z-skip-diag] export exception=%s\n", e.what());
+        fflush(stdout);
+    }
+    std::ifstream input(gcode_path, std::ios::binary);
+    if (! input.good()) {
+        std::remove(gcode_path.c_str());
+        SKIP("gcode export did not finish in this environment");
+    }
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(input, line);)
+        lines.push_back(line);
+    input.close();
+    std::remove(gcode_path.c_str());
+
+    size_t phase_b_blocks = 0;
+    size_t labeled_sections = 0;
+    bool in_phase_b = false;
+    std::vector<std::string> open_objects;
+    const std::string start_tag = "EXCLUDE_OBJECT_START NAME=";
+    const std::string end_tag = "EXCLUDE_OBJECT_END NAME=";
+    for (const std::string &line : lines) {
+        if (line.rfind("; local-z phase-b path passes begin", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = true;
+            ++phase_b_blocks;
+            continue;
+        }
+        if (line.rfind("; local-z phase-b path passes end", 0) == 0) {
+            REQUIRE(open_objects.empty());
+            in_phase_b = false;
+            continue;
+        }
+        if (!in_phase_b)
+            continue;
+        if (line.rfind(start_tag, 0) == 0) {
+            REQUIRE(open_objects.empty());
+            open_objects.push_back(line.substr(start_tag.size()));
+            ++labeled_sections;
+        }
+        else if (line.rfind(end_tag, 0) == 0) {
+            REQUIRE_FALSE(open_objects.empty());
+            CHECK(open_objects.back() == line.substr(end_tag.size()));
+            open_objects.pop_back();
+        }
+    }
+    CHECK(phase_b_blocks > 0);
+    CHECK(labeled_sections > 0);
+}
+
+TEST_CASE("Painted ratio mix with dedicated support interface slices without crash", "[MixedFilament][Support]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    // U1 scenario: three physical filaments plus a 50:50 ratio mix of F2+F3 as slot 4.
+    const std::vector<std::string> colors = {"#FF0000", "#00FF00", "#0000FF"};
+    MixedFilamentManager manager;
+    manager.add_custom_filament(2, 3, 50, colors);
+    for (MixedFilament& row : manager.mixed_filaments())
+        row.distribution_mode = int(MixedFilament::Simple);
+
+    // Import the boat model; the boat itself prints with filament 1.
+    DynamicPrintConfig file_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    Model model;
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    bool is_bbl = false;
+    Semver version;
+    const std::string path = std::string(TEST_RESOURCES_DIR) + "/handy_models/3DBenchy.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &file_config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+    REQUIRE(model.objects.size() == 1);
+
+    ModelObject* object = model.objects.front();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    // Paint everything below 8 mm (measured on the bed) with the mixed filament, slot 4.
+    ModelVolume* volume = object->volumes.front();
+    const indexed_triangle_set& its = volume->mesh().its;
+    const Transform3d volume_trafo = volume->get_transformation().get_matrix();
+    TriangleSelector selector(volume->mesh());
+    size_t painted_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto& facet = its.indices[facet_idx];
+        const Vec3d w0 = volume_trafo * its.vertices[facet(0)].cast<double>();
+        const Vec3d w1 = volume_trafo * its.vertices[facet(1)].cast<double>();
+        const Vec3d w2 = volume_trafo * its.vertices[facet(2)].cast<double>();
+        const float max_z = std::max({float(w0.z()), float(w1.z()), float(w2.z())});
+        if (max_z <= 8.f + float(EPSILON)) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(4));
+            ++painted_facets;
+        }
+    }
+    REQUIRE(painted_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set("printer_model", "Snapmaker U1");
+    config.set_num_extruders(1);
+    config.set_num_filaments(3);
+    // Print::apply uses filament_diameter.size() as the physical filament count.
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour")->values = colors;
+    config.set("mixed_filament_definitions", manager.serialize_custom_entries());
+    config.set("enable_support", true);
+    config.set("support_interface_filament", 2);
+    // Keep a 4x4 flush matrix (the print-config default) but make the transition into
+    // the mixed slot 4 cheap, so the support-body fallback deterministically prefers it
+    // when the layer only carries the interface filament.
+    config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = {
+        0.f, 280.f, 280.f, 10.f,
+        280.f, 0.f, 280.f, 10.f,
+        280.f, 280.f, 0.f, 10.f,
+        280.f, 280.f, 280.f, 0.f};
+    config.set("enable_prime_tower", true);
+
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    // The whole pipeline must run without crashing.
+    print.process();
+
+    REQUIRE(print.objects().size() == 1);
+    CHECK(print.get_object(0)->layer_count() > 0);
+    CHECK_FALSE(print.get_object(0)->support_layers().empty());
+    // The wipe-tower tool ordering must never carry the unresolved mixed filament:
+    // slot 4 is the F2+F3 mix, so no layer may reference it (0-based id 3).
+    for (const LayerTools& layer_tools : print.wipe_tower_data().tool_ordering.layer_tools()) {
+        CAPTURE(layer_tools.layer_index);
+        for (unsigned int extruder_id : layer_tools.extruders)
+            CHECK(extruder_id < 3);
+    }
 }

@@ -22,6 +22,7 @@
 //#include "slic3r/GUI/Gizmos/GLGizmoHollow.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSeam.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoMmuSegmentation.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoLocalSubdivision.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSimplify.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoEmboss.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSVG.hpp"
@@ -34,7 +35,7 @@
 
 #include <wx/glcanvas.h>
 
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
 namespace Slic3r {
 namespace GUI {
 //BBS: GUI refactor: to support top layout
@@ -56,6 +57,24 @@ GLGizmosManager::GLGizmosManager(GLCanvas3D& parent)
     , m_object_manipulation(parent)
 {
     m_timer_set_color.Bind(wxEVT_TIMER, &GLGizmosManager::on_set_color_timer, this);
+}
+
+void GLGizmosManager::ReleasePainterGlResources()
+{
+    for (const std::unique_ptr<GLGizmoBase>& gizmo : m_gizmos) {
+        GLGizmoPainterBase* painter = dynamic_cast<GLGizmoPainterBase*>(gizmo.get());
+        if (painter != nullptr)
+            painter->ReleaseTriangleSelectorGlResources();
+    }
+}
+
+void GLGizmosManager::DetachPainterGlResources()
+{
+    for (const std::unique_ptr<GLGizmoBase>& gizmo : m_gizmos) {
+        GLGizmoPainterBase* painter = dynamic_cast<GLGizmoPainterBase*>(gizmo.get());
+        if (painter != nullptr)
+            painter->DetachTriangleSelectorGlResources();
+    }
 }
 
 std::vector<size_t> GLGizmosManager::get_selectable_idxs() const
@@ -165,6 +184,9 @@ void GLGizmosManager::switch_gizmos_icon_filename()
         case(EType::FuzzySkin):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_fuzzy_skin_paint_dark.svg" : "toolbar_fuzzy_skin_paint.svg");
             break;
+        case(EType::LocalSubdivision):
+            gizmo->set_icon_filename(m_is_dark ? "toolbar_local_subdivision_dark.svg" : "toolbar_local_subdivision.svg");
+            break;
         case(EType::MeshBoolean):
             gizmo->set_icon_filename(m_is_dark ? "toolbar_meshboolean_dark.svg" : "toolbar_meshboolean.svg");
             break;
@@ -219,6 +241,7 @@ bool GLGizmosManager::init()
     m_gizmos.emplace_back(new GLGizmoAssembly(m_parent, m_is_dark ? "toolbar_assembly_dark.svg" : "toolbar_assembly.svg", EType::Assembly));
     m_gizmos.emplace_back(new GLGizmoSimplify(m_parent, "reduce_triangles.svg", EType::Simplify));
     m_gizmos.emplace_back(new GLGizmoBrimEars(m_parent, m_is_dark ? "toolbar_brimears_dark.svg" : "toolbar_brimears.svg", EType::BrimEars));
+    m_gizmos.emplace_back(new GLGizmoLocalSubdivision(m_parent, m_is_dark ? "toolbar_local_subdivision_dark.svg" : "toolbar_local_subdivision.svg", EType::LocalSubdivision));
     //m_gizmos.emplace_back(new GLGizmoSlaSupports(m_parent, "sla_supports.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoFaceDetector(m_parent, "face recognition.svg", sprite_id++));
     //m_gizmos.emplace_back(new GLGizmoHollow(m_parent, "hollow.svg", sprite_id++));
@@ -508,6 +531,8 @@ bool GLGizmosManager::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_p
         return dynamic_cast<GLGizmoCut3D*>(m_gizmos[Cut].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == FuzzySkin)
         return dynamic_cast<GLGizmoFuzzySkin*>(m_gizmos[FuzzySkin].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
+    else if (m_current == LocalSubdivision)
+        return dynamic_cast<GLGizmoLocalSubdivision*>(m_gizmos[LocalSubdivision].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == MeshBoolean)
         return dynamic_cast<GLGizmoMeshBoolean*>(m_gizmos[MeshBoolean].get())->gizmo_event(action, mouse_position, shift_down, alt_down, control_down);
     else if (m_current == BrimEars)
@@ -521,6 +546,7 @@ bool GLGizmosManager::is_paint_gizmo()
     return m_current == EType::FdmSupports ||
            m_current == EType::MmSegmentation ||
            m_current == EType::FuzzySkin ||
+           m_current == EType::LocalSubdivision ||
            m_current == EType::Seam;
 }
 
@@ -619,7 +645,7 @@ bool GLGizmosManager::on_mouse_wheel(const wxMouseEvent &evt)
 {
     bool processed = false;
 
-    if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin || m_current == BrimEars) {
+    if (/*m_current == SlaSupports || m_current == Hollow ||*/ m_current == FdmSupports || m_current == Seam || m_current == MmSegmentation || m_current == FuzzySkin || m_current == LocalSubdivision || m_current == BrimEars) {
         float rot = (float)evt.GetWheelRotation() / (float)evt.GetWheelDelta();
         if (gizmo_event((rot > 0.f ? SLAGizmoEventType::MouseWheelUp : SLAGizmoEventType::MouseWheelDown), Vec2d::Zero(), evt.ShiftDown(), evt.AltDown()
             // BBS
@@ -752,6 +778,12 @@ bool GLGizmosManager::on_mouse(const wxMouseEvent &mouse_event)
     }
         
     return false;
+}
+
+void GLGizmosManager::OnMouseCaptureLost()
+{
+    if (m_enabled && m_current != Undefined)
+        m_gizmos[m_current]->OnMouseCaptureLost();
 }
 
 bool GLGizmosManager::on_char(wxKeyEvent& evt)
@@ -1416,6 +1448,7 @@ bool GLGizmosManager::activate_gizmo(EType type)
     if (type == Undefined) { 
         // it is deactivation of gizmo
         m_current = Undefined;
+        m_parent.set_as_dirty();
         return true;
     }
 
@@ -1438,6 +1471,7 @@ bool GLGizmosManager::activate_gizmo(EType type)
     new_gizmo.register_raycasters_for_picking();
 
     // sucessful activation of gizmo
+    m_parent.set_as_dirty();
     return true;
 }
 
@@ -1498,6 +1532,8 @@ std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
         return "Color Painting";
     case GLGizmosManager::EType::FuzzySkin:
         return "Fuzzy Skin Painting";
+    case GLGizmosManager::EType::LocalSubdivision:
+        return "Local Subdivision";
     default:
         return "";
     }

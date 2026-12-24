@@ -14,6 +14,7 @@
 #include "Tab.hpp"
 #include "wxExtensions.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/TriangleMeshDeal.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
 #include "PartPlate.hpp"
@@ -25,6 +26,8 @@
 #include "StepMeshDialog.hpp"
 
 #include <boost/algorithm/string.hpp>
+#include <optional>
+#include <thread>
 #include <wx/progdlg.h>
 #include <wx/listbook.h>
 #include <wx/numformatter.h>
@@ -350,6 +353,8 @@ ObjectList::ObjectList(wxWindow* parent) :
 
 ObjectList::~ObjectList()
 {
+    if (m_smooth_mesh_thread.joinable())
+        m_smooth_mesh_thread.join();
     if (m_objects_model)
             m_objects_model->DecRef();
 }
@@ -485,9 +490,8 @@ void ObjectList::create_objects_ctrl()
         return m_objects_model->GetDefaultExtruderIdx(GetSelection());
     });
     bmp_choice_renderer->set_has_default_extruder([this]() {
-        return true;
-        //return m_objects_model->GetVolumeType(GetSelection()) == ModelVolumeType::PARAMETER_MODIFIER ||
-        //       m_objects_model->GetItemType(GetSelection()) == itLayer;
+        return m_objects_model->GetVolumeType(GetSelection()) == ModelVolumeType::PARAMETER_MODIFIER ||
+               m_objects_model->GetItemType(GetSelection()) == itLayer;
     });
     AppendColumn(new wxDataViewColumn(_L("Fila."), bmp_choice_renderer,
         colFilament, m_columns_width[colFilament] * em, wxALIGN_CENTER_HORIZONTAL, 0));
@@ -756,8 +760,8 @@ void ObjectList::update_filament_values_for_items(const size_t filaments_count)
         auto object = (*m_objects)[i];
         wxString extruder;
         if (!object->config.has("extruder") || size_t(object->config.extruder()) > filaments_count) {
-            extruder = "0";
-            object->config.set_key_value("extruder", new ConfigOptionInt(0));
+            extruder = "1";
+            object->config.set_key_value("extruder", new ConfigOptionInt(1));
         }
         else {
             extruder = wxString::Format("%d", object->config.extruder());
@@ -1784,7 +1788,7 @@ void ObjectList::key_event(wxKeyEvent& event)
     //else if (event.GetUnicodeKey() == 'p')
     //    toggle_printable_state();
     else if (filaments_count() > 1) {
-        std::vector<wxChar> numbers = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+        std::vector<wxChar> numbers = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
         wxChar key_char = event.GetUnicodeKey();
         if (std::find(numbers.begin(), numbers.end(), key_char) != numbers.end()) {
             long extruder_number;
@@ -2544,7 +2548,7 @@ void ObjectList::load_mesh_object(const TriangleMesh &mesh, const wxString &name
     new_volume->name = into_u8(name);
     // set a default extruder value, since user can't add it manually
     // BBS
-    new_object->config.set_key_value("extruder", new ConfigOptionInt(0));
+    new_object->config.set_key_value("extruder", new ConfigOptionInt(1));
     new_object->invalidate_bounding_box();
     new_object->translate(-bb.center());
 
@@ -2857,7 +2861,7 @@ void ObjectList::split()
 
     take_snapshot("Split to parts");
 
-    volume->split(filament_cnt);
+    volume->split(filament_cnt, wxGetApp().app_config->get_bool("keep_painting"));
 
     wxBusyCursor wait;
 
@@ -3059,9 +3063,6 @@ void ObjectList::merge(bool to_multipart_object)
                         new_volume->config.set_key_value("extruder", new ConfigOptionInt(opt->getInt()));
                     }
                 }
-
-
-                new_volume->mmu_segmentation_facets.assign(std::move(volume->mmu_segmentation_facets));
             }
             new_object->sort_volumes(true);
 
@@ -3220,6 +3221,22 @@ void ObjectList::boolean()
     Plater::TakeSnapshot snapshot(wxGetApp().plater(), "boolean");
 
     ModelObject* object = (*m_objects)[obj_idxs.front()];
+
+    const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
+    std::vector<std::optional<TriangleSelector::SavedPainting>> saved_paintings;
+    if (keep_painting) {
+        // Save painting of all the positive parts
+        saved_paintings.reserve(object->volumes.size());
+        for (const ModelVolume* vol : object->volumes) {
+            if (vol && vol->mesh_ptr() && vol->is_model_part()) {
+                saved_paintings.emplace_back(vol->save_painting(true));
+                if (saved_paintings.back()) {
+                    saved_paintings.back()->transform(vol->get_matrix());
+                }
+            }
+        }
+    }
+
     TriangleMesh mesh = Plater::combine_mesh_fff(*object, -1, [this](const std::string& msg) {return wxGetApp().notification_manager()->push_plater_error_notification(msg); });
 
     // add mesh to model as a new object, keep the original object's name and config
@@ -3230,6 +3247,16 @@ void ObjectList::boolean()
     if (new_object->instances.empty())
         new_object->add_instance();
     ModelVolume* new_volume = new_object->add_volume(mesh);
+
+    // Use the same instance space as combine_mesh_fff, without duplicating
+    // each source mesh and painting tree for every instance.
+    if (keep_painting) {
+        std::vector<Transform3d> instance_transforms;
+        instance_transforms.reserve(object->instances.size());
+        for (const ModelInstance* instance : object->instances)
+            instance_transforms.emplace_back(instance->get_matrix());
+        new_volume->restore_boolean_painting(saved_paintings, instance_transforms);
+    }
 
     // BBS: ensure on bed but no need to ensure locate in the center around origin
     new_object->ensure_on_bed();
@@ -4769,6 +4796,12 @@ void ObjectList::update_selections()
                 int obj_idx = gl_vol->object_idx();
                 int vol_idx = gl_vol->volume_idx();
                 assert(obj_idx >= 0 && vol_idx >= 0);
+                if (obj_idx >= static_cast<int>(m_objects->size()) ||
+                    vol_idx >= static_cast<int>(object(obj_idx)->volumes.size()))
+                {
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": stale volume index, obj " << obj_idx << ", vol " << vol_idx;
+                    continue;
+                }
                 if (object(obj_idx)->volumes[vol_idx]->is_cut_connector())
                     sels.Add(m_objects_model->GetInfoItemByType(m_objects_model->GetItemById(obj_idx), InfoItemType::CutConnectors));
                 else {
@@ -4865,7 +4898,9 @@ void ObjectList::update_selections_on_canvas()
     if (sel_cnt == 0) {
         selection.remove_all();
         if (canvas_type != GLCanvas3D::ECanvasType::CanvasPreview)
-            wxGetApp().plater()->get_current_canvas3D()->update_gizmos_on_off_state();
+            wxGetApp().plater()->get_current_canvas3D()->UpdateGizmosForSelectionChange();
+        else
+            wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
         return;
     }
 
@@ -4971,8 +5006,9 @@ void ObjectList::update_selections_on_canvas()
     }
 
     if (canvas_type != GLCanvas3D::ECanvasType::CanvasPreview)
-        wxGetApp().plater()->get_current_canvas3D()->update_gizmos_on_off_state();
-    wxGetApp().plater()->canvas3D()->render();
+        wxGetApp().plater()->get_current_canvas3D()->UpdateGizmosForSelectionChange();
+    else
+        wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
 }
 
 void ObjectList::select_item(const wxDataViewItem& item)
@@ -5684,9 +5720,12 @@ void ObjectList::fix_through_netfabb()
             msg += "\n";
         }
 
-        plater->clear_before_change_mesh(obj_idx);
+        const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
+        if (!keep_painting) {
+            plater->clear_before_change_mesh(obj_idx);
+        }
         std::string res;
-        if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res))
+        if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res, keep_painting))
             return false;
         //wxGetApp().plater()->changed_mesh(obj_idx);
         object(obj_idx)->ensure_on_bed();
@@ -5769,6 +5808,268 @@ void ObjectList::simplify()
         gizmos_mgr.open_gizmo(GLGizmosManager::EType::Simplify);
     }
     gizmos_mgr.open_gizmo(GLGizmosManager::EType::Simplify);
+}
+
+void GUI::ObjectList::smooth_mesh()
+{
+    auto plater = wxGetApp().plater();
+    if (!plater) {
+        return;
+    }
+    std::vector<int> obj_idxs, vol_idxs;
+    get_selection_indexes(obj_idxs, vol_idxs);
+    if (obj_idxs.empty()) {
+        return;
+    }
+    // A previous smoothing job is still running in the background.
+    if (m_smooth_mesh_thread.joinable()) {
+        return;
+    }
+
+    auto show_warning_dlg = [](size_t cur_face_count, std::string name, bool is_part) {
+        size_t limit_face_count = 1000000;
+        if (cur_face_count > limit_face_count) {
+            auto name_str = wxString::FromUTF8(name);
+            auto content  = wxString::Format(
+                _L("\"%s\" will exceed 1 million faces after this subdivision, which may increase slicing time. Do you want to continue?"),
+                name_str);
+            WarningDialog dlg(static_cast<wxWindow*>(wxGetApp().mainframe), (is_part ? _L("Part") : _L("Object")) + " " + content,
+                                  wxEmptyString, wxYES_NO);
+            if (dlg.ShowModal() == wxID_NO) {
+                return true;
+            }
+            return false;
+        }
+        return false;
+    };
+    auto show_smooth_mesh_error_dlg = [](std::string name) {
+        auto          name_str = wxString::FromUTF8(name);
+        auto          content  = wxString::Format(_L("\"%s\" part's mesh contains errors. Please repair it first."), name_str);
+        WarningDialog dlg(static_cast<wxWindow*>(wxGetApp().mainframe), content, wxEmptyString, wxOK);
+        dlg.ShowModal();
+    };
+    // Collect one job per volume to smooth: for a volume selection, the selected parts of
+    // the first object; otherwise all volumes of every selected object.
+    struct SmoothJob {
+        ObjectID                           object_id; // stable identity: list indexes shift on deletion
+        ModelVolume                       *volume;
+        std::shared_ptr<const TriangleMesh> origin; // identity of the mesh copied into input
+        TriangleMesh                       input;
+    };
+    struct SmoothResult {
+        ObjectID                           object_id;
+        ModelVolume                       *volume;
+        std::shared_ptr<const TriangleMesh> origin;
+        std::optional<TriangleMesh>        smoothed;
+    };
+
+    const Model &model = plater->model();
+    auto inputs        = std::make_shared<std::vector<SmoothJob>>();
+    if (vol_idxs.empty()) {
+        for (int obj_idx : obj_idxs) {
+            if (obj_idx < 0 || obj_idx >= (int) model.objects.size()) {
+                continue;
+            }
+            ModelObject *obj = model.objects[obj_idx];
+            if (!obj) {
+                continue;
+            }
+            // Object-level subdivision only touches the model parts. The auxiliary
+            // volumes (negative volumes, modifiers, support blockers/enforcers) must
+            // keep their exact geometry: subdividing them would shrink holes and
+            // round off blocker shapes, silently moving the boolean and support
+            // results. The face-count warning counts the same parts, not the whole
+            // object.
+            std::vector<ModelVolume *> model_volumes;
+            size_t                     model_face_count = 0;
+            for (ModelVolume *mv : obj->volumes) {
+                if (mv->type() == ModelVolumeType::MODEL_PART) {
+                    model_volumes.push_back(mv);
+                    model_face_count += mv->mesh().facets_count();
+                }
+            }
+            if (model_volumes.empty()) {
+                continue;
+            }
+            // Declining a confirmation aborts the whole job before anything is dispatched.
+            if (show_warning_dlg(model_face_count * 4, obj->name, false)) {
+                return;
+            }
+            for (ModelVolume *mv : model_volumes) {
+                inputs->push_back({obj->id(), mv, mv->mesh_ptr(), mv->mesh()});
+            }
+        }
+    } else {
+        const int object_idx = obj_idxs.front();
+        if (object_idx < 0 || object_idx >= (int) model.objects.size()) {
+            return;
+        }
+        ModelObject *obj = model.objects[object_idx];
+        if (!obj || obj->volumes.empty()) {
+            return;
+        }
+        for (int vol_idx : vol_idxs) {
+            if (vol_idx < 0 || vol_idx >= (int) obj->volumes.size()) {
+                return;
+            }
+            ModelVolume *mv = obj->volumes[vol_idx];
+            if (show_warning_dlg(mv->mesh().facets_count() * 4, mv->name, true)) {
+                return;
+            }
+            inputs->push_back({obj->id(), mv, mv->mesh_ptr(), mv->mesh()});
+        }
+    }
+    if (inputs->empty()) {
+        return;
+    }
+
+    auto* start_notification_manager = plater->get_notification_manager();
+    if (start_notification_manager != nullptr)
+        start_notification_manager->push_notification(NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                      3, // fade out after 3 s instead of the regular 10 s
+                                                      into_u8(_L("Subdivision started")));
+
+    // The worker thread must not touch the Model: the object may change or disappear while
+    // the job is running, so hand the worker deep copies of the input meshes only.
+    // Filled in by the worker thread, applied to the model on the UI thread; a nullopt
+    // result marks a volume whose mesh could not be smoothed.
+    auto results = std::make_shared<std::vector<SmoothResult>>();
+    results->reserve(inputs->size());
+
+    m_smooth_mesh_thread = std::thread([this, plater, inputs, results, show_smooth_mesh_error_dlg]() {
+        for (const SmoothJob &job : *inputs) {
+            bool        ok = false;
+            TriangleMesh smoothed = TriangleMeshDeal::smooth_triangle_mesh(job.input, ok);
+            results->push_back({job.object_id, job.volume, job.origin, ok ? std::make_optional(std::move(smoothed)) : std::nullopt});
+        }
+
+        // Back to the UI thread to apply the smoothed meshes and refresh the scene.
+        // Queue the callback on this ObjectList, not on the app: events pending on a
+        // destroyed handler are discarded by wxWidgets, and ~ObjectList() joins this
+        // worker before its base destructor drops the queue, so the callback can
+        // never dereference a freed ObjectList.
+        this->CallAfter([this, plater, results, show_smooth_mesh_error_dlg]() {
+            if (m_smooth_mesh_thread.joinable()) {
+                m_smooth_mesh_thread.join();
+            }
+
+            Model                   &model = plater->model();
+            std::vector<SmoothResult *> apply_list;
+            std::vector<int>        changed_objs;
+            std::string             failed_name;
+            int                     skipped = 0;
+            for (SmoothResult &result : *results) {
+                // Locate the object by its stable id: deleting another object shifts
+                // list indexes while the job runs, so the dispatch-time index must
+                // not be used for lookup.
+                int cur_obj_idx = -1;
+                for (size_t i = 0; i < model.objects.size(); ++i) {
+                    if (model.objects[i]->id() == result.object_id) {
+                        cur_obj_idx = (int) i;
+                        break;
+                    }
+                }
+                if (cur_obj_idx < 0) {
+                    ++skipped;
+                    continue;
+                }
+                ModelObject *obj = model.objects[cur_obj_idx];
+                // Skip volumes that were removed from the object while the job was running.
+                if (std::find(obj->volumes.begin(), obj->volumes.end(), result.volume) == obj->volumes.end()) {
+                    ++skipped;
+                    continue;
+                }
+                // The job smoothed a copy of one specific mesh object. Every mesh
+                // replacement allocates a fresh TriangleMesh, so if the volume's mesh was
+                // swapped while the job was running (e.g. a simplify finished first), this
+                // result is stale and would overwrite the newer mesh - skip it.
+                if (result.volume->mesh_ptr() != result.origin) {
+                    ++skipped;
+                    continue;
+                }
+                if (result.smoothed) {
+                    apply_list.push_back(&result);
+                    if (std::find(changed_objs.begin(), changed_objs.end(), cur_obj_idx) == changed_objs.end()) {
+                        changed_objs.push_back(cur_obj_idx);
+                    }
+                } else if (failed_name.empty()) {
+                    failed_name = result.volume->name;
+                }
+            }
+            if (!failed_name.empty()) {
+                show_smooth_mesh_error_dlg(failed_name);
+                auto* failed_notification_manager = plater->get_notification_manager();
+                if (failed_notification_manager != nullptr)
+                    failed_notification_manager->push_notification(NotificationManager::NotificationLevel::ErrorNotificationLevel,
+                                                                   3, // fade out after 3 s, same as the start/finish notifications
+                                                                   into_u8(_L("Subdivision failed")));
+            }
+            // Terminal state for the "Subdivision started" notice: when every result was
+            // skipped as stale (object or volume removed, mesh replaced while the job
+            // ran), nothing failed and nothing was applied - say so explicitly instead
+            // of leaving the start notification without an outcome.
+            if (apply_list.empty() && failed_name.empty() && skipped > 0) {
+                auto* stale_notification_manager = plater->get_notification_manager();
+                if (stale_notification_manager != nullptr)
+                    stale_notification_manager->push_notification(NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                                  3, // fade out after 3 s, same as the other subdivision notifications
+                                                                  into_u8(_L("Subdivision discarded: the model changed while it was running")));
+            }
+            if (!apply_list.empty()) {
+                // take_snapshot() stores the CURRENT model state, so it must run before
+                // the meshes are replaced - otherwise Ctrl+Z would restore the already
+                // subdivided meshes. One snapshot covers the whole multi-object operation.
+                plater->take_snapshot("smooth_mesh");
+                const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
+                for (SmoothResult *result : apply_list) {
+                    // The volume still owns the pre-smoothing mesh here, so save the
+                    // painting now and remap it onto the smoothed mesh below.
+                    const std::optional<TriangleSelector::SavedPainting> saved_painting = keep_painting ?
+                        result->volume->save_painting() :
+                        std::optional<TriangleSelector::SavedPainting>{};
+                    result->volume->set_mesh(std::move(*result->smoothed));
+                    result->volume->restore_painting(saved_painting);
+                    result->volume->calculate_convex_hull();
+                    result->volume->invalidate_convex_hull_2d();
+                    result->volume->set_new_unique_id();
+                    // restore_painting() clears the four FacetsAnnotation stores (supports,
+                    // seams, MMU segmentation, fuzzy skin) before remapping: subdivision
+                    // replaced every face with new ones, so stale markers would land on
+                    // wrong faces. When painting is not kept they simply stay cleared (the
+                    // "(Lost color)" menu note assumes exactly this).
+                }
+                for (int obj_idx : changed_objs) {
+                    model.objects[obj_idx]->invalidate_bounding_box();
+                    model.objects[obj_idx]->ensure_on_bed();
+                    plater->changed_mesh(obj_idx);
+                }
+                if (failed_name.empty()) {
+                    auto* finished_notification_manager = plater->get_notification_manager();
+                    if (finished_notification_manager != nullptr)
+                        finished_notification_manager->push_notification(NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                                         3, // fade out after 3 s instead of the regular 10 s
+                                                                         into_u8(_L("Subdivision finished")));
+                }
+            }
+        });
+    });
+}
+
+void ObjectList::smooth_mesh_local()
+{
+    auto plater = wxGetApp().plater();
+    GLGizmosManager& gizmos_mgr = plater->get_view3D_canvas3D()->get_gizmos_manager();
+
+    if (! gizmos_mgr.check_gizmos_closed_except(GLGizmosManager::EType::LocalSubdivision))
+        return;
+
+    // open_gizmo() is a toggle: calling it for the already-active gizmo type closes it
+    // (GLGizmosManager.cpp: "re-open same type cause closing"). When the Local
+    // Subdivision gizmo is already open, the first call closes it so the second one
+    // reopens it from a fresh state.
+    if (gizmos_mgr.get_current_type() == GLGizmosManager::LocalSubdivision)
+        gizmos_mgr.open_gizmo(GLGizmosManager::EType::LocalSubdivision);
+    gizmos_mgr.open_gizmo(GLGizmosManager::EType::LocalSubdivision);
 }
 
 void ObjectList::update_item_error_icon(const int obj_idx, const int vol_idx) const
@@ -5987,8 +6288,7 @@ void ObjectList::set_extruder_for_selected_items(const int extruder)
         int new_extruder = extruder;
         if (extruder == 0) {
             if (type & itObject) {
-                // 跟全局保持一致
-                new_extruder = 0;
+                new_extruder = 1;
             }
             else if ((type & itVolume) && (m_objects_model->GetVolumeType(sel_item) == ModelVolumeType::MODEL_PART)) {
                 new_extruder = m_objects_model->GetExtruderNumber(m_objects_model->GetParent(sel_item));
@@ -6087,6 +6387,7 @@ void ObjectList::reload_all_plates(bool notify_partplate)
 
 void ObjectList::on_plate_selected(int plate_index)
 {
+    wxGetApp().plater()->get_view3D_canvas3D()->set_as_dirty();
     wxDataViewItem item = m_objects_model->GetItemByPlateId(plate_index);
     wxDataViewItem sel = GetSelection();
 
@@ -6095,6 +6396,9 @@ void ObjectList::on_plate_selected(int plate_index)
 
     UnselectAll();
     Select(item);
+
+    // Refresh settings explicitly when selection is changed programmatically.
+    part_selection_changed();
 }
 
 //BBS: notify partplate the instance added/updated

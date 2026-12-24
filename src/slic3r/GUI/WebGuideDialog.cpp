@@ -38,7 +38,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #include "ProfileLoadUtil.hpp"
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
 
 using namespace nlohmann;
 
@@ -396,10 +396,11 @@ void GuideFrame::OnScriptMessage(wxWebViewEvent &evt)
             wxString strAction = j["data"]["action"];
 
             if (strAction == "refuse") {
-                // CloseTheApp
+                // Refuse Clause, App quit immediately: only mark it here and
+                // end the modal loop; the app close is issued after ShowModal()
+                // returns (run()), once no modal loop is running anymore.
+                m_clause_refused = true;
                 this->EndModal(wxID_OK);
-
-                m_MainPtr->mainframe->Close(); // Refuse Clause, App quit immediately
             }
         } else if (strCmd == "user_private_choice") {
             wxString strAction = j["data"]["action"];
@@ -640,9 +641,11 @@ int GuideFrame::SaveProfile()
     //     m_MainPtr->app_config->set(std::string(m_SectionName.mb_str()), "privacyuse", "0");
     m_MainPtr->app_config->set("app", PRIVACY_POLICY_FLAGS, PrivacyUse);
     BOOST_LOG_TRIVIAL(warning) << "SaveProfile changed the privacy policy with: " << (PrivacyUse ? "true" : "false");
-    wxGetApp().user_update_privacy_notify(PrivacyUse);
     m_MainPtr->app_config->set("region", m_Region);
     m_MainPtr->app_config->set_bool("stealth_mode", StealthMode);
+    // A later wizard run can change the region; keep the live endpoint in sync.
+    wxGetApp().reconfigure_snaplog_site();
+    wxGetApp().user_update_privacy_notify(PrivacyUse);
 
     //finish
     m_MainPtr->app_config->set(std::string(m_SectionName.mb_str()), "finish", "1");
@@ -821,6 +824,10 @@ bool GuideFrame::apply_config(AppConfig *app_config, PresetBundle *preset_bundle
         for (const auto& model_it: model_maps) {
             if (model_it.second.size() > 0) {
                 variant = *model_it.second.begin();
+                // Prefer the default nozzle when enabling U1 instead of the smallest sorted variant.
+                if (bundle_name == PresetBundle::SM_BUNDLE && model_it.first == PresetBundle::SM_DEFAULT_PRINTER_MODEL &&
+                    model_it.second.count(PresetBundle::SM_DEFAULT_PRINTER_VARIANT) > 0)
+                    variant = PresetBundle::SM_DEFAULT_PRINTER_VARIANT;
                 const auto config_old = old_enabled_vendors.find(bundle_name);
                 if (config_old == old_enabled_vendors.end())
                     return model_it.first;
@@ -900,6 +907,11 @@ bool GuideFrame::run()
     }
 
     int result = this->ShowModal();
+    if (m_clause_refused) {
+        BOOST_LOG_TRIVIAL(info) << "GuideFrame: user clause refused, closing app";
+        m_MainPtr->mainframe->Close();
+        return false;
+    }
     if (result == wxID_OK) {
         bool apply_keeped_changes = false;
         BOOST_LOG_TRIVIAL(info) << "GuideFrame returned ok";

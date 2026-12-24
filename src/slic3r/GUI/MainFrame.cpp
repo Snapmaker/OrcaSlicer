@@ -25,6 +25,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/Zipper.hpp"
 
 #include "Tab.hpp"
@@ -32,16 +33,17 @@
 #include "3DScene.hpp"
 #include "ParamsDialog.hpp"
 #include "PrintHostDialogs.hpp"
-#include "wxExtensions.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 #include "GUI_ObjectList.hpp"
 #include "Mouse3DController.hpp"
 //#include "RemovableDriveManager.hpp"
 #include "InstanceCheck.hpp"
-#include "I18N.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include "GLCanvas3D.hpp"
 #include "Plater.hpp"
 #include "WebViewDialog.hpp"
 #include "../Utils/Process.hpp"
+#include "../Utils/GatewayService.hpp"
 #include "format.hpp"
 // BBS
 #include "PartPlate.hpp"
@@ -80,7 +82,7 @@
 #pragma comment(lib, "Wtsapi32.lib")
 #endif // _WIN32
 #include <slic3r/GUI/CreatePresetsDialog.hpp>
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
 #include "GenericDownloadDialog.hpp"
 
 #define UPDATE_BUSER    true
@@ -497,12 +499,91 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     update_title();
 
     // declare events
+    m_forced_close_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (!IsBeingDeleted())
+            this->Close(true);
+    }, m_forced_close_timer.GetId());
+
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ": mainframe received close_widow event";
+        if (!m_waiting_modal_close)
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ": mainframe received close_widow event";
+
+        // Never schedule MainFrame for destruction while a modal dialog (often
+        // stack-allocated with MainFrame/Plater as parent) is still running or
+        // unwinding ShowModal(), or while this close handler is re-entering.
+        // Otherwise wxPendingDelete deletes MainFrame during the modal loop's
+        // ProcessIdle(), and DestroyChildren() calls delete on the stack dialog
+        // (Sentry SNAPMAKER_ORCA-81M).
+        if (m_in_close_handler || any_modal_dialog_showing()) {
+            if (wxGetApp().in_session_end()) {
+                const bool aborted = GUI::abort_top_modal_dialog();
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+                    << ": [MODAL-CLOSE] skipping frame teardown during session end while modal dialog is active (aborted="
+                    << aborted << ")";
+                if (event.CanVeto())
+                    event.Veto();
+                return;
+            }
+            if (event.CanVeto()) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+                    << ": [MODAL-CLOSE] close vetoed, task still active ("
+                    << (m_in_close_handler ? "close handler re-entry" : "modal dialog") << ")";
+                if (wxDialog* dlg = GUI::top_active_modal_dialog()) {
+#ifndef __WXOSX__
+                    dlg->Raise();
+#endif
+                    dlg->SetFocus();
+                }
+                event.Veto();
+                return;
+            }
+            // Forced close (!CanVeto): end only the innermost abortable wxDialog
+            // and retry via a one-shot wxTimer (native timer message, not a wx
+            // pending event drained inside wxEventLoopManual::DoRun() before
+            // ShowModal() returns). When the topmost modal is a native OS dialog
+            // that cannot be ended programmatically, retry slowly without log spam.
+            if (!m_forced_close_timer.IsRunning()) {
+                if (GUI::abort_top_modal_dialog()) {
+                    m_waiting_modal_close = false;
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+                        << ": [MODAL-CLOSE] aborting top modal dialog before deferred forced close";
+                    m_forced_close_timer.StartOnce(10);
+                } else {
+                    if (!m_waiting_modal_close) {
+                        m_waiting_modal_close = true;
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__
+                            << ": [MODAL-CLOSE] waiting for active modal dialog before deferred forced close";
+                    }
+                    m_forced_close_timer.StartOnce(200);
+                }
+            }
+            return;
+        }
+
+        m_forced_close_timer.Stop();
+        if (m_waiting_modal_close) {
+            m_waiting_modal_close = false;
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__
+                << ": [MODAL-CLOSE] modal dialogs cleared, proceeding with deferred close";
+        }
+
+        m_in_close_handler = true;
+        ScopeGuard close_guard([this]() { m_in_close_handler = false; });
+
+        // Session end: no interaction, no teardown - wx deletes all windows
+        // under us (Sentry SNAPMAKER_ORCA-1H6, see GUI_App QUERY_END_SESSION).
+        if (wxGetApp().in_session_end()) {
+            event.Skip();
+            return;
+        }
+        // Keep is_in_editing_mode() behind the CanVeto() check: its BrimEars
+        // branch calls update_model_object(), which must not run for
+        // non-vetoable close events.
         if (event.CanVeto() && m_plater->get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(true)) {
             // prevents to open the save dirty project dialog
             event.Veto();
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< "cancelled by gizmo in editing";
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": [MODAL-CLOSE] close vetoed, task still active (gizmo editing)";
             return;
         }
 
@@ -584,7 +665,9 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
     if (m_plater != nullptr) {
         // BBS
-        update_slice_print_status(eEventSliceUpdate, true, true);
+        // Constructor-time init: bypass the teardown guard in
+        // update_slice_print_status — mainframe is not registered yet.
+        update_slice_print_status_impl(eEventSliceUpdate, true, true);
 
         // BBS: backup project
         if (wxGetApp().app_config->get("backup_switch") == "true") {
@@ -670,7 +753,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         {
             // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
             return;
         }
 
@@ -847,14 +929,21 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
         AdjustWorkingAreaForAutoHide(hWnd, mmi);
         return 0;
     }
+    case WM_ENDSESSION:
+        // wx ignores the wParam=0 "session cancelled" broadcast; without this
+        // reset the session-end guards would silently discard unsaved changes
+        // on every later manual close.
+        if (wParam == 0)
+            wxGetApp().reset_session_end();
+        break;
     case WM_WTSSESSION_CHANGE: {
         switch (wParam) {
         case WTS_SESSION_LOCK:
-            BOOST_LOG_TRIVIAL(warning) << "[ACTIVATE_EVT] Windows session locked";
+            BOOST_LOG_TRIVIAL(debug) << "[ACTIVATE_EVT] Windows session locked";
             wxGetApp().notify_foreground_change(false);
             break;
         case WTS_SESSION_UNLOCK:
-            BOOST_LOG_TRIVIAL(warning) << "[ACTIVATE_EVT] Windows session unlocked";
+            BOOST_LOG_TRIVIAL(debug) << "[ACTIVATE_EVT] Windows session unlocked";
             wxGetApp().notify_foreground_change(true);
             break;
         }
@@ -867,7 +956,7 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
                 // GUID_CONSOLE_DISPLAY_STATE Data: 0x0=off, 0x1=on, 0x2=dimmed
                 DWORD display_state = power_settings->Data[0];
                 bool is_screen_on = (display_state == 0x1);
-                BOOST_LOG_TRIVIAL(warning) << "[ACTIVATE_EVT] Console display state changed: "
+                BOOST_LOG_TRIVIAL(debug) << "[ACTIVATE_EVT] Console display state changed: "
                                            << (is_screen_on ? "on" : (display_state == 0x2 ? "dimmed" : "off"));
                 wxGetApp().notify_foreground_change(is_screen_on);
             }
@@ -1016,6 +1105,7 @@ void MainFrame::shutdown(bool isRecreate)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "MainFrame::shutdown enter";
     m_shutting_down = true;
+
     // BBS: backup
     Slic3r::set_backup_callback(nullptr);
 #ifdef _WIN32
@@ -1031,6 +1121,11 @@ void MainFrame::shutdown(bool isRecreate)
 
     if (m_plater != nullptr) {
         m_plater->get_ui_job_worker().cancel_all();
+
+        // Release painter buffers while the view canvas can still make the shared context current.
+        GLCanvas3D* painterCanvas = m_plater->get_view3D_canvas3D();
+        if (painterCanvas != nullptr)
+            painterCanvas->ReleasePainterGlResources();
 
         // Unbinding of wxWidgets event handling in canvases needs to be done here because on MAC,
         // when closing the application using Command+Q, a mouse event is triggered after this lambda is completed,
@@ -2055,6 +2150,16 @@ bool MainFrame::get_enable_print_status()
 {
     bool enable = true;
 
+    // An imported gcode.3mf (m_exported_file) and a standalone G-code file
+    // opened in the viewer (m_only_gcode) carry no model objects, so every
+    // action behind the print button (print / send / export) bails out early
+    // in the Plater. Keep the button disabled instead of letting clicks
+    // silently do nothing.
+    if (m_plater->only_gcode_mode() || m_plater->using_exported_file()) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": in gcode/exported 3mf mode, return false!";
+        return false;
+    }
+
     PartPlateList &part_plate_list = m_plater->get_partplate_list();
     PartPlate *current_plate = part_plate_list.get_curr_plate();
     bool is_all_plates = wxGetApp().plater()->get_preview_canvas3D()->is_all_plates_selected();
@@ -2189,6 +2294,32 @@ void MainFrame::update_side_button_style()
 }
 
 void MainFrame::update_slice_print_status(SlicePrintEventType event, bool can_slice, bool can_print)
+{
+    // Stale callbacks may still reach this after the frame was torn down by
+    // recreate_GUI / shutdown; skip the UI update and log loudly in that
+    // state. The leading checks do not dereference this.
+    //
+    // The MainFrame constructor updates its initial button state through
+    // update_slice_print_status_impl instead: at construction time
+    // wxGetApp().mainframe does not point at this frame yet, so going
+    // through this entry the mainframe != this check would always fire and
+    // log a false PROBE-ABNORMAL on every startup / recreate.
+    MainFrame* live_frame = wxGetApp().mainframe;
+    if ((live_frame && live_frame != this) || m_shutting_down || IsBeingDeleted()) {
+        std::string probe = std::string(__FUNCTION__) + " PROBE-ABNORMAL"
+            + " event=" + std::to_string(static_cast<int>(event))
+            + " can_slice=" + std::to_string(can_slice)
+            + " can_print=" + std::to_string(can_print)
+            + " stale_this=" + std::to_string(live_frame != this)
+            + " being_deleted=" + std::to_string(IsBeingDeleted())
+            + " shutting_down=" + std::to_string(m_shutting_down);
+        BOOST_LOG_TRIVIAL(warning) << probe;
+        return;
+    }
+    update_slice_print_status_impl(event, can_slice, can_print);
+}
+
+void MainFrame::update_slice_print_status_impl(SlicePrintEventType event, bool can_slice, bool can_print)
 {
     bool enable_print = true, enable_slice = true;
 
@@ -2954,22 +3085,9 @@ void MainFrame::init_menubar_as_editor()
     append_menu_item(
         parent_menu, wxID_ANY, _L("Preferences") + "\t" + ctrl + ",", "",
         [this](wxCommandEvent &) {
-            PreferencesDialog dlg(this);
-            dlg.ShowModal();
-            plater()->get_current_canvas3D()->force_set_focus();
-            // GPU accel toggle: applied once after the dialog closes (mirrors
-            // GUI_App::open_preferences; this Apple-menu entry shows its own
-            // PreferencesDialog). The full reload subsumes the seq-view
-            // refresh, so run that only when the GPU toggle did not change
-            // (avoids a double rebuild).
-            if (dlg.gcode_gpu_accel_changed())
-                plater()->reload_gcode_preview();
-#if ENABLE_GCODE_LINES_ID_IN_H_SLIDER
-            else if (dlg.seq_top_layer_only_changed() || dlg.seq_seq_top_gcode_indices_changed())
-#else
-            else if (dlg.seq_top_layer_only_changed())
-#endif
-                plater()->refresh_print();
+            // Use GUI_App::open_preferences so language changes are applied only
+            // after the stack PreferencesDialog has been destroyed.
+            wxGetApp().open_preferences();
         },
         "", nullptr, []() { return true; }, this, 1);
     //parent_menu->Insert(1, preference_item);
@@ -2990,7 +3108,6 @@ void MainFrame::init_menubar_as_editor()
         [this](wxCommandEvent &) {
             // Orca: Use GUI_App::open_preferences instead of direct call so windows associations are updated on exit
             wxGetApp().open_preferences();
-            plater()->get_current_canvas3D()->force_set_focus();
         },
         "", nullptr, []() { return true; }, this);
 
@@ -4048,12 +4165,13 @@ void MainFrame::load_printer_url()
 
 void MainFrame::reload_gateway_pages()
 {
-    wxString home_url = wxGetApp().gateway_web_url("home_page");
-    if (m_webview != nullptr && wxGetApp().is_gateway_url(home_url))
+    const auto gateway_service = wxGetApp().gateway_service();
+    wxString   home_url        = gateway_service ? wxString::FromUTF8(gateway_service->web_url("home_page")) : wxString{};
+    if (m_webview != nullptr && !home_url.empty())
         m_webview->load_url(home_url);
 
-    wxString device_url = wxGetApp().gateway_web_url("device_control");
-    if (wxGetApp().is_gateway_url(device_url))
+    wxString device_url = gateway_service ? wxString::FromUTF8(gateway_service->web_url("device_control")) : wxString{};
+    if (!device_url.empty())
         load_printer_url(device_url);
 }
 
@@ -4074,7 +4192,7 @@ void MainFrame::RunScript(wxString js)
 
 void MainFrame::NotifyActivateChange(bool active)
 {
-    BOOST_LOG_TRIVIAL(warning) << "[ACTIVATE_EVT] OrcaSlicer switched to " << (active ? "foreground" : "background");
+    BOOST_LOG_TRIVIAL(debug) << "[ACTIVATE_EVT] OrcaSlicer switched to " << (active ? "foreground" : "background");
     wxGetApp().notify_foreground_change(active);
 }
 
@@ -4161,17 +4279,14 @@ void MainFrame::show_sync_dialog()
 
 void MainFrame::export_logs()
 {
-    // 1. Get log folder path
-    auto log_folder = boost::filesystem::path(data_dir()) / "log";
-
-    // 2. Check if log folder exists
-    if (!boost::filesystem::exists(log_folder) || boost::filesystem::is_empty(log_folder)) {
+    // 1. Check both the application and Snapmaker Control log folders for exportable files.
+    if (collect_log_export_files(boost::filesystem::path(data_dir())).empty()) {
         MessageDialog dlg(this, _L("No logs found."), _L("Export Logs"), wxOK | wxICON_INFORMATION);
         dlg.ShowModal();
         return;
     }
 
-    // 3. Show save file dialog
+    // 2. Show save file dialog
     std::time_t t = std::time(0);
     std::tm* now_time = std::localtime(&t);
     std::stringstream buf;
@@ -4195,34 +4310,29 @@ void MainFrame::export_logs()
     // Write version info and flush to log file before zipping
     GUI_App::log_version_info();
 
-    // 4. Create ZIP file and add all logs
+    // 3. Create ZIP file and add logs from both directories. Refresh the list after version info is flushed.
     try {
-        Zipper zipper(into_u8(zip_path), Zipper::TIGHT_COMPRESSION);
+        const auto log_files = collect_log_export_files(boost::filesystem::path(data_dir()));
+        Zipper     zipper(into_u8(zip_path), Zipper::TIGHT_COMPRESSION);
 
-        // Iterate through log directory
-        for (auto& entry : boost::filesystem::directory_iterator(log_folder)) {
-            if (boost::filesystem::is_regular_file(entry.path())) {
-                std::string filename = entry.path().filename().string();
-
-                // Read file content
-                std::ifstream file(entry.path().string(), std::ios::binary);
-                if (!file.is_open()) {
-                    BOOST_LOG_TRIVIAL(warning) << "Failed to open log file: " << entry.path().string();
-                    continue;
-                }
-
-                std::string content((std::istreambuf_iterator<char>(file)),
-                                   std::istreambuf_iterator<char>());
-                file.close();
-
-                // Add to ZIP
-                zipper.add_entry(filename, content.c_str(), content.size());
+        for (const auto& log_file : log_files) {
+            // Read file content
+            std::ifstream file(log_file.source_path.string(), std::ios::binary);
+            if (!file.is_open()) {
+                BOOST_LOG_TRIVIAL(warning) << "Failed to open log file: " << log_file.source_path.string();
+                continue;
             }
+
+            std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+            file.close();
+
+            // Add to ZIP
+            zipper.add_entry(log_file.archive_name, content.c_str(), content.size());
         }
 
         zipper.finalize();
 
-        // 5. Show success message
+        // 4. Show success message
         MessageDialog success_dlg(this,
             _L("Logs exported successfully."),
             _L("Export Logs"),
@@ -4238,7 +4348,6 @@ void MainFrame::export_logs()
         error_dlg.ShowModal();
     }
 }
-
 
 void MainFrame::update_side_preset_ui()
 {

@@ -2,16 +2,20 @@
 
 #include "PresetBundle.hpp"
 #include "FilamentColorLibrary.hpp"
+#include "FilamentRulesManager.hpp"
+#include "FullSpectrumKSPairResidual.hpp"
 #include "PrintConfig.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
 #include "Model.hpp"
+#include "Slicing.hpp"
 #include "format.hpp"
 #include "common_func/common_func.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <set>
 #include <fstream>
@@ -198,11 +202,13 @@ void EnsureFilamentVolumeTypesAligned(DynamicPrintConfig &config, size_t num_fil
 
 } // namespace
 
-static std::vector<std::string> s_project_options {
+static std::vector<std::string> s_project_options{
     "flush_volumes_vector",
     "flush_volumes_matrix",
     // BBS
     "filament_colour",
+    "filament_transmission_distance",
+    "filament_full_spectrum_material_id",
     "filament_multi_colors",
     "filament_colour_mode",
     "wipe_tower_x",
@@ -216,8 +222,6 @@ static std::vector<std::string> s_project_options {
     "flush_multiplier",
     // Mixed filament / local-Z settings
     "mixed_filament_gradient_mode",
-    "mixed_filament_height_lower_bound",
-    "mixed_filament_height_upper_bound",
     "mixed_filament_advanced_dithering",
     "mixed_filament_component_bias_enabled",
     "mixed_filament_surface_indentation",
@@ -230,6 +234,10 @@ static std::vector<std::string> s_project_options {
     "dithering_local_z_whole_objects",
     "dithering_local_z_infill",
     "dithering_local_z_direct_multicolor",
+    "dithering_local_z_preserve_first_layer",
+    "dithering_local_z_independent_layer_height",
+    "dithering_local_z_gradient_layer_height",
+    "dithering_local_z_gradient_middle_filament_window",
     "dithering_step_painted_zones_only",
 };
 
@@ -321,6 +329,7 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
 
     filament_presets    = rhs.filament_presets;
     project_config      = rhs.project_config;
+    calibration_sources = rhs.calibration_sources;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
     m_errors    = rhs.m_errors;
@@ -708,17 +717,16 @@ void PresetBundle::reset_project_embedded_presets()
     //update filament_presets
     for (size_t i = 0; i < filament_presets.size(); ++ i)
     {
-        Preset* selected_filament = this->filaments.find_preset(filament_presets[i], false);
+        Preset* selected_filament = this->filaments.find_preset2(filament_presets[i], false);
         if (!selected_filament) {
-            //it should be the project embedded presets
+            // The project preset may have been removed. Resolve the printer's default as well,
+            // since it may still refer to a renamed system preset.
             Preset& current_printer = this->printers.get_selected_preset();
             const std::vector<std::string> &prefered_filament_profiles = current_printer.config.option<ConfigOptionStrings>("default_filament_profile")->values;
-            const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();
-            if (!prefered_filament_profile.empty())
-                filament_presets[i] = prefered_filament_profile;
-            else
-            filament_presets[i] = this->filaments.first_visible().name;
+            if (!prefered_filament_profiles.empty())
+                selected_filament = this->filaments.find_preset2(prefered_filament_profiles.front(), false);
         }
+        filament_presets[i] = selected_filament ? selected_filament->name : this->filaments.first_visible().name;
     }
 }
 
@@ -1069,7 +1077,8 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
         if (inherits_config) {
             ConfigOptionString *option_str = dynamic_cast<ConfigOptionString *>(inherits_config);
             inherits_value                 = option_str->value;
-            inherit_preset                 = collection->find_preset(inherits_value, false, true);
+            // Orca: try to find if the parent preset has been renamed (renamed_from)
+            inherit_preset                 = collection->find_preset2(inherits_value, false);
         }
         if (inherit_preset) {
             new_config = inherit_preset->config;
@@ -1092,7 +1101,7 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
             preset.filament_id = key_values[BBL_JSON_KEY_FILAMENT_ID];
         preset.is_external = true;
         preset.version     = *version;
-        inherit_preset     = collection->find_preset(inherits_value, false, true); // pointer maybe wrong after insert, redo find
+        inherit_preset     = collection->find_preset2(inherits_value, false); // pointer maybe wrong after insert, redo find
         if (inherit_preset) preset.base_id = inherit_preset->setting_id;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " " << __LINE__ << preset.name << " have filament_id: " << preset.filament_id << " and base_id: " << preset.base_id;
         Preset::normalize(preset.config);
@@ -1265,6 +1274,9 @@ int PresetBundle::validate_presets(const std::string &file_name, DynamicPrintCon
     for(unsigned int index = 0; index < filament_count; index ++)
     {
         std::string filament_preset = filament_preset_name[index];
+        // An empty name marks an unused filament slot (3mf arrays are padded to the machine's slot count), not a customized preset
+        if (filament_preset.empty())
+            continue;
         std::string filament_inherits = inherits_values[index+1];
 
         validated = this->filaments.validate_preset(filament_preset, filament_inherits);
@@ -1719,28 +1731,6 @@ const std::string& PresetBundle::get_preset_name_by_alias( const Preset::Type& p
                                       sla_materials;
 
     return presets.get_preset_name_by_alias(alias);
-}
-
-//BBS: get filament required hrc by filament type
-const int PresetBundle::get_required_hrc_by_filament_type(const std::string& filament_type) const
-{
-    static std::unordered_map<std::string, int>filament_type_to_hrc;
-    if (filament_type_to_hrc.empty()) {
-        for (auto iter = filaments.m_presets.begin(); iter != filaments.m_presets.end(); iter++) {
-            if (iter->vendor && iter->vendor->id == "BBL") {
-                if (iter->config.has("filament_type") && iter->config.has("required_nozzle_HRC")) {
-                    auto type = iter->config.opt_string("filament_type", 0);
-                    auto hrc = iter->config.opt_int("required_nozzle_HRC", 0);
-                    filament_type_to_hrc[type] = hrc;
-                }
-            }
-        }
-    }
-    auto iter = filament_type_to_hrc.find(filament_type);
-    if (iter != filament_type_to_hrc.end())
-        return iter->second;
-    else
-        return 0;
 }
 
 //BBS: add project embedded preset logic
@@ -2488,6 +2478,48 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
     return true;
 }
 
+const t_config_option_keys& PresetBundle::print_mixed_project_option_keys()
+{
+    static const t_config_option_keys keys = [] {
+        const auto list = FilamentRulesManager::instance().get_list("mixed_filament", "print_project_sync_options");
+        t_config_option_keys result;
+        result.reserve(list.size());
+        for (const std::string &opt_key : list) {
+            // Deliberately exclude "mixed_filament_definitions", which stores project-level
+            // recipes rather than process preset parameters.
+            if (opt_key == "mixed_filament_definitions")
+                continue;
+            if (std::find(result.begin(), result.end(), opt_key) == result.end())
+                result.emplace_back(opt_key);
+        }
+        return result;
+    }();
+    return keys;
+}
+
+bool PresetBundle::is_print_mixed_project_option(const std::string &opt_key)
+{
+    const auto &keys = print_mixed_project_option_keys();
+    return std::find(keys.begin(), keys.end(), opt_key) != keys.end();
+}
+
+bool PresetBundle::sync_print_mixed_options_to_project_config()
+{
+    const DynamicPrintConfig &print_cfg = this->prints.get_edited_preset().config;
+    bool changed = false;
+    for (const std::string &opt_key : print_mixed_project_option_keys()) {
+        const ConfigOption *src = print_cfg.option(opt_key);
+        if (src == nullptr)
+            continue;
+        const ConfigOption *dst = this->project_config.option(opt_key);
+        if (dst == nullptr || *dst != *src) {
+            this->project_config.set_key_value(opt_key, src->clone());
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 DynamicPrintConfig PresetBundle::full_config() const
 {
     return (this->printers.get_edited_preset().printer_technology() == ptFFF) ?
@@ -2722,6 +2754,9 @@ DynamicPrintConfig PresetBundle::full_fff_config() const
         out.option<ConfigOptionInts>("filament_flow_step_size", true)->values = flow_step_sizes;
     }
 
+    // Per-slot calibration was resolved against the selected presets and color library during refresh.
+    out.apply_only(project_config, {"filament_transmission_distance", "filament_full_spectrum_material_id"}, true);
+
     //BBS: add logic for settings check between different system presets
     std::string printer_inherits = this->printers.get_edited_preset().inherits();
     // Don't store the "compatible_printers_condition" for the printer profile, there is none.
@@ -2760,19 +2795,19 @@ DynamicPrintConfig PresetBundle::full_fff_config() const
         opt->value = boost::algorithm::clamp<int>(opt->value, 0, int(num_filaments));
     }
 
-    static const char* keys_1based[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
-    for (size_t i = 0; i < sizeof(keys_1based) / sizeof(keys_1based[0]); ++ i) {
-        std::string key = std::string(keys_1based[i]);
+    static const char* keys_feature_filament[] = {"wall_filament", "sparse_infill_filament", "solid_infill_filament"};
+    for (size_t i = 0; i < sizeof(keys_feature_filament) / sizeof(keys_feature_filament[0]); ++ i) {
+        std::string key = std::string(keys_feature_filament[i]);
         auto *opt = dynamic_cast<ConfigOptionInt*>(out.option(key, false));
         assert(opt != nullptr);
         if (opt == nullptr) {
-            // Same defensive re-cast as above; these keys are 1-based.
+            // Same defensive re-cast as above; 0 = "Default" (object/part filament).
             out.erase(key);
-            out.set_key_value(key, new ConfigOptionInt(1));
+            out.set_key_value(key, new ConfigOptionInt(0));
             continue;
         }
-        if(opt->value < 1 || opt->value > int(num_filaments))
-            opt->value = 1;
+        if (opt->value < 0 || opt->value > int(num_filaments))
+            opt->value = 0;
     }
     out.option<ConfigOptionString >("print_settings_id",    true)->value  = this->prints.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_settings_id", true)->values = this->filament_presets;
@@ -3133,6 +3168,7 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
 
         // 4) Load the project config values (the per extruder wipe matrix etc).
         this->project_config.apply_only(config, s_project_options);
+        calibration_sources.clear();
         EnsureFilamentColorFieldsAligned(this->project_config);
         EnsureFilamentVolumeTypesAligned(this->project_config, this->filament_presets.size());
 
@@ -3800,7 +3836,7 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     const size_t old_num_filaments = (old_num_filaments_arg != size_t(-1))
         ? old_num_filaments_arg
         : (deleting_filament ? (num_filaments + 1) : num_filaments);
-    const std::vector<MixedFilament> old_mixed = this->mixed_filaments.mixed_filaments();
+    const std::vector<MixedFilament> old_mixed         = this->mixed_filaments.mixed_filament_legacy_rows();
     m_last_filament_id_remap.clear();
 
     // Now verify if flush_volumes_matrix has proper size (it is used to deduce number of extruders in wipe tower generator):
@@ -3896,21 +3932,125 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
             };
 
             color_opt->values.resize(num_filaments, "#26A69A");
-            this->mixed_filaments.auto_generate(color_opt->values);
+
+            const Preset*     edited_filament_preset = &this->filaments.get_edited_preset();
+            const std::string edited_filament_name   = edited_filament_preset != nullptr ?
+                                                           Preset::remove_suffix_modified(edited_filament_preset->name) :
+                                                           std::string();
+
+            // Project TD values are the per-slot fallback for projects whose
+            // selected filament preset predates this setting (or is missing).
+            // Keep the fallback vector aligned when a physical filament is
+            // deleted before applying any values supplied by selected presets.
+            const ConfigOptionFloats* project_td_opt = this->project_config.option<ConfigOptionFloats>("filament_transmission_distance");
+            std::vector<double>       physical_tds   = project_td_opt != nullptr ? project_td_opt->values : std::vector<double>();
+            if (deleting_filament && to_delete_filament_id < physical_tds.size())
+                physical_tds.erase(physical_tds.begin() + ptrdiff_t(to_delete_filament_id));
+            physical_tds.resize(num_filaments, 0.0);
+            for (double& td : physical_tds) {
+                if (!std::isfinite(td) || td <= 0.0)
+                    td = 0.0;
+            }
+
+            const ConfigOptionStrings* project_material_id_opt = this->project_config.option<ConfigOptionStrings>(
+                "filament_full_spectrum_material_id");
+            std::vector<std::string> physical_material_ids = project_material_id_opt != nullptr ? project_material_id_opt->values :
+                                                                                                  std::vector<std::string>();
+            if (deleting_filament && to_delete_filament_id < physical_material_ids.size())
+                physical_material_ids.erase(physical_material_ids.begin() + ptrdiff_t(to_delete_filament_id));
+            physical_material_ids.resize(num_filaments);
+            if (deleting_filament && to_delete_filament_id < calibration_sources.size())
+                calibration_sources.erase(calibration_sources.begin() + ptrdiff_t(to_delete_filament_id));
+            calibration_sources.resize(num_filaments);
+
+            for (size_t i = 0; i < num_filaments && i < this->filament_presets.size(); ++i) {
+                const std::string selected_filament_name = Preset::remove_suffix_modified(this->filament_presets[i]);
+                const Preset*     filament_preset = (!edited_filament_name.empty() && selected_filament_name == edited_filament_name) ?
+                                                        edited_filament_preset :
+                                                        this->filaments.find_preset(selected_filament_name, false);
+                auto&             source                 = calibration_sources[i];
+                const std::string selected_color         = NormalizeFilamentHexColor(color_opt->values[i]);
+                if (!source.preset.empty() && source.preset != selected_filament_name) {
+                    physical_tds[i] = 0.0;
+                    physical_material_ids[i].clear();
+                } else if (!source.library_color.empty() && source.library_color != selected_color) {
+                    // Drop only the calibration supplied by the previous catalog swatch.
+                    if (physical_tds[i] == source.library_td)
+                        physical_tds[i] = 0.0;
+                    if (full_spectrum_ks_canonical_material_id(physical_material_ids[i]) == source.library_material_id)
+                        physical_material_ids[i].clear();
+                }
+                source        = {};
+                source.preset = selected_filament_name;
+                if (filament_preset != nullptr) {
+                    const auto* td = filament_preset->config.option<ConfigOptionFloats>("filament_transmission_distance");
+                    if (td && !td->values.empty() && std::isfinite(td->values.front()) && td->values.front() > 0.)
+                        physical_tds[i] = td->values.front();
+                    FilamentColorInfo library_filament;
+                    if (FilamentColorLibrary::Instance().FindFilamentByName(selected_filament_name, library_filament)) {
+                        if (const auto* item = library_filament.FindProjectColor(selected_color)) {
+                            if (!item->fullSpectrumMaterialId.empty()) {
+                                color_opt->values[i]     = item->colorData.PrimaryColor();
+                                physical_material_ids[i] = item->fullSpectrumMaterialId;
+                            }
+                            source.library_color       = NormalizeFilamentHexColor(color_opt->values[i]);
+                            source.library_material_id = item->fullSpectrumMaterialId;
+                            source.library_td          = item->tdValue;
+                            if (std::isfinite(item->tdValue) && item->tdValue > 0.)
+                                physical_tds[i] = item->tdValue;
+                        }
+                    }
+                }
+                const ConfigOptionStrings* material_id_opt = filament_preset != nullptr ?
+                                                                 filament_preset->config.option<ConfigOptionStrings>(
+                                                                     "filament_full_spectrum_material_id") :
+                                                                 nullptr;
+                if (material_id_opt != nullptr && !material_id_opt->values.empty()) {
+                    const std::string& material_id = material_id_opt->get_at(0);
+                    if (!material_id.empty())
+                        physical_material_ids[i] = material_id;
+                }
+            }
+            EnsureFilamentColorFieldsAligned(this->project_config);
+            if (ConfigOptionFloats* td_opt = this->project_config.option<ConfigOptionFloats>("filament_transmission_distance"))
+                td_opt->values = physical_tds;
+            else
+                this->project_config.set_key_value("filament_transmission_distance", new ConfigOptionFloats(physical_tds));
+            if (ConfigOptionStrings* material_id_opt = this->project_config.option<ConfigOptionStrings>(
+                    "filament_full_spectrum_material_id"))
+                material_id_opt->values = physical_material_ids;
+            else
+                this->project_config.set_key_value("filament_full_spectrum_material_id", new ConfigOptionStrings(physical_material_ids));
 
             int   gradient_mode = get_mixed_mode(false) ? 1 : 0;
-            float lower_bound = get_mixed_float("mixed_filament_height_lower_bound", 0.04f);
-            float upper_bound = get_mixed_float("mixed_filament_height_upper_bound", 0.16f);
             bool advanced_dithering = get_mixed_bool("mixed_filament_advanced_dithering", false);
             gradient_mode = std::clamp(gradient_mode, 0, 1);
-            lower_bound = std::max(0.01f, lower_bound);
-            upper_bound = std::max(lower_bound, upper_bound);
+
+            MixedFilamentDisplayContext context;
+            context.num_physical                       = num_filaments;
+            context.physical_colors                    = color_opt->values;
+            context.physical_tds                       = physical_tds;
+            context.physical_material_ids              = physical_material_ids;
+            if (const DynamicPrintConfig& printer_config = this->printers.get_edited_preset().config;
+                printer_config.has("min_layer_height") && printer_config.has("max_layer_height") && printer_config.has("nozzle_diameter")) {
+                context.preview_settings.nozzle_min_layer_heights.resize(num_filaments);
+                context.preview_settings.nozzle_max_layer_heights.resize(num_filaments);
+                for (size_t i = 0; i < num_filaments; ++i) {
+                    context.preview_settings.nozzle_min_layer_heights[i] = Slicing::min_layer_height_from_nozzle(printer_config, int(i + 1));
+                    context.preview_settings.nozzle_max_layer_heights[i] = Slicing::max_layer_height_from_nozzle(printer_config, int(i + 1));
+                }
+            }
+            context.component_bias_enabled             = get_mixed_bool("mixed_filament_component_bias_enabled", false);
+            MixedFilamentManager::set_color_engine(MixedFilamentColorEngine::FullSpectrumKSPairResidual);
+            context.color_engine = MixedFilamentColorEngine::FullSpectrumKSPairResidual;
+            this->mixed_filaments.set_display_context(context);
+            this->mixed_filaments.auto_generate(color_opt->values);
 
             this->mixed_filaments.clear_custom_entries();
             this->mixed_filaments.load_custom_entries(
                 deleting_filament ? post_delete_mixed_defs : get_mixed_string("mixed_filament_definitions"),
                 color_opt->values);
-            this->mixed_filaments.apply_gradient_settings(gradient_mode, lower_bound, upper_bound, advanced_dithering);
+            this->mixed_filaments.apply_gradient_settings(gradient_mode, advanced_dithering);
 
             const std::string serialized = this->mixed_filaments.serialize_custom_entries();
             set_mixed_string("mixed_filament_definitions", serialized);
@@ -3920,7 +4060,7 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     // Build old->new filament ID remap for painted facet data normalization.
     // This is needed for both deletion and addition of physical filaments so
     // painted mixed states keep pointing at the same virtual mixed entries.
-    if (old_num_filaments != num_filaments || deleting_filament || old_mixed != this->mixed_filaments.mixed_filaments())
+    if (old_num_filaments != num_filaments || deleting_filament || old_mixed != this->mixed_filaments.mixed_filament_legacy_rows())
         build_filament_id_remap(old_mixed, old_num_filaments, num_filaments, deleting_filament,
                                 deleting_filament ? unsigned(to_delete_filament_id + 1) : 0u);
 }
@@ -4026,7 +4166,7 @@ void PresetBundle::build_filament_id_remap(const std::vector<MixedFilament> &old
     std::unordered_map<uint64_t, unsigned int> new_stable_id_to_virtual_id;
     std::map<std::pair<unsigned int, unsigned int>, std::vector<unsigned int>> new_pair_to_ids;
     unsigned int next_virtual_id = unsigned(new_num_filaments + 1);
-    for (const auto &mf : this->mixed_filaments.mixed_filaments()) {
+    for (const auto& mf : this->mixed_filaments.mixed_filament_legacy_rows()) {
         if (!mf.enabled)
             continue;
         if (mf.stable_id != 0)

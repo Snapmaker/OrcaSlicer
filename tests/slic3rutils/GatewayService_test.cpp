@@ -2,18 +2,28 @@
 
 #include "slic3r/Utils/GatewayService.hpp"
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/websocket.hpp>
 #include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Slic3r::Gateway;
+
+namespace asio      = boost::asio;
+namespace beast     = boost::beast;
+namespace websocket = beast::websocket;
 
 namespace {
 
@@ -21,6 +31,7 @@ struct FakeHttp final : public HttpTransport
 {
     std::vector<std::string> urls;
     std::vector<std::string> posts;
+    std::vector<std::string> puts;
     std::string              store_response{R"({"ok":true,"data":{"file_exists":true}})"};
     std::atomic<bool>        health_ok{true};
 
@@ -37,7 +48,7 @@ struct FakeHttp final : public HttpTransport
         }
         if (url.find("/api/cache/all") != std::string::npos)
             return {200, R"({"devices":[{"sn":"A1"}]})", {}};
-        if (url.find("/api/account") != std::string::npos)
+        if (url.find("/api/account/profile") != std::string::npos)
             return {200, R"({"user":"u"})", {}};
         return {404, {}, "not found"};
     }
@@ -48,6 +59,12 @@ struct FakeHttp final : public HttpTransport
         if (url.find("/api/region") != std::string::npos)
             return {200, R"({"code":200,"data":{"region":"US","locale":"en-US","reload":true}})", {}};
         return {200, store_response, {}};
+    }
+
+    HttpResponse put_json(const std::string& url, const std::string& body) override
+    {
+        puts.push_back(url + "\n" + body);
+        return {200, R"({"ok":true})", {}};
     }
 };
 
@@ -134,6 +151,37 @@ struct BlockingFirstWebSocket final : public WebSocketTransport
     }
 };
 
+struct UnresponsiveWebSocketServer
+{
+    asio::io_context                         io_context;
+    asio::ip::tcp::acceptor                  acceptor{io_context, asio::ip::tcp::endpoint{asio::ip::tcp::v4(), 0}};
+    websocket::stream<asio::ip::tcp::socket> stream{io_context};
+    std::thread                              thread{[this] { io_context.run(); }};
+
+    UnresponsiveWebSocketServer()
+    {
+        acceptor.async_accept(stream.next_layer(), [this](const boost::system::error_code& error) {
+            if (error)
+                return;
+            stream.async_accept([this](const boost::system::error_code& handshake_error) {
+                if (handshake_error)
+                    stream.next_layer().close();
+            });
+        });
+    }
+
+    ~UnresponsiveWebSocketServer()
+    {
+        boost::system::error_code error;
+        acceptor.close(error);
+        stream.next_layer().close(error);
+        io_context.stop();
+        thread.join();
+    }
+
+    std::uint16_t port() const { return acceptor.local_endpoint().port(); }
+};
+
 bool wait_for_state(const GatewayService& service, ConnectionState expected)
 {
     std::mutex                   mutex;
@@ -175,11 +223,23 @@ GatewayService::Dependencies make_dependencies(std::shared_ptr<ConnectionProcess
 
 struct RecordingProcessManager final : public ConnectionProcessManager
 {
-    std::atomic<int> terminate_calls{0};
+    std::atomic<int>           terminate_calls{0};
+    std::atomic<int>           takeover_calls{0};
+    std::atomic<std::uint16_t> takeover_port{0};
+    std::function<bool(std::uint64_t)> probe_lock;
 
     using ConnectionProcessManager::ConnectionProcessManager;
 
     void terminate() override { terminate_calls.fetch_add(1); }
+
+    bool should_resume_discovery(std::uint64_t pid) const override { return probe_lock && probe_lock(pid); }
+
+    PortOwnerTakeoverResult terminate_port_owner(std::uint16_t port) override
+    {
+        takeover_calls.fetch_add(1);
+        takeover_port.store(port);
+        return PortOwnerTakeoverResult::TakenOver;
+    }
 };
 
 } // namespace
@@ -192,7 +252,7 @@ TEST_CASE("GatewayService connects, handles device watch, and calls HTTP APIs", 
     GatewayService                            service(GatewayService::Config{}, make_dependencies(process, http, websocket));
 
     std::atomic<int> account_changes{0};
-    service.set_notification_handler("notify.account.changed", [&](const nlohmann::json&) { account_changes += 1; });
+    service.set_notification_handler("notify.account.profile_changed", [&](const nlohmann::json&) { account_changes += 1; });
     REQUIRE(service.start("zh-CN"));
     REQUIRE(wait_for_state(service, ConnectionState::Connected));
     REQUIRE(service.port() == 8888);
@@ -254,7 +314,7 @@ TEST_CASE("GatewayService connects, handles device watch, and calls HTTP APIs", 
     REQUIRE(invalid_request.error.code == GatewayErrorCode::InvalidRequest);
     REQUIRE(http->posts.size() == 4);
 
-    websocket->notify("notify.account.changed", {{"reason", "login"}});
+    websocket->notify("notify.account.profile_changed", {{"reason", "login"}});
     REQUIRE(account_changes.load() == 1);
 
     service.stop();
@@ -286,6 +346,31 @@ TEST_CASE("GatewayService updates the CLI region", "[gateway][service]")
     service.stop();
 }
 
+TEST_CASE("GatewayService pushes app config keys to the CLI", "[gateway][service]")
+{
+    std::shared_ptr<ConnectionProcessManager> process;
+    std::shared_ptr<FakeHttp>                 http;
+    std::shared_ptr<FakeWebSocket>            websocket;
+    GatewayService                            service(GatewayService::Config{}, make_dependencies(process, http, websocket));
+
+    REQUIRE(service.start("zh-CN"));
+    REQUIRE(wait_for_state(service, ConnectionState::Connected));
+
+    const auto result = service.set_app_config("enable_model_station", true);
+    REQUIRE(!result.error);
+    REQUIRE(http->puts.size() == 1);
+    const auto put_body = nlohmann::json::parse(http->puts[0].substr(http->puts[0].find('\n') + 1));
+    REQUIRE(http->puts[0].substr(0, http->puts[0].find('\n')) == "http://127.0.0.1:8080/api/config");
+    REQUIRE(put_body.at("enable_model_station") == true);
+    REQUIRE(put_body.size() == 1);
+
+    const auto invalid_key = service.set_app_config("", true);
+    REQUIRE(invalid_key.error.code == GatewayErrorCode::InvalidRequest);
+    REQUIRE(http->puts.size() == 1);
+
+    service.stop();
+}
+
 TEST_CASE("GatewayService concurrent stops are idempotent", "[gateway][service][lifecycle]")
 {
     std::shared_ptr<ConnectionProcessManager> process;
@@ -304,6 +389,43 @@ TEST_CASE("GatewayService concurrent stops are idempotent", "[gateway][service][
         stopper.join();
 
     REQUIRE(service.state() == ConnectionState::Disconnected);
+}
+
+TEST_CASE("GatewayWebSocketTransport teardown destroys the stream before io_context", "[gateway][service][lifecycle]")
+{
+    std::atomic<bool>         closed{false};
+    GatewayWebSocketTransport transport;
+    transport.set_listener({{}, {}, [&closed](const std::string&) { closed = true; }});
+
+    transport.connect(1, "/ws");
+    transport.close();
+
+    REQUIRE(closed.load());
+}
+
+TEST_CASE("GatewayWebSocketTransport drains a connected websocket before teardown", "[gateway][service][lifecycle]")
+{
+    UnresponsiveWebSocketServer server;
+    std::promise<void>          opened;
+    auto                        opened_future = opened.get_future();
+    std::atomic<bool>           closed{false};
+    GatewayWebSocketTransport   transport;
+    transport.set_listener({[&opened] { opened.set_value(); }, {}, [&closed](const std::string&) { closed = true; }});
+
+    transport.connect(server.port(), "/ws");
+    REQUIRE(opened_future.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+
+    std::thread sender([&transport, &closed] {
+        while (!closed.load(std::memory_order_relaxed)) {
+            if (!transport.send(std::string(128, 'x')))
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    });
+    transport.close();
+    sender.join();
+
+    REQUIRE(closed.load());
 }
 
 TEST_CASE("GatewayService reconnects after the first websocket failure", "[gateway][service]")
@@ -387,10 +509,103 @@ TEST_CASE("GatewayService force-kills the stale CLI process when a reconnect att
     GatewayService service(config, std::move(dependencies));
 
     REQUIRE(service.start("zh-CN"));
-    for (int i = 0; i < 1000 && manager->terminate_calls.load() == 0; ++i)
+    // The default grace window is two failed health checks, so takeover lands on the second timeout.
+    for (int i = 0; i < 2000 && manager->takeover_calls.load() == 0; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    // The first reconnect attempt terminates before the takeover happens, so terminate is already observable here.
     REQUIRE(manager->terminate_calls.load() >= 1);
+    REQUIRE(manager->takeover_port.load() == 8888);
+    REQUIRE(manager->takeover_calls.load() >= 1);
     service.stop();
+}
+
+TEST_CASE("GatewayService passively probes invalid lock cards without takeover", "[gateway][service][lock]")
+{
+    // Each entry represents a completed discovery attempt. Zero simulates a probe failure.
+    std::vector<std::uint64_t> owners;
+    std::atomic<std::size_t>   attempts{0};
+    auto                       discover = [&](const std::vector<std::string>&) {
+        const auto                                 index = attempts.fetch_add(1);
+        ConnectionProcessManager::ProcessRunResult result;
+        if (index >= owners.size())
+            result.stdout_data = "PORT:8888\r\n\r\n";
+        else if (owners[index] == 0)
+            result.launch_failed = true;
+        else {
+            result.timed_out              = true;
+            result.invalid_card_owner_pid = owners[index];
+        }
+        return result;
+    };
+    const ConnectionProcessManager::Config process_config{"SnapmakerControl", "SnapmakerControl.app"};
+    auto manager = std::make_shared<RecordingProcessManager>(process_config, discover);
+    GatewayService::Config                 config;
+    config.reconnect.initial_delay = std::chrono::milliseconds{1};
+    config.reconnect.max_delay     = std::chrono::milliseconds{2};
+    GatewayService::Dependencies dependencies;
+    dependencies.process_manager = manager;
+    dependencies.http            = std::make_shared<FakeHttp>();
+    dependencies.websocket       = std::make_shared<FakeWebSocket>();
+    SECTION("three timeouts switch to read-only probes until recovery, then reset the same owner's retry budget")
+    {
+        owners = {42, 42, 42, 42, 42};
+        std::vector<std::uint64_t> probed_pids;
+        std::vector<std::size_t>   attempts_at_probe;
+        manager->probe_lock = [&](std::uint64_t pid) {
+            probed_pids.push_back(pid);
+            attempts_at_probe.push_back(attempts.load());
+            return probed_pids.size() == 3;
+        };
+        config.invalid_card_probe_interval = std::chrono::milliseconds{5};
+        GatewayService service(config, std::move(dependencies));
+        REQUIRE(service.start("en-US"));
+        const auto before_recovery = std::chrono::steady_clock::now();
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{4}));
+        CHECK(std::chrono::steady_clock::now() - before_recovery < std::chrono::seconds{2});
+        service.stop();
+        CHECK(probed_pids == std::vector<std::uint64_t>{42, 42, 42});
+        CHECK(attempts_at_probe == std::vector<std::size_t>{3, 3, 3});
+        REQUIRE(attempts.load() == 6);
+        CHECK(manager->terminate_calls.load() == 0);
+    }
+    SECTION("stop interrupts the default thirty-second wait without starting another discovery")
+    {
+        owners = {42, 42, 42};
+        std::promise<void> waiting;
+        auto               ready = waiting.get_future();
+        std::atomic<int>   probes{0};
+        manager->probe_lock = [&](std::uint64_t) {
+            ++probes;
+            return false;
+        };
+        REQUIRE(config.invalid_card_probe_interval == std::chrono::seconds{30});
+        GatewayService service(config, std::move(dependencies));
+        service.set_state_callback([&](ConnectionState state, const GatewayError& error) {
+            if (state == ConnectionState::Disconnected && error.code == GatewayErrorCode::ReconnectFailed &&
+                attempts.load() == 3)
+                waiting.set_value();
+        });
+        REQUIRE(service.start("en-US"));
+        REQUIRE(ready.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+        CHECK_FALSE(service.wait_for_connected(std::chrono::milliseconds{30}));
+        CHECK(service.state() == ConnectionState::Disconnected);
+        const auto before_stop = std::chrono::steady_clock::now();
+        service.stop();
+        CHECK(std::chrono::steady_clock::now() - before_stop < std::chrono::seconds{2});
+        CHECK(attempts.load() == 3);
+        CHECK(probes.load() == 0);
+        CHECK(manager->terminate_calls.load() == 0);
+    }
+    SECTION("a new PID or another discovery error resets the streak")
+    {
+        owners = {42, 42, 53, 53, 0, 0, 0, 0, 53, 53};
+        GatewayService service(config, std::move(dependencies));
+        REQUIRE(service.start("en-US"));
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{2}));
+        REQUIRE(attempts.load() == owners.size() + 1);
+        CHECK(manager->terminate_calls.load() == 4);
+    }
+    CHECK(manager->takeover_calls.load() == 0);
 }
 
 TEST_CASE("GatewayService clears cached endpoints after websocket disconnect", "[gateway][service]")

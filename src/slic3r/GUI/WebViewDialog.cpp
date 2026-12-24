@@ -4,7 +4,7 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
-#include "sentry_wrapper/SentryWrapper.hpp"
+#include "app_common/SentryWrapper.hpp"
 #include "../Utils/Http.hpp"
 #include "SSWCP.hpp"
 
@@ -566,7 +566,7 @@ void WebViewPanel::OnNavigationRequest(wxWebViewEvent& evt)
             else
                 file = "//" + file; // When file from network location
 #endif
-            wxGetApp().plater()->load_files(wxArrayString{1, &file});
+            wxGetApp().plater()->load_files(wxArrayString{1, &file}, "model_library");
             evt.Veto();
             return;
         }

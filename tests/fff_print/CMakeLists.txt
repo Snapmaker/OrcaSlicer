@@ -4,20 +4,40 @@ add_executable(${_TEST_NAME}_tests
 	test_data.cpp
 	test_data.hpp
 	test_extrusion_entity.cpp
+	test_filament_role_default.cpp
 	test_fill.cpp
 	test_flow.cpp
 	test_gcode.cpp
 	test_gcodewriter.cpp
+	test_gcode_instance_names.cpp
+	test_gcode_instance_name_cache.cpp
+	test_seamplacer.cpp
+	test_nul_compat.cpp
+	test_gcode_arena_consumers.cpp
 	test_model.cpp
+	test_model_move.cpp
 	test_print.cpp
+	test_surface_classify.cpp
+	test_sequential_print_clearance.cpp
 	test_printgcode.cpp
 	test_printobject.cpp
 	test_skirt_brim.cpp
 	test_support_material.cpp
+	test_support_flat_interface_speed_split.cpp
 	test_tree_support_bridge.cpp
+	test_tree_support_interface.cpp
+	test_tree_support_parallel.cpp
 	test_bed_temperature.cpp
 	test_trianglemesh.cpp
+	test_pressure_equalizer.cpp
+	test_fanmover.cpp
+	test_small_area_infill_flow_compensator.cpp
+	test_spiral_vase.cpp
+	test_cooling_buffer.cpp
+	test_gcode_processor.cpp
+	test_adaptive_pa.cpp
 	test_wipe_tower.cpp
+	test_triangle_mesh_slicer.cpp
 	)
 find_package(JPEG REQUIRED)
 find_package(PNG REQUIRED)

@@ -198,6 +198,9 @@ void AppConfig::set_defaults()
     if (get("use_free_camera").empty())
         set_bool("use_free_camera", false);
 
+    const std::string ao_quality = get("render_ao_quality");
+    if (ao_quality.empty() || ao_quality == "auto")
+        set("render_ao_quality", "medium");
     if (get("camera_navigation_style").empty())
         set("camera_navigation_style", "0");
 
@@ -215,6 +218,9 @@ void AppConfig::set_defaults()
 
     if (get("gcode_preview_gpu_accel").empty())
         set_bool("gcode_preview_gpu_accel", true);
+
+    if (get("enable_soft_shadows").empty())
+        set_bool("enable_soft_shadows", false);
 
 //#ifdef SUPPORT_SHOW_HINTS
     if (get("show_hints").empty())
@@ -253,6 +259,9 @@ void AppConfig::set_defaults()
 
     if (get("developer_mode").empty())
         set_bool("developer_mode", false);
+
+    if (get("keep_painting").empty())
+        set_bool("keep_painting", false);
 
     if (get("enable_ssl_for_mqtt").empty())
         set_bool("enable_ssl_for_mqtt", true);
@@ -400,6 +409,10 @@ void AppConfig::set_defaults()
     //     set_bool("staff_pick_switch", false);
     // }
 
+    if (get("enable_model_station").empty()) {
+        set_bool("enable_model_station", true);
+    }
+
     if (get("sync_system_preset").empty()) {
         set_bool("sync_system_preset", true);
     }
@@ -453,6 +466,9 @@ void AppConfig::set_defaults()
 
     if (get("enable_step_mesh_setting").empty()) {
         set_bool("enable_step_mesh_setting", true);
+    }
+    if (get("show_memory_usage_warning").empty()) {
+        set_bool("show_memory_usage_warning", true);
     }
     if (get("linear_defletion", "angle_defletion").empty()) {
         set("linear_defletion", "0.003");

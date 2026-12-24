@@ -4535,6 +4535,12 @@ msgstr "Opciones de Organización"
 msgid "Spacing"
 msgstr "Separación"
 
+msgid "Count"
+msgstr "Cantidad"
+
+msgid "Gap"
+msgstr "Espacio"
+
 msgid "0 means auto spacing."
 msgstr "0 significa auto separación."
 
@@ -6273,10 +6279,7 @@ msgstr ""
 "puede estar obstruida al imprimir este filamento en un recinto cerrado. Por "
 "favor, abra la puerta frontal y/o retire el cristal superior."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "La dureza de la boquilla requerida por el filamento es más alta que la "
 "dureza de la boquilla por defecto de la impresora. Por favor, reemplace la "
@@ -8252,7 +8255,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Bandeja Fría"
+msgstr "Placa fría"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8263,7 +8266,7 @@ msgstr ""
 "Bandeja Fría"
 
 msgid "Textured Cool Plate"
-msgstr "Bandeja Fría Texturizada"
+msgstr "Placa fría texturizada"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8274,7 +8277,7 @@ msgstr ""
 "texturizada"
 
 msgid "Engineering Plate"
-msgstr "Bandeja de Ingeniería"
+msgstr "Placa para materiales de ingeniería"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8297,7 +8300,7 @@ msgstr ""
 "impresión en la bandeja PEI lisa/bandeja de alta temperatura"
 
 msgid "Textured PEI Plate"
-msgstr "Bandeja PEI Texturizada"
+msgstr "Placa PEI texturizada"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8306,6 +8309,12 @@ msgstr ""
 "Temperatura de la cama cuando la Bandeja PEI Texturizada está instalada. El "
 "valor 0 significa que el filamento no es compatible para imprimir en la "
 "Bandeja PEI Texturizada"
+
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI lisa"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Placa con efecto gráfico (fibra de carbono)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitación de la velocidad volumétrica"
@@ -8847,12 +8856,13 @@ msgstr ""
 "Nota: el color ha sido seleccionado, puede elegir OK\n"
 "para continuar o ajustarlo manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Advertencia: El recuento de extrusores recién \n"
-"añadidos y actuales es superior a 16."
+"añadidos y actuales es superior a %u."
 
 msgid "Ramming customization"
 msgstr "Personalización de Moldeado de Extremo"
@@ -10294,7 +10304,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipos de cama que admite la impresora"
 
 msgid "Smooth Cool Plate"
-msgstr "Bandeja Fría Lisa"
+msgstr "Placa fría lisa"
 
 msgid "Smooth High Temp Plate"
 msgstr "Bandeja Lisa de Alta Temperatura"
@@ -22295,3 +22305,35 @@ msgstr ""
 
 #~ msgid "preparing, export 3mf failed!"
 #~ msgstr "Preparando; ¡Error al exportar 3MF!"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Ir a: Soporte solo en la placa de construcción"
+
+msgid "Jump to: Support"
+msgstr "Ir a: Soporte"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Se detectaron voladizos sin soporte.\n"
+"El modelo \"%1%\" tiene %2% región(es) de voladizo. Dado que \"Soporte solo en la placa de construcción\" está habilitado, los soportes no pueden extenderse hasta la placa de construcción. Intenta desactivar esta opción."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Se detectaron voladizos sin soporte.\n"
+"El modelo \"%1%\" tiene %2% región(es) de voladizo que no pudieron obtener soporte. Intenta ajustar los ajustes de soporte o reorientar el objeto."
+
+msgid "Print Preprocessing"
+msgstr "Preprocesamiento de impresión"
+
+msgid "Upload Preprocessing"
+msgstr "Preprocesamiento de subida"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "El nombre del archivo no puede contener los siguientes caracteres: # * ; \\ / : \" < > |"
+

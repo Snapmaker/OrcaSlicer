@@ -21,8 +21,10 @@
 #include <float.h>
 #include <assert.h>
 #include <regex>
+#include <locale>
 #include <charconv>
 #include <string>
+#include <array>
 #include <system_error>
 
 #if __has_include(<charconv>)
@@ -101,6 +103,12 @@ const std::string GCodeProcessor::Flush_End_Tag = " FLUSH_END";
 
 //Orca: External device purge tag
 const std::string GCodeProcessor::External_Purge_Tag = " EXTERNAL_PURGE";
+
+//Orca: machine statistics command carrying the layer total (Klipper's SET_PRINT_STATS_INFO)
+const std::string GCodeProcessor::Set_Print_Stats_Info_Tag = "SET_PRINT_STATS_INFO";
+
+//Orca: layer total key inside machine statistics lines (e.g. SET_PRINT_STATS_INFO)
+const std::string GCodeProcessor::Total_Layer_Tag = "TOTAL_LAYER=";
 
 const float GCodeProcessor::Wipe_Width = 0.05f;
 const float GCodeProcessor::Wipe_Height = 0.05f;
@@ -574,6 +582,7 @@ void GCodeProcessorResult::reset() {
     filament_densities = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_DENSITY);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_layers = std::vector<std::pair<float, std::pair<size_t, size_t>>>();
+    layer_endpoints = std::vector<std::pair<float, std::pair<size_t, size_t>>>();
     time = 0;
 
     //BBS: add mutex for protection of gcode result
@@ -606,6 +615,7 @@ void GCodeProcessorResult::reset() {
     filament_costs = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_COST);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_layers = std::vector<std::pair<float, std::pair<size_t, size_t>>>();
+    layer_endpoints = std::vector<std::pair<float, std::pair<size_t, size_t>>>();
     bed_match_result = BedMatchResult(true);
     warnings.clear();
 
@@ -1037,7 +1047,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
         if (machine_max_jerk_y != nullptr)
             m_time_processor.machine_limits.machine_max_jerk_y.values = machine_max_jerk_y->values;
 
-        const ConfigOptionFloats* machine_max_jerk_z = config.option<ConfigOptionFloats>("machine_max_jerkz");
+        const ConfigOptionFloats* machine_max_jerk_z = config.option<ConfigOptionFloats>("machine_max_jerk_z");
         if (machine_max_jerk_z != nullptr)
             m_time_processor.machine_limits.machine_max_jerk_z.values = machine_max_jerk_z->values;
 
@@ -1148,6 +1158,7 @@ void GCodeProcessor::reset()
     // BBS: arc move related data
     m_move_path_type = EMovePathType::Noop_move;
     m_arc_center = Vec3f::Zero();
+    m_interpolation_points.clear();
 
     m_line_id = 0;
     m_last_line_id = 0;
@@ -1180,6 +1191,7 @@ void GCodeProcessor::reset()
     m_processing_start_custom_gcode = false;
     m_g1_line_id = 0;
     m_layer_id = 0;
+    m_layer_change_line_ids.clear();
     m_cp_color.reset();
 
     m_producer = EProducer::Unknown;
@@ -1302,10 +1314,15 @@ void GCodeProcessor::initialize(const std::string& filename)
     m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
 }
 
-void GCodeProcessor::process_buffer(const std::string &buffer)
+void GCodeProcessor::process_buffer(std::string_view buffer)
 {
-    //FIXME maybe cache GCodeLine gline to be over multiple parse_buffer() invocations.
-    m_parser.parse_buffer(buffer, [this](GCodeReader&, const GCodeReader::GCodeLine& line) { 
+    GCodeReader::GCodeLine scratch;
+    this->process_buffer(buffer, scratch);
+}
+
+void GCodeProcessor::process_buffer(std::string_view buffer, GCodeReader::GCodeLine &scratch)
+{
+    m_parser.parse_buffer(buffer, scratch, [this](GCodeReader&, const GCodeReader::GCodeLine& line) {
         this->process_gcode_line(line, false);
     });
 }
@@ -1359,6 +1376,97 @@ void GCodeProcessor::finalize(bool post_process)
 #endif // ENABLE_GCODE_VIEWER_STATISTICS
     //BBS: update slice warning
     update_slice_warnings();
+
+    // Rebuild the main-layer endpoint move spans on the final moves array. The
+    // streaming indices recorded earlier are unreliable because OptionsZCorrector
+    // relocates custom-gcode moves mid-stream; gcode_id (line number) is stable.
+    if (!m_layer_change_line_ids.empty() && m_result.layer_endpoints.size() == m_layer_change_line_ids.size()) {
+        constexpr size_t unset = size_t(-1);
+        for (auto& layer : m_result.layer_endpoints)
+            layer.second = { unset, 0 };
+        size_t seams = 0;
+        size_t layer_idx = 0;
+        float first_layer_move_z = 0.0f;
+        for (size_t i = 0; i < m_result.moves.size(); ++i) {
+            const GCodeProcessorResult::MoveVertex& move = m_result.moves[i];
+            if (move.type == EMoveType::Seam) {
+                ++seams;
+                continue;
+            }
+            while (layer_idx < m_layer_change_line_ids.size() && move.gcode_id >= m_layer_change_line_ids[layer_idx])
+                ++layer_idx;
+            const size_t move_id = i - seams;
+            // Moves preceding the first layer tag (prime line, wipe line, initial
+            // travel) fold into the first layer span so they stay visible at the
+            // slider and in the GPU layer window, matching the legacy z-step scan.
+            auto& span = m_result.layer_endpoints[layer_idx == 0 ? 0 : layer_idx - 1].second;
+            // first-layer z fallback candidate: the first of the layer's own moves
+            // with a positive z (the span's opening vertex may be the z==0
+            // initial position vertex, so probe every first-layer move)
+            if (layer_idx <= 1 && first_layer_move_z <= 0.0f && move.position.z() > 0.0f)
+                first_layer_move_z = move.position.z();
+            if (span.first == unset) {
+                span.first = move_id;
+                span.second = move_id;
+            } else
+                span.second = move_id;
+        }
+        // Layers without any move get a first > last sentinel span: the GPU side
+        // skips them via its existing lastSid < firstSid guard, and the closed
+        // interval checks on the slider side render them empty, so a layer-less
+        // entry can never light up moves belonging to another layer. The sentinel
+        // is neighbour-clamped so a slider range ending on an empty layer still
+        // shows the geometry of the layer below it.
+        for (size_t i = 0; i < m_result.layer_endpoints.size(); ++i) {
+            auto& layer = m_result.layer_endpoints[i];
+            if (layer.second.first != unset)
+                continue;
+            bool clamped = false;
+            for (size_t p = i; p-- > 0;) {
+                const auto& prev = m_result.layer_endpoints[p].second;
+                if (prev.first != unset && prev.first <= prev.second) {
+                    layer.second = { prev.second + 1, prev.second };
+                    clamped = true;
+                    break;
+                }
+            }
+            if (clamped)
+                continue;
+            for (size_t n = i + 1; n < m_result.layer_endpoints.size(); ++n) {
+                const auto& next = m_result.layer_endpoints[n].second;
+                if (next.first != unset && next.first <= next.second && next.first > 0) {
+                    layer.second = { next.first, next.first - 1 };
+                    clamped = true;
+                    break;
+                }
+            }
+            if (!clamped)
+                layer.second = { unset, 0 };
+        }
+        // A layer whose ";Z:" / " Z_HEIGHT:" tag is missing or failed to parse
+        // keeps z == 0. Both consumers drop z <= 0 entries, which would silently
+        // hide that layer's geometry and desync the slider count from the gcode
+        // header - the very bug this table fixes, in a sneakier form. Instead the
+        // z is repaired: inherit the previous valid z (the first layer falls back
+        // to the z of one of its own moves), so the worst failure mode is an
+        // inaccurate slider z label, never invisible geometry.
+        float last_valid_z = 0.0f;
+        for (size_t i = 0; i < m_result.layer_endpoints.size(); ++i) {
+            auto& layer = m_result.layer_endpoints[i];
+            if (layer.first > 0.0f) {
+                last_valid_z = layer.first;
+                continue;
+            }
+            const float fallback = (i == 0 && first_layer_move_z > 0.0f) ? first_layer_move_z : last_valid_z;
+            if (fallback > 0.0f) {
+                BOOST_LOG_TRIVIAL(warning) << "GCodeProcessor: layer " << (i + 1) << " has no parsable z tag, layer table falls back to z " << fallback;
+                layer.first = fallback;
+                last_valid_z = fallback;
+            } else if (layer.second.first <= layer.second.second) {
+                BOOST_LOG_TRIVIAL(warning) << "GCodeProcessor: layer " << (i + 1) << " has no parsable z tag and no fallback z; the entry will be dropped by the layer table consumers";
+            }
+        }
+    }
 
     if (post_process)
         run_post_process();
@@ -1761,7 +1869,7 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         if (comment.length() > 2 && comment.front() == ';')
             // Process tags embedded into comments. Tag comments always start at the start of a line
             // with a comment and continue with a tag without any whitespace separator.
-            process_tags(comment.substr(1), producers_enabled);
+            process_tags(std::string_view(comment).substr(1), producers_enabled);
     }
 }
 
@@ -2082,6 +2190,11 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // layer change tag
     if (comment == reserved_tag(ETags::Layer_Change)) {
         ++m_layer_id;
+        // Record the main-layer boundary for the viewer endpoint table. Only the line
+        // anchor is stored here; the move span is rebuilt in finalize() on the final
+        // moves array (OptionsZCorrector may relocate moves mid-stream).
+        m_layer_change_line_ids.push_back(m_line_id);
+        m_result.layer_endpoints.push_back({ 0.0f, { 0, 0 } });
         if (m_detect_layer_based_on_tag) {
             if (m_result.moves.empty() || m_result.spiral_vase_layers.empty())
                 // add a placeholder for layer height. the actual value will be set inside process_G1() method
@@ -2095,6 +2208,18 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
             }
         }
         return;
+    }
+
+    // layer z tag: the generator writes the nominal layer z right after each layer
+    // change tag (";Z:" on Marlin-flavour, "; Z_HEIGHT:" on BBL flavour). Feed the
+    // main-layer endpoint table so the viewer can fold sublayer travel z into it.
+    {
+        const std::string z_tag = s_IsBBLPrinter ? " Z_HEIGHT: " : "Z:";
+        if (boost::starts_with(comment, z_tag) && !m_result.layer_endpoints.empty() && m_result.layer_endpoints.back().first == 0.0f) {
+            float z = 0.0f;
+            if (parse_number(comment.substr(z_tag.size()), z) && z > 0.0f)
+                m_result.layer_endpoints.back().first = z;
+        }
     }
 
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
@@ -3824,52 +3949,134 @@ void GCodeProcessor::process_M205(const GCodeReader::GCodeLine& line)
     }
 }
 
+namespace {
+struct VelocityLimitPattern
+{
+    const std::regex expression;
+    const bool       classic;
+    explicit VelocityLimitPattern(const char* text) : expression(text), classic(expression.getloc() == std::locale::classic()) {}
+};
+struct VelocityLimitFields
+{
+    std::array<std::string_view, 3> value{}; // square corner, acceleration, velocity
+    unsigned                        found = 0;
+};
+// Only short canonical generated records use the matcher. Everything else,
+// including unusual whitespace/numbers/comments, retains legacy regex behavior
+// and its implementation-defined resource-limit failures.
+bool parse_fast_velocity_limit_fields(std::string_view text, VelocityLimitFields& fields)
+{
+    constexpr std::string_view command = "SET_VELOCITY_LIMIT";
+    constexpr std::string_view comment = " ; adjust VELOCITY_LIMIT(accel/jerk)";
+    if (text.size() > 256 || text.substr(0, command.size()) != command)
+        return false;
+    size_t   cursor = command.size();
+    unsigned seen   = 0;
+    while (cursor < text.size()) {
+        if (text.substr(cursor) == comment)
+            return seen != 0;
+        if (text[cursor++] != ' ')
+            return false;
+        const size_t key_begin = cursor;
+        while (cursor < text.size() && text[cursor] != '=')
+            ++cursor;
+        if (cursor == text.size())
+            return false;
+        const auto key   = text.substr(key_begin, cursor - key_begin);
+        const int  index = key == "SQUARE_CORNER_VELOCITY" ? 0 :
+                           key == "ACCEL"                  ? 1 :
+                           key == "VELOCITY"               ? 2 :
+                           key == "ACCEL_TO_DECEL"         ? 3 :
+                                                             -1;
+        if (index < 0 || (seen & (1u << index)))
+            return false;
+        seen |= 1u << index;
+        const size_t begin = ++cursor;
+        while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9')
+            ++cursor;
+        if (cursor == begin)
+            return false;
+        if (cursor < text.size() && text[cursor] == '.') {
+            const size_t decimal = ++cursor;
+            while (cursor < text.size() && text[cursor] >= '0' && text[cursor] <= '9')
+                ++cursor;
+            if (cursor == decimal)
+                return false;
+        }
+        if (cursor - begin > 32 || (cursor < text.size() && text[cursor] != ' '))
+            return false;
+        if (index != 3) {
+            fields.value[size_t(index)] = text.substr(begin, cursor - begin);
+            fields.found |= 1u << index;
+        }
+    }
+    return seen != 0;
+}
+bool match_velocity_limit_field(const std::string&          raw,
+                                const VelocityLimitPattern& pattern,
+                                size_t                      index,
+                                const VelocityLimitFields*  fields,
+                                std::string_view&           capture,
+                                std::smatch&                fallback)
+{
+    if (fields != nullptr) {
+        if ((fields->found & (1u << index)) == 0)
+            return false;
+        capture = fields->value[index];
+        return true;
+    }
+    if (!std::regex_search(raw, fallback, pattern.expression) || fallback.size() != 2)
+        return false;
+    capture = std::string_view(raw).substr(size_t(fallback.position(1)), size_t(fallback.length(1)));
+    return true;
+}
+} // namespace
+
 void GCodeProcessor::process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& line)
 {
     // handle SQUARE_CORNER_VELOCITY
-    std::regex pattern("\\sSQUARE_CORNER_VELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    std::smatch matches;
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    // These patterns are used for every Klipper acceleration/jerk change. Keep
+    // the compiled expressions while retaining the existing matching semantics.
+    static const VelocityLimitPattern square_corner_velocity_pattern("\\sSQUARE_CORNER_VELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    static const VelocityLimitPattern acceleration_pattern("\\sACCEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    static const VelocityLimitPattern velocity_pattern("\\sVELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
+    VelocityLimitFields               fields;
+    const bool fast = square_corner_velocity_pattern.classic && acceleration_pattern.classic && velocity_pattern.classic &&
+                      parse_fast_velocity_limit_fields(line.raw(), fields);
+    std::smatch      matches;
+    std::string_view capture;
+    if (match_velocity_limit_field(line.raw(), square_corner_velocity_pattern, 0, fast ? &fields : nullptr, capture, matches)) {
         float _jerk = 0;
-        try
-        {
-            _jerk = std::stof(matches[1]);
-        }
-        catch (...){}
+        try {
+            _jerk = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_x, i, _jerk);
             set_option_value(m_time_processor.machine_limits.machine_max_jerk_y, i, _jerk);
         }
     }
 
-    pattern = std::regex("\\sACCEL\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    if (match_velocity_limit_field(line.raw(), acceleration_pattern, 1, fast ? &fields : nullptr, capture, matches)) {
         float _accl = 0;
-        try
-        {
-            _accl = std::stof(matches[1]);
-        }
-        catch (...) {}
+        try {
+            _accl = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
             set_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
             set_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i), _accl);
         }
     }
 
-    pattern = std::regex("\\sVELOCITY\\s*=\\s*([0-9]*\\.*[0-9]*)");
-    if (std::regex_search(line.raw(), matches, pattern) && matches.size() == 2) {
+    if (match_velocity_limit_field(line.raw(), velocity_pattern, 2, fast ? &fields : nullptr, capture, matches)) {
         float _speed = 0;
-        try
-        {
-            _speed = std::stof(matches[1]);
-        }
-        catch (...) {}
+        try {
+            _speed = std::stof(std::string(capture));
+        } catch (...) {}
         for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
-                set_option_value(m_time_processor.machine_limits.machine_max_speed_x, i, _speed);
-                set_option_value(m_time_processor.machine_limits.machine_max_speed_y, i, _speed);
+            set_option_value(m_time_processor.machine_limits.machine_max_speed_x, i, _speed);
+            set_option_value(m_time_processor.machine_limits.machine_max_speed_y, i, _speed);
         }
     }
-
 }
 
 void GCodeProcessor::process_M221(const GCodeReader::GCodeLine& line)
@@ -4186,6 +4393,20 @@ void GCodeProcessor::run_post_process()
 
         size_t m_times_cache_id{ 0 };
         size_t m_out_file_pos{ 0 };
+        // Fixed slots plus retained character capacities consume at most 64 KiB
+        // (requested storage, excluding allocator bookkeeping). No per-line
+        // pool metadata allocation or slot scan is needed.
+        enum : size_t {
+            REUSABLE_LINE_BUDGET = 65536,
+            REUSABLE_LINE_SLOTS = (REUSABLE_LINE_BUDGET / 2) / sizeof(std::string)
+        };
+        std::array<std::string, REUSABLE_LINE_SLOTS> m_reusable_lines;
+        size_t m_reusable_line_count{ 0 };
+        size_t m_reusable_line_capacity{ 0 };
+
+        // Reuse output allocation across writes, including the 64KiB BySize
+        // batch's last-line and allocator-rounding overshoot.
+        std::string m_output_scratch;
 
 
     public:
@@ -4244,7 +4465,15 @@ void GCodeProcessor::run_post_process()
         void append_line(const std::string& line, const bool ignore_from_move = false) {
             if (line.empty()) return;
 
-            m_lines.push_back({ line, m_times });
+            LineData data;
+            if (m_reusable_line_count != 0) {
+                std::string& reused = m_reusable_lines[--m_reusable_line_count];
+                m_reusable_line_capacity -= reused.capacity() + 1;
+                data.line.swap(reused);
+            }
+            data.line.assign(line);
+            data.times = m_times;
+            m_lines.push_back(std::move(data));
 #ifndef NDEBUG
             m_statistics.add_line(line.length());
 #endif // NDEBUG
@@ -4322,14 +4551,15 @@ void GCodeProcessor::run_post_process()
                 return;
 
             // collect lines to write into a single string
-            std::string out_string;
+            std::string& out_string = m_output_scratch;
+            out_string.clear();
             if (!m_lines.empty()) {
                 if (m_write_type == EWriteType::ByTime) {
                     while (m_lines.front().times[Normal] < m_times[Normal] - backtrace_time) {
                         const LineData& data = m_lines.front();
                         out_string += data.line;
                         m_size -= data.line.length();
-                        m_lines.pop_front();
+                        recycle_front_line();
 #ifndef NDEBUG
                         m_statistics.remove_line();
 #endif // NDEBUG
@@ -4339,7 +4569,7 @@ void GCodeProcessor::run_post_process()
                     if (m_size > 65535) {
                         while (!m_lines.empty()) {
                             out_string += m_lines.front().line;
-                            m_lines.pop_front();
+                            recycle_front_line();
                         }
                         m_size = 0;
 #ifndef NDEBUG
@@ -4352,16 +4582,18 @@ void GCodeProcessor::run_post_process()
             {
                 write_to_file(out, out_string, result, out_path);
                 update_lines_ends_and_out_file_pos(out_string, result.lines_ends, &m_out_file_pos);
+                release_output_scratch();
             }
         }
 
         // flush the current content of the cache to file
         void flush(FilePtr& out, GCodeProcessorResult& result, const std::string& out_path) {
             // collect lines to flush into a single string
-            std::string out_string;
+            std::string& out_string = m_output_scratch;
+            out_string.clear();
             while (!m_lines.empty()) {
                 out_string += m_lines.front().line;
-                m_lines.pop_front();
+                recycle_front_line();
             }
             m_size = 0;
 #ifndef NDEBUG
@@ -4371,6 +4603,7 @@ void GCodeProcessor::run_post_process()
             {
                 write_to_file(out, out_string, result, out_path);
                 update_lines_ends_and_out_file_pos(out_string, result.lines_ends, &m_out_file_pos);
+                release_output_scratch();
             }
         }
 
@@ -4388,6 +4621,30 @@ void GCodeProcessor::run_post_process()
         size_t get_size() const { return m_size; }
 
     private:
+        void recycle_front_line() noexcept {
+            std::string& line = m_lines.front().line;
+            const size_t remaining = REUSABLE_LINE_BUDGET - sizeof(m_reusable_lines) -
+                                     2 * sizeof(size_t) - m_reusable_line_capacity;
+            if (m_reusable_line_count < REUSABLE_LINE_SLOTS &&
+                line.capacity() > std::string{}.capacity() && line.capacity() < remaining) {
+                line.clear();
+                std::string& reused = m_reusable_lines[m_reusable_line_count++];
+                reused.swap(line);
+                m_reusable_line_capacity += reused.capacity() + 1;
+            }
+            m_lines.pop_front();
+        }
+
+        void release_output_scratch() noexcept {
+            m_output_scratch.clear();
+            // At most 128KiB of requested character capacity including NUL is
+            // retained; giant custom lines only require transient storage.
+            if (m_output_scratch.capacity() >= 2 * 65536) {
+                std::string empty;
+                m_output_scratch.swap(empty);
+            }
+        }
+
         void write_to_file(FilePtr& out, const std::string& out_string, GCodeProcessorResult& result, const std::string& out_path) {
             if (!out_string.empty()) {
                 if (true) {
@@ -4536,6 +4793,36 @@ void GCodeProcessor::run_post_process()
         ret |= process_tag(gcode_line, PrintStatistics::FilamentCostMask, filament_cost);
         ret |= process_tag(gcode_line, PrintStatistics::TotalFilamentCostMask, { filament_total_cost });
         return ret;
+    };
+
+    // Rewrite the layer total inside machine statistics lines (e.g. Klipper's
+    // "SET_PRINT_STATS_INFO TOTAL_LAYER=...") with the real layer count counted while
+    // processing. The value rendered by the gcode template comes from the [total_layer_count]
+    // placeholder, which is fed with the pre-export layer estimate; that estimate counts empty
+    // layers (e.g. the zero-area tip of a cone landing exactly on a layer boundary) that the
+    // exporter skips, so it can overshoot the number of layers actually present in the file.
+    // Template variables are resolved to numbers before the line reaches the file, so the
+    // statistics value is numeric here; a line that still holds a placeholder or other
+    // non-numeric token (mis-spelled variable) is left untouched on purpose.
+    auto process_total_layer = [this](std::string& gcode_line) {
+        // Prefilter for parsing speed: indentation is allowed (presets keep the
+        // template text box's leading spaces), but only the machine statistics
+        // command is rewritten — comments and unrelated commands (e.g. Klipper's
+        // SET_PRESSURE_ADVANCE, which presets also emit) keep their text.
+        const size_t start = gcode_line.find_first_not_of(" \t");
+        if (start == std::string::npos || gcode_line.compare(start, Set_Print_Stats_Info_Tag.length(), Set_Print_Stats_Info_Tag) != 0)
+            return;
+        const std::string& tag = Total_Layer_Tag;
+        size_t pos = gcode_line.find(tag, start);
+        if (pos == std::string::npos)
+            return;
+        pos += tag.length();
+        size_t end = pos;
+        while (end < gcode_line.length() && gcode_line[end] >= '0' && gcode_line[end] <= '9')
+            ++end;
+        if (end == pos)
+            return;
+        gcode_line.replace(pos, end - pos, std::to_string(m_layer_id));
     };
 
     // check for temporary lines
@@ -4754,6 +5041,8 @@ void GCodeProcessor::run_post_process()
                         append_snapmaker_metadata();
                         snapmaker_header_updated = true;
                     }
+                    // rewrite machine layer statistics with the real layer count
+                    process_total_layer(gcode_line);
                     // replace placeholder lines
                     bool processed = process_placeholders(gcode_line);
                     if (processed)
@@ -4818,9 +5107,9 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type)
         m_line_id + 1 :
         ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
 
+    const bool is_arc = path_type == EMovePathType::Arc_move_cw || path_type == EMovePathType::Arc_move_ccw;
     //BBS: apply plate's and extruder's offset to arc interpolation points
-    if (path_type == EMovePathType::Arc_move_cw ||
-        path_type == EMovePathType::Arc_move_ccw) {
+    if (is_arc) {
         for (size_t i = 0; i < m_interpolation_points.size(); i++)
             m_interpolation_points[i] =
                 Vec3f(m_interpolation_points[i].x() + m_x_offset,
@@ -4850,7 +5139,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type)
         //BBS: add arc move related data
         path_type,
         Vec3f(m_arc_center(0, 0) + m_x_offset, m_arc_center(1, 0) + m_y_offset, m_arc_center(2, 0)) + m_extruder_offsets[m_extruder_id],
-        m_interpolation_points,
+        is_arc ? m_interpolation_points : std::vector<Vec3f>{},
     });
 
     if (type == EMoveType::Seam) {

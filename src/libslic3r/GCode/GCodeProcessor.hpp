@@ -1048,4 +1048,3 @@ class Print;
 
 #endif /* slic3r_GCodeProcessor_hpp_ */
 
-

@@ -48,6 +48,7 @@ Visit our GitHub Releases page for the latest stable version of Snapmaker Slicer
 **Linux (Ubuntu)**:
  1. If you run into trouble executing it, try this command in the terminal:  
     `chmod +x /path_to_appimage/Snapmaker_Orca_Linux.AppImage`
+ 2. Snapmaker Orca runs as an X11 application. On a Wayland session, install Xwayland.
     
 # How to compile
 - Windows 64-bit  
@@ -71,9 +72,9 @@ Visit our GitHub Releases page for the latest stable version of Snapmaker Slicer
       - menu bar: Product => Run
 
 - Ubuntu 
-  - Dependencies **Will be auto-installed with the shell script**: `libmspack-dev libgstreamerd-3-dev libsecret-1-dev libwebkit2gtk-4.0-dev libosmesa6-dev libssl-dev libcurl4-openssl-dev eglexternalplatform-dev libudev-dev libdbus-1-dev extra-cmake-modules libgtk2.0-dev libglew-dev libudev-dev libdbus-1-dev cmake git texinfo`
-  - run 'sudo ./BuildLinux.sh -u'
-  - run './BuildLinux.sh -dsir'
+  - Dependencies **Will be auto-installed with the shell script**: `libmspack-dev libgstreamerd-3-dev libsecret-1-dev libwebkit2gtk-4.0-dev libosmesa6-dev libssl-dev libcurl4-openssl-dev eglexternalplatform-dev libudev-dev libdbus-1-dev extra-cmake-modules libgtk2.0-dev libglew-dev libudev-dev libdbus-1-dev cmake automake git texinfo gstreamer1.0-x`
+  - run 'sudo ./build_linux.sh -u'
+  - run './build_linux.sh -dsir'
 
 
 # Note: 

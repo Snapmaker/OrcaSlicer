@@ -3066,6 +3066,46 @@ void ModelVolume::set_material(t_model_material_id material_id, const ModelMater
         this->object->get_model()->add_material(material_id, material);
 }
 
+// The project-level legacy 1 has already been converted to Default (0).
+// In 2.4 an explicit local role, including 1, won over that scope's extruder.
+// A local extruder in turn reset all roles inherited from an outer scope.
+// Materialize only the resets that the 2.5 resolver would otherwise lose.
+void migrate_snapmaker_24_filaments(ModelObject& object, const DynamicPrintConfig& project)
+{
+    auto read = [](const auto& config, const char* key) { return config.has(key) ? config.opt_int(key) : 0; };
+    for (const char* key : {"wall_filament", "sparse_infill_filament", "solid_infill_filament"}) {
+        auto preserve = [&](ModelConfig& local, int inherited) {
+            const int role = read(local, key);
+            if (role > 0)
+                return role;
+            const int tool = read(local, "extruder");
+            if (tool > 0 && inherited > 0 && inherited != tool) {
+                local.set(key, tool);
+                return tool;
+            }
+            return inherited;
+        };
+        const int object_role = preserve(object.config, read(project, key));
+        for (ModelVolume* part : object.volumes) {
+            if (!part->is_model_part())
+                continue;
+            preserve(part->config, object_role);
+        }
+        // A range or modifier can span several parts. Its explicit tool used
+        // to reset every inherited feature, even across part boundaries.
+        auto preserve_reset = [&](ModelConfig& local) {
+            const int tool = read(local, "extruder");
+            if (tool > 0 && read(local, key) <= 0)
+                local.set(key, tool);
+        };
+        for (auto& range : object.layer_config_ranges)
+            preserve_reset(range.second);
+        for (ModelVolume* volume : object.volumes)
+            if (volume->is_modifier())
+                preserve_reset(volume->config);
+    }
+}
+
 // Extract the current extruder ID based on this ModelVolume's config and the parent ModelObject's config.
 int ModelVolume::extruder_id() const
 {

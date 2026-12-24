@@ -731,6 +731,9 @@ private:
     void update_min_max_z();
 };
 
+// Call only for native Snapmaker Orca 2.4 projects after global default migration.
+void migrate_snapmaker_24_filaments(ModelObject& object, const DynamicPrintConfig& project);
+
 enum class ConversionType : int {
     CONV_TO_INCH,
     CONV_FROM_INCH,

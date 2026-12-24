@@ -1118,6 +1118,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         //BBS: plater related structures
         bool m_is_bbl_3mf { false };
         bool            m_u1_conversion_active = false;
+        bool            m_native_snapmaker     = false;
         bool m_parsing_slice_info { false };
         PlateDataMaps m_plater_data;
         PlateData* m_curr_plater;
@@ -1415,15 +1416,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         is_bbl_3mf = m_is_bbl_3mf;
 
         if (result && (!m_bambuslicer_generator_version || *m_bambuslicer_generator_version < Semver(2, 5, 0))) {
-            // Legacy feature-filament migration: map the legacy default "1" to "0" ("Default")
-            // across the project settings, the embedded preset copies and every object/part/
-            // layer-range config of the imported model. Explicit values > 1 are preserved.
+            // Only the global process and presets unconditionally use 1 as the old default.
+            const bool native_24 = m_native_snapmaker && !m_u1_conversion_active && m_bambuslicer_generator_version &&
+                                   m_bambuslicer_generator_version->maj() == 2 && m_bambuslicer_generator_version->min() == 4;
             migrate_legacy_feature_filament_default(config);
             for (Preset* preset : project_presets) {
                 if (preset != nullptr)
                     migrate_legacy_feature_filament_default(preset->config);
             }
             for (ModelObject* model_object : model.objects) {
+                if (native_24) {
+                    migrate_snapmaker_24_filaments(*model_object, config);
+                    continue;
+                }
                 migrate_legacy_feature_filament_default(model_object->config);
                 for (ModelVolume* model_volume : model_object->volumes)
                     migrate_legacy_feature_filament_default(model_volume->config);
@@ -1680,6 +1685,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         int plate_id)
     {
         m_u1_conversion_active = false;
+        m_native_snapmaker     = false;
         m_u1_instance_bounds.clear();
         bool cb_cancel = false;
         //BBS progress point
@@ -4088,6 +4094,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (m_u1_conversion_active) {
                 m_curr_characters = U1EntryConversion::instance().application();
             }
+            m_native_snapmaker = boost::starts_with(m_curr_characters, "Snapmaker_Orca-");
             // Generator application of the 3MF.
             // SLIC3R_APP_KEY - Snapmaker_VERSION
             if (boost::starts_with(m_curr_characters, "BambuStudio-")) {

@@ -1,11 +1,16 @@
 #pragma once
 
+#include "ConnectionCliIdentity.hpp"
 #include "UninstallWatcherLifecycle.hpp"
 #include "UninstallWatcherNames.hpp"
 
 #include <fstream>
 #include <iterator>
 #include <string>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace SnapmakerUninstall {
 
@@ -92,6 +97,29 @@ inline std::string registration_id_from_state(const std::string& text)
     return text[quote + 37] == '"' && valid_registration_id(id) ? id : std::string();
 }
 
+/** @brief A same-volume move to Trash preserves the directory's device and inode. */
+inline std::string cli_directory_identity(const std::filesystem::path& directory)
+{
+#ifndef _WIN32
+    struct stat info{};
+    if (::lstat(directory.c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+        return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
+#else
+    (void) directory;
+#endif
+    return {};
+}
+
+/** @brief A standalone instance or another Orca installation can have the same executable name. */
+template<typename IdentifyDirectory = decltype(&cli_directory_identity)>
+inline bool matches_registered_cli(const std::filesystem::path& executable,
+                                   const std::string&           identity,
+                                   IdentifyDirectory            identify = cli_directory_identity)
+{
+    return !identity.empty() && SnapmakerControl::is_helper_executable(executable.filename().string()) &&
+           identity == identify(executable.parent_path());
+}
+
 /** @brief Serializes an observed installation and its registration identity. */
 inline std::string watch_state_text(const std::filesystem::path& bundle, const std::string& id)
 {
@@ -108,8 +136,21 @@ inline std::string watch_state_text(const std::filesystem::path& bundle, const s
         }
         escaped.push_back(c);
     }
-    return "{\n  \"registration_id\": \"" + id + "\",\n  \"bundle_path\": \"" + escaped +
-           "\",\n  \"seen_bundle\": true\n}\n";
+    // Capture the helper at registration, even if the watcher first runs after removal.
+    // Never register a redirected helper directory as part of this installation.
+    std::string     cli_field;
+    std::error_code ec;
+    const auto      parent = std::filesystem::canonical(bundle.parent_path(), ec);
+    if (!ec) {
+        const auto directory = parent / bundle.filename() / "Contents/Helpers/SnapmakerControl.app/Contents/MacOS";
+        if (std::filesystem::canonical(directory, ec) == directory && !ec) {
+            const std::string identity = cli_directory_identity(directory);
+            if (!identity.empty())
+                cli_field = "  \"cli_directory_id\": \"" + identity + "\",\n";
+        }
+    }
+    return "{\n  \"registration_id\": \"" + id + "\",\n  \"bundle_path\": \"" + escaped + "\",\n" + cli_field +
+           "  \"seen_bundle\": true\n}\n";
 }
 
 /** @brief Stops an older retry from overwriting a registration that has superseded it. */

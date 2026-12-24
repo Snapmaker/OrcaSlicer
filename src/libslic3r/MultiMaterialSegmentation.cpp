@@ -485,14 +485,6 @@ static bool project_line_on_line(const Line &projection_l, const Line &projected
     return true;
 }
 
-struct PaintedLine
-{
-    size_t contour_idx;
-    size_t line_idx;
-    Line   projected_line;
-    int    color;
-};
-
 struct PaintedLineVisitor
 {
     PaintedLineVisitor(const EdgeGrid::Grid &grid, std::vector<PaintedLine> &painted_lines, std::mutex &painted_lines_mutex, size_t reserve) : grid(grid), painted_lines(painted_lines), painted_lines_mutex(painted_lines_mutex)
@@ -625,41 +617,37 @@ static std::vector<std::pair<size_t, size_t>> get_segments(const ColoredLines &p
     return segments;
 }
 
-static std::vector<PaintedLine> filter_painted_lines(const Line &line_to_process, const size_t start_idx, const size_t end_idx, const std::vector<PaintedLine> &painted_lines)
+std::vector<PaintedLine> filter_painted_lines(const Line&                     line_to_process,
+                                              const size_t                    start_idx,
+                                              const size_t                    end_idx,
+                                              const std::vector<PaintedLine>& painted_lines)
 {
     const int                filter_eps_value = scale_(0.1f);
+    const Vec2d              direction        = line_to_process.vector().cast<double>();
     std::vector<PaintedLine> filtered_lines;
     filtered_lines.emplace_back(painted_lines[start_idx]);
     for (size_t line_idx = start_idx + 1; line_idx <= end_idx; ++line_idx) {
         // line_to_process is already all colored. Skip another possible duplicate coloring.
-        if(filtered_lines.back().projected_line.b == line_to_process.b)
+        if (filtered_lines.back().projected_line.b == line_to_process.b)
             break;
 
-        PaintedLine &prev = filtered_lines.back();
-        const PaintedLine &curr = painted_lines[line_idx];
+        PaintedLine&       prev = filtered_lines.back();
+        const PaintedLine& curr = painted_lines[line_idx];
 
-        double prev_length        = prev.projected_line.length();
-        double curr_dist_start    = (curr.projected_line.a - prev.projected_line.a).cast<double>().norm();
-        double dist_between_lines = curr_dist_start - prev_length;
+        // Starts are sorted before clipping. After an overlap the retained tail may start
+        // beyond the next input span. An unsigned distance would turn that overlap into
+        // an unpainted gap running backwards along the contour.
+        const auto along = [&](const Point& p) { return (p - prev.projected_line.b).cast<double>().dot(direction); };
+        if (along(curr.projected_line.b) <= 0)
+            continue;
 
-        if (dist_between_lines >= 0) {
-            if (prev.color == curr.color) {
-                if (dist_between_lines <= filter_eps_value) {
-                    prev.projected_line.b = curr.projected_line.b;
-                } else {
-                    filtered_lines.emplace_back(curr);
-                }
-            } else {
-                filtered_lines.emplace_back(curr);
-            }
+        const bool overlap = along(curr.projected_line.a) < 0;
+        if (prev.color == curr.color &&
+            (overlap || (curr.projected_line.a - prev.projected_line.b).cast<double>().squaredNorm() <= sqr(double(filter_eps_value)))) {
+            prev.projected_line.b = curr.projected_line.b;
         } else {
-            double curr_dist_end = (curr.projected_line.b - prev.projected_line.a).cast<double>().norm();
-            if (curr_dist_end > prev_length) {
-                if (prev.color == curr.color)
-                    prev.projected_line.b = curr.projected_line.b;
-                else
-                    filtered_lines.push_back({curr.contour_idx, curr.line_idx, Line{prev.projected_line.b, curr.projected_line.b}, curr.color});
-            }
+            const Point& start = overlap ? prev.projected_line.b : curr.projected_line.a;
+            filtered_lines.push_back({curr.contour_idx, curr.line_idx, Line{start, curr.projected_line.b}, curr.color});
         }
     }
 
@@ -1639,7 +1627,7 @@ static inline Line clip_finite_voronoi_edge(const Voronoi::VD::edge_type &edge, 
 
 static inline bool has_same_color(const ColoredLine &cl1, const ColoredLine &cl2) { return cl1.color == cl2.color; }
 
-static MMU_Graph build_graph(const std::vector<ColoredLines>& color_poly, const Layer* layer)
+static MMU_Graph build_graph(const std::vector<ColoredLines>& color_poly, ColoredLines& lines_colored, Voronoi::VD& vd)
 {
     const Polygons color_poly_tmp = colored_points_to_polygon(color_poly);
     const Points   points         = to_points(color_poly_tmp);
@@ -1661,19 +1649,6 @@ static MMU_Graph build_graph(const std::vector<ColoredLines>& color_poly, const 
                 break;
             }
         force_edge_adding[&c_poly - &color_poly.front()] = force_edge;
-    }
-
-    ColoredLines       lines_colored = to_lines(color_poly);
-
-    Voronoi::VD vd;
-    vd.construct_voronoi(lines_colored.cbegin(), lines_colored.cend());
-    // The wrapper has already retried with rotated inputs. Using a failed diagram can assign entire walls to the wrong paint.
-    if (!vd.is_valid()) {
-        const auto reason = _u8L("Could not separate the painted regions. Check the model for overlapping or nearly touching contours.");
-        if (!layer)
-            throw SlicingError(reason);
-        // Layer IDs include the raft. The notification uses the PrintObject ID to select the model.
-        throw SlicingError(format(_u8L("Layer %1% (Z = %2% mm)\n%3%"), layer->id() + 1, layer->print_z, reason), layer->object()->id().id);
     }
 
     MMU_Graph graph;
@@ -2060,9 +2035,93 @@ static void export_colorized_polygons_to_svg(const std::string &path, const std:
 }
 #endif // MM_SEGMENTATION_DEBUG_COLORIZED_POLYGONS
 
+// On a rectangle, the nearest-side Voronoi boundaries are the four 45-degree
+// corner bisectors and the middle segment. Intersect each side's cell with
+// the perpendicular strip of its paint span. This avoids sweep events at
+// coincident bisectors without moving a color transition by even one grid unit.
+static std::vector<ExPolygons> segment_painted_rectangle(const ColoredLines& ring, size_t states)
+{
+    if (ring.size() < 4)
+        return {};
+    const BoundingBox box  = get_extents(colored_points_to_polygon(ring));
+    const Point       size = box.size();
+    if (size.x() <= 0 || size.y() <= 0)
+        return {};
+
+    // Require exactly one counterclockwise traversal, with no chords or backtracking.
+    int64_t perimeter = 0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const auto& span = ring[i];
+        const Line& l    = span.line;
+        if (l.b != ring[(i + 1) % ring.size()].line.a || size_t(span.color) >= states)
+            return {};
+        const int     axis    = l.a.y() == l.b.y() ? 0 : 1;
+        const int     normal  = 1 - axis;
+        const bool    forward = l.b[axis] > l.a[axis];
+        const coord_t side    = (forward == (axis == 0) ? box.min : box.max)[normal];
+        if (l.a[normal] != side || l.b[normal] != side || l.a == l.b)
+            return {};
+        perimeter += std::abs(int64_t(l.b[axis]) - l.a[axis]);
+    }
+    if (perimeter != 2 * (int64_t(size.x()) + size.y()))
+        return {};
+
+    std::vector<Polygons> cells(states);
+    const double          depth = 0.5 * std::min(size.x(), size.y());
+    for (const auto& span : ring) {
+        const Line&  l      = span.line;
+        const int    axis   = l.a.y() == l.b.y() ? 0 : 1;
+        const int    normal = 1 - axis;
+        const double lo = box.min[axis], hi = box.max[axis];
+        const double side = l.a[normal];
+        const double from = l.b[axis], to = l.a[axis];
+        Polygon      cell{l.a, l.b};
+        auto         append_inner = [&](double t) {
+            // The distance to this side is limited by the other three sides.
+            const double inset = std::min({t - lo, hi - t, depth});
+            Point        p;
+            p[axis]   = coord_t(std::round(t));
+            p[normal] = coord_t(std::round(side == box.min[normal] ? side + inset : side - inset));
+            if (p != cell.points.back() && p != l.a)
+                cell.points.push_back(p);
+        };
+        append_inner(from);
+        // A span can straddle either end of the middle segment.
+        for (double t : {from < to ? lo + depth : hi - depth, from < to ? hi - depth : lo + depth})
+            if (std::min(from, to) < t && t < std::max(from, to))
+                append_inner(t);
+        append_inner(to);
+        if (cell.points.size() < 3 || cell.area() <= 0)
+            return {};
+        cells[span.color].emplace_back(std::move(cell));
+    }
+    std::vector<ExPolygons> result(states);
+    for (size_t i = 0; i < states; ++i)
+        result[i] = union_ex(cells[i]);
+    return result;
+}
+
 std::vector<ExPolygons> segment_painted_contours(const std::vector<ColoredLines>& contours, size_t num_facets_states, const Layer* layer)
 {
-    MMU_Graph graph = build_graph(contours, layer);
+    ColoredLines lines_colored = to_lines(contours);
+
+    Voronoi::VD vd;
+    vd.construct_voronoi(lines_colored.cbegin(), lines_colored.cend());
+    // The wrapper has already retried with rotated inputs. Using a failed diagram can assign entire walls to the wrong paint.
+    if (!vd.is_valid()) {
+        if (contours.size() == 1) {
+            auto regions = segment_painted_rectangle(contours.front(), num_facets_states);
+            if (!regions.empty())
+                return regions;
+        }
+        const auto reason = _u8L("Could not separate the painted regions. Check the model for overlapping or nearly touching contours.");
+        if (!layer)
+            throw SlicingError(reason);
+        // Layer IDs include the raft. The notification uses the PrintObject ID to select the model.
+        throw SlicingError(format(_u8L("Layer %1% (Z = %2% mm)\n%3%"), layer->id() + 1, layer->print_z, reason), layer->object()->id().id);
+    }
+
+    MMU_Graph graph = build_graph(contours, lines_colored, vd);
     remove_multiple_edges_in_vertices(graph, contours);
     graph.remove_nodes_with_one_arc();
     return extract_colored_segments(graph, num_facets_states);

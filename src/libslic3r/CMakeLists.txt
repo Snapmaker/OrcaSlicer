@@ -476,6 +476,7 @@ set(lisbslic3r_sources
     Support/TreeModelVolumes.hpp
     Support/TreeSupport3D.cpp
     Support/TreeSupport3D.hpp
+    Support/TreeSupportLandingCache.hpp
     Support/TreeSupportCommon.hpp
     Support/TreeSupport.cpp
     Support/TreeSupport.hpp

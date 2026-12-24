@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
 	test_model.cpp
 	test_model_move.cpp
 	test_print.cpp
+	test_surface_classify.cpp
 	test_sequential_print_clearance.cpp
 	test_printgcode.cpp
 	test_printobject.cpp
@@ -25,6 +26,7 @@ add_executable(${_TEST_NAME}_tests
 	test_support_flat_interface_speed_split.cpp
 	test_tree_support_bridge.cpp
 	test_tree_support_interface.cpp
+	test_tree_support_parallel.cpp
 	test_bed_temperature.cpp
 	test_trianglemesh.cpp
 	test_pressure_equalizer.cpp

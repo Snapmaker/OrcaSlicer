@@ -7271,3 +7271,92 @@ TEST_CASE("Local-Z sublayers carry runtime object-skip labels", "[MixedFilament]
     CHECK(phase_b_blocks > 0);
     CHECK(labeled_sections > 0);
 }
+
+TEST_CASE("Painted ratio mix with dedicated support interface slices without crash", "[MixedFilament][Support]")
+{
+    MixedAutoGenerateGuard guard(false);
+
+    // U1 scenario: three physical filaments plus a 50:50 ratio mix of F2+F3 as slot 4.
+    const std::vector<std::string> colors = {"#FF0000", "#00FF00", "#0000FF"};
+    MixedFilamentManager manager;
+    manager.add_custom_filament(2, 3, 50, colors);
+    for (MixedFilament& row : manager.mixed_filaments())
+        row.distribution_mode = int(MixedFilament::Simple);
+
+    // Import the boat model; the boat itself prints with filament 1.
+    DynamicPrintConfig file_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    Model model;
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    bool is_bbl = false;
+    Semver version;
+    const std::string path = std::string(TEST_RESOURCES_DIR) + "/handy_models/3DBenchy.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &file_config, &substitutions, &model, &plates, &presets, &is_bbl, &version, nullptr,
+                         LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances));
+    release_PlateData_list(plates);
+    for (Preset* preset : presets)
+        delete preset;
+    REQUIRE(model.objects.size() == 1);
+
+    ModelObject* object = model.objects.front();
+    object->ensure_on_bed();
+    object->config.set("extruder", 1);
+
+    // Paint everything below 8 mm (measured on the bed) with the mixed filament, slot 4.
+    ModelVolume* volume = object->volumes.front();
+    const indexed_triangle_set& its = volume->mesh().its;
+    const Transform3d volume_trafo = volume->get_transformation().get_matrix();
+    TriangleSelector selector(volume->mesh());
+    size_t painted_facets = 0;
+    for (size_t facet_idx = 0; facet_idx < its.indices.size(); ++facet_idx) {
+        const auto& facet = its.indices[facet_idx];
+        const Vec3d w0 = volume_trafo * its.vertices[facet(0)].cast<double>();
+        const Vec3d w1 = volume_trafo * its.vertices[facet(1)].cast<double>();
+        const Vec3d w2 = volume_trafo * its.vertices[facet(2)].cast<double>();
+        const float max_z = std::max({float(w0.z()), float(w1.z()), float(w2.z())});
+        if (max_z <= 8.f + float(EPSILON)) {
+            selector.set_facet(int(facet_idx), EnforcerBlockerType(4));
+            ++painted_facets;
+        }
+    }
+    REQUIRE(painted_facets > 0);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set("printer_model", "Snapmaker U1");
+    config.set_num_extruders(1);
+    config.set_num_filaments(3);
+    // Print::apply uses filament_diameter.size() as the physical filament count.
+    config.option<ConfigOptionFloats>("filament_diameter")->values = {1.75, 1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour")->values = colors;
+    config.set("mixed_filament_definitions", manager.serialize_custom_entries());
+    config.set("enable_support", true);
+    config.set("support_interface_filament", 2);
+    // Keep a 4x4 flush matrix (the print-config default) but make the transition into
+    // the mixed slot 4 cheap, so the support-body fallback deterministically prefers it
+    // when the layer only carries the interface filament.
+    config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = {
+        0.f, 280.f, 280.f, 10.f,
+        280.f, 0.f, 280.f, 10.f,
+        280.f, 280.f, 0.f, 10.f,
+        280.f, 280.f, 280.f, 0.f};
+    config.set("enable_prime_tower", true);
+
+    Print print;
+    print.set_status_silent();
+    print.apply(model, config);
+    // The whole pipeline must run without crashing.
+    print.process();
+
+    REQUIRE(print.objects().size() == 1);
+    CHECK(print.get_object(0)->layer_count() > 0);
+    CHECK_FALSE(print.get_object(0)->support_layers().empty());
+    // The wipe-tower tool ordering must never carry the unresolved mixed filament:
+    // slot 4 is the F2+F3 mix, so no layer may reference it (0-based id 3).
+    for (const LayerTools& layer_tools : print.wipe_tower_data().tool_ordering.layer_tools()) {
+        CAPTURE(layer_tools.layer_index);
+        for (unsigned int extruder_id : layer_tools.extruders)
+            CHECK(extruder_id < 3);
+    }
+}

@@ -65,8 +65,17 @@ struct SupportNode
     {}
 
     // when dist_mm_to_top_==0, new node's dist_mm_to_top=parent->dist_mm_to_top + parent->height;
-    SupportNode(const Point position, const int distance_to_top, const int obj_layer_nr, const int support_roof_layers_below, const bool to_buildplate, SupportNode* parent,
-        coordf_t     print_z_, coordf_t height_, coordf_t dist_mm_to_top_ = 0, coordf_t radius_ = 0)
+    SupportNode(const Point  position,
+                const int    distance_to_top,
+                const int    obj_layer_nr,
+                const int    support_roof_layers_below,
+                const bool   to_buildplate,
+                SupportNode* parent,
+                coordf_t     print_z_,
+                coordf_t     height_,
+                coordf_t     dist_mm_to_top_,
+                coordf_t     radius_,
+                double       diameter_angle_scale_factor)
         : distance_to_top(distance_to_top)
         , position(position)
         , obj_layer_nr(obj_layer_nr)
@@ -84,7 +93,7 @@ struct SupportNode
             overhang = parent->overhang;
             if (dist_mm_to_top == 0)
                 dist_mm_to_top = parent->dist_mm_to_top + parent->height;
-            if (radius == 0 && parent->radius>0)
+            if (radius == 0 && parent->radius > 0)
                 radius = parent->radius + (dist_mm_to_top - parent->dist_mm_to_top) * diameter_angle_scale_factor;
             parent->child = this;
             for (auto& neighbor : parent->merged_neighbours) {
@@ -111,9 +120,6 @@ struct SupportNode
      */
     int distance_to_top;
     coordf_t dist_mm_to_top = 0;  // dist to bottom contact in mm
-
-    // all nodes will have same diameter_angle_scale_factor because it's defined by user
-    static double diameter_angle_scale_factor;
 
     /*!
      * \brief The position of this node on the layer.
@@ -256,8 +262,17 @@ public:
     Polygons get_contours(size_t layer_nr) const;
     Polygons get_contours_with_holes(size_t layer_nr) const;
 
-    SupportNode* create_node(const Point position, const int distance_to_top, const int obj_layer_nr, const int support_roof_layers_below, const bool to_buildplate, SupportNode* parent,
-        coordf_t     print_z_, coordf_t height_, coordf_t dist_mm_to_top_ = 0, coordf_t radius_ = 0);
+    SupportNode*                 create_node(const Point  position,
+                                             const int    distance_to_top,
+                                             const int    obj_layer_nr,
+                                             const int    support_roof_layers_below,
+                                             const bool   to_buildplate,
+                                             SupportNode* parent,
+                                             coordf_t     print_z_,
+                                             coordf_t     height_,
+                                             coordf_t     dist_mm_to_top_,
+                                             coordf_t     radius_,
+                                             double       diameter_angle_scale_factor);
     void clear_nodes();
     std::vector<LayerHeightData> layer_heights;
 
@@ -492,7 +507,9 @@ public:
         coordf_t     dist_mm_to_top_ = 0,
         coordf_t     radius_ = 0)
     {
-        return m_ts_data->create_node(position, distance_to_top, obj_layer_nr, support_roof_layers_below, to_buildplate, parent, print_z_, height_, dist_mm_to_top_, radius_);
+        // Objects can grow branches concurrently with different diameter angles.
+        return m_ts_data->create_node(position, distance_to_top, obj_layer_nr, support_roof_layers_below, to_buildplate, parent, print_z_,
+                                      height_, dist_mm_to_top_, radius_, diameter_angle_scale_factor);
     }
 
     int  avg_node_per_layer = 0;

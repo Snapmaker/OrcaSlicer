@@ -1605,6 +1605,17 @@ void ModelObject::delete_volume(size_t idx)
         for (ModelInstance* inst : this->instances)
         {
             inst->set_transformation(Geometry::Transformation(inst->get_transformation().get_matrix() * v_t));
+            if (inst->is_assemble_initialized()) {
+                const Transform3d folded_assemble = inst->get_assemble_transformation().get_matrix() * v_t;
+                if (assemble_transform_is_sane(folded_assemble)) {
+                    inst->set_assemble_transformation(Geometry::Transformation(folded_assemble));
+                } else {
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__
+                        << ": folded assemble transform exceeds sanity limit for object '" << this->name << "'";
+                    inst->set_assemble_transformation(inst->get_transformation());
+                    inst->set_offset_to_assembly(Vec3d::Zero());
+                }
+            }
         }
         Geometry::Transformation t;
         v->set_transformation(t);
@@ -2309,9 +2320,9 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
     remap_one(saved->fuzzy,     fuzzy_skin_facets);
 }
 
-void ModelVolume::restore_boolean_painting(
-    const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
-    const std::vector<Transform3d>& instance_transforms)
+void ModelVolume::restore_boolean_painting(const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
+                                           const std::vector<Transform3d>&                                    instance_transforms,
+                                           const MeshBoolean::mcut::IntersectionOffsets*                      intersection_offsets)
 {
     reset_extra_facets();
     const auto first = std::find_if(operands.begin(), operands.end(), [](const auto& operand) {
@@ -2327,16 +2338,44 @@ void ModelVolume::restore_boolean_painting(
         config.set_key_value("extruder", new ConfigOptionInt(default_filament));
 
     const Transform3d target_transform = Geometry::translation_transform(mesh().get_init_shift());
+    // MCUT translates only the tool, in object coordinates. Keep the original surface and
+    // its subdivision tree together. Different dispatches can move the same tool differently.
+    const TriangleSelector::SavedPainting* tool        = nullptr;
+    Vec3d                                  tool_offset = Vec3d::Zero();
+    std::optional<indexed_triangle_set>    tool_target;
+    if (intersection_offsets && !intersection_offsets->ranges.empty() && operands.size() == 2 && operands[1]) {
+        tool               = &*operands[1];
+        const auto& ranges = intersection_offsets->ranges;
+        if (ranges.size() == 1 && ranges.front().first_vertex == 0 && ranges.front().vertex_count == mesh().its.vertices.size()) {
+            tool_offset = ranges.front().translation;
+        } else {
+            // Apply the inverse translations to a temporary projection target. This leaves
+            // the result mesh, face IDs and the source operand's paint unchanged.
+            tool_target    = mesh().its;
+            auto& vertices = tool_target->vertices;
+            for (const auto& range : ranges) {
+                if (range.first_vertex > vertices.size() || range.vertex_count > vertices.size() - range.first_vertex)
+                    continue;
+                const Vec3f delta = range.translation.cast<float>();
+                for (size_t i = range.first_vertex; i < range.first_vertex + range.vertex_count; ++i)
+                    vertices[i] -= delta;
+            }
+        }
+    }
     auto remap_one = [&](const TriangleSelector::SavedPainting& operand,
                          const TriangleSelector::TriangleSplittingData& data, FacetsAnnotation& target) {
         if (data.bitstream.empty())
             return;
+        const auto& projection = &operand == tool && tool_target ? *tool_target : mesh().its;
         for (const Transform3d& instance : instance_transforms) {
-            auto mapped = TriangleSelector::remap_painting(
-                operand.mesh.its, data, mesh().its, target_transform,
-                std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{
-                    std::cref(target.get_data())},
-                instance * operand.mesh_transform, true);
+            Transform3d source_transform = instance * operand.mesh_transform;
+            if (&operand == tool)
+                source_transform.translation() += tool_offset;
+            auto mapped =
+                TriangleSelector::remap_painting(operand.mesh.its, data, projection, target_transform,
+                                                 std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{
+                                                     std::cref(target.get_data())},
+                                                 source_transform, true);
             if (!mapped.bitstream.empty())
                 target.set_data(std::move(mapped));
         }

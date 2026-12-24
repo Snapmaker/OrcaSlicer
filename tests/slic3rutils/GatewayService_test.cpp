@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -225,10 +226,13 @@ struct RecordingProcessManager final : public ConnectionProcessManager
     std::atomic<int>           terminate_calls{0};
     std::atomic<int>           takeover_calls{0};
     std::atomic<std::uint16_t> takeover_port{0};
+    std::function<bool(std::uint64_t)> probe_lock;
 
     using ConnectionProcessManager::ConnectionProcessManager;
 
     void terminate() override { terminate_calls.fetch_add(1); }
+
+    bool should_resume_discovery(std::uint64_t pid) const override { return probe_lock && probe_lock(pid); }
 
     PortOwnerTakeoverResult terminate_port_owner(std::uint16_t port) override
     {
@@ -513,6 +517,95 @@ TEST_CASE("GatewayService force-kills the stale CLI process when a reconnect att
     REQUIRE(manager->takeover_port.load() == 8888);
     REQUIRE(manager->takeover_calls.load() >= 1);
     service.stop();
+}
+
+TEST_CASE("GatewayService passively probes invalid lock cards without takeover", "[gateway][service][lock]")
+{
+    // Each entry represents a completed discovery attempt. Zero simulates a probe failure.
+    std::vector<std::uint64_t> owners;
+    std::atomic<std::size_t>   attempts{0};
+    auto                       discover = [&](const std::vector<std::string>&) {
+        const auto                                 index = attempts.fetch_add(1);
+        ConnectionProcessManager::ProcessRunResult result;
+        if (index >= owners.size())
+            result.stdout_data = "PORT:8888\r\n\r\n";
+        else if (owners[index] == 0)
+            result.launch_failed = true;
+        else {
+            result.timed_out              = true;
+            result.invalid_card_owner_pid = owners[index];
+        }
+        return result;
+    };
+    const ConnectionProcessManager::Config process_config{"SnapmakerControl", "SnapmakerControl.app"};
+    auto manager = std::make_shared<RecordingProcessManager>(process_config, discover);
+    GatewayService::Config                 config;
+    config.reconnect.initial_delay = std::chrono::milliseconds{1};
+    config.reconnect.max_delay     = std::chrono::milliseconds{2};
+    GatewayService::Dependencies dependencies;
+    dependencies.process_manager = manager;
+    dependencies.http            = std::make_shared<FakeHttp>();
+    dependencies.websocket       = std::make_shared<FakeWebSocket>();
+    SECTION("three timeouts switch to read-only probes until recovery, then reset the same owner's retry budget")
+    {
+        owners = {42, 42, 42, 42, 42};
+        std::vector<std::uint64_t> probed_pids;
+        std::vector<std::size_t>   attempts_at_probe;
+        manager->probe_lock = [&](std::uint64_t pid) {
+            probed_pids.push_back(pid);
+            attempts_at_probe.push_back(attempts.load());
+            return probed_pids.size() == 3;
+        };
+        config.invalid_card_probe_interval = std::chrono::milliseconds{5};
+        GatewayService service(config, std::move(dependencies));
+        REQUIRE(service.start("en-US"));
+        const auto before_recovery = std::chrono::steady_clock::now();
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{4}));
+        CHECK(std::chrono::steady_clock::now() - before_recovery < std::chrono::seconds{2});
+        service.stop();
+        CHECK(probed_pids == std::vector<std::uint64_t>{42, 42, 42});
+        CHECK(attempts_at_probe == std::vector<std::size_t>{3, 3, 3});
+        REQUIRE(attempts.load() == 6);
+        CHECK(manager->terminate_calls.load() == 0);
+    }
+    SECTION("stop interrupts the default thirty-second wait without starting another discovery")
+    {
+        owners = {42, 42, 42};
+        std::promise<void> waiting;
+        auto               ready = waiting.get_future();
+        std::atomic<int>   probes{0};
+        manager->probe_lock = [&](std::uint64_t) {
+            ++probes;
+            return false;
+        };
+        REQUIRE(config.invalid_card_probe_interval == std::chrono::seconds{30});
+        GatewayService service(config, std::move(dependencies));
+        service.set_state_callback([&](ConnectionState state, const GatewayError& error) {
+            if (state == ConnectionState::Disconnected && error.code == GatewayErrorCode::ReconnectFailed &&
+                attempts.load() == 3)
+                waiting.set_value();
+        });
+        REQUIRE(service.start("en-US"));
+        REQUIRE(ready.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+        CHECK_FALSE(service.wait_for_connected(std::chrono::milliseconds{30}));
+        CHECK(service.state() == ConnectionState::Disconnected);
+        const auto before_stop = std::chrono::steady_clock::now();
+        service.stop();
+        CHECK(std::chrono::steady_clock::now() - before_stop < std::chrono::seconds{2});
+        CHECK(attempts.load() == 3);
+        CHECK(probes.load() == 0);
+        CHECK(manager->terminate_calls.load() == 0);
+    }
+    SECTION("a new PID or another discovery error resets the streak")
+    {
+        owners = {42, 42, 53, 53, 0, 0, 0, 0, 53, 53};
+        GatewayService service(config, std::move(dependencies));
+        REQUIRE(service.start("en-US"));
+        REQUIRE(service.wait_for_connected(std::chrono::seconds{2}));
+        REQUIRE(attempts.load() == owners.size() + 1);
+        CHECK(manager->terminate_calls.load() == 4);
+    }
+    CHECK(manager->takeover_calls.load() == 0);
 }
 
 TEST_CASE("GatewayService clears cached endpoints after websocket disconnect", "[gateway][service]")

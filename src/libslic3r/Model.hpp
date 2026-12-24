@@ -48,6 +48,9 @@ namespace cereal {
 
 namespace Slic3r {
 enum class ConversionType;
+namespace MeshBoolean::mcut {
+struct IntersectionOffsets;
+}
 
 class BuildVolume;
 class Model;
@@ -909,9 +912,9 @@ public:
     void restore_painting(const std::optional<TriangleSelector::SavedPainting>& saved, bool keep_existing_paint = false);
     // Shared by both Boolean UI entry points. Choose a default filament, project
     // other base colors first, then explicit annotations, onto coincident surfaces.
-    void restore_boolean_painting(
-        const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
-        const std::vector<Transform3d>& instance_transforms = {Transform3d::Identity()});
+    void restore_boolean_painting(const std::vector<std::optional<TriangleSelector::SavedPainting>>& operands,
+                                  const std::vector<Transform3d>&               instance_transforms  = {Transform3d::Identity()},
+                                  const MeshBoolean::mcut::IntersectionOffsets* intersection_offsets = nullptr);
 
     // BBS: quick access for volume extruders, 1 based
     mutable std::vector<int> mmuseg_extruders;

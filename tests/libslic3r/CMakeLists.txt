@@ -37,6 +37,7 @@ add_executable(${_TEST_NAME}_tests
 	test_lightning.cpp
 	test_placeholder_parser.cpp
 	test_polygon.cpp
+	test_minimum_spanning_tree.cpp
 	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp
@@ -44,9 +45,11 @@ add_executable(${_TEST_NAME}_tests
 	test_mutable_priority_queue.cpp
 	test_stl.cpp
 	test_fill_spacing_zero.cpp
+	test_fill_connect_infill.cpp
 	test_meshboolean.cpp
 	test_marchingsquares.cpp
 	test_timeutils.cpp
+	test_tree_support_landing.cpp
 	test_tree_support_wall.cpp
 	test_wipe_tower_toolchange.cpp
 	test_voronoi.cpp
@@ -63,6 +66,9 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_variable_width.cpp
 	test_arachne.cpp
+	test_edge_grid.cpp
+	test_bridge_detector.cpp
+	test_slicing.cpp
 	test_line_split.cpp
     test_counterbore.cpp
 	test_svg.cpp

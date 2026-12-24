@@ -627,7 +627,20 @@ endif()
 
 # Configure OCCT in top-level scope so the imported targets are visible to both
 # sibling src/ and tests/ directories.
-set(OpenCASCADE_DIR "${CMAKE_PREFIX_PATH}/lib/cmake/occt")
+# CMAKE_PREFIX_PATH is a list (Flatpak prepends a zstd stub before /app), so find
+# the prefix that actually contains OCCT's package config instead of concatenating.
+set(_occt_cmake_dir "")
+foreach (_prefix IN LISTS CMAKE_PREFIX_PATH)
+    if (EXISTS "${_prefix}/lib/cmake/occt/OpenCASCADEConfig.cmake")
+        set(_occt_cmake_dir "${_prefix}/lib/cmake/occt")
+        break()
+    endif ()
+endforeach ()
+if (_occt_cmake_dir)
+    set(OpenCASCADE_DIR "${_occt_cmake_dir}")
+endif ()
+unset(_occt_cmake_dir)
+unset(_prefix)
 find_package(OpenCASCADE REQUIRED)
 
 # OCCT archive names are used by libslic3r and by test executables that must

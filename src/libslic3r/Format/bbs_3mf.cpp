@@ -5135,8 +5135,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (shared_volume) {
                 const TriangleMesh& trangle_mesh = volume->mesh();
                 Vec3d shift = trangle_mesh.get_init_shift();
+                // The shift is in mesh coordinates, so it goes through the component's rotation and scale, as on the mesh's first use.
                 if (!shift.isApprox(Vec3d::Zero()))
-                    volume->translate(shift);
+                    volume->translate(comp_transformatino.get_matrix_no_offset() * shift);
             }
             Slic3r::Geometry::Transformation comp_transformatino(sub_comp.transform);
             volume->set_transformation(comp_transformatino * volume->get_transformation());

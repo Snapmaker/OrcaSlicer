@@ -5819,11 +5819,7 @@ LayerResult GCode::process_layer(const Print& print,
             if (layer_tools.extruder_override != 0)
                 return layer_tools.extruder_override;
             const ExtrusionRole role = entities.entities.empty() ? erNone : entities.entities.front()->role();
-            if (role == erSolidInfill && std::abs(region.config().sparse_infill_density.value - 100.) < EPSILON)
-                return unsigned(region.config().sparse_infill_filament.value);
-            if (is_solid_infill(role))
-                return unsigned(region.config().solid_infill_filament.value);
-            return unsigned(region.config().sparse_infill_filament.value);
+            return infill_filament_id_1based(region, role);
         }
         return layer_tools.extruder_override == 0 ? unsigned(region.config().wall_filament.value) : layer_tools.extruder_override;
     };
@@ -6274,9 +6270,10 @@ LayerResult GCode::process_layer(const Print& print,
                             continue;
 
                         const ExtrusionEntityCollection* filtered_extrusions = extrusions;
-                        const bool local_z_entity_enabled =
-                            entity_type == ObjectByExtruder::Island::Region::PERIMETERS ||
-                            (local_z_infill_enabled && entity_type == ObjectByExtruder::Island::Region::INFILL);
+                        const bool local_z_entity_enabled = entity_type == ObjectByExtruder::Island::Region::PERIMETERS ||
+                                                            (local_z_infill_enabled &&
+                                                             entity_type == ObjectByExtruder::Island::Region::INFILL &&
+                                                             local_z_infill_follows_wall(region, extrusions->entities.front()->role()));
                         if (local_z_entity_enabled && local_z_ctx != nullptr && !local_z_ctx->mixed_masks_union.empty()) {
                             for (LocalZPassBucket& pass_bucket : local_z_ctx->pass_buckets) {
                                 if (pass_bucket.plan == nullptr)

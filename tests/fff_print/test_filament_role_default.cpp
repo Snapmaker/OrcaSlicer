@@ -306,3 +306,30 @@ TEST_CASE("Changing the object extruder does not re-slice when all feature filam
     const bool invalidated = print.apply(model, config);
     REQUIRE_FALSE(invalidated);
 }
+
+TEST_CASE("Local-Z only subdivides infill that shares the wall filament", "[FilamentRoles][LocalZ]")
+{
+    // Slot 5 mixes 1 and 3. Slot 4 must not disappear into those sublayers.
+    const PrintRegion separate_sparse(region_config_with_filaments(5, 4, 5));
+    CHECK_FALSE(local_z_infill_follows_wall(separate_sparse, erInternalInfill));
+    CHECK(local_z_infill_follows_wall(separate_sparse, erSolidInfill));
+    CHECK(local_z_infill_follows_wall(separate_sparse, erTopSolidInfill));
+
+    // Compare virtual identities before resolving 5 to physical slot 1 or 3.
+    const PrintRegion separate_solid(region_config_with_filaments(5, 5, 1));
+    CHECK(local_z_infill_follows_wall(separate_solid, erInternalInfill));
+    CHECK_FALSE(local_z_infill_follows_wall(separate_solid, erTopSolidInfill));
+    const PrintRegion other_mix(region_config_with_filaments(5, 6, 5));
+    CHECK_FALSE(local_z_infill_follows_wall(other_mix, erInternalInfill));
+
+    // Internal solid at 100% uses the sparse filament. The top surface does not.
+    auto full                        = region_config_with_filaments(5, 4, 5);
+    full.sparse_infill_density.value = 100.;
+    const PrintRegion dense(full);
+    CHECK_FALSE(local_z_infill_follows_wall(dense, erSolidInfill));
+    CHECK(local_z_infill_follows_wall(dense, erTopSolidInfill));
+
+    // Ordinary regions can still be subdivided under a painted mixed mask.
+    const PrintRegion painted(region_config_with_filaments(1, 1, 1));
+    CHECK(local_z_infill_follows_wall(painted, erInternalInfill));
+}

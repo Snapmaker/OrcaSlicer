@@ -311,6 +311,26 @@ std::string SavePresetDialog::get_name(Preset::Type type)
     return "";
 }
 
+// Only used when resolving unsaved changes. Regular project saves keep their original destination.
+void SavePresetDialog::suggest_filament_user_copy()
+{
+    for (Item* item : m_items) {
+        if (item->type() != Preset::TYPE_FILAMENT || !item->m_presets->get_edited_preset().is_project_embedded)
+            continue;
+
+        // Existing names lock the destination radio buttons. Offer a free name so accepting the
+        // dialog creates a persistent preset without replacing a previous copy.
+        const std::string base = item->preset_name() + " - " + _CTX_utf8(L_CONTEXT("Copy", "PresetName"), "PresetName");
+        std::string       name = base;
+        for (size_t i = 2; item->m_presets->find_preset(name, false) || item->m_presets->get_preset_name_by_alias(name) != name; ++i)
+            name = base + " " + std::to_string(i);
+
+        item->m_save_to_project = false;
+        item->m_input_ctrl->GetTextCtrl()->ChangeValue(from_u8(name));
+        item->update();
+    }
+}
+
 void SavePresetDialog::input_name_from_other(std::string new_preset_name) {
     //only work for one-item
     Item* curr_item = m_items[0];
@@ -443,6 +463,9 @@ void SavePresetDialog::update_physical_printers(const std::string &preset_name)
 
 void SavePresetDialog::accept(wxCommandEvent &event)
 {
+    if (!enable_ok_btn())
+        return;
+
     for (Item *item : m_items) {
         item->accept();
         if (item->type() == Preset::TYPE_PRINTER) update_physical_printers(item->preset_name());

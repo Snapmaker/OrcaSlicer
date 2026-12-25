@@ -41,6 +41,7 @@ add_executable(${_TEST_NAME}_tests
 	test_multipoint_length.cpp
 	test_region_expansion.cpp
 	test_profile_load_util.cpp
+	test_resource_profile_resolver.cpp
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
 	test_stl.cpp

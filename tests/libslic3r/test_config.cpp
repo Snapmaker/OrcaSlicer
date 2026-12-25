@@ -286,3 +286,33 @@ TEST_CASE("DynamicPrintConfig keeps ordinary filament types unchanged", "[Config
     CHECK(config.get_filament_type(display_type, 0) == "PLA");
     CHECK(display_type == "PLA");
 }
+
+TEST_CASE("Excluded bed areas reject crossing and zero-area polygons", "[Config][PrintConfig]")
+{
+    using namespace Slic3r;
+    ConfigOptionPoints default_area;
+    REQUIRE(default_area.deserialize("0x0"));
+    CHECK_FALSE(is_valid_bed_exclude_area(default_area.values));
+
+    ConfigOptionPoints two_points;
+    REQUIRE(two_points.deserialize("0x0,10x0"));
+    CHECK_FALSE(is_valid_bed_exclude_area(two_points.values));
+
+    ConfigOptionPoints self_intersecting;
+    REQUIRE(self_intersecting.deserialize("0x0,6x0,1x220,6x220"));
+    CHECK_FALSE(is_valid_bed_exclude_area(self_intersecting.values));
+
+    ConfigOptionPoints zero_area;
+    REQUIRE(zero_area.deserialize("0x0,6x0,0x220,6x220"));
+    CHECK_FALSE(is_valid_bed_exclude_area(zero_area.values));
+
+    ConfigOptionPoints legacy_compound;
+    REQUIRE(legacy_compound.deserialize(
+        "0x0,3x0,3x420,0x420,0x0,423x0,423x0,423x0,"
+        "423x0,426x0,426x420,423x420,423x0,0x0,0x0,0x0"));
+    CHECK(is_valid_bed_exclude_area(legacy_compound.values));
+
+    ConfigOptionPoints valid;
+    REQUIRE(valid.deserialize("0x0,6x0,6x220,0x220"));
+    CHECK(is_valid_bed_exclude_area(valid.values));
+}

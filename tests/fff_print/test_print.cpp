@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Print.hpp"
@@ -140,4 +141,33 @@ SCENARIO("Print: Brim generation", "[Print]") {
             }
         }
     }
+}
+
+TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
+{
+    const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
+
+    // 100% of a 0.2 mm nozzle is no wider than a 0.2 mm layer.
+    DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.2" },
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "skin_infill_line_width",     "100%" },
+        { "skeleton_infill_line_width", "100%" },
+        { "sparse_infill_pattern",      pattern },
+        // The bare full config has relative E without a G92 E0 in the layer change G-code, which validate rejects first.
+        { "use_relative_e_distances",   "0" },
+    });
+
+    Slic3r::Print print;
+    Slic3r::Model model;
+    Slic3r::Test::init_print({ TestMesh::cube_20x20x20 }, print, model, config);
+    const StringObjectException err = print.validate();
+    INFO("validate: " << err.string << " (" << err.opt_key << ")");
+
+    if (rejected)
+        CHECK(err.opt_key == "skin_infill_line_width");
+    else
+        CHECK(err.string.empty());
 }

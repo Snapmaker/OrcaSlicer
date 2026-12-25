@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <numeric>
 #include <sstream>
@@ -254,9 +256,8 @@ SCENARIO("Flow: with_cross_section adjusts the extrusion to a target area", "[Fl
             THEN("The extrusion degenerates to a circular cross-section with the spacing preserved") {
                 REQUIRE_THAT(result.width(), WithinRel(result.height(), 0.001));
                 REQUIRE_THAT(result.spacing(), WithinRel(base.spacing(), 0.001));
-                // Contract pinned (known bug): the diameter is computed as sqrt(area_new / PI),
-                // so the resulting circle area (PI * d^2 / 4) lands at area_new / 4, not area_new.
-                REQUIRE_THAT(result.mm3_per_mm(), WithinRel(0.02 / 4.0, 0.001));
+                // The round strand gets the area it asked for (diameter 2 * sqrt(area_new / PI)).
+                REQUIRE_THAT(result.mm3_per_mm(), WithinRel(0.02, 0.001));
             }
         }
     }
@@ -419,4 +420,14 @@ SCENARIO("Flow: percent vs absolute line width parsing", "[Flow]") {
             Slic3r::frSupportMaterial, Slic3r::ConfigOptionFloatOrPercent(0.0, false), nozzle, height);
         REQUIRE_THAT(flow.width(), WithinRel(0.4, 0.001));
     }
+}
+
+TEST_CASE("A flow ratio scales the cross-section of a line", "[Flow][Regression]")
+{
+    // At 0.2 mm layers a 0.2 mm line can't get narrower, so a ratio below 1 turns it into a round strand.
+    // A 0.3 mm line narrows instead, and a ratio above 1 grows the line.
+    const auto [width, ratio] = GENERATE(table<float, double>({ { 0.2f, 0.95 }, { 0.2f, 0.5 }, { 0.3f, 0.95 }, { 0.2f, 1.2 } }));
+    const Flow flow(width, 0.2f, 0.2f);
+
+    CHECK_THAT(flow.with_flow_ratio(ratio).mm3_per_mm(), Catch::Matchers::WithinRel(ratio * flow.mm3_per_mm(), 1e-4));
 }

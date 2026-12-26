@@ -2,6 +2,7 @@
 
 #include "libslic3r/FilamentPresetMatch.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
 using namespace Slic3r;
 
@@ -39,4 +40,28 @@ TEST_CASE("System preset wins and Generic stays exact", "[FilamentPresetMatch]")
     CHECK(match_filament_preset_by_name(list, "Acme PA", "PA") == &pa);
     CHECK(match_filament_preset_by_name(list, "Acme ASA", "ASA") == nullptr);
     CHECK(match_filament_preset_by_name(list, "", "PA") == nullptr);
+}
+
+TEST_CASE("User preset wins over the shared filament library only", "[FilamentPresetMatch]")
+{
+    // The library's "SUNLU PETG @System" has no compatible_printers, so it is compatible with every printer.
+    VendorProfile library;
+    library.name = PresetBundle::ORCA_FILAMENT_LIBRARY;
+    VendorProfile snapmaker;
+    snapmaker.name = "Snapmaker";
+
+    Preset library_petg = filament("SUNLU PETG @System", true, "PETG");
+    library_petg.vendor = &library;
+    Preset vendor_pla = filament("Snapmaker PLA @U1 0.4 nozzle", true, "PLA");
+    vendor_pla.vendor = &snapmaker;
+    const Preset user_petg = filament("Sunlu PETG", false, "PETG");
+    const Preset user_pla  = filament("Snapmaker PLA", false, "PLA");
+
+    const std::vector<const Preset*> with_user{&library_petg, &vendor_pla, &user_petg, &user_pla};
+    CHECK(match_filament_preset_by_name(with_user, "Sunlu PETG", "PETG") == &user_petg);
+    CHECK(match_filament_preset_by_name(with_user, "Snapmaker PLA", "PLA") == &vendor_pla);
+
+    // Nobody loses the library preset they get today.
+    const std::vector<const Preset*> no_user{&library_petg, &vendor_pla};
+    CHECK(match_filament_preset_by_name(no_user, "Sunlu PETG", "PETG") == &library_petg);
 }

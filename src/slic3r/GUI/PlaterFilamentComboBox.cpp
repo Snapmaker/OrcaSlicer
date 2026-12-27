@@ -1,6 +1,7 @@
 #include "PlaterFilamentComboBox.hpp"
 
 #include "GUI_App.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Utils.hpp"
 
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -394,11 +396,25 @@ std::string PlaterFilamentComboBox::preset_filament_product(const Preset *preset
     return filament_product_key(Preset::remove_suffix_modified(preset->name), preset_vendor(preset));
 }
 
-wxString PlaterFilamentComboBox::popup_group(Section section, const std::string &vendor) const
+wxString PlaterFilamentComboBox::popup_group(Section section,
+                                             const std::string &vendor,
+                                             const std::string &user_group_key,
+                                             UserFilamentGrouping grouping) const
 {
     switch (section) {
     case Section::Project: return _L("Project") + " ";
-    case Section::User:    return _L("Custom") + " ";
+    case Section::User:
+        switch (grouping) {
+        case UserFilamentGrouping::None: return wxString();
+        case UserFilamentGrouping::ByType:
+        case UserFilamentGrouping::ByVendor:
+            // WHY the trailing space: FilamentDropDown merges every row that carries the same group label
+            // into one submenu, so a user "Elegoo" group without it would fold into the system "Elegoo"
+            // vendor submenu. The space also stops strip_group_prefix() shortening user preset names.
+            return (user_group_key.empty() ? _L("Unspecified") : from_u8(user_group_key)) + " ";
+        case UserFilamentGrouping::All: break;
+        }
+        return _L("Custom") + " ";
     case Section::System:
         return vendor.empty() ? _L("System") : from_u8(vendor);
     case Section::Other:   return wxString();
@@ -419,6 +435,11 @@ void PlaterFilamentComboBox::rebuild_popup_rows()
 
     if (m_popup == nullptr || m_collection == nullptr || m_type != Preset::TYPE_FILAMENT)
         return;
+
+    const UserFilamentGrouping user_grouping =
+        user_filament_grouping_from_config(wxGetApp().app_config->get("group_filament_presets"));
+    // Case-folded key -> the first spelling seen, so "elegoo" and "Elegoo" share one submenu.
+    std::map<wxString, std::string> user_group_spellings;
 
     Section current_section = Section::Other;
     for (unsigned int combo_index = 0; combo_index < GetCount(); ++combo_index) {
@@ -471,6 +492,15 @@ void PlaterFilamentComboBox::rebuild_popup_rows()
                 row.sort_item.vendor           = preset_vendor(preset);
                 row.sort_item.filament_product = preset_filament_product(preset);
                 row.item.tip                    = get_tooltip(*preset);
+
+                // User presets load with their parent's config applied, so an inheriting preset groups
+                // under the vendor and type it inherits.
+                if (row.section == Section::User) {
+                    const std::string key = user_filament_group_key(user_grouping, row.sort_item.vendor,
+                                                                    config_string(preset, "filament_type"));
+                    if (!key.empty())
+                        row.user_group_key = user_group_spellings.emplace(from_u8(key).Lower(), key).first->second;
+                }
             }
         }
 
@@ -491,7 +521,7 @@ void PlaterFilamentComboBox::rebuild_popup_rows()
         if (current_section == Section::Other) {
             row.item.group.clear();
         } else {
-            row.item.group = popup_group(row.section, row.sort_item.vendor);
+            row.item.group = popup_group(row.section, row.sort_item.vendor, row.user_group_key, user_grouping);
         }
 
         m_rows.push_back(std::move(row));
@@ -552,6 +582,12 @@ void PlaterFilamentComboBox::sort_section_rows(Section section, const FilamentSo
             std::stable_sort(m_rows.begin() + static_cast<std::ptrdiff_t>(begin),
                              m_rows.begin() + static_cast<std::ptrdiff_t>(end),
                              [sorter](const PopupRow &left, const PopupRow &right) {
+                                 // Keeps each user submenu contiguous and orders the submenus; the key is
+                                 // empty for every other row, so this falls through to the sorter there.
+                                 if (user_filament_group_less(left.user_group_key, right.user_group_key))
+                                     return true;
+                                 if (user_filament_group_less(right.user_group_key, left.user_group_key))
+                                     return false;
                                  return sorter->less(left.sort_item, right.sort_item);
                              });
         }

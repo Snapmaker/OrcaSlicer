@@ -113,6 +113,33 @@ bool is_snapmaker_vendor(const std::string &vendor);
 /** @brief Normalizes the known system vendor names to their canonical spelling. */
 std::string canonical_vendor(const std::string &vendor);
 
+/**
+ * @brief How user filament presets are grouped in the filament popup.
+ *
+ * The values are the ones upstream OrcaSlicer stores in the "group_filament_presets" app-config key.
+ */
+enum class UserFilamentGrouping {
+    All      = 0, ///< One "Custom" submenu holds every user preset.
+    None     = 1, ///< User presets are listed at the top level, without a submenu.
+    ByType   = 2, ///< One submenu per resolved filament_type.
+    ByVendor = 3, ///< One submenu per resolved filament_vendor.
+};
+
+/** @brief Parses the "group_filament_presets" app-config value; an empty or unknown value yields All. */
+UserFilamentGrouping user_filament_grouping_from_config(const std::string &value);
+
+/**
+ * @brief Returns the submenu key of a user preset under @p grouping.
+ *
+ * The key is empty for All and None, and for a preset whose vendor or type is missing; the caller
+ * labels an empty key under ByType/ByVendor as "Unspecified". A vendor is trimmed and normalised with
+ * canonical_vendor(), and the "(Undefined)" placeholder counts as missing.
+ */
+std::string user_filament_group_key(UserFilamentGrouping grouping, const std::string &vendor, const std::string &type);
+
+/** @brief Orders user submenu keys case-insensitively, with the empty (Unspecified) key last. */
+bool user_filament_group_less(const std::string &left, const std::string &right);
+
 /** @brief Returns the product name a configured order matches: the preset name without vendor prefix or printer suffix. */
 std::string filament_product_key(const std::string &preset_name, const std::string &vendor);
 

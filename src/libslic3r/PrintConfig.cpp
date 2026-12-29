@@ -8226,6 +8226,29 @@ void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)
         }
         config.set_key_value("wiping_volumes_use_custom_matrix", new ConfigOptionBool(custom));
     }
+
+    // An option can become per flow variant after a project was saved with one value per filament. Repeat each filament's
+    // value for all its variants, or get_config_idx() points into the values of another filament.
+    const auto *step_sizes   = config.option<ConfigOptionInts>("filament_flow_step_size");
+    const auto *flow_support = config.option<ConfigOptionStrings>("filament_flow_support");
+    if (step_sizes != nullptr && flow_support != nullptr) {
+        const size_t num_filaments = step_sizes->values.size();
+        size_t       num_variants  = 0;
+        for (int step_size : step_sizes->values)
+            num_variants += size_t(std::max(1, step_size));
+        if (num_variants > num_filaments && num_variants == flow_support->values.size()) {
+            for (const std::string &key : filament_flow_variant_options()) {
+                auto *values = dynamic_cast<ConfigOptionVectorBase *>(config.option(key, false));
+                if (values == nullptr || values->size() != num_filaments)
+                    continue;
+                const std::unique_ptr<ConfigOption> per_filament(values->clone());
+                values->resize(num_variants);
+                for (size_t filament = 0, idx = 0; filament < num_filaments; ++filament)
+                    for (int variant = 0; variant < std::max(1, step_sizes->values[filament]); ++variant)
+                        values->set_at(per_filament.get(), idx++, filament);
+            }
+        }
+    }
 }
 
 const PrintConfigDef print_config_def;

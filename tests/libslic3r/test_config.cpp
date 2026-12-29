@@ -3,9 +3,12 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectSchemaVersion.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 
 #include <algorithm>
+#include <map>
+#include <sstream>
 
 #include <cereal/types/polymorphic.hpp>
 #include <cereal/types/string.hpp> 
@@ -30,6 +33,94 @@ TEST_CASE("Project schema registry handles versions", "[Config][FlowVariant]")
 
     config.set_key_value(schema.config_key, new ConfigOptionInt(schema.current_version + 1));
     REQUIRE(ProjectSchemaRegistry::is_newer(config));
+}
+
+static DynamicPrintConfig load_project_settings(const std::string& json)
+{
+    DynamicPrintConfig                 config;
+    ConfigSubstitutionContext          substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string                        reason;
+    std::istringstream                 input(json);
+    REQUIRE(config.load_from_json(input, "project_settings.config", substitutions, true, key_values, reason) == 0);
+    REQUIRE(reason.empty());
+    return config;
+}
+
+TEST_CASE("Projects with one value per filament keep each filament's own value", "[Config][FlowVariant]")
+{
+    const std::string four_filaments = R"("filament_diameter": ["1.75", "1.75", "1.75", "1.75"],
+        "filament_volume_type": ["standard", "standard", "high_flow", "standard"],)";
+    const std::string two_variants = four_filaments + R"("filament_flow_step_size": ["2", "2", "2", "2"],
+        "filament_flow_support": ["standard", "high_flow", "standard", "high_flow", "standard", "high_flow", "standard", "high_flow"],)";
+
+    SECTION("one value per filament is repeated for each flow variant")
+    {
+        // The layout Snapmaker Orca 2.4.x saved: the temperature per flow variant, the other three per filament.
+        DynamicPrintConfig config = load_project_settings("{" + two_variants + R"(
+            "nozzle_temperature": ["210", "211", "220", "221", "230", "231", "240", "241"],
+            "slow_down_layer_time": ["11", "12", "13", "14"],
+            "fan_cooling_layer_time": ["21", "22", "23", "24"],
+            "filament_z_hop": ["nil", "0.2", "nil", "0.4"]})");
+        // The app window normalizes the project next, which must not change the lists again.
+        Preset::normalize(config);
+
+        CHECK(config.opt_serialize("nozzle_temperature") == "210,211,220,221,230,231,240,241");
+        CHECK(config.opt_serialize("slow_down_layer_time") == "11,11,12,12,13,13,14,14");
+        CHECK(config.opt_serialize("fan_cooling_layer_time") == "21,21,22,22,23,23,24,24");
+        CHECK(config.opt_serialize("filament_z_hop") == "nil,nil,0.2,0.2,nil,nil,0.4,0.4");
+
+        const auto& layer_times = *config.option<ConfigOptionFloats>("slow_down_layer_time");
+        for (unsigned int filament = 0; filament < 4; ++filament)
+            CHECK(get_value_at(config, layer_times, ConfigFlowDomain::Filament, filament) == 11. + filament);
+    }
+
+    SECTION("each filament's preset gets its own values when the project is opened")
+    {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.apply(load_project_settings("{" + two_variants + R"(
+            "filament_colour": ["#FF0000", "#00FF00", "#0000FF", "#FFFFFF"],
+            "filament_settings_id": ["One", "Two", "Three", "Four"],
+            "slow_down_layer_time": ["11", "12", "13", "14"]})"));
+        Preset::normalize(config);
+
+        PresetBundle bundle;
+        bundle.load_config_model("project.3mf", std::move(config));
+        REQUIRE(bundle.filament_presets.size() == 4);
+        for (size_t filament = 0; filament < 4; ++filament) {
+            const Preset* preset = bundle.filaments.find_preset(bundle.filament_presets[filament]);
+            REQUIRE(preset != nullptr);
+            const double own_value = 11. + filament;
+            CHECK(preset->config.option<ConfigOptionFloats>("slow_down_layer_time")->values == std::vector<double>{own_value, own_value});
+        }
+    }
+
+    SECTION("filaments can have different numbers of flow variants")
+    {
+        const DynamicPrintConfig config = load_project_settings("{" + four_filaments + R"(
+            "filament_flow_step_size": ["1", "2", "1", "2"],
+            "filament_flow_support": ["standard", "standard", "high_flow", "standard", "standard", "high_flow"],
+            "slow_down_layer_time": ["11", "12", "13", "14"]})");
+        CHECK(config.opt_serialize("slow_down_layer_time") == "11,12,12,13,14,14");
+    }
+
+    SECTION("a list with any other number of values stays as it is")
+    {
+        const DynamicPrintConfig config = load_project_settings("{" + two_variants + R"(
+            "slow_down_layer_time": ["11", "15", "12", "16", "13", "17", "14", "18"],
+            "fan_cooling_layer_time": ["21"]})");
+        CHECK(config.opt_serialize("slow_down_layer_time") == "11,15,12,16,13,17,14,18");
+        CHECK(config.opt_serialize("fan_cooling_layer_time") == "21");
+    }
+
+    SECTION("step sizes that contradict the declared flow variants are ignored")
+    {
+        const DynamicPrintConfig config = load_project_settings("{" + four_filaments + R"(
+            "filament_flow_step_size": ["2", "2", "2", "2000000000"],
+            "filament_flow_support": ["standard", "high_flow", "standard", "high_flow", "standard", "high_flow", "standard", "high_flow"],
+            "slow_down_layer_time": ["11", "12", "13", "14"]})");
+        CHECK(config.opt_serialize("slow_down_layer_time") == "11,12,13,14");
+    }
 }
 
 SCENARIO("Generic config validation performs as expected.", "[Config]") {

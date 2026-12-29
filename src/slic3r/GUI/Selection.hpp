@@ -236,6 +236,12 @@ public:
     void center();
     void drop();
     void center_plate(const int plate_idx);
+
+    // Align/distribute the selected instances on the X or Y axis (axis: 0 = X, 1 = Y).
+    enum class EAlignment { Min, Center, Max };
+    size_t get_selected_instances_count() const;
+    bool   align_instances(int axis, EAlignment alignment);
+    bool   distribute_instances(int axis);
     void set_printable(bool printable);
 
     void add_all();
@@ -402,6 +408,8 @@ private:
     void update_valid();
     void update_type();
     void set_caches();
+    // World bounding box of the model parts of each selected instance, keyed by (object_idx, instance_idx).
+    std::map<std::pair<int, int>, BoundingBoxf3> get_selected_instances_boxes() const;
     void do_add_volume(unsigned int volume_idx);
     void do_add_volumes(const std::vector<unsigned int>& volume_idxs);
     void do_remove_volume(unsigned int volume_idx);

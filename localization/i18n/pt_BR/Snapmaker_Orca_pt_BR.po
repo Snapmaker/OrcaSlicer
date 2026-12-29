@@ -19862,3 +19862,9 @@ msgstr "Pré-processamento do envio"
 msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
 msgstr "O nome do arquivo não pode conter os seguintes caracteres: # * ; \\ / : \" < > |"
 
+
+msgid "Align"
+msgstr "Alinhar"
+
+msgid "Distribute"
+msgstr "Distribuir"

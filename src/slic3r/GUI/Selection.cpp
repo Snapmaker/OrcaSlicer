@@ -1141,6 +1141,96 @@ void Selection::setup_cache()
     set_caches();
 }
 
+std::map<std::pair<int, int>, BoundingBoxf3> Selection::get_selected_instances_boxes() const
+{
+    std::map<std::pair<int, int>, BoundingBoxf3> boxes;
+    if (!m_valid || m_mode != Instance)
+        return boxes;
+
+    for (unsigned int i : m_list) {
+        const GLVolume& v = *(*m_volumes)[i];
+        // skip wipe towers, auxiliary volumes, modifiers and support blockers/enforcers
+        if (v.is_wipe_tower || v.object_idx() >= 1000 || v.volume_idx() < 0 || v.is_modifier)
+            continue;
+        boxes[{ v.object_idx(), v.instance_idx() }].merge(v.transformed_convex_hull_bounding_box());
+    }
+    return boxes;
+}
+
+size_t Selection::get_selected_instances_count() const
+{
+    return get_selected_instances_boxes().size();
+}
+
+bool Selection::align_instances(int axis, EAlignment alignment)
+{
+    assert(axis == 0 || axis == 1);
+    const auto boxes = get_selected_instances_boxes();
+    if (boxes.size() < 2)
+        return false;
+
+    BoundingBoxf3 all;
+    for (const auto& [id, box] : boxes)
+        all.merge(box);
+
+    bool moved = false;
+    for (const auto& [id, box] : boxes) {
+        double delta = 0.;
+        switch (alignment) {
+        case EAlignment::Min:    delta = all.min(axis) - box.min(axis); break;
+        case EAlignment::Center: delta = all.center()(axis) - box.center()(axis); break;
+        case EAlignment::Max:    delta = all.max(axis) - box.max(axis); break;
+        }
+        if (std::abs(delta) < EPSILON)
+            continue;
+        Vec3d displacement = Vec3d::Zero();
+        displacement(axis) = delta;
+        translate(id.first, id.second, displacement);
+        moved = true;
+    }
+
+    if (moved)
+        set_caches();
+    return moved;
+}
+
+bool Selection::distribute_instances(int axis)
+{
+    assert(axis == 0 || axis == 1);
+    const auto boxes = get_selected_instances_boxes();
+    if (boxes.size() < 3)
+        return false;
+
+    std::vector<std::pair<std::pair<int, int>, BoundingBoxf3>> sorted(boxes.begin(), boxes.end());
+    std::stable_sort(sorted.begin(), sorted.end(), [axis](const auto& a, const auto& b) {
+        return a.second.center()(axis) < b.second.center()(axis);
+    });
+
+    // The first and last instances stay in place, the others get equal gaps between them.
+    double occupied = 0.;
+    for (const auto& [id, box] : sorted)
+        occupied += box.size()(axis);
+    const double gap = (sorted.back().second.max(axis) - sorted.front().second.min(axis) - occupied) / double(sorted.size() - 1);
+
+    bool   moved  = false;
+    double cursor = sorted.front().second.max(axis) + gap;
+    for (size_t i = 1; i + 1 < sorted.size(); ++i) {
+        const auto& [id, box] = sorted[i];
+        const double delta = cursor - box.min(axis);
+        cursor += box.size()(axis) + gap;
+        if (std::abs(delta) < EPSILON)
+            continue;
+        Vec3d displacement = Vec3d::Zero();
+        displacement(axis) = delta;
+        translate(id.first, id.second, displacement);
+        moved = true;
+    }
+
+    if (moved)
+        set_caches();
+    return moved;
+}
+
 void Selection::move_to_center(const Vec3d& displacement, bool local)
 {
     if (!m_valid)

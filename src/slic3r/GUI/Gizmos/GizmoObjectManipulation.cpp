@@ -917,6 +917,52 @@ void GizmoObjectManipulation::do_render_move_window(ImGuiWrapper *imgui_wrapper,
     }
     // the init position values are not zero, won't add reset button
 
+    // align and distribute, only with several instances selected
+    const size_t instances_count = selection.get_selected_instances_count();
+    if (instances_count >= 2) {
+        using EAlignment = Selection::EAlignment;
+        bool moved = false;
+
+        auto align_row = [&](int axis, const wxString &min_label, const wxString &max_label) {
+            ImGui::PushID(axis);
+            ImGui::AlignTextToFramePadding();
+            imgui_wrapper->text(_L("Align") + (axis == 0 ? " X" : " Y"));
+            ImGui::SameLine(caption_max + space_size);
+            if (imgui_wrapper->button(min_label))
+                moved |= selection.align_instances(axis, EAlignment::Min);
+            ImGui::SameLine(0.0f, space_size);
+            if (imgui_wrapper->button(_L("Center")))
+                moved |= selection.align_instances(axis, EAlignment::Center);
+            ImGui::SameLine(0.0f, space_size);
+            if (imgui_wrapper->button(max_label))
+                moved |= selection.align_instances(axis, EAlignment::Max);
+            ImGui::PopID();
+        };
+
+        ImGui::Separator();
+        align_row(0, _L("Left"), _L("Right"));
+        align_row(1, _L("Front"), _L("Back"));
+
+        ImGui::PushID("distribute");
+        ImGui::AlignTextToFramePadding();
+        imgui_wrapper->text(_L("Distribute"));
+        ImGui::SameLine(caption_max + space_size);
+        imgui_wrapper->disabled_begin(instances_count < 3);
+        if (imgui_wrapper->button("X"))
+            moved |= selection.distribute_instances(0);
+        ImGui::SameLine(0.0f, space_size);
+        if (imgui_wrapper->button("Y"))
+            moved |= selection.distribute_instances(1);
+        imgui_wrapper->disabled_end();
+        ImGui::PopID();
+
+        if (moved) {
+            // do_move() takes the undo snapshot before writing the new positions to the model
+            m_glcanvas.do_move(L("Gizmo-Move"));
+            UpdateAndShow(true);
+        }
+    }
+
     // send focus to m_glcanvas
     bool focued_on_text = false;
     for (int j = 0; j < 3; j++) {

@@ -99,13 +99,6 @@ unsigned int sparse_infill_filament_id_1based(const PrintRegion &region)
     return region.config().sparse_infill_filament.value;
 }
 
-unsigned int infill_filament_id_1based(const LayerTools &layer_tools, const PrintRegion &region, ExtrusionRole role)
-{
-    if (internal_solid_infill_uses_sparse_filament(region, role))
-        return sparse_infill_filament_id_1based(region);
-    return is_solid_infill(role) ? region.config().solid_infill_filament.value : sparse_infill_filament_id_1based(region);
-}
-
 unsigned int grouped_manual_pattern_mixed_filament_id_for_layer(const LayerTools& layer_tools,
                                                                 unsigned int      configured_filament_id_1based)
 {
@@ -148,6 +141,19 @@ void remove_duplicates_preserve_order(std::vector<unsigned int> &values)
 
 } // namespace
 
+unsigned int infill_filament_id_1based(const PrintRegion& region, ExtrusionRole role)
+{
+    if (internal_solid_infill_uses_sparse_filament(region, role))
+        return sparse_infill_filament_id_1based(region);
+    return is_solid_infill(role) ? region.config().solid_infill_filament.value : sparse_infill_filament_id_1based(region);
+}
+
+// Local-Z passes are built from the wall mix. Clipping a different infill
+// into those passes would discard the intended material on the nominal layer.
+bool local_z_infill_follows_wall(const PrintRegion& region, ExtrusionRole role)
+{
+    return infill_filament_id_1based(region, role) == unsigned(region.config().wall_filament.value);
+}
 
 // Shortest hamilton path problem
 static std::vector<unsigned int> solve_extruder_order(const std::vector<std::vector<float>>& wipe_volumes, std::vector<unsigned int> all_extruders, std::optional<unsigned int> start_extruder_id) 

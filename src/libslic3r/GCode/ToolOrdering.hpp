@@ -19,6 +19,10 @@ class LayerTools;
 namespace CustomGCode { struct Item; }
 class PrintRegion;
 
+// Region filament IDs before resolving a virtual mix to the current layer's tool.
+unsigned int infill_filament_id_1based(const PrintRegion& region, ExtrusionRole role);
+bool         local_z_infill_follows_wall(const PrintRegion& region, ExtrusionRole role);
+
 // Object of this class holds information about whether an extrusion is printed immediately
 // after a toolchange (as part of infill/perimeter wiping) or not. One extrusion can be a part
 // of several copies - this has to be taken into account.

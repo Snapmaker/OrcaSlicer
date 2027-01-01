@@ -877,6 +877,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, co
     toggle_line("dithering_local_z_infill", local_z_dithering_enabled);
     toggle_line("dithering_local_z_direct_multicolor", local_z_dithering_enabled);
     toggle_line("fs_painted_zone_extra_perimeters", config->opt_bool("fs_surface_paint_only"));
+    toggle_line("internal_region_wall_loops", config->opt_bool("internal_region_wall_loops_enable"));
 
     WipeTowerWallType wipe_tower_wall_type = config->opt_enum<WipeTowerWallType>("wipe_tower_wall_type");
     // Snapmaker: rib length is forced to 0 by update_print_fff_config() when there are

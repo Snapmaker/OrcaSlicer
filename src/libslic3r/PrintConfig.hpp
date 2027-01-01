@@ -908,6 +908,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatOrPercent,      line_width))
     // Force the generation of solid shells between adjacent materials/volumes.
     ((ConfigOptionBool,                interface_shells))
+    // Limit walls on safe deep-interior boundaries between distinct regions of the same object.
+    ((ConfigOptionBool,                internal_region_wall_loops_enable))
+    ((ConfigOptionInt,                 internal_region_wall_loops))
     ((ConfigOptionFloat,               layer_height))
     ((ConfigOptionFloat,               mmu_segmented_region_max_width))
     ((ConfigOptionFloat,               mmu_segmented_region_interlocking_depth))

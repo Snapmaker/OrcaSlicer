@@ -278,6 +278,8 @@ set(lisbslic3r_sources
     Geometry/VoronoiUtils.hpp
     Geometry/VoronoiVisualUtils.hpp
     Int128.hpp
+    InternalRegionWalls.cpp
+    InternalRegionWalls.hpp
     KDTreeIndirect.hpp
     Layer.cpp
     Layer.hpp

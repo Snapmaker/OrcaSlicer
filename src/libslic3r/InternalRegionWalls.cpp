@@ -25,6 +25,9 @@ namespace {
 // Small closing tolerance (20 um) welds microscopic CAD/STL seam gaps between
 // touching separate bodies without closing intentional 0.1+ mm holes or slots.
 static constexpr double INTERNAL_WALL_UNION_CLOSE_TOL_MM = 0.02;
+// Maximum U-turn connector step between adjacent trimmed wall arcs, expressed
+// as a multiple of inner perimeter spacing (~1.05 mm for 0.42 mm spacing).
+static constexpr double INTERNAL_WALL_CONNECTOR_MAX_SPACING_MULT = 2.5;
 
 bool region_prints_material(const PrintRegionConfig &config)
 {
@@ -157,6 +160,18 @@ void merge_compatible_paths(ExtrusionPaths &paths, bool wrap_closed)
     paths = std::move(merged);
 }
 
+bool paths_are_chainable_pair(const ExtrusionPath &a, const ExtrusionPath &b)
+{
+    return a.role() == b.role()
+        && !is_bridge(a.role())
+        && std::abs(a.height - b.height) <= 1e-4f
+        && !a.is_force_no_extrusion()
+        && !b.is_force_no_extrusion()
+        && a.can_reverse()
+        && b.can_reverse()
+        && a.m_top_speed_split_class == b.m_top_speed_split_class;
+}
+
 void drop_short_non_bridge_stubs(ExtrusionPaths &paths, coord_t min_segment_len)
 {
     if (min_segment_len <= 0)
@@ -171,6 +186,322 @@ void drop_short_non_bridge_stubs(ExtrusionPaths &paths, coord_t min_segment_len)
             return p.length() < double(min_segment_len);
         }),
         paths.end());
+}
+
+struct EmittedEntity
+{
+    ExtrusionEntity *entity      = nullptr;
+    bool             is_trimmed  = false;
+};
+
+struct ChainableArc
+{
+    ExtrusionPaths paths;
+    int            inset_idx = -1;
+
+    const Point &first_point() const { return paths.front().first_point(); }
+    const Point &last_point() const { return paths.back().last_point(); }
+    void reverse()
+    {
+        for (ExtrusionPath &p : paths)
+            p.reverse();
+        std::reverse(paths.begin(), paths.end());
+    }
+};
+
+bool is_arc_chainable(const ExtrusionEntity *entity)
+{
+    if (entity == nullptr || entity->is_loop() || entity->is_collection())
+        return false;
+    if (entity->inset_idx < 0 || !entity->can_reverse())
+        return false;
+
+    auto check_path = [](const ExtrusionPath &p) {
+        return p.polyline.points.size() >= 2
+            && !is_bridge(p.role())
+            && !p.is_force_no_extrusion()
+            && p.can_reverse();
+    };
+
+    if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
+        return check_path(*path);
+
+    if (const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(entity)) {
+        if (mp->paths.empty() || !check_path(mp->paths.front()))
+            return false;
+        for (size_t i = 1; i < mp->paths.size(); ++i) {
+            if (!check_path(mp->paths[i]))
+                return false;
+            if (!paths_are_chainable_pair(mp->paths.front(), mp->paths[i]))
+                return false;
+            if (mp->paths[i - 1].last_point() != mp->paths[i].first_point())
+                return false;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+ExtrusionPath first_path_of(const ExtrusionEntity *entity)
+{
+    if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
+        return *path;
+    return static_cast<const ExtrusionMultiPath *>(entity)->paths.front();
+}
+
+ChainableArc take_chainable_arc(ExtrusionEntity *entity)
+{
+    ChainableArc arc;
+    arc.inset_idx = entity->inset_idx;
+    if (auto *path = dynamic_cast<ExtrusionPath *>(entity)) {
+        arc.paths.emplace_back(std::move(*path));
+    } else if (auto *mp = dynamic_cast<ExtrusionMultiPath *>(entity)) {
+        arc.paths = std::move(mp->paths);
+    }
+    delete entity;
+    return arc;
+}
+
+ExtrusionEntity *arc_to_entity(ChainableArc &&arc)
+{
+    if (arc.paths.size() == 1)
+        return new ExtrusionPath(std::move(arc.paths.front()));
+    auto *mp = new ExtrusionMultiPath();
+    mp->paths = std::move(arc.paths);
+    mp->inset_idx = arc.inset_idx;
+    return mp;
+}
+
+// Group contiguous endpoint-matching paths from a single clipped loop/multipath
+// so varying-width Arachne arcs stay intact as ExtrusionMultiPath entities and
+// closed loops still stitch cleanly across their original seam.
+std::vector<ExtrusionPaths> group_contiguous_arcs(ExtrusionPaths &paths, bool wrap_closed)
+{
+    std::vector<ExtrusionPaths> groups;
+    for (ExtrusionPath &p : paths) {
+        if (p.polyline.points.size() < 2)
+            continue;
+        if (!groups.empty()
+            && groups.back().back().last_point() == p.first_point()
+            && paths_are_chainable_pair(groups.back().back(), p)) {
+            groups.back().emplace_back(std::move(p));
+        } else {
+            ExtrusionPaths group;
+            group.emplace_back(std::move(p));
+            groups.emplace_back(std::move(group));
+        }
+    }
+
+    if (wrap_closed) {
+        bool joined = true;
+        while (joined && groups.size() >= 2) {
+            joined = false;
+            if (groups.back().back().last_point() == groups.front().front().first_point()
+                && paths_are_chainable_pair(groups.back().back(), groups.front().front())) {
+                ExtrusionPaths stitched = std::move(groups.back());
+                groups.pop_back();
+                for (ExtrusionPath &p : groups.front())
+                    stitched.emplace_back(std::move(p));
+                groups.front() = std::move(stitched);
+                joined = true;
+                continue;
+            }
+            for (size_t i = 0; i < groups.size() && !joined; ++i) {
+                for (size_t j = 0; j < groups.size(); ++j) {
+                    if (i == j)
+                        continue;
+                    if (groups[i].back().last_point() == groups[j].front().first_point()
+                        && paths_are_chainable_pair(groups[i].back(), groups[j].front())) {
+                        for (ExtrusionPath &p : groups[j])
+                            groups[i].emplace_back(std::move(p));
+                        groups.erase(groups.begin() + std::ptrdiff_t(j));
+                        joined = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    return groups;
+}
+
+void emit_grouped_arcs(ExtrusionPaths             &kept_paths,
+                       bool                        wrap_closed,
+                       coord_t                     min_segment_len,
+                       std::vector<EmittedEntity> &out)
+{
+    merge_compatible_paths(kept_paths, wrap_closed);
+    drop_short_non_bridge_stubs(kept_paths, min_segment_len);
+    if (kept_paths.empty())
+        return;
+
+    for (ExtrusionPaths &group : group_contiguous_arcs(kept_paths, wrap_closed)) {
+        if (group.empty())
+            continue;
+        const bool chainable = !is_bridge(group.front().role());
+        if (group.size() == 1) {
+            out.push_back({new ExtrusionPath(std::move(group.front())), chainable});
+        } else {
+            auto *mp = new ExtrusionMultiPath();
+            mp->inset_idx = group.front().inset_idx;
+            mp->paths = std::move(group);
+            out.push_back({mp, chainable});
+        }
+    }
+}
+
+bool connector_is_valid(const Point      &a,
+                        const Point      &b,
+                        double            max_connector_len_sq,
+                        const ExPolygons *connector_bounds,
+                        double           &out_dist_sq)
+{
+    out_dist_sq = (b - a).cast<double>().squaredNorm();
+    if (out_dist_sq > max_connector_len_sq)
+        return false;
+    if (out_dist_sq > 0.0 && connector_bounds != nullptr) {
+        if (connector_bounds->empty())
+            return false;
+        Polyline seg;
+        seg.points = {a, b};
+        if (!diff_pl(Polylines{seg}, *connector_bounds).empty())
+            return false;
+    }
+    return true;
+}
+
+// Chain consecutive trimmed non-bridge arcs with adjacent inset_idx values into
+// continuous U-turn ExtrusionMultiPath entities to eliminate retractions and
+// travel moves between cut wall ends.
+void chain_trimmed_wall_arcs(std::vector<EmittedEntity> &items,
+                             coord_t                     max_connector_len,
+                             const ExPolygons           *connector_bounds,
+                             ExtrusionEntitiesPtr       &out_entities)
+{
+    out_entities.clear();
+    out_entities.reserve(items.size());
+
+    if (max_connector_len <= 0 || items.size() < 2) {
+        for (EmittedEntity &item : items)
+            out_entities.emplace_back(item.entity);
+        return;
+    }
+
+    const double max_len_sq = double(max_connector_len) * double(max_connector_len);
+
+    size_t i = 0;
+    while (i < items.size()) {
+        if (!items[i].is_trimmed || !is_arc_chainable(items[i].entity)) {
+            out_entities.emplace_back(items[i].entity);
+            ++i;
+            continue;
+        }
+
+        // Collect a maximal contiguous run of compatible trimmed arcs.
+        const ExtrusionPath ref_path = first_path_of(items[i].entity);
+        size_t run_end = i + 1;
+        while (run_end < items.size()
+               && items[run_end].is_trimmed
+               && is_arc_chainable(items[run_end].entity)
+               && paths_are_chainable_pair(ref_path, first_path_of(items[run_end].entity))) {
+            ++run_end;
+        }
+
+        const size_t run_len = run_end - i;
+        if (run_len < 2) {
+            out_entities.emplace_back(items[i].entity);
+            i = run_end;
+            continue;
+        }
+
+        std::vector<ChainableArc> arcs;
+        arcs.reserve(run_len);
+        for (size_t k = i; k < run_end; ++k)
+            arcs.emplace_back(take_chainable_arc(items[k].entity));
+
+        std::vector<bool> used(arcs.size(), false);
+        auto find_best_neighbor = [&](const Point &endpoint,
+                                      int          curr_inset,
+                                      size_t      &best_idx,
+                                      bool        &best_rev) -> bool {
+            double best_d2 = max_len_sq + 1.0;
+            bool   found   = false;
+            for (size_t j = 0; j < arcs.size(); ++j) {
+                if (used[j] || std::abs(arcs[j].inset_idx - curr_inset) != 1)
+                    continue;
+                double d2 = 0.0;
+                if (connector_is_valid(endpoint, arcs[j].first_point(), max_len_sq, connector_bounds, d2)
+                    && d2 < best_d2) {
+                    best_d2  = d2;
+                    best_idx = j;
+                    best_rev = false;
+                    found    = true;
+                }
+                if (connector_is_valid(endpoint, arcs[j].last_point(), max_len_sq, connector_bounds, d2)
+                    && d2 < best_d2) {
+                    best_d2  = d2;
+                    best_idx = j;
+                    best_rev = true;
+                    found    = true;
+                }
+            }
+            return found;
+        };
+
+        for (size_t start = 0; start < arcs.size(); ++start) {
+            if (used[start])
+                continue;
+            used[start] = true;
+
+            ChainableArc chain = std::move(arcs[start]);
+            size_t       dummy_idx = 0;
+            bool         dummy_rev = false;
+            // If the start arc's tail has no valid adjacent neighbor but its
+            // head does, reverse it so the chain links immediately.
+            if (!find_best_neighbor(chain.last_point(), chain.inset_idx, dummy_idx, dummy_rev)
+                && find_best_neighbor(chain.first_point(), chain.inset_idx, dummy_idx, dummy_rev)) {
+                chain.reverse();
+            }
+
+            int curr_inset = chain.inset_idx;
+            while (true) {
+                size_t best_idx = 0;
+                bool   best_rev = false;
+                if (!find_best_neighbor(chain.last_point(), curr_inset, best_idx, best_rev))
+                    break;
+
+                used[best_idx] = true;
+                if (best_rev)
+                    arcs[best_idx].reverse();
+
+                const Point prev_end   = chain.last_point();
+                const Point next_start = arcs[best_idx].first_point();
+                if (prev_end != next_start) {
+                    const ExtrusionPath &prev_p = chain.paths.back();
+                    const ExtrusionPath &next_p = arcs[best_idx].paths.front();
+                    ExtrusionPath conn(prev_p.role(),
+                                       0.5 * (prev_p.mm3_per_mm + next_p.mm3_per_mm),
+                                       0.5f * (prev_p.width + next_p.width),
+                                       0.5f * (prev_p.height + next_p.height),
+                                       false);
+                    conn.inset_idx = curr_inset;
+                    conn.m_top_speed_split_class = prev_p.m_top_speed_split_class;
+                    conn.polyline.points = {prev_end, next_start};
+                    chain.paths.emplace_back(std::move(conn));
+                }
+
+                for (ExtrusionPath &p : arcs[best_idx].paths)
+                    chain.paths.emplace_back(std::move(p));
+                curr_inset = arcs[best_idx].inset_idx;
+            }
+
+            out_entities.emplace_back(arc_to_entity(std::move(chain)));
+        }
+
+        i = run_end;
+    }
 }
 
 bool clip_single_path(const ExtrusionPath &src,
@@ -210,11 +541,13 @@ bool clip_single_path(const ExtrusionPath &src,
 bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
                                      const ExPolygons          &safe_core,
                                      int                        keep_loops,
-                                     coord_t                    min_segment_len)
+                                     coord_t                    min_segment_len,
+                                     coord_t                    max_connector_len,
+                                     const ExPolygons          *connector_bounds)
 {
     bool any_trimmed = false;
-    ExtrusionEntitiesPtr new_entities;
-    new_entities.reserve(coll.entities.size());
+    std::vector<EmittedEntity> emitted;
+    emitted.reserve(coll.entities.size());
 
     for (ExtrusionEntity *entity : coll.entities) {
         if (entity == nullptr)
@@ -222,10 +555,10 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
 
         if (entity->is_collection()) {
             auto *sub = static_cast<ExtrusionEntityCollection *>(entity);
-            if (clip_entity_collection_in_place(*sub, safe_core, keep_loops, min_segment_len))
+            if (clip_entity_collection_in_place(*sub, safe_core, keep_loops, min_segment_len, max_connector_len, connector_bounds))
                 any_trimmed = true;
             if (!sub->empty())
-                new_entities.emplace_back(sub);
+                emitted.push_back({sub, false});
             else
                 delete sub;
             continue;
@@ -236,7 +569,7 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
                 ? loop->inset_idx
                 : (loop->paths.empty() ? -1 : loop->paths.front().inset_idx);
             if (eff_inset_idx < 0 || eff_inset_idx < keep_loops || loop->paths.empty()) {
-                new_entities.emplace_back(loop);
+                emitted.push_back({loop, false});
                 continue;
             }
 
@@ -249,15 +582,12 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
             }
 
             if (!loop_trimmed) {
-                new_entities.emplace_back(loop);
+                emitted.push_back({loop, false});
                 continue;
             }
 
             any_trimmed = true;
-            merge_compatible_paths(kept_paths, /*wrap_closed=*/true);
-            drop_short_non_bridge_stubs(kept_paths, min_segment_len);
-            for (ExtrusionPath &p : kept_paths)
-                new_entities.emplace_back(new ExtrusionPath(std::move(p)));
+            emit_grouped_arcs(kept_paths, /*wrap_closed=*/true, min_segment_len, emitted);
             delete loop;
             continue;
         }
@@ -267,7 +597,7 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
                 ? multipath->inset_idx
                 : (multipath->paths.empty() ? -1 : multipath->paths.front().inset_idx);
             if (eff_inset_idx < 0 || eff_inset_idx < keep_loops || multipath->paths.empty()) {
-                new_entities.emplace_back(multipath);
+                emitted.push_back({multipath, false});
                 continue;
             }
 
@@ -280,15 +610,12 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
             }
 
             if (!mp_trimmed) {
-                new_entities.emplace_back(multipath);
+                emitted.push_back({multipath, false});
                 continue;
             }
 
             any_trimmed = true;
-            merge_compatible_paths(kept_paths, /*wrap_closed=*/false);
-            drop_short_non_bridge_stubs(kept_paths, min_segment_len);
-            for (ExtrusionPath &p : kept_paths)
-                new_entities.emplace_back(new ExtrusionPath(std::move(p)));
+            emit_grouped_arcs(kept_paths, /*wrap_closed=*/false, min_segment_len, emitted);
             delete multipath;
             continue;
         }
@@ -296,30 +623,34 @@ bool clip_entity_collection_in_place(ExtrusionEntityCollection &coll,
         if (auto *path = dynamic_cast<ExtrusionPath *>(entity)) {
             const int eff_inset_idx = path->inset_idx;
             if (eff_inset_idx < 0 || eff_inset_idx < keep_loops || is_bridge(path->role())) {
-                new_entities.emplace_back(path);
+                emitted.push_back({path, false});
                 continue;
             }
 
             ExtrusionPaths kept_paths;
             if (!clip_single_path(*path, eff_inset_idx, safe_core, min_segment_len, kept_paths)) {
-                new_entities.emplace_back(path);
+                emitted.push_back({path, false});
                 continue;
             }
 
             any_trimmed = true;
-            merge_compatible_paths(kept_paths, /*wrap_closed=*/false);
-            drop_short_non_bridge_stubs(kept_paths, min_segment_len);
-            for (ExtrusionPath &p : kept_paths)
-                new_entities.emplace_back(new ExtrusionPath(std::move(p)));
+            emit_grouped_arcs(kept_paths, /*wrap_closed=*/false, min_segment_len, emitted);
             delete path;
             continue;
         }
 
         // Preserve any unknown entity type unmodified.
-        new_entities.emplace_back(entity);
+        emitted.push_back({entity, false});
     }
 
-    coll.entities = std::move(new_entities);
+    if (any_trimmed && max_connector_len > 0) {
+        chain_trimmed_wall_arcs(emitted, max_connector_len, connector_bounds, coll.entities);
+    } else {
+        coll.entities.clear();
+        coll.entities.reserve(emitted.size());
+        for (EmittedEntity &item : emitted)
+            coll.entities.emplace_back(item.entity);
+    }
     return any_trimmed;
 }
 
@@ -415,13 +746,15 @@ ExPolygons compute_internal_region_safe_core(const Layer &layer, coord_t ext_ban
 bool clip_perimeters_to_safe_core(ExtrusionEntityCollection &perimeters,
                                   const ExPolygons          &safe_core,
                                   int                        keep_loops,
-                                  coord_t                    min_segment_len)
+                                  coord_t                    min_segment_len,
+                                  coord_t                    max_connector_len,
+                                  const ExPolygons          *connector_bounds)
 {
     if (safe_core.empty() || perimeters.empty() || keep_loops < 0)
         return false;
     if (!has_trimmable_entity(perimeters, keep_loops))
         return false;
-    return clip_entity_collection_in_place(perimeters, safe_core, keep_loops, min_segment_len);
+    return clip_entity_collection_in_place(perimeters, safe_core, keep_loops, min_segment_len, max_connector_len, connector_bounds);
 }
 
 bool apply_internal_region_wall_limit(const Layer               &layer,
@@ -442,6 +775,8 @@ bool apply_internal_region_wall_limit(const Layer               &layer,
     if (print_config.spiral_mode.value || object_config.interface_shells.value)
         return false;
     if (region_config.fuzzy_skin.value != FuzzySkinType::None)
+        return false;
+    if (region_config.sparse_infill_density.value >= 100.0)
         return false;
     if (layer.regions().size() <= 1 || slices.empty() || perimeters.empty())
         return false;
@@ -501,8 +836,16 @@ bool apply_internal_region_wall_limit(const Layer               &layer,
         }
     }
 
-    const coord_t min_segment_len = inner_spacing;
-    if (!clip_perimeters_to_safe_core(perimeters, safe_core, effective_keep, min_segment_len))
+    const coord_t min_segment_len   = inner_spacing;
+    const coord_t max_connector_len = coord_t(std::lround(INTERNAL_WALL_CONNECTOR_MAX_SPACING_MULT * double(inner_spacing)));
+    ExPolygons    connector_bounds;
+    if (max_connector_len > 0) {
+        const ExPolygons region_inner = offset_ex(to_expolygons(slices.surfaces), -0.4f * float(inner_spacing));
+        const ExPolygons safe_band    = offset_ex(safe_core, 0.75f * float(inner_spacing));
+        if (!region_inner.empty() && !safe_band.empty())
+            connector_bounds = intersection_ex(region_inner, safe_band);
+    }
+    if (!clip_perimeters_to_safe_core(perimeters, safe_core, effective_keep, min_segment_len, max_connector_len, &connector_bounds))
         return false;
 
     // Expand fill_surfaces and fill_no_overlap into the area freed by removed

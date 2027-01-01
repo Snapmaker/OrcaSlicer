@@ -243,6 +243,144 @@ TEST_CASE("InternalRegionWalls: unit clipping preserves overhangs and exterior c
     }
 }
 
+namespace {
+
+ExtrusionLoop make_square_loop(double inset_mm, int inset_idx, ExtrusionRole role, float width_mm = 0.42f)
+{
+    Polygon sq;
+    sq.points = {
+        Point(scale_(inset_mm), scale_(inset_mm)),
+        Point(scale_(20.0 - inset_mm), scale_(inset_mm)),
+        Point(scale_(20.0 - inset_mm), scale_(20.0 - inset_mm)),
+        Point(scale_(inset_mm), scale_(20.0 - inset_mm)),
+    };
+    ExtrusionPath path(role, 0.08, width_mm, 0.2f);
+    path.inset_idx = inset_idx;
+    path.polyline  = sq.split_at_first_point();
+    ExtrusionLoop loop(std::move(path));
+    loop.inset_idx = inset_idx;
+    return loop;
+}
+
+void require_multipath_continuous(const ExtrusionMultiPath &mp)
+{
+    REQUIRE(mp.paths.size() >= 2);
+    for (size_t i = 0; i < mp.paths.size(); ++i) {
+        REQUIRE(mp.paths[i].polyline.points.size() >= 2);
+        if (i > 0)
+            REQUIRE(mp.paths[i - 1].last_point() == mp.paths[i].first_point());
+    }
+}
+
+} // namespace
+
+TEST_CASE("InternalRegionWalls: U-turn chaining links adjacent trimmed arcs safely", "[InternalRegionWalls][Algorithm]")
+{
+    // Safe core cuts the right edge x in [15, 25], y in [4, 16].
+    ExPolygon core;
+    core.contour.points = {
+        Point(scale_(15.0), scale_(4.0)),
+        Point(scale_(25.0), scale_(4.0)),
+        Point(scale_(25.0), scale_(16.0)),
+        Point(scale_(15.0), scale_(16.0)),
+    };
+    const ExPolygons safe_core{core};
+
+    ExPolygon bounds_poly;
+    bounds_poly.contour.points = {
+        Point(scale_(0.1), scale_(0.1)),
+        Point(scale_(19.9), scale_(0.1)),
+        Point(scale_(19.9), scale_(19.9)),
+        Point(scale_(0.1), scale_(19.9)),
+    };
+    const ExPolygons bounds{bounds_poly};
+
+    SECTION("Three adjacent trimmed inner loops chain into one continuous U-turn ExtrusionMultiPath") {
+        ExtrusionEntityCollection coll;
+        coll.append(make_square_loop(1.47, 3, erPerimeter));
+        coll.append(make_square_loop(1.05, 2, erPerimeter));
+        coll.append(make_square_loop(0.63, 1, erPerimeter));
+        coll.append(make_square_loop(0.21, 0, erExternalPerimeter));
+
+        REQUIRE(clip_perimeters_to_safe_core(coll, safe_core, /*keep_loops=*/1, scale_(0.42), scale_(1.05), &bounds));
+        REQUIRE(coll.entities.size() == 2);
+
+        const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(coll.entities[0]);
+        REQUIRE(mp != nullptr);
+        require_multipath_continuous(*mp);
+        // 3 trimmed arcs + 2 short 0.42 mm connector segments = 5 sub-paths.
+        REQUIRE(mp->paths.size() == 5);
+        CHECK_THAT(unscale<double>(mp->paths[1].length()), WithinAbs(0.42, 0.01));
+        CHECK_THAT(unscale<double>(mp->paths[3].length()), WithinAbs(0.42, 0.01));
+        CHECK(coll.entities[1]->is_loop());
+        CHECK(coll.entities[1]->inset_idx == 0);
+    }
+
+    SECTION("Role mismatch keeps erExternalPerimeter separate from erPerimeter chain") {
+        ExtrusionEntityCollection coll;
+        coll.append(make_square_loop(1.47, 3, erPerimeter));
+        coll.append(make_square_loop(1.05, 2, erPerimeter));
+        coll.append(make_square_loop(0.63, 1, erPerimeter));
+        coll.append(make_square_loop(0.21, 0, erExternalPerimeter));
+
+        REQUIRE(clip_perimeters_to_safe_core(coll, safe_core, /*keep_loops=*/0, scale_(0.42), scale_(1.05), &bounds));
+        REQUIRE(coll.entities.size() == 2);
+        const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(coll.entities[0]);
+        REQUIRE(mp != nullptr);
+        require_multipath_continuous(*mp);
+        CHECK(mp->role() == erPerimeter);
+        CHECK(coll.entities[1]->role() == erExternalPerimeter);
+        CHECK_FALSE(coll.entities[1]->is_loop());
+    }
+
+    SECTION("Connector exceeding max_connector_len or leaving bounds is skipped") {
+        ExtrusionEntityCollection coll_short_limit;
+        coll_short_limit.append(make_square_loop(1.47, 3, erPerimeter));
+        coll_short_limit.append(make_square_loop(1.05, 2, erPerimeter));
+        REQUIRE(clip_perimeters_to_safe_core(coll_short_limit, safe_core, 1, scale_(0.42), scale_(0.20), &bounds));
+        REQUIRE(coll_short_limit.entities.size() == 2);
+
+        const ExPolygons empty_bounds;
+        ExtrusionEntityCollection coll_blocked;
+        coll_blocked.append(make_square_loop(1.47, 3, erPerimeter));
+        coll_blocked.append(make_square_loop(1.05, 2, erPerimeter));
+        REQUIRE(clip_perimeters_to_safe_core(coll_blocked, safe_core, 1, scale_(0.42), scale_(1.05), &empty_bounds));
+        REQUIRE(coll_blocked.entities.size() == 2);
+    }
+
+    SECTION("Non-adjacent inset_idx values and bridge paths do not chain") {
+        ExtrusionEntityCollection coll_gap;
+        coll_gap.append(make_square_loop(1.47, 3, erPerimeter));
+        coll_gap.append(make_square_loop(0.63, 1, erPerimeter));
+        REQUIRE(clip_perimeters_to_safe_core(coll_gap, safe_core, 1, scale_(0.42), scale_(1.05), &bounds));
+        REQUIRE(coll_gap.entities.size() == 2);
+
+        ExtrusionEntityCollection coll_bridge;
+        coll_bridge.append(make_square_loop(1.47, 3, erOverhangPerimeter));
+        coll_bridge.append(make_square_loop(1.05, 2, erOverhangPerimeter));
+        REQUIRE_FALSE(clip_perimeters_to_safe_core(coll_bridge, safe_core, 1, scale_(0.42), scale_(1.05), &bounds));
+        REQUIRE(coll_bridge.entities.size() == 2);
+    }
+
+    SECTION("Two-region PrintObject chains trimmed inner walls into one continuous multi-path per region") {
+        auto keep_1 = make_touching_blocks(20.0, 20.0, 20.0, 6.0, base_multimaterial_config(true, 1, 4));
+        const size_t mid = keep_1->get_object(0)->layers().size() / 2;
+        const Layer &layer = *keep_1->get_object(0)->layers()[mid];
+        REQUIRE(layer.regions().size() == 2);
+        for (const LayerRegion *lr : layer.regions()) {
+            REQUIRE(lr->perimeters.entities.size() == 1);
+            const auto *island = dynamic_cast<const ExtrusionEntityCollection *>(lr->perimeters.entities.front());
+            REQUIRE(island != nullptr);
+            // 1 chained ExtrusionMultiPath (loops 3->2->1) + 1 untouched ExtrusionLoop (loop 0).
+            REQUIRE(island->entities.size() == 2);
+            const auto *mp = dynamic_cast<const ExtrusionMultiPath *>(island->entities[0]);
+            REQUIRE(mp != nullptr);
+            require_multipath_continuous(*mp);
+            CHECK(island->entities[1]->is_loop());
+        }
+    }
+}
+
 TEST_CASE("InternalRegionWalls: side-by-side multi-color blocks reduce interior seam walls", "[InternalRegionWalls][PrintObject]")
 {
     auto baseline = make_touching_blocks(20.0, 20.0, 20.0, 6.0, base_multimaterial_config(false, 1, 4));
@@ -353,6 +491,13 @@ TEST_CASE("InternalRegionWalls: quality guards skip thin parts, holes, steps, in
                                         base_multimaterial_config(true, 0, 4, 3, 3, /*infill_pct=*/0.0));
         const size_t mid = lim->get_object(0)->layers().size() / 2;
         CHECK(count_vertical_seam_crossings(*lim->get_object(0)->layers()[mid], 10.0, 17.5, 22.5) == 2);
+    }
+
+    SECTION("100% infill disables internal region wall reduction") {
+        auto lim = make_touching_blocks(20.0, 20.0, 20.0, 6.0,
+                                        base_multimaterial_config(true, 0, 4, 3, 3, /*infill_pct=*/100.0));
+        const size_t mid = lim->get_object(0)->layers().size() / 2;
+        CHECK(count_vertical_seam_crossings(*lim->get_object(0)->layers()[mid], 10.0, 17.5, 22.5) == 8);
     }
 
     SECTION("Arachne wall generator also reduces interior seam walls safely") {

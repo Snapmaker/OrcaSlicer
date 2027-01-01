@@ -36,15 +36,22 @@ struct InternalRegionWallParams
 ExPolygons compute_internal_region_safe_core(const Layer &layer, coord_t ext_band_width, float union_close_tol);
 
 // Clip perimeter entities in-place against `safe_core`, preserving:
-// - all loops with inset_idx < params.keep_loops,
+// - all loops with inset_idx < keep_loops,
 // - all thin walls / gap fills (inset_idx < 0),
 // - all overhang/bridging paths (is_bridge(role)),
 // - any loop whose overlap with `safe_core` is shorter than `min_segment_len`.
+// When `max_connector_len > 0`, consecutive trimmed non-bridge arcs with
+// adjacent `inset_idx` values are chained into continuous U-turn
+// ExtrusionMultiPath entities when their endpoints are within
+// `max_connector_len` (and, if `connector_bounds` is provided, the short
+// connector segment lies wholly inside `*connector_bounds`).
 // Returns true if at least one entity was trimmed.
 bool clip_perimeters_to_safe_core(ExtrusionEntityCollection &perimeters,
                                   const ExPolygons          &safe_core,
                                   int                        keep_loops,
-                                  coord_t                    min_segment_len);
+                                  coord_t                    min_segment_len,
+                                  coord_t                    max_connector_len = 0,
+                                  const ExPolygons          *connector_bounds  = nullptr);
 
 // High-level entry point called from LayerRegion::make_perimeters().
 // Returns true if any internal region wall segment was trimmed and fill

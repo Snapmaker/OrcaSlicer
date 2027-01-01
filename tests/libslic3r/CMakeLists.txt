@@ -44,6 +44,7 @@ add_executable(${_TEST_NAME}_tests
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
 	test_stl.cpp
+	test_strtod_decimal_point.cpp
 	test_fill_spacing_zero.cpp
 	test_fill_connect_infill.cpp
 	test_meshboolean.cpp

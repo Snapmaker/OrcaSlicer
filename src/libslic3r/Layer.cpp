@@ -259,7 +259,7 @@ static void make_local_z_alt_perimeters(LayerRegion&             owner,
     ExtrusionEntityCollection thin_fills = std::move(owner.thin_fills);
     SurfaceCollection         alt_fill_surfaces;
     ExPolygons                alt_fill_no_overlap;
-    owner.make_perimeters(alt_slices, group, &alt_fill_surfaces, &alt_fill_no_overlap);
+    owner.make_perimeters(alt_slices, group, &alt_fill_surfaces, &alt_fill_no_overlap, false);
     owner.local_z_alt_perimeters = std::move(owner.perimeters);
     owner.perimeters             = std::move(perimeters);
     owner.thin_fills.clear();

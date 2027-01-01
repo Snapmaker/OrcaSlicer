@@ -3853,6 +3853,27 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("internal_region_wall_loops_enable", coBool);
+    def->label = L("Limit internal region walls");
+    def->tooltip = L("When enabled, reduces perimeter wall loops on deep interior boundaries between "
+                     "adjacent color or material regions of the same object to save filament and print time. "
+                     "Exterior walls, slopes, top/bottom shells, overhangs, bridges, real holes, and thin "
+                     "regions keep their full wall count.");
+    def->category = L("Advanced");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("internal_region_wall_loops", coInt);
+    def->label = L("Inner wall group count");
+    def->tooltip = L("Maximum number of wall loops kept on each side of a safe interior boundary between "
+                     "adjacent regions when \"Limit internal region walls\" is enabled. Set to 0 to remove "
+                     "internal region walls entirely (hollow prints keep at least 1 loop).");
+    def->min = 0;
+    def->max = 100;
+    def->category = L("Advanced");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(1));
+
     def           = this->add("mmu_segmented_region_max_width", coFloat);
     def->label    = L("Maximum width of a segmented region");
     def->tooltip  = L("Maximum width of a segmented region. Zero disables this feature.");

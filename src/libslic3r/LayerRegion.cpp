@@ -3,6 +3,7 @@
 #include "ClipperUtils.hpp"
 #include "Exception.hpp"
 #include "Geometry.hpp"
+#include "InternalRegionWalls.hpp"
 #include "PerimeterGenerator.hpp"
 #include "Print.hpp"
 #include "Surface.hpp"
@@ -179,7 +180,7 @@ void LayerRegion::slices_to_fill_surfaces_clipped()
     }
 }
 
-void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap)
+void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRegionPtrs &compatible_regions, SurfaceCollection* fill_surfaces, ExPolygons* fill_no_overlap, bool allow_internal_region_wall_limit)
 {
     this->perimeters.clear();
     this->thin_fills.clear();
@@ -236,6 +237,20 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         g.process_arachne();
     else
         g.process_classic();
+
+    if (allow_internal_region_wall_limit && !spiral_mode)
+        apply_internal_region_wall_limit(*this->layer(),
+                                         slices,
+                                         perimeter_config,
+                                         object_config,
+                                         print_config,
+                                         g.ext_perimeter_flow,
+                                         g.perimeter_flow,
+                                         g.solid_infill_flow,
+                                         this->perimeters,
+                                         this->thin_fills,
+                                         fill_surfaces,
+                                         fill_no_overlap);
 }
 
 #if 0

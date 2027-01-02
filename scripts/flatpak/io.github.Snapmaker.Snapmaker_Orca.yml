@@ -88,6 +88,7 @@ modules:
           -DwxUSE_UNICODE=ON \
           -DwxUSE_PRIVATE_FONTS=ON \
           -DwxUSE_OPENGL=ON \
+          -DwxUSE_GLCANVAS_EGL=OFF \
           -DwxUSE_WEBREQUEST=ON \
           -DwxUSE_WEBVIEW=ON \
           -DwxUSE_WEBVIEW_EDGE=OFF \
@@ -158,6 +159,12 @@ modules:
       # Snapmaker_Orca Source Archive
       - type: dir 
         path: ../../
+
+      # Assimp
+      - type: file
+        url: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 
       # Blosc
       - type: file
@@ -265,9 +272,16 @@ modules:
         url: https://github.com/SoftFever/Orca-deps-libnoise/archive/refs/tags/1.0.zip
         dest: external-packages/libnoise
         sha256: 96ffd6cc47898dd8147aab53d7d1b1911b507d9dbaecd5613ca2649468afd8b6
+      # Assimp
+      - type: file
+        url: https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+        dest: external-packages/Assimp
+        sha256: 66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 
   - name: Snapmaker_Orca 
     buildsystem: simple
+    build-options:
+      secret-env: [SNAP_LOG_PUBLIC_HMAC_SECRET]
     build-commands:
       - |
         set -euo pipefail

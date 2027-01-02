@@ -1267,6 +1267,18 @@ void PlaterPresetComboBox::update()
             Thaw();
             return;
         }
+        // A stored selection must stay displayable. The installed-filaments
+        // whitelist in app_config can mark a shipped preset invisible even
+        // though it is compatible, and the list build below would then skip
+        // it and silently fall back to the combo's last item (the CMYW base
+        // slots typed after Snapmaker PLA Full Spectrum showed PolyLite).
+        // Force-show compatible hidden selections, same as the AMS machine
+        // filament path. No config write: the runtime flag alone is enough
+        // (this check re-runs on every combo rebuild, including after a
+        // restart), and persisting would silently unhide the preset for all
+        // other projects.
+        if (selected_filament_preset->is_compatible && !selected_filament_preset->is_visible)
+            const_cast<Preset*>(selected_filament_preset)->is_visible = true;
         //assert(selected_filament_preset);
     }
 

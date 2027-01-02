@@ -12,6 +12,34 @@ SPEC.loader.exec_module(stage_connect_bundle)
 
 
 class StageConnectBundleTest(unittest.TestCase):
+    def test_asset_mappings_match_staging_targets(self) -> None:
+        targets = stage_connect_bundle.STAGE_PLATFORMS
+        self.assertEqual(targets["macos-universal"], ("macos-universal",))
+        self.assertEqual(set(stage_connect_bundle.ASSET_KEYS), {key for keys in targets.values() for key in keys})
+
+    def test_macos_universal_release_url(self) -> None:
+        filename = stage_connect_bundle.asset_filename("v1.11.4", "macos-universal")
+        self.assertEqual(
+            stage_connect_bundle.download_url("v1.11.4", filename),
+            "https://github.com/Snapmaker/snapmaker_control/releases/download/v1.11.4/"
+            "snapmaker_control-1.11.4-macos-universal-app.zip",
+        )
+
+    def test_macos_staging_removes_legacy_binaries_but_keeps_the_helper(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            resources = Path(temporary)
+            helper = resources / "SnapmakerControl.app"
+            helper.mkdir()
+            legacy = [resources / f"snapmaker_control_macos_{arch}" for arch in ("x64", "arm64")]
+            for binary in legacy:
+                binary.touch()
+
+            stage_connect_bundle.remove_stale_cli_files(resources, ("macos-universal",))
+
+            self.assertTrue(helper.is_dir())
+            for binary in legacy:
+                self.assertFalse(binary.exists())
+
     def test_identical_web_fingerprints(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             first = Path(temporary) / "first"

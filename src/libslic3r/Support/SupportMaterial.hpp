@@ -5,6 +5,7 @@
 #include "PrintConfig.hpp"
 #include "Slicing.hpp"
 #include "Fill/FillBase.hpp"
+#include "FlatInterfaceSupport.hpp"
 #include "SupportLayer.hpp"
 #include "SupportParameters.hpp"
 namespace Slic3r {
@@ -37,6 +38,17 @@ public:
 	void 		generate(PrintObject &object);
 
 private:
+    struct ZeroGapBridge
+    {
+        size_t   object_layer;
+        coordf_t print_z;
+        coordf_t bottom_z;
+        Polygons polygons;
+    };
+    std::vector<ZeroGapBridge> m_zero_gap_bridges;
+    void                       collect_zero_gap_bridges(const PrintObject& object);
+    void                       trim_zero_gap_bridges(SupportGeneratorLayersPtr& layers) const;
+
 	std::vector<Polygons> buildplate_covered(const PrintObject &object) const;
 
 	// Generate top contact layers supporting overhangs.
@@ -94,6 +106,10 @@ private:
 	SlicingParameters	     m_slicing_params;
 	// Various precomputed support parameters to be shared with external functions.
 	SupportParameters   	 m_support_params;
+	// Support top interface speed split (horizontal contact groups only): valid when
+	// flat_split_active, collected from the object meshes once per generate().
+	bool                     m_flat_split_active { false };
+	FlatContactPatches       m_flat_patches;
 };
 
 } // namespace Slic3r

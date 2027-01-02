@@ -11,7 +11,7 @@ namespace Slic3r {
 
 using ModelObjectPtrs = std::vector<ModelObject*>;
 
-enum class ModelObjectCutAttribute : int { KeepUpper, KeepLower, KeepAsParts, FlipUpper, FlipLower, PlaceOnCutUpper, PlaceOnCutLower, CreateDowels, InvalidateCutInfo };
+enum class ModelObjectCutAttribute : int { KeepUpper, KeepLower, KeepAsParts, FlipUpper, FlipLower, PlaceOnCutUpper, PlaceOnCutLower, CreateDowels, InvalidateCutInfo, KeepPaint };
 using ModelObjectCutAttributes = enum_bitmask<ModelObjectCutAttribute>;
 ENABLE_ENUM_BITMASK_OPERATORS(ModelObjectCutAttribute);
 
@@ -25,7 +25,7 @@ class Cut {
 
     void post_process(ModelObject* object, ModelObjectPtrs& objects, bool keep, bool place_on_cut, bool flip);
     void post_process(ModelObject* upper_object, ModelObject* lower_object, ModelObjectPtrs& objects);
-    void finalize(const ModelObjectPtrs& objects);
+    void finalize(const ModelObjectPtrs& objects, const std::vector<std::optional<TriangleSelector::SavedPainting>>& saved_paintings);
 
 public:
 
@@ -56,8 +56,37 @@ public:
     };
 
     const ModelObjectPtrs& perform_with_plane();
-    const ModelObjectPtrs& perform_by_contour(std::vector<Part> parts, int dowels_count);
-    const ModelObjectPtrs& perform_with_groove(const Groove& groove, const Transform3d& rotation_m, bool keep_as_parts = false);
+    const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count);
+
+    /// Cut the object with a single dovetail groove (legacy signature).
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param rotation_m Rotation from world to the groove coordinate system.
+    /// \param keep_as_parts Keep the cut result as a single object when true.
+    /// \return Resulting model objects after the cut.
+    const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
+                                               const Transform3d& rotation_m,
+                                               bool               keep_as_parts = false);
+
+    /// Cut the object with one or more parallel dovetail grooves.
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param rotation_m Rotation from world to the groove coordinate system.
+    /// \param groove_count Number of parallel grooves to cut.
+    /// \param groove_gap Gap between adjacent grooves.
+    /// \param radius Cut plane radius used to compute the groove spacing width.
+    /// \param keep_as_parts Keep the cut result as a single object when true.
+    /// \return Resulting model objects after the cut.
+    const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
+                                               const Transform3d& rotation_m,
+                                               const int          groove_count,
+                                               const float        groove_gap,
+                                               const float        radius,
+                                               bool               keep_as_parts = false);
+
+    /// Calculate the outer X width of one dovetail groove in the cut plane.
+    /// \param groove Dovetail groove dimensions and angles.
+    /// \param radius Cut plane radius used by the preview mesh.
+    /// \return Full outer groove width used for spacing multiple grooves.
+    static float calculate_groove_width(const Cut::Groove& groove, const float radius);
 
 }; // namespace Cut
 

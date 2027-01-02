@@ -2,6 +2,7 @@
 #include "AABBTreeLines.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
+#include "ClipperZUtils.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include "Feature/FuzzySkin/FuzzySkin.hpp"
@@ -13,6 +14,7 @@
 #include "ExPolygonCollection.hpp"
 #include "Geometry.hpp"
 #include "Line.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cassert>
 #include <unordered_set>
@@ -175,14 +177,12 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
                                       steep_overhang_contour, steep_overhang_hole);
             }
 
+            Polylines inside_polines;
             Polylines remain_polines;
 
             Polygons lower_polygons_series_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_polygons_series->back(), bbox);
 
-            Polylines inside_polines = intersection_pl({polygon}, lower_polygons_series_clipped);
-
-
-            remain_polines = diff_pl({polygon}, lower_polygons_series_clipped);
+            ClipperUtils::clip_closed_polygon_split(polygon, lower_polygons_series_clipped, inside_polines, remain_polines);
 
             if (!inside_polines.empty())
                 extrusion_paths_append(
@@ -267,84 +267,48 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
     return out;
 }
 
-static ClipperLib_Z::Paths clip_extrusion(const ClipperLib_Z::Path& subject, const ClipperLib_Z::Paths& clip, ClipperLib_Z::ClipType clipType)
+Arachne::WallSupportPaths Arachne::split_wall_by_support(const ClipperZUtils::ZPath& subject, const Polygons& support)
 {
-    ClipperLib_Z::Clipper clipper;
-    clipper.ZFillFunction([](const ClipperLib_Z::IntPoint& e1bot, const ClipperLib_Z::IntPoint& e1top, const ClipperLib_Z::IntPoint& e2bot,
-        const ClipperLib_Z::IntPoint& e2top, ClipperLib_Z::IntPoint& pt) {
-            ClipperLib_Z::IntPoint start = e1bot;
-            ClipperLib_Z::IntPoint end = e1top;
+    WallSupportPaths paths;
+    if (subject.size() < 2)
+        return paths;
 
-            if (start.z() <= 0 && end.z() <= 0) {
-                start = e2bot;
-                end = e2top;
-            }
-
-            assert(start.z() >= 0 && end.z() >= 0);
-
-            // Interpolate extrusion line width.
-            double length_sqr = (end - start).cast<double>().squaredNorm();
-            double dist_sqr = (pt - start).cast<double>().squaredNorm();
-            double t = std::sqrt(dist_sqr / length_sqr);
-
-            pt.z() = start.z() + coord_t((end.z() - start.z()) * t);
-        });
-
-    clipper.AddPath(subject, ClipperLib_Z::ptSubject, false);
-    clipper.AddPaths(clip, ClipperLib_Z::ptClip, true);
-
-    ClipperLib_Z::Paths    clipped_paths;
-    {
-        ClipperLib_Z::PolyTree clipped_polytree;
-        clipper.Execute(clipType, clipped_polytree, ClipperLib_Z::pftNonZero, ClipperLib_Z::pftNonZero);
-        ClipperLib_Z::PolyTreeToPaths(std::move(clipped_polytree), clipped_paths);
+    ClipperUtils::ClipEdgesIndex index(support);
+    if (index.empty()) {
+        paths.overhang.push_back(subject);
+        return paths;
     }
 
-    // Clipped path could contain vertices from the clip with a Z coordinate equal to zero.
-    // For those vertices, we must assign value based on the subject.
-    // This happens only in sporadic cases.
-    for (ClipperLib_Z::Path& path : clipped_paths)
-        for (ClipperLib_Z::IntPoint& c_pt : path)
-            if (c_pt.z() == 0) {
-                // Now we must find the corresponding line on with this point is located and compute line width (Z coordinate).
-                if (subject.size() <= 2)
-                    continue;
+    auto interp_z = [](const ClipperZUtils::ZPoint &a, const ClipperZUtils::ZPoint &b, double t) -> coord_t {
+        return coord_t(std::llround(double(a.z()) + std::clamp(t, 0., 1.) * (double(b.z()) - double(a.z()))));
+    };
 
-                const Point pt(c_pt.x(), c_pt.y());
-                Point       projected_pt_min;
-                auto        it_min = subject.begin();
-                auto        dist_sqr_min = std::numeric_limits<double>::max();
-                Point       prev(subject.front().x(), subject.front().y());
-                for (auto it = std::next(subject.begin()); it != subject.end(); ++it) {
-                    Point curr(it->x(), it->y());
-                    Point projected_pt = pt.projection_onto(Line(prev, curr));
-                    if (double dist_sqr = (projected_pt - pt).cast<double>().squaredNorm(); dist_sqr < dist_sqr_min) {
-                        dist_sqr_min = dist_sqr;
-                        projected_pt_min = projected_pt;
-                        it_min = std::prev(it);
-                    }
-                    prev = curr;
-                }
+    Points subj_pts;
+    subj_pts.reserve(subject.size());
+    for (const ClipperZUtils::ZPoint &zp : subject)
+        subj_pts.emplace_back(zp.x(), zp.y());
+    const bool is_closed = (subj_pts.size() >= 3 && subj_pts.front() == subj_pts.back());
 
-                assert(dist_sqr_min <= SCALED_EPSILON);
-                assert(std::next(it_min) != subject.end());
+    ClipperZUtils::ZPaths*                          previous = nullptr;
+    std::vector<ClipperUtils::OpenClipPathInterval> intervals;
 
-                const Point  pt_a(it_min->x(), it_min->y());
-                const Point  pt_b(std::next(it_min)->x(), std::next(it_min)->y());
-                const double line_len = (pt_b - pt_a).cast<double>().norm();
-                const double dist = (projected_pt_min - pt_a).cast<double>().norm();
-                c_pt.z() = coord_t(double(it_min->z()) + (dist / line_len) * double(std::next(it_min)->z() - it_min->z()));
-            }
-
-    assert([&clipped_paths = std::as_const(clipped_paths)]() -> bool {
-        for (const ClipperLib_Z::Path& path : clipped_paths)
-            for (const ClipperLib_Z::IntPoint& pt : path)
-                if (pt.z() <= 0)
-                    return false;
-        return true;
-    }());
-
-    return clipped_paths;
+    index.clip_path(subj_pts, is_closed, ClipperUtils::OpenClipBoundaryRule::Clipper1ExcludeTop, intervals);
+    for (const ClipperUtils::OpenClipPathInterval &iv : intervals) {
+        if (iv.p0 == iv.p1)
+            continue;
+        const ClipperZUtils::ZPoint &za  = subject[iv.seg_idx];
+        const ClipperZUtils::ZPoint &zb  = subject[iv.seg_idx + 1];
+        const ClipperZUtils::ZPoint  zp0 = (iv.t0 == 0.) ? za : ClipperZUtils::ZPoint(iv.p0.x(), iv.p0.y(), interp_z(za, zb, iv.t0));
+        const ClipperZUtils::ZPoint  zp1 = (iv.t1 == 1.) ? zb : ClipperZUtils::ZPoint(iv.p1.x(), iv.p1.y(), interp_z(za, zb, iv.t1));
+        assert(zp0.z() > 0 && zp1.z() > 0);
+        auto& result = iv.inside ? paths.supported : paths.overhang;
+        if (previous != &result || result.back().back().head<2>() != zp0.head<2>())
+            result.push_back({zp0, zp1});
+        else
+            result.back().push_back(zp1);
+        previous = &result;
+    }
+    return paths;
 }
 
 struct PerimeterGeneratorArachneExtrusion
@@ -376,7 +340,7 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
         ExtrusionPaths paths;
         // detect overhanging/bridging perimeters
         if (perimeter_generator.config->detect_overhang_wall && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
-            ClipperLib_Z::Path extrusion_path;
+            ClipperZUtils::ZPath extrusion_path;
             extrusion_path.reserve(extrusion->size());
             BoundingBox extrusion_path_bbox;
             for (const Arachne::ExtrusionJunction &ej : extrusion->junctions) {
@@ -384,26 +348,13 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 extrusion_path_bbox.merge(Point(ej.p.x(), ej.p.y()));
             }
 
-            ClipperLib_Z::Paths lower_slices_paths;
-            {
-                lower_slices_paths.reserve(perimeter_generator.lower_slices_polygons().size());
-                Points clipped;
-                extrusion_path_bbox.offset(SCALED_EPSILON);
-                for (const Polygon &poly : perimeter_generator.lower_slices_polygons()) {
-                    clipped.clear();
-                    ClipperUtils::clip_clipper_polygon_with_subject_bbox(poly.points, extrusion_path_bbox, clipped);
-                    if (!clipped.empty()) {
-                        lower_slices_paths.emplace_back();
-                        ClipperLib_Z::Path &out = lower_slices_paths.back();
-                        out.reserve(clipped.size());
-                        for (const Point &pt : clipped)
-                          out.emplace_back(pt.x(), pt.y(), 0);
-                    }
-                }
-            }
+            extrusion_path_bbox.offset(SCALED_EPSILON);
+            const Arachne::WallSupportPaths wall_paths = Arachne::split_wall_by_support(
+                extrusion_path,
+                ClipperUtils::clip_clipper_polygons_with_subject_bbox(perimeter_generator.lower_slices_polygons(), extrusion_path_bbox));
 
             // get non-overhang paths by intersecting this loop with the grown lower slices
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ClipperLib_Z::ctIntersection), role,
+            extrusion_paths_append(paths, wall_paths.supported, role,
                                    is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
 
             // Always reverse extrusion if use fuzzy skin: https://github.com/SoftFever/OrcaSlicer/pull/2413#issuecomment-1769735357
@@ -444,8 +395,7 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
             // get overhang paths by checking what parts of this loop fall
             // outside the grown lower slices (thus where the distance between
             // the loop centerline and original lower slices is >= half nozzle diameter
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ClipperLib_Z::ctDifference), erOverhangPerimeter,
-                perimeter_generator.overhang_flow);
+            extrusion_paths_append(paths, wall_paths.overhang, erOverhangPerimeter, perimeter_generator.overhang_flow);
 
             // Reapply the nearest point search for starting point.
             // We allow polyline reversal because Clipper may have randomly reversed polylines during clipping.
@@ -570,16 +520,15 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
 
     // split the polygons with top/not_top
     // get the offset from solid surface anchor
-    coord_t offset_top_surface =
-        scale_(0.9 * (config->wall_loops.value == 0
-                          ? 0.
-                          : unscaled(double(ext_perimeter_width +
-                                            perimeter_spacing * int(int(config->wall_loops.value) - int(1))))));
+    const int peri_count = config->wall_loops.value;
+    const double max_perimeters_width = unscaled(double(ext_perimeter_width + perimeter_spacing * int(peri_count - 1)));
+    coord_t offset_top_surface = scale_(config->external_infill_margin.get_abs_value(peri_count == 0 ? 0. : max_perimeters_width));
+    if (offset_top_surface < SCALED_EPSILON) {
+        offset_top_surface = scale_(1.5 * max_perimeters_width);
+    }
     // if possible, try to not push the extra perimeters inside the sparse infill
-    if (offset_top_surface >
-        0.9 * (config->wall_loops.value <= 1 ? 0. : (perimeter_spacing * (config->wall_loops.value - 1))))
-        offset_top_surface -=
-            coord_t(0.9 * (config->wall_loops.value <= 1 ? 0. : (perimeter_spacing * (config->wall_loops.value - 1))));
+    if (offset_top_surface > 0.9 * (peri_count <= 1 ? 0. : (perimeter_spacing * (peri_count - 1))))
+        offset_top_surface -= coord_t(0.9 * (peri_count <= 1 ? 0. : (perimeter_spacing * (peri_count - 1))));
     else
         offset_top_surface = 0;
     // don't takes into account too thin areas
@@ -589,7 +538,6 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
 
     // skip if the exposed area is smaller than "min_width_top_surface"
     double min_width_top_surface = std::max(double(ext_perimeter_spacing / 2. + 10), scale_(config->min_width_top_surface.get_abs_value(unscale_(perimeter_width))));
-
     // get the Polygons upper the polygon this layer
     Polygons upper_polygons_series_clipped;
     if (object_config->interface_shells) {
@@ -857,7 +805,7 @@ ExtrusionPaths sort_extra_perimeters(const ExtrusionPaths& extra_perims, int ind
     return filtered;
 }
 
-#define EXTRA_PERIMETER_OFFSET_PARAMETERS ClipperLib::jtSquare, 0.
+#define EXTRA_PERIMETER_OFFSET_PARAMETERS jtSquare, 0.
 // #define EXTRA_PERIM_DEBUG_FILES
 // Function will generate extra perimeters clipped over nonbridgeable areas of the provided surface and returns both the new perimeters and
 // Polygons filled by those clipped perimeters
@@ -867,9 +815,10 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
                                                                                            const Flow              &overhang_flow,
                                                                                            double                   scaled_resolution,
                                                                                            const PrintObjectConfig &object_config,
-                                                                                           const PrintConfig       &print_config)
+                                                                                           const PrintConfig       &print_config,
+                                                                                           float external_infill_margin)
 {
-    coord_t anchors_size = std::min(coord_t(scale_(EXTERNAL_INFILL_MARGIN)), overhang_flow.scaled_spacing() * (perimeter_count + 1));
+    coord_t anchors_size = std::min(coord_t(scale_(external_infill_margin)), overhang_flow.scaled_spacing() * (perimeter_count + 1));
 
     BoundingBox infill_area_bb = get_extents(infill_area).inflated(SCALED_EPSILON);
     Polygons optimized_lower_slices = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices_polygons, infill_area_bb);
@@ -1068,10 +1017,17 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area)
     if (!m_spiral_vase && this->lower_slices != nullptr && this->config->detect_overhang_wall && this->config->extra_perimeters_on_overhangs &&
         this->config->wall_loops > 0 && this->layer_id > this->object_config->raft_layers) {
         // Generate extra perimeters on overhang areas, and cut them to these parts only, to save print time and material
+        coord_t perimeter_spacing = this->perimeter_flow.scaled_spacing();
+        coord_t ext_perimeter_width = this->ext_perimeter_flow.scaled_width();
         auto [extra_perimeters, filled_area] = generate_extra_perimeters_over_overhangs(infill_area, this->lower_slices_polygons(),
                                                                                         this->config->wall_loops, this->overhang_flow,
                                                                                         this->m_scaled_resolution, *this->object_config,
-                                                                                        *this->print_config);
+                                                                                        *this->print_config,
+                                                                                        this->config->external_infill_margin.get_abs_value(
+                                                                                            config->wall_loops.value == 0 ?
+                                                                                                0. :
+                                                                                                unscaled(double(ext_perimeter_width +
+                                                                                                    perimeter_spacing * int(config->wall_loops.value - 1)))));
         if (!extra_perimeters.empty()) {
             ExtrusionEntityCollection *this_islands_perimeters = static_cast<ExtrusionEntityCollection *>(this->loops->entities.back());
             ExtrusionEntityCollection  new_perimeters{};
@@ -1850,14 +1806,14 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
                                     bool first = true;
                                     unbridgeable = diff_ex(unbridgeable, offset_ex(bridges_temp, ext_perimeter_width));
                                     while (offset_to_do > ext_perimeter_width * 1.5) {
-                                        unbridgeable = offset2_ex(unbridgeable, -ext_perimeter_width / 4, ext_perimeter_width * 2.25, ClipperLib::jtSquare);
+                                        unbridgeable = offset2_ex(unbridgeable, -ext_perimeter_width / 4, ext_perimeter_width * 2.25, jtSquare);
                                         bridges_temp = diff_ex(bridges_temp, unbridgeable);
-                                        bridges_temp = offset_ex(bridges_temp, ext_perimeter_width, ClipperLib::jtMiter, 6.);
+                                        bridges_temp = offset_ex(bridges_temp, ext_perimeter_width, jtMiter, 6.);
                                         unbridgeable = diff_ex(unbridgeable, offset_ex(bridges_temp, ext_perimeter_width));
                                         offset_to_do -= ext_perimeter_width;
                                         first = false;
                                     }
-                                    unbridgeable = offset_ex(unbridgeable, ext_perimeter_width + offset_to_do, ClipperLib::jtSquare);
+                                    unbridgeable = offset_ex(unbridgeable, ext_perimeter_width + offset_to_do, jtSquare);
                                     bridges_temp = diff_ex(bridges_temp, unbridgeable);
                                     unsupported_filtered = offset_ex(bridges_temp, offset_to_do);
                                     unsupported_filtered = intersection_ex(unsupported_filtered, reference);
@@ -1884,10 +1840,10 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
 
                     if (!unsupported_filtered.empty()) {
 
-                        if (!this->object_config->enable_support.value) {
-                            // Support is disabled: remove the bridge area from the model surface
-                            // to prevent unsupported perimeters, and add the full area to fill_surfaces
-                            // to ensure the gap is still filled.
+                        if (!this->object_config->enable_support.value || this->config->counterbore_hole_bridging.value == chbFilled) {
+                            // A sacrificial layer must fill the entire opening, even with support
+                            // enabled. Remove its wall contours instead of cutting holes in the
+                            // bridge fill to avoid overlapping unsupported perimeters.
                             this->fill_surfaces->append(
                                 unsupported_filtered,
                                 stInternal);
@@ -2113,6 +2069,10 @@ void PerimeterGenerator::process_arachne()
     // solid infill
     coord_t solid_infill_spacing = this->solid_infill_flow.scaled_spacing();
 
+    // external infill margin
+    const double max_perimeters_width = unscaled(double(ext_perimeter_width + perimeter_spacing * int(config->wall_loops.value - 1)));
+    coord_t offset_top_surface = scale_(config->external_infill_margin.get_abs_value(config->wall_loops.value == 0 ? 0. : max_perimeters_width));
+
     // prepare grown lower layer slices for overhang detection
     if (this->lower_slices != nullptr && this->config->detect_overhang_wall) {
         // We consider overhang any part where the entire nozzle diameter is not supported by the
@@ -2149,10 +2109,11 @@ void PerimeterGenerator::process_arachne()
         
         auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
         // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
-        ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
-                       apply_precise_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
-                                                 : -float(ext_perimeter_width / 2. - ext_perimeter_spacing / 2.));
-        
+        const float outline_delta = apply_precise_outer_wall ? -float(ext_perimeter_width - ext_perimeter_spacing) :
+                                                               -float(ext_perimeter_width / 2. - ext_perimeter_spacing / 2.);
+        Polygons    last_p        = to_polygons(
+            Arachne::offset_wall_outline_ex(surface.expolygon.simplify_p(surface_simplify_resolution), outline_delta));
+
         Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config);
         // Set params is_top_or_bottom_layer for adjusting short-wall removal sensitivity.
         input_params.is_top_or_bottom_layer = (is_bottom_layer || is_topmost_layer) ? true : false;
@@ -2172,7 +2133,6 @@ void PerimeterGenerator::process_arachne()
 
         Arachne::WallToolPathsParams input_params_tmp = input_params;
         
-        Polygons   last_p = to_polygons(last);
         Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                wall_0_inset, layer_height, input_params_tmp);
         std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
@@ -2216,7 +2176,7 @@ void PerimeterGenerator::process_arachne()
                 // ORCA: Expand the polygon with half the perimeter width in addition to the contracted amount,
                 // not the full perimeter width as PS does, to enable thin lettering to print on the top surface without nozzle collisions
                 // due to thin lines being generated
-                top_expolygons = offset2_ex(top_expolygons, -top_surface_min_width, top_surface_min_width + float(perimeter_width * 0.85));
+                top_expolygons = offset2_ex(top_expolygons, -top_surface_min_width, offset_top_surface + top_surface_min_width + float(perimeter_width * 0.85));
 
                 // Get the not-top ExPolygons (including bridges) from current slices and expanded real top ExPolygons (without bridges).
                 const ExPolygons not_top_expolygons = diff_ex(infill_contour, top_expolygons);
@@ -2255,7 +2215,8 @@ void PerimeterGenerator::process_arachne()
         #ifdef ARACHNE_DEBUG
         {
             static int iRun = 0;
-            export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), to_polygons(last), perimeters, union_ex(wallToolPaths.getInnerContour()));
+            export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), last_p, perimeters,
+                                     union_ex(wallToolPaths.getInnerContour()));
         }
 #endif
 

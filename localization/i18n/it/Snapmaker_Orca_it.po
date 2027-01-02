@@ -4540,6 +4540,12 @@ msgstr "Opzioni di disposizione"
 msgid "Spacing"
 msgstr "Spaziatura"
 
+msgid "Count"
+msgstr "Numero"
+
+msgid "Gap"
+msgstr "Spazio"
+
 msgid "0 means auto spacing."
 msgstr "0 significa spaziatura automatica."
 
@@ -6275,10 +6281,7 @@ msgstr ""
 "stampa questo filamento in uno spazio chiuso, l'ugello potrebbe ostruirsi. "
 "Si prega di aprire lo sportello anteriore e/o rimuovere il vetro superiore."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "La resistenza dell'ugello richiesta dal filamento è superiore a quella "
 "dell'ugello predefinito della stampante. Si prega di sostituire l'ugello o "
@@ -8257,7 +8260,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Piatto a bassa temperatura"
+msgstr "Piatto freddo"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8268,7 +8271,7 @@ msgstr ""
 "compatibile con la stampa sul Piatto a bassa temperatura."
 
 msgid "Textured Cool Plate"
-msgstr "Piatto ruvido a bassa temperatura"
+msgstr "Piatto freddo testurizzato"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8279,7 +8282,7 @@ msgstr ""
 "compatibile con la stampa sul Piatto ruvido a bassa temperatura."
 
 msgid "Engineering Plate"
-msgstr "Piatto ingegneristico"
+msgstr "Piatto per materiali tecnici"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8303,7 +8306,7 @@ msgstr ""
 "alta temperatura."
 
 msgid "Textured PEI Plate"
-msgstr "Piatto PEI ruvido"
+msgstr "Piatto PEI testurizzato"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8312,6 +8315,12 @@ msgstr ""
 "Indica la temperatura del piano di stampa quando è installato il Piatto PEI "
 "ruvido. Un valore pari a 0 indica che il filamento non è compatibile con la "
 "stampa sul Piatto PEI ruvido."
+
+msgid "Smooth PEI Plate"
+msgstr "Piatto PEI liscio"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Piatto a effetto grafico (fibra di carbonio)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitazione velocità volumetrica"
@@ -8859,12 +8868,13 @@ msgstr ""
 "Nota: il colore è stato selezionato, puoi scegliere OK \n"
 "per continuare o regolarlo manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Attenzione: il numero di estrusori nuovi \n"
-"e attuali supera 16."
+"e attuali supera %u."
 
 msgid "Ramming customization"
 msgstr "Personalizzazione modellazione del filamento"
@@ -10346,7 +10356,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipi di piatti supportati dalla stampante."
 
 msgid "Smooth Cool Plate"
-msgstr "Piatto liscio a bassa temperatura"
+msgstr "Piatto freddo liscio"
 
 msgid "Smooth High Temp Plate"
 msgstr "Piatto liscio ad alta temperatura"
@@ -20994,3 +21004,35 @@ msgstr ""
 #~ "inferiore a quella del primo layer di oltre questa soglia. Una "
 #~ "temperatura del piano troppo bassa degli altri layer può causare il "
 #~ "distacco dell'oggetto dal piatto."
+
+msgid "Jump to: Support on build plate only"
+msgstr "Vai a: Supporto solo sulla piastra"
+
+msgid "Jump to: Support"
+msgstr "Vai a: Supporto"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Sono state rilevate sporgenze non supportate.\n"
+"Il modello \"%1%\" ha %2% regioni di sporgenza. Poiché \"Supporto solo sulla piastra\" è abilitato, i supporti non possono crescere verso il basso fino alla piastra. Prova a disattivare questa opzione."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Sono state rilevate sporgenze non supportate.\n"
+"Il modello \"%1%\" ha %2% regioni di sporgenza che non hanno ricevuto supporto. Prova a regolare le impostazioni di supporto o a riorientare l'oggetto."
+
+msgid "Print Preprocessing"
+msgstr "Pre-elaborazione della stampa"
+
+msgid "Upload Preprocessing"
+msgstr "Pre-elaborazione del caricamento"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Il nome del file non può contenere i seguenti caratteri: # * ; \\ / : \" < > |"
+

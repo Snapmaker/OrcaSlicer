@@ -4496,6 +4496,12 @@ msgstr "Opcje rozmieszczania"
 msgid "Spacing"
 msgstr "Rozstaw"
 
+msgid "Count"
+msgstr "Liczba"
+
+msgid "Gap"
+msgstr "Odstęp"
+
 msgid "0 means auto spacing."
 msgstr "Wartość 0 oznacza automatyczny odstęp."
 
@@ -6239,10 +6245,7 @@ msgstr ""
 "się zatkać podczas drukowania tym filamentu w zamkniętej obudowie. Proszę "
 "otworzyć drzwi przednie i/lub zdjąć górny panel."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Twardość dyszy wymagana przez filament jest wyższa niż domyślna twardość "
 "dyszy drukarki. Proszę wymienić dyszę na hartowaną lub zmienić filament, w "
@@ -8189,7 +8192,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool Plate / PLA Plate"
+msgstr "Płyta chłodząca"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8199,7 +8202,7 @@ msgstr ""
 "filament nie jest przystosowany do druku na Cool Plate"
 
 msgid "Textured Cool Plate"
-msgstr "Textured Cool Plate"
+msgstr "Teksturowana płyta chłodząca"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8209,7 +8212,7 @@ msgstr ""
 "filament nie jest przystosowany do druku na Textured Cool Plate"
 
 msgid "Engineering Plate"
-msgstr "Engineering Plate"
+msgstr "Płyta inżynieryjna"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8231,7 +8234,7 @@ msgstr ""
 "Plate/High Temp Plate"
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Plate"
+msgstr "Teksturowana płyta PEI"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8239,6 +8242,12 @@ msgid ""
 msgstr ""
 "Temperatura stołu, gdy zainstalowana jest Textured PEI Plate. Wartość 0 "
 "oznacza, że filament nie jest przystosowany do druku na Textured PEI Plate"
+
+msgid "Smooth PEI Plate"
+msgstr "Gładka płyta PEI"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Płyta z efektem graficznym (włókno węglowe)"
 
 msgid "Volumetric speed limitation"
 msgstr "Ograniczenie prędkości przepływu"
@@ -8781,12 +8790,13 @@ msgstr ""
 "Uwaga: Kolor został wybrany. Możesz kliknąć OK \n"
 "aby kontynuować, lub dostosować go ręcznie."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Ostrzeżenie: Suma nowo dodanych i \n"
-"obecnych ekstruderów przekracza 16."
+"obecnych ekstruderów przekracza %u."
 
 msgid "Ramming customization"
 msgstr "Dostosowanie wyciskania"
@@ -10234,7 +10244,7 @@ msgid "Bed types supported by the printer."
 msgstr "Rodzaje płyt roboczych obsługiwanych przez drukarkę"
 
 msgid "Smooth Cool Plate"
-msgstr "Smooth Cool Plate"
+msgstr "Gładka płyta chłodząca"
 
 msgid "Smooth High Temp Plate"
 msgstr "Smooth High Temp Plate"
@@ -22084,3 +22094,26 @@ msgstr ""
 #~ "Proszę podać poprawne wartości:\n"
 #~ "start > 10 kroków >= 0\n"
 #~ "koniec > start + krok)"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Przejdź do: podpory tylko na stole roboczym"
+
+msgid "Jump to: Support"
+msgstr "Przejdź do: podpory"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Wykryto niepodparte nawisy.\n"
+"Model „%1%” ma %2% obszarów nawisu. Ponieważ włączono opcję „Podpory tylko na stole roboczym”, podpory nie mogą sięgać do stołu roboczego. Spróbuj wyłączyć tę opcję."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Wykryto niepodparte nawisy.\n"
+"Model „%1%” ma %2% obszarów nawisu, dla których nie można wygenerować podpór. Spróbuj dostosować ustawienia podpór lub zmienić orientację obiektu."
+

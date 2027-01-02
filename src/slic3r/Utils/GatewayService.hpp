@@ -100,7 +100,7 @@ public:
         std::string                     health_path{"/api/health"};
         std::string                     websocket_path{"/ws"};
         std::string                     device_path{"/api/cache/all"};
-        std::string                     account_path{"/api/account"};
+        std::string                     account_path{"/api/account/profile"};
         std::string                     store_path{"/api/store"};
         std::string                     region_path{"/api/region"};
         std::string                     app_config_path{"/api/config"};
@@ -108,6 +108,7 @@ public:
         std::chrono::milliseconds       health_timeout{std::chrono::milliseconds{5000}};
         std::uint32_t                   stale_owner_grace_attempts{2};
         detail::ReconnectPolicy::Config reconnect;
+        std::chrono::milliseconds       invalid_card_probe_interval{std::chrono::seconds{30}};
     };
 
     struct Dependencies
@@ -169,7 +170,7 @@ private:
     };
 
     void         run(const std::string locale);
-    GatewayError connect_once(const std::string& locale);
+    GatewayError connect_once(const ConnectionProcessManager::DiscoveryResult& discovery);
     GatewayError wait_for_health(std::uint16_t port, HealthInfo& health);
     GatewayError connect_websocket(std::uint16_t port);
     void         handle_websocket_message(const std::string& message);
@@ -198,6 +199,10 @@ private:
     std::string             websocket_error_;
     std::uint16_t           stale_owner_port_{0};
     std::uint32_t           stale_owner_failures_{0};
+    std::uint32_t           starting_owner_timeouts_{0};
+    std::optional<std::uint64_t> starting_owner_pid_;
+    std::uint16_t           websocket_failure_port_{0};
+    std::uint32_t           websocket_failures_{0};
     std::atomic<bool>       stop_requested_{false};
     std::thread             worker_;
 

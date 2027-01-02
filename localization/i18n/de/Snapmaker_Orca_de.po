@@ -4564,6 +4564,12 @@ msgstr "Anordnungsoptionen"
 msgid "Spacing"
 msgstr "Abstand"
 
+msgid "Count"
+msgstr "Anzahl"
+
+msgid "Gap"
+msgstr "Lücke"
+
 msgid "0 means auto spacing."
 msgstr "0 bedeutet automatischer Abstand."
 
@@ -6324,10 +6330,7 @@ msgstr ""
 "verstopft sein, wenn dieses Filament in einem geschlossenen Gehäuse gedruckt "
 "wird. Bitte öffnen Sie die Vordertür und/oder entfernen Sie das obere Glas."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Die für das Filament erforderliche Düsenhärte ist höher als die Standard-"
 "Düsenhärte des Druckers. Bitte wechseln Sie zu einer gehärteten Düse oder "
@@ -8348,7 +8351,7 @@ msgstr ""
 "Druckplatte SuperTack nicht unterstützt wird."
 
 msgid "Cool Plate"
-msgstr "Kalte Druckplatte"
+msgstr "Kaltplatte"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8359,7 +8362,7 @@ msgstr ""
 "unterstützt."
 
 msgid "Textured Cool Plate"
-msgstr "Strukturierte kalte Druckplatte"
+msgstr "Strukturierte Kaltplatte"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8370,7 +8373,7 @@ msgstr ""
 "Druckplatte nicht unterstützt wird."
 
 msgid "Engineering Plate"
-msgstr "Technische Druckplatte"
+msgstr "Engineering-Platte"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8393,7 +8396,7 @@ msgstr ""
 "Platte nicht unterstützt wird."
 
 msgid "Textured PEI Plate"
-msgstr "Texturierte PEI-Platte"
+msgstr "Strukturierte PEI-Platte"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8401,6 +8404,12 @@ msgid ""
 msgstr ""
 "Betttemperatur, wenn die texturierte PEI-Platte installiert ist. 0 bedeutet, "
 "dass das Filament nicht auf der texturierten PEI-Platte unterstützt wird."
+
+msgid "Smooth PEI Plate"
+msgstr "Glatte PEI-Platte"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Grafikeffekt-Platte (Kohlefaser)"
 
 msgid "Volumetric speed limitation"
 msgstr "Volumetrische Geschwindigkeitsbegrenzung"
@@ -8955,12 +8964,13 @@ msgstr ""
 "Hinweis: Die Farbe wurde ausgewählt, Sie können OK wählen \n"
 "um fortzufahren oder sie manuell anzupassen."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Warnung: Die Anzahl der neu hinzugefügten und \n"
-"aktuellen Extruder übersteigt 16."
+"aktuellen Extruder übersteigt %u."
 
 msgid "Ramming customization"
 msgstr "Ramming-Anpassung"
@@ -10441,7 +10451,7 @@ msgid "Bed types supported by the printer."
 msgstr "Vom Drucker unterstützte Druckbettypen"
 
 msgid "Smooth Cool Plate"
-msgstr "Glatte kalte Druckplatte"
+msgstr "Glatte Kaltplatte"
 
 msgid "Smooth High Temp Plate"
 msgstr "Glatte Hochtemperatur-Druckplatte"
@@ -21698,3 +21708,35 @@ msgstr ""
 #~ "Zusammenführung der Äste und spart viel Material (Standard), während der "
 #~ "Hybridmodus bei großen überhängenden Flächen eine ähnliche Struktur wie "
 #~ "bei normalen Stützstrukturen erzeugt."
+
+msgid "Jump to: Support on build plate only"
+msgstr "Springen zu: Stützstruktur nur auf Druckplatte"
+
+msgid "Jump to: Support"
+msgstr "Springen zu: Stützstruktur"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Nicht unterstützte Überhänge erkannt.\n"
+"Modell „%1%“ weist %2% Überhangbereich(e) auf. Da „Stützstruktur nur auf Druckplatte“ aktiviert ist, können Stützstrukturen nicht bis zur Druckplatte wachsen. Versuchen Sie, diese Option zu deaktivieren."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Nicht unterstützte Überhänge erkannt.\n"
+"Modell „%1%“ weist %2% Überhangbereich(e) auf, die nicht gestützt werden konnten. Versuchen Sie, die Einstellungen für Stützstrukturen anzupassen oder das Objekt neu auszurichten."
+
+msgid "Print Preprocessing"
+msgstr "Druckvorbereitung"
+
+msgid "Upload Preprocessing"
+msgstr "Upload-Vorbereitung"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Der Dateiname darf folgende Zeichen nicht enthalten: # * ; \\ / : \" < > |"
+

@@ -84,16 +84,32 @@ bool empty(const McutMesh &mesh);
 McutMeshPtr  triangle_mesh_to_mcut(const indexed_triangle_set &M);
 TriangleMesh mcut_to_triangle_mesh(const McutMesh &mcutmesh);
 
+// An intersection may combine independent dispatches with different cut-mesh translations.
+// Vertex ranges refer to the output of the current operation, before or after recentering.
+struct IntersectionOffsets
+{
+    struct Range
+    {
+        size_t first_vertex;
+        size_t vertex_count;
+        Vec3d  translation;
+    };
+    std::vector<Range> ranges;
+};
+
 // do boolean and save result to srcMesh
 // return true if sucessful
-bool do_boolean_single(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts);
+bool do_boolean_single(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts, Vec3d* tool_offset = nullptr);
 // do boolean of mesh with multiple volumes and save result to srcMesh
 // Both srcMesh and cutMesh may have multiple volumes.
-void do_boolean(McutMesh &srcMesh, const McutMesh &cutMesh, const std::string &boolean_opts);
-
+void do_boolean(McutMesh& srcMesh, const McutMesh& cutMesh, const std::string& boolean_opts, IntersectionOffsets* offsets = nullptr);
 
 // do boolean and convert result to TriangleMesh
-void make_boolean(const TriangleMesh &src_mesh, const TriangleMesh &cut_mesh, std::vector<TriangleMesh> &dst_mesh, const std::string &boolean_opts);
+void make_boolean(const TriangleMesh&        src_mesh,
+                  const TriangleMesh&        cut_mesh,
+                  std::vector<TriangleMesh>& dst_mesh,
+                  const std::string&         boolean_opts,
+                  IntersectionOffsets*       offsets = nullptr);
 } // namespace mcut
 
 } // namespace MeshBoolean

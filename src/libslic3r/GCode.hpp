@@ -26,11 +26,15 @@
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
 // ORCA: post processor below used for Dynamic Pressure advance
 #include "GCode/AdaptivePAProcessor.hpp"
+#include "GCode/GCodeString.hpp"
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <cfloat>
 
 namespace Slic3r {
@@ -66,7 +70,10 @@ public:
     Wipe() : enable(false) {}
     bool has_path() const { return !this->path.points.empty(); }
     void reset_path() { this->path = Polyline(); }
-    std::string wipe(GCode &gcodegen, double length, bool toolchange = false, bool is_last = false);
+    // Appends the wipe moves to the caller's buffer instead of returning a fresh string.
+    void wipe(GCodeString &gcode, GCode &gcodegen, double length, bool toolchange = false, bool is_last = false);
+    // std::string variant for the remaining std::string callers (e.g. GCode::retract).
+    void wipe(std::string &gcode, GCode &gcodegen, double length, bool toolchange = false, bool is_last = false);
     RetractionValues calculateWipeRetractionLengths(GCode& gcodegen, bool toolchange);
 };
 
@@ -106,7 +113,7 @@ public:
         m_is_first_print(true)
     {}
 
-    std::string prime(GCode &gcodegen);
+    GCodeString prime(GCode &gcodegen);
     void next_layer() {
         ++ m_layer_idx;
         m_tool_change_idx = 0;
@@ -115,12 +122,24 @@ public:
         if (m_layer_idx >= 0 && size_t(m_layer_idx) < m_local_z_reserve_slot_idx.size())
             m_local_z_reserve_slot_idx[size_t(m_layer_idx)] = 0;
     }
-    std::string tool_change(GCode &gcodegen, int extruder_id, bool finish_layer,
+    GCodeString tool_change(GCode &gcodegen, int extruder_id, bool finish_layer,
                             bool local_z_unplanned = false,
                             double local_z_nominal_layer_z = -1.);
+    GCodeString        finish_local_z_toolchanges(GCode& gcodegen, double local_z_nominal_layer_z);
+    size_t             unplanned_direct_switches() const { return m_unplanned_direct_switches; }
     bool is_empty_wipe_tower_gcode(GCode &gcodegen, int extruder_id, bool finish_layer);
-    std::string finalize(GCode &gcodegen);
+    GCodeString finalize(GCode &gcodegen);
     std::vector<float> used_filament_length() const;
+
+    // No-sparse-layers mode skips a tower layer that only finishes the tower with the already loaded
+    // tool, so the compacted tower Z does not advance there. Non-BBL printers always print the first
+    // tower layer.
+    static bool no_sparse_layer_skipped(const std::vector<WipeTower::ToolChangeResult> &layer_tool_changes, int layer_idx,
+                                        bool is_bbl_printer)
+    {
+        return layer_tool_changes.size() == 1 && layer_tool_changes.front().initial_tool == layer_tool_changes.front().new_tool &&
+               (is_bbl_printer || layer_idx != 0);
+    }
 
     bool is_first_print() const { return m_is_first_print;}
     void set_is_first_print(bool is) { m_is_first_print = is; }
@@ -128,11 +147,15 @@ public:
     bool enable_timelapse_print() const { return m_enable_timelapse_print; }
     void set_wipe_tower_bbx(const BoundingBoxf& bbx) { m_wipe_tower_bbx = bbx; }
     void set_rib_offset(const Vec2f& rib_offset) { m_rib_offset = rib_offset; }
+    // True when the tower footprint sits ahead of every model in +Y (tower min Y above each
+    // model's max Y): the lowered toolchange cannot sweep across a model, so the
+    // "restore layer Z before toolchange" move in append_tcr2() is skipped.
+    void set_tower_ahead_of_models(bool ahead) { m_tower_ahead_of_models = ahead; }
 
 private:
     WipeTowerIntegration& operator=(const WipeTowerIntegration&);
-    std::string append_tcr(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
-    std::string append_tcr2(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
+    GCodeString append_tcr(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
+    GCodeString append_tcr2(GCode &gcodegen, const WipeTower::ToolChangeResult &tcr, int new_extruder_id, double z = -1.) const;
     Polyline detour_around_wipe_tower(const Point &start_pos, 
         const Point &target_pos, const BoundingBox &avoid_bbx) const;
     Polyline generate_path_to_wipe_tower(const Point& start_pos, const Point& end_pos, 
@@ -163,6 +186,8 @@ private:
     std::vector<size_t>                                          m_local_z_tool_change_idx;
     std::vector<size_t>                                          m_local_z_reserve_slot_idx;
     double                                                       m_last_wipe_tower_print_z = 0.f;
+    // Filament changes emitted without the tower because no planned transition matched.
+    size_t                                                       m_unplanned_direct_switches = 0;
 
     // BBS
     Vec3d                                                        m_plate_origin;
@@ -171,6 +196,7 @@ private:
     bool                                                         m_is_first_print;
     BoundingBoxf m_wipe_tower_bbx;
     Vec2f m_rib_offset{ Vec2f(0, 0) };
+    bool m_tower_ahead_of_models = false;
 };
 
 class ColorPrintColors
@@ -181,7 +207,9 @@ public:
 };
 
 struct LayerResult {
-    std::string gcode;
+    // Chunked, append-only G-code buffer shared by the whole generation pipeline.
+    // Line-level content is accessible zero-copy via std::string_view (a line never spans two chunks).
+    GCodeString gcode;
     size_t      layer_id;
     // Is spiral vase post processing enabled for this layer?
     bool        spiral_vase_enable { false };
@@ -191,7 +219,7 @@ struct LayerResult {
     // It is used for the pressure equalizer because it needs to buffer one layer back.
     bool        nop_layer_result { false };
 
-    static LayerResult make_nop_layer_result() { return {"", std::numeric_limits<coord_t>::max(), false, false, true}; }
+    static LayerResult make_nop_layer_result() { return {GCodeString(), std::numeric_limits<coord_t>::max(), false, false, true}; }
 };
 
 class GCode {
@@ -241,6 +269,13 @@ public:
     Point           gcode_to_point(const Vec2d &point) const;
     Vec2d point_to_gcode_quantized(const Point& point) const;
     const FullPrintConfig &config() const { return m_config; }
+    const GCodeString::ArenaHandle &gcode_arena() const { return m_gcode_arena; }
+    GCodeString make_gcode_string(std::string_view text = {}) const
+    {
+        GCodeString result(m_gcode_arena);
+        result.append(text);
+        return result;
+    }
     const Layer*    layer() const { return m_layer; }
     GCodeWriter&    writer() { return m_writer; }
     const GCodeWriter& writer() const { return m_writer; }
@@ -257,7 +292,7 @@ public:
     void            set_layer_count(unsigned int value) { m_layer_count = value; }
     void            apply_print_config(const PrintConfig &print_config);
 
-    std::string     travel_to(const Point& point, ExtrusionRole role, std::string comment, double z = DBL_MAX);
+    void            travel_to(GCodeString &gcode, const Point& point, ExtrusionRole role, std::string_view comment, double z = DBL_MAX);
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, ExtrusionRole role = erNone);
     std::string     unretract(float extra_retract = 0.f) { return m_writer.unlift() + m_writer.unretract(extra_retract); }
@@ -324,8 +359,12 @@ private:
         void close();
 
         // Write a string into a file.
-        void write(const std::string& what) { this->write(what.c_str()); }
+        void write(const std::string& what) { this->write(what.data(), what.size()); }
         void write(const char* what);
+        void write(const char* what, size_t len);
+        // Write a chunked G-code buffer into a file block by block, feeding the processor
+        // the same blocks (chunk boundaries fall on line boundaries, so streaming parsing is safe).
+        void write(const GCodeString &what);
 
         // Write a string into a file.
         // Add a newline, if the string does not end with a newline already.
@@ -336,6 +375,7 @@ private:
         void write_format(const char* format, ...);
 
     private:
+        void            write_block(std::string_view text, GCodeReader::GCodeLine& scratch);
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
     };
@@ -344,14 +384,15 @@ private:
     static std::vector<LayerToPrint>        		                   collect_layers_to_print(const PrintObject &object);
     static std::vector<std::pair<coordf_t, std::vector<LayerToPrint>>> collect_layers_to_print(const Print &print);
 
-    std::string generate_skirt(const Print &print,
-        const ExtrusionEntityCollection &skirt,
-        const Point& offset,
-        const float skirt_start_angle,
-        const LayerTools &layer_tools,
-        const Layer& layer,
-        unsigned int extruder_id,
-        std::vector<coordf_t> &skirt_done);
+    void generate_skirt(GCodeString&                     gcode,
+                        const Print&                     print,
+                        const ExtrusionEntityCollection& skirt,
+                        const Point&                     offset,
+                        const float                      skirt_start_angle,
+                        const LayerTools&                layer_tools,
+                        const Layer&                     layer,
+                        unsigned int                     extruder_id,
+                        std::vector<coordf_t>&           skirt_done);
 
     LayerResult process_layer(
         const Print                     &print,
@@ -403,14 +444,18 @@ private:
     std::string     preamble();
     // BBS
     std::string     change_layer(coordf_t print_z);
+    // Logical layer Z (print_z + z_offset) as scheduled by change_layer(); unlike
+    // writer().get_position().z() it is not deferred to the layer-change travel,
+    // so wipe-tower height decisions must use it, not the writer's physical Z.
+    coordf_t        nominal_z() const { return m_nominal_z; }
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed
-    std::string     extrude_entity(const ExtrusionEntity &entity, std::string description = "", double speed = -1., const ExtrusionEntitiesPtr& region_perimeters = ExtrusionEntitiesPtr());
+    void            extrude_entity(GCodeString &gcode, const ExtrusionEntity &entity, std::string_view description = {}, double speed = -1., const ExtrusionEntitiesPtr& region_perimeters = ExtrusionEntitiesPtr());
     // Orca: pass the complete collection of region perimeters to the extrude loop to check whether the wipe before external loop
     // should be executed
-    std::string     extrude_loop(ExtrusionLoop loop, std::string description, double speed = -1., const ExtrusionEntitiesPtr& region_perimeters = ExtrusionEntitiesPtr(), const Point* start_point = nullptr);
-    std::string     extrude_multi_path(ExtrusionMultiPath multipath, std::string description = "", double speed = -1.);
-    std::string     extrude_path(ExtrusionPath path, std::string description = "", double speed = -1.);
+    void            extrude_loop(GCodeString &gcode, ExtrusionLoop loop, std::string_view description, double speed = -1., const ExtrusionEntitiesPtr& region_perimeters = ExtrusionEntitiesPtr(), const Point* start_point = nullptr);
+    void            extrude_multi_path(GCodeString &gcode, ExtrusionMultiPath multipath, std::string_view description = {}, double speed = -1.);
+    void            extrude_path(GCodeString &gcode, ExtrusionPath path, std::string_view description = {}, double speed = -1.);
     
     // Orca: Adaptive PA variables
     // Used for adaptive PA when extruding paths with multiple, varying flow segments.
@@ -490,9 +535,9 @@ private:
 		// For sequential print, the instance of the object to be printing has to be defined.
 		const size_t                     				 single_object_instance_idx);
 
-    std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first);
-    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
-    std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
+    void            extrude_perimeters(GCodeString &gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first);
+    void            extrude_infill(GCodeString &gcode, const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+    void            extrude_support(GCodeString &gcode, const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
     // BBS
     LiftType to_lift_type(ZHopType z_hop_types);
@@ -510,6 +555,50 @@ private:
        methods. */
     Vec2d                               m_origin;
     FullPrintConfig                     m_config;
+    struct RegionConfigOptionBinding {
+        ConfigOption*      destination;
+        const ConfigOption* source;
+        const std::string* key;
+    };
+    std::map<const PrintRegionConfig*, std::vector<RegionConfigOptionBinding>> m_region_config_bindings;
+    void apply_region_config(const PrintRegionConfig& region_config);
+    // Export-local final names; map nodes keep returned references stable.
+    std::map<const PrintObject*, std::map<size_t, std::string>> m_instance_names;
+    std::string m_uncached_instance_name;
+    const std::string& cached_instance_name(const PrintObject* object, size_t inst_id);
+    void clear_instance_name_cache()
+    {
+        m_instance_names.clear();
+        m_uncached_instance_name.clear();
+    }
+    friend struct GCodeInstanceNameCacheTestAccess;
+
+    struct OverhangQueryData
+    {
+        std::vector<size_t>      object_order;
+        std::vector<LayerPtrs>   layers;
+        std::vector<BoundingBox> object_bounds;
+        VecOfPoints              instance_shifts;
+        std::vector<bool>        layers_sorted;
+    };
+    struct OverhangQueryCache
+    {
+        const Print*                 print      = nullptr;
+        std::uint32_t                start_bits = 0;
+        std::uint32_t                end_bits   = 0;
+        std::array<std::uint64_t, 3> plate_bits{};
+        bool                         valid = false;
+        OverhangQueryData            data;
+    };
+    OverhangQueryCache m_overhang_query_cache;
+    static bool        overhang_query_fits(const OverhangQueryData& data);
+    bool               retain_overhang_query(OverhangQueryData&                  data,
+                                             std::uint32_t                       start_bits,
+                                             std::uint32_t                       end_bits,
+                                             const std::array<std::uint64_t, 3>& plate_bits,
+                                             bool                                cacheable);
+    OverhangQueryData& overhang_query(float start, float end, OverhangQueryData& scratch);
+
     DynamicConfig                       m_calib_config;
     // scaled G-code resolution
     double                              m_scaled_resolution;
@@ -548,6 +637,9 @@ private:
     OozePrevention                      m_ooze_prevention;
     Wipe                                m_wipe;
     AvoidCrossingPerimeters             m_avoid_crossing_perimeters;
+    // BBS: last Layer* that m_avoid_crossing_perimeters.init_layer() was run for.
+    // Several instances printed from the same Layer* share the cached init.
+    const Layer*                        m_avoid_crossing_last_init_layer { nullptr };
     RetractWhenCrossingPerimeters       m_retract_when_crossing_perimeters;
     bool                                m_enable_loop_clipping;
     //resonance avoidance
@@ -607,6 +699,8 @@ private:
     Point                               m_last_pos;
     bool                                m_last_pos_defined;
 
+    // Outlives all filter buffers; pages are recycled when their last logical view is released.
+    GCodeString::ArenaHandle            m_gcode_arena;
     std::unique_ptr<CoolingBuffer>      m_cooling_buffer;
     std::unique_ptr<SpiralVase>         m_spiral_vase;
 
@@ -650,11 +744,12 @@ private:
     std::set<unsigned int>                  m_initial_layer_extruders;
     // BBS
     int get_bed_temperature(const int extruder_id, const bool is_first_layer, const BedType bed_type) const;
-    // BBS: max bed temperature over all used extruders, so that the bed temperature always
-    // accommodates the highest-temperature filament of a compatible mixed print (e.g. PLA + TPU).
+    // Bed temperature uses actual first-layer tools, including generated brims.
+    std::vector<unsigned int> m_bed_temperature_extruders;
+    static std::vector<unsigned int> first_layer_extruders(const Print& print);
     int get_bed_temperature_max(const Print& print, const bool is_first_layer) const;
 
-    std::string _extrude(const ExtrusionPath &path, std::string description = "", double speed = -1);
+    void _extrude(GCodeString &gcode, const ExtrusionPath &path, std::string_view description = {}, double speed = -1);
     bool _needSAFC(const ExtrusionPath &path);
 
     // Snapmaker: flow variant — read a process-domain vector option
@@ -696,6 +791,7 @@ private:
     friend class PressureEqualizer;
     friend class Print;
     friend class SmallAreaInfillFlowCompensator;
+    friend struct GCodeRegionConfigTestAccess;
 };
 
 std::vector<const PrintInstance*> sort_object_instances_by_model_order(const Print& print, bool init_order = false);

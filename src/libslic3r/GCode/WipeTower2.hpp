@@ -24,6 +24,7 @@ class WipeTower2
 public:
     friend class WipeTowerWriter2;
     static const std::string never_skip_tag() { return "_GCODE_WIPE_TOWER_NEVER_SKIP_TAG"; }
+    static const std::string ramming_travel_tag() { return "; CP RAMMING TRAVEL START"; }
 	static std::pair<double, double> get_wipe_tower_cone_base(double width, double height, double depth, double angle_deg);
 	static std::vector<std::vector<float>> extract_wipe_volumes(const PrintConfig& config);
 
@@ -177,6 +178,8 @@ public:
 		bool			    multitool_ramming;
 		float               multitool_ramming_time = 0.f;
 		float               multitool_ramming_volume = 0.f;
+        float ramming_travel_time = 0.f;
+        int precool_target_temp = 0;
 		float               filament_minimal_purge_on_wipe_tower = 0.f;
         float               retract_length;
         float               retract_speed;
@@ -253,6 +256,7 @@ private:
     WipeTower::box_coordinates align_perimeter(const WipeTower::box_coordinates& perimeter_box);
     Vec2f get_next_pos(const WipeTower::box_coordinates& cleaning_box, float wipe_length, bool solid_toolchange = false);
     int get_wall_filament_for_all_layer();
+    int get_max_used_category_for_all_layer();
 
     struct WipeTowerInfo;
 
@@ -414,7 +418,7 @@ private:
     std::vector<float> m_used_filament_length;
 	std::vector<std::pair<float, std::vector<float>>> m_used_filament_length_until_layer;
 
-    int get_wall_filament_for_layer(const WipeTowerInfo& layer);
+    int get_wall_filament_for_layer(const WipeTowerInfo& layer, int max_used_category);
 
     // Return index of first toolchange that switches to non-soluble extruder
     // ot -1 if there is no such toolchange.

@@ -220,6 +220,13 @@ class Print;
         PrintEstimatedStatistics print_statistics;
         std::vector<CustomGCode::Item> custom_gcode_per_print_z;
         std::vector<std::pair<float, std::pair<size_t, size_t>>> spiral_vase_layers;
+        // Main-layer endpoint table, one entry per ";LAYER_CHANGE" tag:
+        // { nominal layer z (from the ";Z:"/" Z_HEIGHT:" tag), { first_move_id, last_move_id } }
+        // in the same move-id basis the viewer uses (moves.size()-1-seams_count).
+        // Lets GCodeViewer fold Subdivide-Mix sublayer travel z values into their
+        // nominal layer so the preview layer count matches the gcode header
+        // "; total layer number".
+        std::vector<std::pair<float, std::pair<size_t, size_t>>> layer_endpoints;
         //BBS
         std::vector<SliceWarning> warnings;
         int nozzle_hrc;
@@ -254,9 +261,50 @@ class Print;
             print_statistics = other.print_statistics;
             custom_gcode_per_print_z = other.custom_gcode_per_print_z;
             spiral_vase_layers = other.spiral_vase_layers;
+            layer_endpoints = other.layer_endpoints;
             warnings = other.warnings;
             bed_type = other.bed_type;
             bed_match_result = other.bed_match_result;
+#if ENABLE_GCODE_VIEWER_STATISTICS
+            time = other.time;
+#endif
+            return *this;
+        }
+        // Move assignment: transfers the heavy vectors (moves, lines_ends, etc.) instead of deep-copying them.
+        // result_mutex is intentionally left untouched: mutexes are neither movable nor assignable.
+        GCodeProcessorResult& operator=(GCodeProcessorResult&& other) noexcept
+        {
+            conflict_result                    = std::move(other.conflict_result);
+            bed_match_result                   = std::move(other.bed_match_result);
+            filename                           = std::move(other.filename);
+            id                                 = other.id;
+            moves                              = std::move(other.moves);
+            lines_ends                         = std::move(other.lines_ends);
+            printable_area                     = std::move(other.printable_area);
+            bed_exclude_area                   = std::move(other.bed_exclude_area);
+            toolpath_outside                   = other.toolpath_outside;
+            label_object_enabled               = other.label_object_enabled;
+            long_retraction_when_cut           = other.long_retraction_when_cut;
+            timelapse_warning_code             = other.timelapse_warning_code;
+            support_traditional_timelapse      = other.support_traditional_timelapse;
+            printable_height                   = other.printable_height;
+            settings_ids                       = std::move(other.settings_ids);
+            extruders_count                    = other.extruders_count;
+            backtrace_enabled                  = other.backtrace_enabled;
+            extruder_colors                    = std::move(other.extruder_colors);
+            filament_diameters                 = std::move(other.filament_diameters);
+            required_nozzle_HRC                = std::move(other.required_nozzle_HRC);
+            filament_densities                 = std::move(other.filament_densities);
+            filament_costs                     = std::move(other.filament_costs);
+            filament_vitrification_temperature = std::move(other.filament_vitrification_temperature);
+            print_statistics                   = std::move(other.print_statistics);
+            custom_gcode_per_print_z           = std::move(other.custom_gcode_per_print_z);
+            spiral_vase_layers                 = std::move(other.spiral_vase_layers);
+            layer_endpoints                    = std::move(other.layer_endpoints);
+            warnings                           = std::move(other.warnings);
+            nozzle_hrc                         = other.nozzle_hrc;
+            nozzle_type                        = other.nozzle_type;
+            bed_type                           = other.bed_type;
 #if ENABLE_GCODE_VIEWER_STATISTICS
             time = other.time;
 #endif
@@ -274,6 +322,10 @@ class Print;
         static const std::string Flush_Start_Tag;
         static const std::string Flush_End_Tag;
         static const std::string External_Purge_Tag;
+        //Orca: machine statistics command carrying the layer total (Klipper's SET_PRINT_STATS_INFO)
+        static const std::string Set_Print_Stats_Info_Tag;
+        //Orca: layer total key inside machine statistics lines (e.g. SET_PRINT_STATS_INFO)
+        static const std::string Total_Layer_Tag;
     public:
         enum class ETags : unsigned char
         {
@@ -723,6 +775,10 @@ class Print;
         bool m_processing_start_custom_gcode;
         unsigned int m_g1_line_id;
         unsigned int m_layer_id;
+        // gcode line anchors of the layer-change tags; used in finalize() to rebuild
+        // the layer_endpoints move spans on the final moves array (OptionsZCorrector
+        // relocates moves mid-stream, so streaming move indices would drift).
+        std::vector<unsigned int> m_layer_change_line_ids;
         CpColor m_cp_color;
         SeamsDetector m_seams_detector;
         OptionsZCorrector m_options_z_corrector;
@@ -796,7 +852,9 @@ class Print;
 
         // Streaming interface, for processing G-codes just generated by PrusaSlicer in a pipelined fashion.
         void initialize(const std::string& filename);
-        void process_buffer(const std::string& buffer);
+        void process_buffer(std::string_view buffer);
+        void process_buffer(std::string_view buffer, GCodeReader::GCodeLine &scratch);
+        void process_buffer(const char* buffer, size_t size) { this->process_buffer(std::string_view(buffer, size)); }
         void finalize(bool post_process);
 
         float get_time(PrintEstimatedStatistics::ETimeMode mode) const;

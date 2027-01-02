@@ -6,6 +6,31 @@
 #include "../Flow.hpp"
 
 namespace Slic3r {
+// Shared resolution of the raw support_style to the style the generators actually
+// use. SupportParameters applies it at construction; PrintObject::warn_uncovered_overhangs
+// uses it to classify the classic-drop path with the same result (MR !107 review F1).
+inline SupportMaterialStyle resolve_support_style(SupportMaterialStyle raw, SupportType support_type,
+                                                  bool has_custom_layering, bool soluble_interface)
+{
+    SupportMaterialStyle style = raw;
+    if (style != smsDefault) {
+        if ((style == smsSnug || style == smsGrid) && is_tree(support_type))
+            style = smsDefault;
+        if ((style == smsTreeSlim || style == smsTreeStrong || style == smsTreeHybrid || style == smsTreeOrganic) && !is_tree(support_type))
+            style = smsDefault;
+    }
+    if (style == smsDefault) {
+        if (is_tree(support_type)) {
+            // Align with Bambu Studio:
+            // Organic for normal cases, Hybrid for variable layer height or soluble interface
+            style = (has_custom_layering || soluble_interface) ? smsTreeHybrid : smsTreeOrganic;
+        } else {
+            style = smsGrid;
+        }
+    }
+    return style;
+}
+
 struct SupportParameters {
     SupportParameters() = delete;
     SupportParameters(const PrintObject& object)
@@ -118,6 +143,9 @@ struct SupportParameters {
         // Orca: Force solid support interface when using support ironing
         this->interface_spacing = (this->ironing ? 0 : object_config.support_interface_spacing.value) + this->support_material_interface_flow.spacing();
         this->interface_density = std::min(1., this->support_material_interface_flow.spacing() / this->interface_spacing);
+        const coordf_t interface_line_spacing = this->support_material_interface_flow.spacing();
+        this->bottom_interface_density = std::min(1., interface_line_spacing /
+            (interface_line_spacing + object_config.support_bottom_interface_spacing.value));
         // Orca: Force solid support interface when using support ironing
         double raft_interface_spacing = (this->ironing ? 0 : object_config.support_interface_spacing.value) + this->raft_interface_flow.spacing();
         this->raft_interface_density = std::min(1., this->raft_interface_flow.spacing() / raft_interface_spacing);
@@ -193,26 +221,8 @@ struct SupportParameters {
                                                        object_config.tree_support_wall_count.value == 0 ? 0.25 * sqr(scaled<double>(5.0)) * M_PI :
                                                                                                           std::numeric_limits<double>::max();
 
-        support_style = object_config.support_style;
-        if (support_style != smsDefault) {
-            if ((support_style == smsSnug || support_style == smsGrid) && is_tree(object_config.support_type)) support_style = smsDefault;
-            if ((support_style == smsTreeSlim || support_style == smsTreeStrong || support_style == smsTreeHybrid || support_style == smsTreeOrganic) &&
-                !is_tree(object_config.support_type))
-                support_style = smsDefault;
-        }
-        if (support_style == smsDefault) {
-            if (is_tree(object_config.support_type)) {
-                // Align with Bambu Studio:
-                // Organic for normal cases, Hybrid for variable layer height or soluble interface
-                if (object.model_object()->has_custom_layering() || this->soluble_interface) {
-                    support_style = smsTreeHybrid;
-                } else {
-                    support_style = smsTreeOrganic;
-                }
-            } else {
-                support_style = smsGrid;
-            }
-        }
+        support_style = resolve_support_style(object_config.support_style, object_config.support_type,
+                                              object.model_object()->has_custom_layering(), this->soluble_interface);
     }
 	// Both top / bottom contacts and interfaces are soluble.
     bool                    soluble_interface;
@@ -263,8 +273,9 @@ struct SupportParameters {
     float    				interface_angle;
     coordf_t 				interface_spacing;
     coordf_t				support_expansion=0;
-    // Density of the top / bottom interface and contact layers.
+    // Density of the top interface and contact layers.
     coordf_t 				interface_density;
+    coordf_t                bottom_interface_density;
     // Density of the raft interface and contact layers.
     coordf_t 				raft_interface_density;
     coordf_t 				support_spacing;

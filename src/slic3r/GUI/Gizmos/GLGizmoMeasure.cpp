@@ -597,13 +597,23 @@ void GLGizmoMeasure::on_render()
     double closest_hit_distance = std::numeric_limits<double>::max();
     {
         if (!m_editing_distance) {
+            const bool is_assemble_view = m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView;
+            const bool sinking_limit    = !is_assemble_view;
+            const ClippingPlane* clipping_plane = nullptr;
+            if (is_assemble_view) {
+                if (const auto& assemble_view_data = m_parent.get_gizmos_manager().m_assemble_view_data) {
+                    const auto* clipper = assemble_view_data->model_objects_clipper();
+                    if (clipper && clipper->get_position() > 0.)
+                        clipping_plane = clipper->get_clipping_plane();
+                }
+            }
             for (auto item : m_mesh_raycaster_map) {
                 auto   raycaster                    = item.second->get_raycaster();
                 auto   world_tran                   = item.second->get_transform();
                 Vec3f  normal                       = Vec3f::Zero();
                 Vec3f  hit                          = Vec3f::Zero();
                 size_t facet                        = 0;
-                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, nullptr, &facet)) {
+                if (raycaster->unproject_on_mesh(mouse_position, world_tran, camera, hit, normal, clipping_plane, &facet, sinking_limit)) {
                     // Is this hit the closest to the camera so far?
                     double hit_squared_distance = (camera.get_position() - world_tran * hit.cast<double>()).norm();
                     if (hit_squared_distance < closest_hit_distance) {

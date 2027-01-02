@@ -2,9 +2,11 @@
 #include "Exception.hpp"
 #include "Flow.hpp"
 #include "Utils.hpp"
+#include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <map>
 #ifdef _MSC_VER
@@ -198,11 +200,34 @@ namespace client
         return os;
     }
 
+    // A macro always operates on the full string. Only G-code output uses the printable fragments.
+    struct MacroString
+    {
+        std::string                value;
+        std::optional<std::string> gcode_text{};
+
+        const std::string& output_text() const { return gcode_text ? *gcode_text : value; }
+
+        void append(const MacroString& rhs)
+        {
+            if (!gcode_text && rhs.gcode_text)
+                gcode_text = value;
+            if (gcode_text)
+                *gcode_text += rhs.output_text();
+            value += rhs.value;
+        }
+    };
+
     struct expr
     {
                  expr() {}
                  expr(const expr &rhs) : m_type(rhs.type()), it_range(rhs.it_range)
-                    { if (rhs.type() == TYPE_STRING) m_data.s = new std::string(*rhs.m_data.s); else m_data.set(rhs.m_data); }
+                 {
+                     if (rhs.type() == TYPE_STRING)
+                         m_data.s = new MacroString(*rhs.m_data.s);
+                     else
+                         m_data.set(rhs.m_data);
+                 }
                  expr(expr &&rhs) : expr(std::move(rhs), rhs.it_range.begin(), rhs.it_range.end()) {}
 
         explicit expr(bool b) : m_type(TYPE_BOOL) { m_data.b = b; }
@@ -211,11 +236,11 @@ namespace client
         explicit expr(int i, const Iterator &it_begin, const Iterator &it_end) : m_type(TYPE_INT), it_range(it_begin, it_end) { m_data.i = i; }
         explicit expr(double d) : m_type(TYPE_DOUBLE) { m_data.d = d; }
         explicit expr(double d, const Iterator &it_begin, const Iterator &it_end) : m_type(TYPE_DOUBLE), it_range(it_begin, it_end) { m_data.d = d; }
-        explicit expr(const char *s) : m_type(TYPE_STRING) { m_data.s = new std::string(s); }
-        explicit expr(const std::string &s) : m_type(TYPE_STRING) { m_data.s = new std::string(s); }
-        explicit expr(std::string &&s) : m_type(TYPE_STRING) { m_data.s = new std::string(std::move(s)); }
+        explicit expr(const char *s) : m_type(TYPE_STRING) { m_data.s = new MacroString{s}; }
+        explicit expr(const std::string &s) : m_type(TYPE_STRING) { m_data.s = new MacroString{s}; }
+        explicit expr(std::string &&s) : m_type(TYPE_STRING) { m_data.s = new MacroString{std::move(s)}; }
         explicit expr(const std::string &s, const Iterator &it_begin, const Iterator &it_end) : 
-            m_type(TYPE_STRING), it_range(it_begin, it_end) { m_data.s = new std::string(s); }
+            m_type(TYPE_STRING), it_range(it_begin, it_end) { m_data.s = new MacroString{s}; }
         explicit expr(expr &&rhs, const Iterator &it_begin, const Iterator &it_end) : m_type(rhs.type()), it_range{ it_begin, it_end }
         {
             m_data.set(rhs.m_data);
@@ -223,9 +248,12 @@ namespace client
         }
         expr &operator=(const expr &rhs)
         { 
+            if (this == &rhs)
+                return *this;
             if (rhs.type() == TYPE_STRING) {
-                this->set_s(rhs.s());
+                string_value() = *rhs.m_data.s;
             } else  {
+                this->reset();
                 m_type = rhs.type();
                 m_data.set(rhs.m_data);
             }
@@ -278,27 +306,9 @@ namespace client
         void                set_d(double v) { this->reset(); this->set_d_lite(v); }
         void                set_d_lite(double v) { assert(this->type() != TYPE_STRING); Data tmp; tmp.d = v; m_data.set(tmp); m_type = TYPE_DOUBLE; }
         double              as_d() const { return this->type() == TYPE_DOUBLE ? this->d() : double(this->i()); }
-        std::string&        s()       { return *m_data.s; }
-        const std::string&  s() const { return *m_data.s; }
-        void                set_s(const std::string &s) {
-            if (this->type() == TYPE_STRING)
-                *m_data.s = s;
-            else 
-                this->set_s_take_ownership(new std::string(s));
-        }
-        void                set_s(std::string &&s) {
-            if (this->type() == TYPE_STRING)
-                *m_data.s = std::move(s);
-            else
-                this->set_s_take_ownership(new std::string(std::move(s)));
-        }
-        void                set_s(const char *s) {
-            if (this->type() == TYPE_STRING)
-                *m_data.s = s;
-            else
-                this->set_s_take_ownership(new std::string(s));
-        }
-        
+        const std::string&  s() const { return m_data.s->value; }
+        void                set_s(std::string value) { string_value() = MacroString{std::move(value)}; }
+
         std::string         to_string() const 
         {
             std::string out;
@@ -402,16 +412,19 @@ namespace client
             return expr();
         }
 
+        void set_gcode_prefix(size_t length) { m_data.s->gcode_text.emplace(s(), 0, length); }
+
         expr &operator+=(const expr &rhs)
-        { 
+        {
             if (this->type() == TYPE_EMPTY) {
                 // Inside an if / else block to be skipped.
-            } else if (this->type() == TYPE_STRING) {
-                // Convert the right hand side to string and append.
-                *m_data.s += rhs.to_string();
-            } else if (rhs.type() == TYPE_STRING) {
-                // Conver the left hand side to string, append rhs.
-                this->set_s(this->to_string() + rhs.s());
+            } else if (this->type() == TYPE_STRING || rhs.type() == TYPE_STRING) {
+                if (this->type() != TYPE_STRING)
+                    set_s(to_string());
+                if (rhs.type() == TYPE_STRING)
+                    m_data.s->append(*rhs.m_data.s);
+                else
+                    m_data.s->append(MacroString{rhs.to_string()});
             } else {
                 const char *err_msg = "Cannot add non-numeric types.";
                 this->throw_if_not_numeric(err_msg);
@@ -503,7 +516,7 @@ namespace client
         {
             if (self.type() != TYPE_EMPTY)
                 // Not inside an if / else block to be skipped
-                out = self.to_string();
+                out = self.type() == TYPE_STRING ? self.m_data.s->output_text() : self.to_string();
         }
 
         static void evaluate_boolean(expr &self, bool &out)
@@ -751,8 +764,14 @@ namespace client
         }
 
     private:
-        // This object will take ownership of the parameter string object "s".
-        void        set_s_take_ownership(std::string* s) { assert(this->type() != TYPE_STRING); Data tmp; tmp.s = s; m_data.set(tmp); m_type = TYPE_STRING; }
+        MacroString& string_value()
+        {
+            if (type() != TYPE_STRING) {
+                m_data.s = new MacroString;
+                m_type   = TYPE_STRING;
+            }
+            return *m_data.s;
+        }
 
         Type        m_type = TYPE_EMPTY;
 
@@ -760,7 +779,7 @@ namespace client
             bool         b;
             int          i;
             double       d;
-            std::string *s;
+            MacroString* s;
 
             // Copy the largest member variable through char*, which will alias with all other union members by default.
             void set(const Data &rhs) { memcpy(this, &rhs, sizeof(rhs)); }
@@ -797,10 +816,20 @@ namespace client
         size_t                   current_extruder_id    = 0;
         // Random number generator and optionally global variables.
         PlaceholderParser::ContextData *context_data    = nullptr;
+        bool                            is_gcode        = false;
         // If false, the macro_processor will evaluate a full macro.
         // If true, the macro processor will evaluate just a boolean condition using the full expressive power of the macro processor.
         bool                     just_boolean_expression = false;
         std::string              error_message;
+
+        // A NUL ends this substituted value only. The enclosing G-code template continues.
+        void trim_gcode_value(std::string& value) const
+        {
+            if (is_gcode) {
+                if (const auto nul = value.find('\0'); nul != std::string::npos)
+                    value.resize(nul);
+            }
+        }
 
         // Table to translate symbol tag to a human readable error message.
         static std::map<std::string, std::string> tag_to_error_message;
@@ -905,6 +934,7 @@ namespace client
                     ctx->throw_exception("Trying to reference an undefined (nil) element of vector of optional values", opt_key);
                 output = vec->vserialize()[idx];
             }
+            ctx->trim_gcode_value(output);
         }
 
         static void legacy_variable_expansion2(
@@ -945,6 +975,7 @@ namespace client
             if (vec->is_nil(idx))
                 ctx->throw_exception("Trying to reference an undefined (nil) element of vector of optional values", opt_key);
 			output = vec->vserialize()[idx];
+            ctx->trim_gcode_value(output);
         }
 
         static void resolve_variable(
@@ -1199,6 +1230,10 @@ namespace client
                     vector_element_to_expr(ctx, opt, output);
                 else
                     scalar_variable_to_expr(ctx, opt, output);
+                if (ctx->is_gcode && output.type() == expr::TYPE_STRING) {
+                    if (const auto nul = output.s().find('\0'); nul != std::string::npos)
+                        output.set_gcode_prefix(nul);
+                }
             }
             output.it_range = opt.it_range;
         }
@@ -2342,7 +2377,8 @@ static const client::macro_processor g_macro_processor_instance;
 static std::string process_macro(const std::string &templ, client::MyContext &context)
 {
     std::string output;
-    phrase_parse(templ.begin(), templ.end(), g_macro_processor_instance(&context), client::skipper{}, output);
+    const auto  end = context.is_gcode ? std::find(templ.begin(), templ.end(), '\0') : templ.end();
+    phrase_parse(templ.begin(), end, g_macro_processor_instance(&context), client::skipper{}, output);
 	if (! context.error_message.empty()) {
         if (context.error_message.back() != '\n' && context.error_message.back() != '\r')
             context.error_message += '\n';
@@ -2351,15 +2387,40 @@ static std::string process_macro(const std::string &templ, client::MyContext &co
     return output;
 }
 
-std::string PlaceholderParser::process(const std::string &templ, unsigned int current_extruder_id, const DynamicConfig *config_override, DynamicConfig *config_outputs, ContextData *context_data) const
+static client::MyContext make_template_context(const PlaceholderParser&        parser,
+                                               unsigned int                    current_extruder_id,
+                                               const DynamicConfig*            config_override,
+                                               DynamicConfig*                  config_outputs,
+                                               PlaceholderParser::ContextData* context_data)
 {
     client::MyContext context;
-    context.external_config 	= this->external_config();
-    context.config              = &this->config();
+    context.external_config     = parser.external_config();
+    context.config              = &parser.config();
     context.config_override     = config_override;
     context.config_outputs      = config_outputs;
     context.current_extruder_id = current_extruder_id;
     context.context_data        = context_data;
+    return context;
+}
+
+std::string PlaceholderParser::process(const std::string&   templ,
+                                       unsigned int         current_extruder_id,
+                                       const DynamicConfig* config_override,
+                                       DynamicConfig*       config_outputs,
+                                       ContextData*         context_data) const
+{
+    auto context = make_template_context(*this, current_extruder_id, config_override, config_outputs, context_data);
+    return process_macro(templ, context);
+}
+
+std::string PlaceholderParser::process_gcode(const std::string&   templ,
+                                             unsigned int         current_extruder_id,
+                                             const DynamicConfig* config_override,
+                                             DynamicConfig*       config_outputs,
+                                             ContextData*         context_data) const
+{
+    auto context     = make_template_context(*this, current_extruder_id, config_override, config_outputs, context_data);
+    context.is_gcode = true;
     return process_macro(templ, context);
 }
 

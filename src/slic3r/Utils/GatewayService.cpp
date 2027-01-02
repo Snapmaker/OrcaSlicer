@@ -2,6 +2,8 @@
 
 #include "Http.hpp"
 
+#include "app_common/SentryWrapper.hpp"
+
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
@@ -11,6 +13,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <exception>
@@ -31,8 +34,22 @@ std::int64_t wall_now_ms()
 { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 constexpr std::chrono::milliseconds websocket_close_timeout{1000};
+constexpr std::uint32_t             starting_owner_grace_attempts{2};
+constexpr std::uint32_t             invalid_card_max_attempts{3};
 
 GatewayError transport_error(const std::string& message) { return {GatewayErrorCode::TransportError, message}; }
+
+std::atomic<bool> gateway_takeover_reported{false};
+
+std::string takeover_result_name(PortOwnerTakeoverResult result)
+{
+    switch (result) {
+    case PortOwnerTakeoverResult::TakenOver: return "taken_over";
+    case PortOwnerTakeoverResult::NotTakenOver: return "not_taken_over";
+    case PortOwnerTakeoverResult::Unsupported: return "unsupported";
+    }
+    return "unknown";
+}
 
 std::string make_url(const std::string& host, std::uint16_t port, const std::string& path)
 { return "http://" + host + ":" + std::to_string(port) + path; }
@@ -412,6 +429,8 @@ bool GatewayWebSocketTransport::send(const std::string& message)
     if (!session || !io_context)
         return false;
     session->send_from_any_thread(message);
+    // Keep io_context alive through post, but release Session before io_context can be destroyed.
+    session.reset();
     return true;
 }
 
@@ -429,6 +448,8 @@ void GatewayWebSocketTransport::close_locked()
     if (io_thread_.joinable())
         io_thread_.join();
     session_.reset();
+    // Beast websocket streams must unregister from Asio services before io_context is destroyed.
+    session.reset();
     io_context_.reset();
 }
 
@@ -455,10 +476,14 @@ GatewayService::~GatewayService()
 bool GatewayService::start(const std::string& locale)
 {
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
-    if (worker_.joinable() && !stop_requested_.load(std::memory_order_relaxed))
+    if (worker_.joinable() &&
+        (!stop_requested_.load(std::memory_order_relaxed) || worker_.get_id() == std::this_thread::get_id()))
         return false;
     if (worker_.joinable())
         worker_.join();
+
+    if (dependencies_.process_manager)
+        dependencies_.process_manager->reset_stop();
 
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -468,6 +493,12 @@ bool GatewayService::start(const std::string& locale)
         health_         = HealthInfo{};
         websocket_open_ = false;
         websocket_error_.clear();
+        websocket_failure_port_  = 0;
+        websocket_failures_      = 0;
+        stale_owner_port_        = 0;
+        stale_owner_failures_    = 0;
+        starting_owner_timeouts_ = 0;
+        starting_owner_pid_.reset();
     }
     worker_ = std::thread([this, locale] { run(locale); });
     return true;
@@ -487,6 +518,8 @@ void GatewayService::stop()
         health_         = HealthInfo{};
         websocket_open_ = false;
     }
+    if (dependencies_.process_manager)
+        dependencies_.process_manager->request_stop();
     state_condition_.notify_all();
     if (dependencies_.websocket)
         dependencies_.websocket->close();
@@ -741,6 +774,13 @@ PreprintStoreResult GatewayService::store_preprint_context(const std::string& id
 
 void GatewayService::run(const std::string locale)
 {
+    const auto wait_for_stop = [this](std::chrono::milliseconds delay) {
+        std::unique_lock<std::mutex> lock(state_mutex_);
+        return state_condition_.wait_for(lock, delay,
+                                         [this] { return stop_requested_.load(std::memory_order_relaxed); });
+    };
+    std::optional<std::uint64_t> invalid_card_owner;
+    std::uint32_t                invalid_card_attempts = 0;
     while (true) {
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
@@ -750,7 +790,20 @@ void GatewayService::run(const std::string locale)
         }
         dispatch_state(ConnectionState::Connecting, {});
 
-        GatewayError error = connect_once(locale);
+        const auto discovery = dependencies_.process_manager->discover_port(locale);
+        if (invalid_card_owner != discovery.invalid_card_owner_pid) {
+            invalid_card_owner    = discovery.invalid_card_owner_pid;
+            invalid_card_attempts = 0;
+        }
+        if (invalid_card_owner)
+            ++invalid_card_attempts;
+        const bool   probe_only = invalid_card_attempts >= invalid_card_max_attempts;
+        GatewayError error     = connect_once(discovery);
+        if (probe_only) {
+            error.message = "connection lock card remained invalid for " + std::to_string(invalid_card_attempts) +
+                            " discovery attempts, polling lock for pid=" + std::to_string(*invalid_card_owner);
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway] " << error.message;
+        }
         if (!error) {
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
@@ -758,6 +811,8 @@ void GatewayService::run(const std::string locale)
                     break;
                 state_ = ConnectionState::Connected;
             }
+            // The socket-open notification can precede this state change. Wake wait_for_connected() now.
+            state_condition_.notify_all();
             reconnect_policy_.record_connected(dependencies_.now_ms());
             dispatch_state(ConnectionState::Connected, {});
 
@@ -783,28 +838,81 @@ void GatewayService::run(const std::string locale)
         if (stop_requested_ || !reconnect_policy_.should_retry())
             break;
 
-        // discover_port() detaches the CLI child, so a wedged process from the failed attempt
-        // would otherwise linger forever while the next attempt spawns yet another instance.
-        // Force-kill the stale process before retrying (TerminateProcess / SIGKILL) so every
-        // reconnect starts from a clean single-instance state.
-        BOOST_LOG_TRIVIAL(warning) << "connection gateway reconnect attempt failed: " << error.message
-                                   << "; force-restarting the snapmaker_connection CLI";
-        if (dependencies_.process_manager)
+        if (probe_only) {
+            // Stay disconnected without launching or terminating a helper. Each probe reads
+            // the current lock once, outside the state mutex, and stop() interrupts the wait.
+            do {
+                if (wait_for_stop(config_.invalid_card_probe_interval))
+                    return;
+            } while (!dependencies_.process_manager->should_resume_discovery(*invalid_card_owner));
+            invalid_card_owner.reset();
+            invalid_card_attempts = 0;
+            // A different helper can reuse the same port. Do not carry its predecessor's failures forward.
+            stale_owner_failures_ = 0;
+            websocket_failures_   = 0;
+            if (config_.reconnect.max_attempts == 0)
+                reconnect_policy_.reset();
+            continue;
+        }
+
+        // discover_port() may leave a CLI child from the failed attempt. On platforms where
+        // terminate() targets that child, force-kill it so the retry starts from a clean
+        // single-instance state. On macOS the app-bundle CLI is shared, terminate() is a
+        // no-op, and the next health check takes over a stale owner if needed.
+        if (invalid_card_owner) {
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]invalid lock card, retrying discovery: pid="
+                                       << *invalid_card_owner << ", attempt=" << invalid_card_attempts << "/"
+                                       << invalid_card_max_attempts;
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection gateway reconnect attempt failed: "
+                                       << error.message << "; requesting a connection CLI restart check";
             dependencies_.process_manager->terminate();
+        }
 
         static thread_local std::mt19937       random_generator{std::random_device{}()};
         std::uniform_real_distribution<double> distribution{0.0, 1.0};
         const auto                             delay = reconnect_policy_.next_delay(distribution(random_generator));
-        std::unique_lock<std::mutex>           lock(state_mutex_);
-        state_condition_.wait_for(lock, delay, [this] { return stop_requested_.load(std::memory_order_relaxed); });
+        if (wait_for_stop(delay))
+            break;
     }
 }
 
-GatewayError GatewayService::connect_once(const std::string& locale)
+GatewayError GatewayService::connect_once(const ConnectionProcessManager::DiscoveryResult& discovery)
 {
-    const ConnectionProcessManager::DiscoveryResult discovery = dependencies_.process_manager->discover_port(locale);
-    if (discovery.error != ProcessDiscoveryError::None)
+    if (discovery.error != ProcessDiscoveryError::None) {
+        if (discovery.error == ProcessDiscoveryError::Timeout && !discovery.invalid_card_owner_pid &&
+            !stop_requested_.load(std::memory_order_relaxed) && dependencies_.process_manager &&
+            !dependencies_.process_manager->config().app_bundle.empty()) {
+            const auto starting_pid = dependencies_.process_manager->starting_owner_pid();
+            if (starting_pid.has_value()) {
+                if (starting_owner_pid_ != starting_pid) {
+                    starting_owner_pid_      = starting_pid;
+                    starting_owner_timeouts_ = 0;
+                }
+                ++starting_owner_timeouts_;
+                if (starting_owner_timeouts_ >= starting_owner_grace_attempts) {
+                    const std::uint64_t expected_pid = *starting_pid;
+                    starting_owner_timeouts_         = 0;
+                    starting_owner_pid_.reset();
+                    if (!stop_requested_.load(std::memory_order_relaxed) &&
+                        dependencies_.process_manager->terminate_starting_owner(expected_pid)) {
+                        BOOST_LOG_TRIVIAL(warning)
+                            << "[FLUTTER_FLOW][gateway]connection terminated a helper stuck in starting state: pid="
+                            << expected_pid;
+                    }
+                }
+            } else {
+                starting_owner_timeouts_ = 0;
+                starting_owner_pid_.reset();
+            }
+        } else {
+            starting_owner_timeouts_ = 0;
+            starting_owner_pid_.reset();
+        }
         return {GatewayErrorCode::ReconnectFailed, discovery.message};
+    }
+    starting_owner_timeouts_ = 0;
+    starting_owner_pid_.reset();
 
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -821,9 +929,16 @@ GatewayError GatewayService::connect_once(const std::string& locale)
             ++stale_owner_failures_;
             if (dependencies_.process_manager && stale_owner_failures_ >= config_.stale_owner_grace_attempts) {
                 // Every takeover result preserves the reconnect policy; the next attempt rechecks health.
-                dependencies_.process_manager->terminate_port_owner(discovery.port);
-                stale_owner_port_     = 0;
-                stale_owner_failures_ = 0;
+                const PortOwnerTakeoverResult takeover_result = dependencies_.process_manager->terminate_port_owner(discovery.port);
+                stale_owner_port_                             = 0;
+                stale_owner_failures_                         = 0;
+                bool report_expected                          = false;
+                if (gateway_takeover_reported.compare_exchange_strong(report_expected, true)) {
+                    sentryReportLog(SENTRY_LOG_WARNING,
+                                    "orca gateway health timeout triggered stale owner takeover: port=" + std::to_string(discovery.port) +
+                                        ", result=" + takeover_result_name(takeover_result),
+                                    BP_GATEWAY_TAKEOVER);
+                }
             }
         }
         return health_error;
@@ -835,8 +950,45 @@ GatewayError GatewayService::connect_once(const std::string& locale)
         stale_owner_failures_ = 0;
     }
 
-    if (const GatewayError websocket_error = connect_websocket(discovery.port))
+    if (const GatewayError websocket_error = connect_websocket(discovery.port)) {
+        if (websocket_error.code == GatewayErrorCode::Cancelled)
+            return websocket_error;
+        if (dependencies_.process_manager && !dependencies_.process_manager->config().app_bundle.empty()) {
+            if (discovery.port != websocket_failure_port_) {
+                websocket_failure_port_ = discovery.port;
+                websocket_failures_     = 0;
+            }
+            ++websocket_failures_;
+            if (websocket_failures_ >= config_.stale_owner_grace_attempts) {
+                websocket_failures_     = 0;
+                websocket_failure_port_ = 0;
+                HealthInfo         current_health;
+                const GatewayError current_health_error = wait_for_health(discovery.port, current_health);
+                if (current_health_error.code == GatewayErrorCode::Cancelled)
+                    return websocket_error;
+                if (current_health_error.code == GatewayErrorCode::HealthNotReady) {
+                    if (stop_requested_.load(std::memory_order_relaxed))
+                        return websocket_error;
+                    const PortOwnerTakeoverResult takeover = dependencies_.process_manager->terminate_port_owner(
+                        discovery.port);
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket and health failed; "
+                                                  "requested stale owner takeover: port="
+                                               << discovery.port << ", result=" << takeover_result_name(takeover);
+                } else if (current_health_error.code == GatewayErrorCode::None) {
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket failed but health is "
+                                                  "still ok; skip takeover: port="
+                                               << discovery.port;
+                } else {
+                    BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW][gateway]connection websocket failed and health "
+                                                  "re-check did not confirm a takeover: port="
+                                               << discovery.port << ", error=" << current_health_error.message;
+                }
+            }
+        }
         return websocket_error;
+    }
+    websocket_failures_      = 0;
+    websocket_failure_port_ = 0;
     return {};
 }
 
@@ -869,6 +1021,11 @@ GatewayError GatewayService::wait_for_health(std::uint16_t port, HealthInfo& hea
             return {};
         }
         std::this_thread::sleep_for(config_.health_poll_interval);
+    }
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (stop_requested_)
+            return {GatewayErrorCode::Cancelled, "GatewayService was stopped"};
     }
     return {GatewayErrorCode::HealthNotReady, "gateway health check timed out"};
 }

@@ -4486,6 +4486,12 @@ msgstr "Išdėstymo parinktys"
 msgid "Spacing"
 msgstr "Tarpai"
 
+msgid "Count"
+msgstr "Skaičius"
+
+msgid "Gap"
+msgstr "Tarpas"
+
 msgid "0 means auto spacing."
 msgstr "0 reiškia automatinius tarpus."
 
@@ -6220,10 +6226,7 @@ msgstr ""
 "uždaroje kameroje, antgalis gali užsikimšti. Prašome atidaryti priekines "
 "duris ir (arba) nuimti viršutinį stiklą."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Gijai reikalingas kietesnis negu standartinis šio spausdintuvo antgalis. "
 "Norint išvengti antgalio dilimo ar pažeidimo, rekomenduojama pakeisti esamą "
@@ -8203,7 +8206,7 @@ msgstr ""
 "gija nepalaiko spausdinimo ant šaltos plokštės"
 
 msgid "Textured Cool Plate"
-msgstr "Tekstūruota vėsi plokštė"
+msgstr "Tekstūruota šalta plokštė"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8213,7 +8216,7 @@ msgstr ""
 "gija negalima spausdinti ant tekstūrinės vėsios plokštės"
 
 msgid "Engineering Plate"
-msgstr "Inžinerinė plokštė"
+msgstr "Techninė plokštė"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8240,6 +8243,12 @@ msgid ""
 msgstr ""
 "Pagrindo temperatūra, kai sumontuota tekstūruota PEI plokštė. Reikšmė 0 "
 "reiškia, kad gija nepalaiko spausdinimo ant tekstūruotos PEI plokštės"
+
+msgid "Smooth PEI Plate"
+msgstr "Lygi PEI plokštė"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Plokštė su grafiniu efektu (anglies pluoštas)"
 
 msgid "Volumetric speed limitation"
 msgstr "Tūrinio greičio ribojimas"
@@ -8786,12 +8795,13 @@ msgstr ""
 "Pastaba: spalva buvo pasirinkta, galite pasirinkti Gerai \n"
 "tęsti arba ją koreguoti rankiniu būdu."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Dėmesio: Naujai pridėtų ir \n"
-"esamų ekstruderių skaičius viršija 16."
+"esamų ekstruderių skaičius viršija %u."
 
 msgid "Ramming customization"
 msgstr "Spasdinimo galvutės stūmimo pritaikymas"
@@ -10223,7 +10233,7 @@ msgid "Bed types supported by the printer."
 msgstr "Spausdintuvo palaikomi pagrindo tipai"
 
 msgid "Smooth Cool Plate"
-msgstr "Glotni vėsi plokštė"
+msgstr "Lygi šalta plokštė"
 
 msgid "Smooth High Temp Plate"
 msgstr "Lygi aukštos temperatūros plokštė"
@@ -19739,3 +19749,23 @@ msgstr ""
 #, c-format, boost-format
 #~ msgid "Support: propagate branches at layer %d"
 #~ msgstr "Atramos: skleisti šakas sluoksnyje %d"
+msgid "Jump to: Support on build plate only"
+msgstr "Jump to: Support on build plate only"
+
+msgid "Jump to: Support"
+msgstr "Jump to: Support"
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+

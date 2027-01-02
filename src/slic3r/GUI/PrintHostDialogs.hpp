@@ -14,10 +14,10 @@
 #include "../Utils/PrintHost.hpp"
 #include "libslic3r/PrintConfig.hpp"
 class wxButton;
-class wxTextCtrl;
 class wxChoice;
 class wxComboBox;
 class wxDataViewListCtrl;
+class TextInput;
 
 namespace Slic3r {
 
@@ -41,7 +41,10 @@ public:
     virtual std::map<std::string, std::string> extendedInfo() const { return {}; }
 
 protected:
-    wxTextCtrl *txt_filename;
+    // Use custom TextInput (StaticBox border) instead of raw wxTextCtrl: on macOS 26
+    // Tahoe the native NSTextField bezel/background is effectively invisible on MsgDialog's
+    // white background (amplified by MacDarkMode drawsBackground=false).
+    TextInput *txt_filename;
     wxComboBox *combo_groups;
     wxComboBox* combo_storage;
     PrintHostPostUploadAction post_upload_action;

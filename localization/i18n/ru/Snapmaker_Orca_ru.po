@@ -4563,6 +4563,12 @@ msgstr "Параметры расстановки"
 msgid "Spacing"
 msgstr "Интервал"
 
+msgid "Count"
+msgstr "Количество"
+
+msgid "Gap"
+msgstr "Зазор"
+
 msgid "0 means auto spacing."
 msgstr "0 - автоматический интервал."
 
@@ -6314,10 +6320,7 @@ msgstr ""
 "закрытом корпусе возможно засорение сопла. Откройте переднюю дверцу и/или "
 "верхнюю крышку принтера."
 
-msgid ""
-"The nozzle hardness required by the filament is higher than the default "
-"nozzle hardness of the printer. Please replace the hardened nozzle or "
-"filament, otherwise, the nozzle will be attrited or damaged."
+msgid "The filament is too hard for the current nozzle. Please use a harder nozzle or a softer filament to avoid nozzle wear."
 msgstr ""
 "Твердость сопла, установленного по умолчанию, недостаточна для печати данной "
 "пластиковой нитью. Замените сопло на закалённое или смените пластиковую "
@@ -8322,7 +8325,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Не нагреваемая пластина"
+msgstr "Холодная пластина"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8332,7 +8335,7 @@ msgstr ""
 "пластиковая нить не поддерживает печать на этой печатной пластине."
 
 msgid "Textured Cool Plate"
-msgstr "Не нагреваемая текстур. пластина Bambu"
+msgstr "Текстурированная холодная пластина"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8366,7 +8369,7 @@ msgstr ""
 "печатной пластине."
 
 msgid "Textured PEI Plate"
-msgstr "Текстурированная PEI пластина"
+msgstr "Текстурированная PEI-пластина"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8377,6 +8380,12 @@ msgstr ""
 "пластине."
 
 # ??? объёмной скорости
+msgid "Smooth PEI Plate"
+msgstr "Гладкая PEI-пластина"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Пластина с графическим эффектом (углеродное волокно)"
+
 msgid "Volumetric speed limitation"
 msgstr "Ограничение объёмного расхода"
 
@@ -8929,12 +8938,13 @@ msgstr ""
 "Примечание: цвета уже выбраны, вы можете нажать «OK» \n"
 "для продолжения или подобрать его вручную."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Предупреждение: количество новых\n"
-"и текущих экструдеров превышает 16."
+"и текущих экструдеров превышает %u."
 
 msgid "Ramming customization"
 msgstr "Настройки рэмминга"
@@ -10400,7 +10410,7 @@ msgid "Bed types supported by the printer."
 msgstr "Типы столов, поддерживаемые принтером."
 
 msgid "Smooth Cool Plate"
-msgstr "Не нагреваемая гладкая пластина Bambu"
+msgstr "Гладкая холодная пластина"
 
 msgid "Smooth High Temp Plate"
 msgstr "Высокотемп. гладкая пластина"
@@ -20092,3 +20102,35 @@ msgstr ""
 
 #~ msgid "Right click to reset value to system default."
 #~ msgstr "Правая кнопка мыши - сброс значения до системного по умолчанию."
+
+msgid "Jump to: Support on build plate only"
+msgstr "Перейти к: Поддержка только на печатной пластине"
+
+msgid "Jump to: Support"
+msgstr "Перейти к: Поддержка"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Обнаружены нависающие элементы без поддержки.\n"
+"Модель \"%1%\" содержит %2% область(и) нависающих элементов. Поскольку включён параметр \"Поддержка только на печатной пластине\", поддержка не может дойти до печатной пластины. Попробуйте отключить этот параметр."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Обнаружены нависающие элементы без поддержки.\n"
+"Модель \"%1%\" содержит %2% область(и) нависающих элементов, для которых не удалось создать поддержку. Попробуйте изменить настройки поддержки или ориентацию объекта."
+
+msgid "Print Preprocessing"
+msgstr "Подготовка к печати"
+
+msgid "Upload Preprocessing"
+msgstr "Подготовка к загрузке"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Имя файла не может содержать следующие символы: # * ; \\ / : \" < > |"
+

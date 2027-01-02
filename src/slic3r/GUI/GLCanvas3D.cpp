@@ -1,7 +1,15 @@
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 #include "libslic3r/libslic3r.h"
 #include "GLCanvas3D.hpp"
+#include "AO/AOGLUtils.hpp"
+#include "AO/AOShaderNames.hpp"
 
 #include <igl/unproject.h>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -24,6 +32,7 @@
 #include "GUI_Preview.hpp"
 #include "OpenGLManager.hpp"
 #include "Plater.hpp"
+#include "SoftShadowRenderer.hpp"
 #include "MainFrame.hpp"
 #include "GUI_App.hpp"
 #include "GUI_ObjectList.hpp"
@@ -33,6 +42,7 @@
 #include "NotificationManager.hpp"
 #include "format.hpp"
 #include "DailyTips.hpp"
+#include "ModelMove.hpp"
 
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
@@ -71,9 +81,11 @@
 #include <boost/algorithm/string/predicate.hpp>
 
 #include <iostream>
+#include <cstdlib>
 #include <float.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstring>
 
 #ifndef IMGUI_DEFINE_MATH_OPERATORS
@@ -105,11 +117,16 @@ void GLCanvas3D::load_render_colors()
 // Number of floats
 static constexpr const size_t MAX_VERTEX_BUFFER_SIZE     = 131072 * 6; // 3.15MB
 
+#ifndef ENABLE_GPU_VOLUME_PICKING
+#define ENABLE_GPU_VOLUME_PICKING 1
+#endif
+
 namespace Slic3r {
 namespace GUI {
 
 namespace {
 
+constexpr int VOLUME_PICKING_TOLERANCE_RADIUS_PX = 3;
 constexpr float SELECTION_MASK_SCALE = 0.5f;
 constexpr float SELECTION_GLOW_SCALE = 0.5f;
 constexpr float SELECTION_EDGE_THICKNESS = 1.0f;
@@ -117,6 +134,7 @@ constexpr float SELECTION_GLOW_BLUR_RADIUS = 0.0f;
 constexpr int GAUSSIAN_LOGICAL_TAP_COUNT = 4;
 constexpr float GAUSSIAN_MAX_RADIUS = 4.0f; // Larger radii use the original nine-fetch kernel.
 constexpr float GAUSSIAN_EPSILON = 1.0e-6f;
+constexpr uint64_t SCENE_CACHE_MEMORY_BUDGET = 128ull * 1024ull * 1024ull;
 // Normalized weights for offset_i = radius * i / 4 and sigma = radius * 0.5.
 constexpr std::array<float, GAUSSIAN_LOGICAL_TAP_COUNT + 1> GAUSSIAN_LOGICAL_WEIGHTS{
     0.20416369f,
@@ -128,6 +146,106 @@ constexpr std::array<float, GAUSSIAN_LOGICAL_TAP_COUNT + 1> GAUSSIAN_LOGICAL_WEI
 constexpr double STENCIL_OUTLINE_SCALE = 1.02;
 const ColorRGB SELECTION_OUTLINE_COLOR = ColorRGB::WHITE();
 const ColorRGB ASSEMBLE_VIEW_SELECTION_OUTLINE_COLOR{ 0.76f, 0.76f, 0.16f };
+
+bool LogOpenGlErrors(const char* operation)
+{
+    bool hasError = false;
+    GLenum error = GL_NO_ERROR;
+    while ((error = ::glGetError()) != GL_NO_ERROR) {
+        hasError = true;
+        BOOST_LOG_TRIVIAL(error) << operation << " produced OpenGL error " << error;
+    }
+    return hasError;
+}
+
+void LogPreExistingOpenGlErrors(const char* operation)
+{
+    GLenum error = GL_NO_ERROR;
+    while ((error = ::glGetError()) != GL_NO_ERROR)
+        BOOST_LOG_TRIVIAL(error) << "Pre-existing OpenGL error before " << operation << ": " << error;
+}
+
+bool QueryDefaultAOFrameTargetLayout(GLAOFrameTarget::Description& description)
+{
+    glGetIntegerv(GL_SAMPLES, &description.samples);
+    if (description.samples <= 1)
+        return false;
+
+    GLint draw_buffer = GL_NONE;
+    glGetIntegerv(GL_DRAW_BUFFER0, &draw_buffer);
+    GLenum color_attachment = static_cast<GLenum>(draw_buffer);
+    switch (color_attachment) {
+    case GL_BACK: color_attachment = GL_BACK_LEFT; break;
+    case GL_FRONT: color_attachment = GL_FRONT_LEFT; break;
+    case GL_BACK_LEFT:
+    case GL_BACK_RIGHT:
+    case GL_FRONT_LEFT:
+    case GL_FRONT_RIGHT: break;
+    default: return false;
+    }
+
+    const auto has_attachment = [](GLenum attachment) {
+        GLint type = GL_NONE;
+        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, attachment, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+        return type == GL_FRAMEBUFFER_DEFAULT;
+    };
+    if (!has_attachment(color_attachment) || !has_attachment(GL_DEPTH))
+        return false;
+
+    GLint red = 0, green = 0, blue = 0, encoding = GL_NONE, depth = 0, depth_type = GL_NONE, stencil = 0;
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, color_attachment, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, &red);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, color_attachment, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE, &green);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, color_attachment, GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE, &blue);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, color_attachment, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_DEPTH, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depth);
+    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_DEPTH, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &depth_type);
+    if (red != 8 || green != 8 || blue != 8 || encoding != GL_LINEAR || depth <= 0)
+        return false;
+
+    if (has_attachment(GL_STENCIL))
+        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_STENCIL, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencil);
+    if (stencil != 0 && stencil != 8)
+        return false;
+
+    description.color_format = GL_RGBA8;
+    description.stencil      = stencil == 8;
+    if (depth_type == GL_FLOAT && depth == 32)
+        description.depth_format = description.stencil ? GL_DEPTH32F_STENCIL8 : GL_DEPTH_COMPONENT32F;
+    else if (depth_type == GL_UNSIGNED_NORMALIZED && depth == 24)
+        description.depth_format = description.stencil ? GL_DEPTH24_STENCIL8 : GL_DEPTH_COMPONENT24;
+    else if (depth_type == GL_UNSIGNED_NORMALIZED && !description.stencil && (depth == 16 || depth == 32))
+        description.depth_format = depth == 16 ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT32;
+    else
+        return false;
+    return true;
+}
+
+bool HoverAffectsSinkingContour(const GLVolumeCollection& volumes, const GLVolume& volume)
+{
+    return volumes.IsShowingSinkingContours() && volume.is_sinking() && !volume.is_below_printbed() &&
+           !volume.force_sinking_contours;
+}
+
+int PlateHoverAction(int hoverId)
+{
+    return hoverId < 0 ? -1 : hoverId % PartPlate::GRABBER_COUNT;
+}
+
+bool PlateHoverChangeAffectsScene(int oldHoverId, int newHoverId)
+{
+    if (oldHoverId == newHoverId)
+        return false;
+
+    return PlateHoverAction(oldHoverId) >= 1 || PlateHoverAction(newHoverId) >= 1;
+}
+
+struct PickingPixelCandidate
+{
+    uint32_t volumeId{0};
+    int x{0};
+    int y{0};
+    int distanceSquared{0};
+};
 
 /** @brief Persistent OpenGL states changed by the selection Mask Pass. */
 struct MaskRenderState
@@ -145,6 +263,14 @@ struct MaskRenderState
     GLint drawFramebuffer{ 0 };
     std::array<GLint, 4> viewport{ 0, 0, 0, 0 };
 };
+
+void RestoreCapability(GLenum capability, GLboolean enabled)
+{
+    if (enabled)
+        glsafe(::glEnable(capability));
+    else
+        glsafe(::glDisable(capability));
+}
 
 /**
  * @brief Captures the persistent OpenGL states changed by the selection Mask Pass.
@@ -1080,6 +1206,8 @@ GLCanvas3D::Mouse::Mouse()
     : dragging(false)
     , position(DBL_MAX, DBL_MAX)
     , scene_position(DBL_MAX, DBL_MAX, DBL_MAX)
+    , volumeHitPosition(Drag::Invalid_3D_Point)
+    , volumeHitIndex(-1)
     , ignore_left_up(false)
     , ignore_right_up(false)
 {
@@ -1536,6 +1664,7 @@ GLCanvas3D::GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed)
     , m_initialized(false)
     , m_apply_zoom_to_volumes_filter(false)
     , m_picking_enabled(false)
+    , m_pickingBufferDirty(true)
     , m_moving_enabled(false)
     , m_dynamic_background_enabled(false)
     , m_multisample_allowed(false)
@@ -1572,6 +1701,22 @@ GLCanvas3D::GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed)
 
 GLCanvas3D::~GLCanvas3D()
 {
+    const bool contextCurrent = ReleasePainterGlResources();
+    if (!contextCurrent)
+        m_gizmos.DetachPainterGlResources();
+
+    if (contextCurrent)
+        m_ao_frame_target.release();
+    else
+        m_ao_frame_target.forget_context();
+    if (contextCurrent)
+        m_pickingBuffer.Reset();
+    else
+        m_pickingBuffer.ForgetContext();
+
+    if (contextCurrent && m_sceneCacheResources.framebuffer != 0)
+        ReleaseSceneCacheResources();
+
     const bool hasSelectionHighlightResources =
         m_selectionHighlightResources.fullResolutionMaskFramebuffer != 0 ||
         m_selectionHighlightResources.fullResolutionMaskTexture != 0 ||
@@ -1585,13 +1730,110 @@ GLCanvas3D::~GLCanvas3D()
         m_selectionHighlightResources.glowBlurPingPongTexture != 0 ||
         m_selectionHighlightResources.glowFramebuffer != 0 ||
         m_selectionHighlightResources.glowTexture != 0;
-    if (hasSelectionHighlightResources && m_canvas != nullptr && _set_current())
+    if (hasSelectionHighlightResources && m_canvas != nullptr && contextCurrent)
         ReleaseSelectionHighlightResources();
+
+    ReleaseSoftShadows(contextCurrent);
+    if (contextCurrent) {
+#if ORCA_RENDER_DIAGNOSTICS
+        m_ao_diagnostics.finish_comparison("ABORTED: canvas destroyed");
+        m_ao_diagnostics.benchmark_finish("ABORTED: canvas destroyed");
+        m_ao_diagnostics.benchmark_release();
+#endif
+        if (m_ao_feature.has_resources())
+            m_ao_feature.release();
+    }
 
     reset_volumes(ResetVolumesMode::CanvasDestruction);
 
     m_sel_plate_toolbar.del_all_item();
     m_sel_plate_toolbar.del_stats_item();
+}
+
+bool GLCanvas3D::ReleasePainterGlResources()
+{
+    if (m_canvas == nullptr || !_set_current())
+        return false;
+
+    m_gizmos.ReleasePainterGlResources();
+    wxGetApp().get_opengl_manager().FlushPendingBufferDeletes();
+    return true;
+}
+
+#if ORCA_RENDER_DIAGNOSTICS
+// Captures run only after all measured GPU queries have drained.
+void GLCanvas3D::finish_ao_diagnostics(const std::string& reason)
+{
+    if (!m_ao_diagnostics.comparison_active())
+        return;
+    m_ao_diagnostics.cancel_capture();
+    m_ao_diagnostics.finish_comparison(reason);
+    set_as_dirty();
+    request_extra_frame();
+}
+#endif
+
+void GLCanvas3D::on_view_deactivated()
+{
+    // Hidden canvases may have their selection queried while another view owns
+    // GLVolume's global display transform. Rebuild their bounds on activation.
+    m_explosionBoundsDirty = true;
+#if ORCA_RENDER_DIAGNOSTICS
+    m_ao_diagnostics.cancel_capture();
+    if (m_ao_diagnostics.benchmark_active()) {
+        const bool context_current = m_canvas != nullptr && _set_current();
+        m_ao_diagnostics.benchmark_finish("ABORTED: AO view deactivated", context_current);
+    }
+    finish_ao_diagnostics("ABORTED: AO view deactivated");
+#endif
+}
+
+void GLCanvas3D::set_context(wxGLContext* context)
+{
+    if (context == m_context)
+        return;
+#if ORCA_RENDER_DIAGNOSTICS
+    finish_ao_diagnostics("ABORTED: context changed");
+#endif
+    const bool old_context_current = m_canvas != nullptr && _set_current();
+#if ORCA_RENDER_DIAGNOSTICS
+    m_ao_diagnostics.benchmark_finish("ABORTED: context changed", old_context_current);
+#endif
+    ReleaseSoftShadows(old_context_current);
+    if (old_context_current) {
+        m_ao_frame_target.release();
+#if ORCA_RENDER_DIAGNOSTICS
+        m_ao_diagnostics.benchmark_release();
+#endif
+        if (m_ao_feature.has_resources())
+            m_ao_feature.release();
+        ReleaseSceneCacheResources();
+        ReleaseSelectionHighlightResources();
+        m_pickingBuffer.Reset();
+    } else {
+        m_ao_frame_target.forget_context();
+        // Framebuffer names belong to the old context and cannot be reused by
+        // the new one, even if the window size and camera have not changed.
+        m_sceneCacheResources         = {};
+        m_selectionHighlightResources = {};
+        m_pickingBuffer.ForgetContext();
+    }
+#if ORCA_RENDER_DIAGNOSTICS
+    m_ao_diagnostics.benchmark_forget();
+#endif
+    // If the old context cannot be made current, its destruction owns the remaining GL cleanup.
+    m_ao_feature.forget_context();
+    m_ao_catalog.forget_context();
+    m_sceneCacheCaptureValidated = m_sceneCachePresentValidated = false;
+    m_sceneCacheFailedWidth = m_sceneCacheFailedHeight = 0;
+    m_sceneCacheFailedSamples                          = -1;
+    m_sceneCacheHasAO = m_selectionHighlightValid = false;
+    m_selectionHighlightFailedWidth = m_selectionHighlightFailedHeight = 0;
+    m_selectionHighlightVolumeIndices.clear();
+    m_ownedFrameLastRender = false;
+    m_frameTargetFallbackReason.clear();
+    InvalidateSceneAndPickingCaches();
+    m_context = context;
 }
 
 void GLCanvas3D::post_event(wxEvent &&event)
@@ -1686,10 +1928,8 @@ GLCanvas3D::ESelectionHighlightMode GLCanvas3D::ResolveSelectionHighlightMode()
     GLShaderProgram* const downsampleShader = wxGetApp().get_shader("selection_area_downsample");
     GLShaderProgram* const gaussianShader = wxGetApp().get_shader("selection_gaussian");
     if (m_selectionFramebufferAvailable && maskShader != nullptr && compositeShader != nullptr && edgeShader != nullptr &&
-        downsampleShader != nullptr && gaussianShader != nullptr && RenderSelectionHighlightMask())
-    {
+        downsampleShader != nullptr && gaussianShader != nullptr)
         return ESelectionHighlightMode::UnifiedFramebuffer;
-    }
 
     if (maskShader != nullptr && m_stencilFallbackAvailable)
         return ESelectionHighlightMode::StencilFallback;
@@ -1707,6 +1947,8 @@ bool GLCanvas3D::EnsureSelectionHighlightResources(const Size& canvasSize)
 
     const unsigned int canvasWidth = static_cast<unsigned int>(canvasSize.get_width());
     const unsigned int canvasHeight = static_cast<unsigned int>(canvasSize.get_height());
+    if (m_selectionHighlightFailedWidth == canvasWidth && m_selectionHighlightFailedHeight == canvasHeight)
+        return false;
     const unsigned int width = std::max(1U, static_cast<unsigned int>(std::ceil(canvasWidth * SELECTION_MASK_SCALE)));
     const unsigned int height = std::max(1U, static_cast<unsigned int>(std::ceil(canvasHeight * SELECTION_MASK_SCALE)));
     const unsigned int glowWidth = std::max(1U, static_cast<unsigned int>(std::ceil(width * SELECTION_GLOW_SCALE)));
@@ -1776,7 +2018,8 @@ bool GLCanvas3D::EnsureSelectionHighlightResources(const Size& canvasSize)
     if (!framebufferComplete)
     {
         ReleaseSelectionHighlightResources();
-        m_selectionFramebufferAvailable = false;
+        m_selectionHighlightFailedWidth = canvasWidth;
+        m_selectionHighlightFailedHeight = canvasHeight;
         BOOST_LOG_TRIVIAL(warning) << "Unable to create complete selection highlight framebuffers";
         return false;
     }
@@ -1785,6 +2028,8 @@ bool GLCanvas3D::EnsureSelectionHighlightResources(const Size& canvasSize)
     m_selectionHighlightResources.fullResolutionHeight = canvasHeight;
     m_selectionHighlightResources.width = width;
     m_selectionHighlightResources.height = height;
+    m_selectionHighlightFailedWidth = 0;
+    m_selectionHighlightFailedHeight = 0;
     return true;
 }
 
@@ -2114,11 +2359,16 @@ bool GLCanvas3D::RenderSelectionOutlineTextures()
                                        glowVerticalStepUv, verticalGlowKernel);
 }
 
-void GLCanvas3D::CompositeSelectionHighlight()
+bool GLCanvas3D::UpdateSelectionHighlightCache()
+{
+    return RenderSelectionHighlightMask() && RenderSelectionOutlineTextures();
+}
+
+bool GLCanvas3D::CompositeSelectionHighlight()
 {
     const Size canvasSize = get_canvas_size();
     if (canvasSize.get_width() <= 0 || canvasSize.get_height() <= 0)
-        return;
+        return false;
 
     const unsigned int canvasWidth = static_cast<unsigned int>(canvasSize.get_width());
     const unsigned int canvasHeight = static_cast<unsigned int>(canvasSize.get_height());
@@ -2130,21 +2380,18 @@ void GLCanvas3D::CompositeSelectionHighlight()
         m_selectionHighlightResources.width != maskWidth ||
         m_selectionHighlightResources.height != maskHeight || !m_background.is_initialized())
     {
-        return;
+        return false;
     }
 
     GLShaderProgram* const shader = wxGetApp().get_shader("selection_composite");
     if (shader == nullptr)
-        return;
+        return false;
 
     const CompositeRenderState previousState = SaveCompositeRenderState();
     ScopeGuard stateGuard([&previousState]()
     {
         RestoreCompositeRenderState(previousState);
     });
-
-    if (!RenderSelectionOutlineTextures())
-        return;
 
     glsafe(::glDisable(GL_DEPTH_TEST));
     glsafe(::glEnable(GL_BLEND));
@@ -2168,6 +2415,7 @@ void GLCanvas3D::CompositeSelectionHighlight()
 
     m_background.render();
     shader->stop_using();
+    return true;
 }
 
 void GLCanvas3D::RenderSelectionStencilFallback()
@@ -2246,6 +2494,63 @@ void GLCanvas3D::RenderSelectionStencilFallback()
     shader->stop_using();
 }
 
+bool GLCanvas3D::IsSoftShadowVisible(bool noPartplate) const
+{
+    if (m_canvas_type != ECanvasType::CanvasView3D || noPartplate)
+        return false;
+
+    if (!wxGetApp().app_config->get_bool("enable_soft_shadows"))
+        return false;
+
+    // Cut and boolean previews clip or replace geometry, so full-object shadows would be misleading
+    const GLGizmosManager::EType gizmoType = m_gizmos.get_current_type();
+    if (gizmoType == GLGizmosManager::Cut || gizmoType == GLGizmosManager::MeshBoolean)
+        return false;
+
+    if (!wxGetApp().plater()->get_camera().is_looking_downward())
+        return false;
+
+    return SoftShadowRenderer::IsSupported();
+}
+
+void GLCanvas3D::UpdateSoftShadows(bool shadowsVisible)
+{
+    if (!shadowsVisible)
+    {
+        // Keep resources while a gizmo hides shadows temporarily; free them once the option is off.
+        // Dropping the renderer also clears its failure flags, so enabling the option again retries
+        const bool optionEnabled = wxGetApp().app_config->get_bool("enable_soft_shadows");
+        if (!optionEnabled)
+            ReleaseSoftShadows(true);
+        return;
+    }
+
+    if (_softShadowRenderer == nullptr)
+        _softShadowRenderer = std::make_unique<SoftShadowRenderer>();
+
+    SoftShadowFrameInput input;
+    input.volumes = &m_volumes;
+    input.interactive = is_dragging();
+    input.renderSlaAuxiliaries = m_render_sla_auxiliaries;
+    _softShadowRenderer->Update(input);
+    // One more frame after a drag rebuild, so the settle rebuild runs once the drag ends. Only after a rebuild:
+    // requesting it on every dragging frame kept redrawing at full rate while the mouse was held still
+    if (input.interactive && _softShadowRenderer->WasRebuilt())
+        request_extra_frame();
+}
+
+void GLCanvas3D::ReleaseSoftShadows(bool contextCurrent)
+{
+    if (_softShadowRenderer == nullptr)
+        return;
+
+    if (contextCurrent)
+        _softShadowRenderer->Release();
+    else
+        _softShadowRenderer->AbandonContext();
+    _softShadowRenderer.reset();
+}
+
 void GLCanvas3D::ReleaseSelectionHighlightResources()
 {
     const OpenGLManager::EFramebufferType framebufferType = OpenGLManager::get_framebuffers_type();
@@ -2294,6 +2599,7 @@ void GLCanvas3D::ReleaseSelectionHighlightResources()
         glsafe(::glDeleteTextures(1, &m_selectionHighlightResources.glowTexture));
 
     m_selectionHighlightResources = SelectionHighlightResources{};
+    m_selectionHighlightValid = false;
 }
 
 void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
@@ -2342,6 +2648,8 @@ void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
             m_gizmos.set_icon_dirty();
         }
     }
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::set_as_dirty()
@@ -2377,6 +2685,8 @@ void GLCanvas3D::reset_volumes(ResetVolumesMode mode)
         m_selection.clear();
     m_volumes.clear();
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 
     if (mode == ResetVolumesMode::CanvasDestruction)
         return;
@@ -2432,6 +2742,9 @@ ModelInstanceEPrintVolumeState GLCanvas3D::check_volumes_outside_state() const
 
 void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
 {
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
     m_render_sla_auxiliaries = !selected_visible;
     if (selected_visible) {
         const Selection::IndicesList &idxs = m_selection.get_volume_idxs();
@@ -2457,6 +2770,15 @@ void GLCanvas3D::toggle_selected_volume_visibility(bool selected_visible)
             }
         }
     }
+
+    // A scene reload while measuring or assembling copies visibility into the
+    // picking state. Keep both in sync when restoring the other volumes too.
+    // Use the volume ID because multiple instances may share a mesh raycaster.
+    for (const auto& raycaster : *get_raycasters_for_picking(SceneRaycaster::EType::Volume)) {
+        const int volume_idx = SceneRaycaster::decode_id(SceneRaycaster::EType::Volume, raycaster->get_id());
+        if (volume_idx >= 0 && static_cast<size_t>(volume_idx) < m_volumes.volumes.size())
+            raycaster->set_active(m_volumes.volumes[volume_idx]->is_active);
+    }
 }
 
 void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObject *mo, int instance_idx)
@@ -2465,6 +2787,9 @@ void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObje
         return;
 
     m_render_sla_auxiliaries = visible;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
 
     std::vector<std::shared_ptr<SceneRaycasterItem>>* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume);
 
@@ -2485,6 +2810,9 @@ void GLCanvas3D::toggle_sla_auxiliaries_visibility(bool visible, const ModelObje
 
 void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject* mo, int instance_idx, const ModelVolume* mv)
 {
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
     std::vector<std::shared_ptr<SceneRaycasterItem>>* raycasters = get_raycasters_for_picking(SceneRaycaster::EType::Volume);
     for (GLVolume* vol : m_volumes.volumes) {
         // BBS: add partplate logic
@@ -2509,7 +2837,8 @@ void GLCanvas3D::toggle_model_objects_visibility(bool visible, const ModelObject
                     if (  (gizmo_type == GLGizmosManager::FdmSupports
                         || gizmo_type == GLGizmosManager::Seam
                         || gizmo_type == GLGizmosManager::Cut
-                        || gizmo_type == GLGizmosManager::FuzzySkin)
+                        || gizmo_type == GLGizmosManager::FuzzySkin
+                        || gizmo_type == GLGizmosManager::LocalSubdivision)
                         && !vol->is_modifier) {
                         vol->force_neutral_color = true;
                     }
@@ -2586,12 +2915,14 @@ void GLCanvas3D::bed_shape_changed()
 {
     refresh_camera_scene_box();
     wxGetApp().plater()->get_camera().requires_zoom_to_bed = true;
+    InvalidateSceneCache();
     m_dirty = true;
 }
 
 void GLCanvas3D::plates_count_changed()
 {
     refresh_camera_scene_box();
+    InvalidateSceneCache();
     m_dirty = true;
 }
 
@@ -2603,11 +2934,15 @@ Camera& GLCanvas3D::get_camera()
 void GLCanvas3D::set_color_by(const std::string& value)
 {
     m_color_by = value;
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::refresh_camera_scene_box()
 {
     wxGetApp().plater()->get_camera().set_scene_box(scene_bounding_box());
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 BoundingBoxf3 GLCanvas3D::volumes_bounding_box(bool current_plate_only) const
@@ -2629,6 +2964,12 @@ BoundingBoxf3 GLCanvas3D::volumes_bounding_box(bool current_plate_only) const
     for (const GLVolume *volume : m_volumes.volumes) {
         if (!m_apply_zoom_to_volumes_filter || ((volume != nullptr) && volume->zoom_to_volumes)) {
             const auto v_bb     = volume->transformed_bounding_box();
+            // BBS: never let corrupted volumes (astronomic or non-finite AABBs)
+            // blow up the camera-fit bounding box and blank the whole viewport.
+            // 1e8 mm = 100 km, far above any legitimate printer scene.
+            if (!v_bb.min.allFinite() || !v_bb.max.allFinite() || v_bb.min.cwiseAbs().maxCoeff() > 1e8 ||
+                v_bb.max.cwiseAbs().maxCoeff() > 1e8 || (v_bb.max - v_bb.min).maxCoeff() > 1e8)
+                continue;
             if (is_limit && !expand_part_plate_list_box.overlap(v_bb))
                 continue;
             bb.merge(v_bb);
@@ -2721,12 +3062,21 @@ void GLCanvas3D::enable_legend_texture(bool enable)
 
 void GLCanvas3D::enable_picking(bool enable)
 {
+    const bool changed = m_picking_enabled != enable;
+    if (changed)
+        InvalidatePickingBuffer();
     m_picking_enabled = enable;
 
     // Orca: invalidate hover state when dragging is toggled, otherwise if we turned off dragging
     // while hovering above a volume, the hovering state won't update even if mouse has moved away.
     // Fixes https://github.com/SoftFever/OrcaSlicer/pull/9979#issuecomment-3065575889
     m_hover_volume_idxs.clear();
+    if (_update_volumes_hover_state()) {
+        InvalidateSceneCache();
+        m_dirty = true;
+    } else if (changed) {
+        SetOverlayAsDirty();
+    }
 }
 
 void GLCanvas3D::enable_moving(bool enable)
@@ -2746,7 +3096,11 @@ void GLCanvas3D::enable_selection(bool enable)
 
 void GLCanvas3D::enable_main_toolbar(bool enable)
 {
+    if (m_main_toolbar.is_enabled() == enable)
+        return;
+
     m_main_toolbar.set_enabled(enable);
+    m_dirty = true;
 }
 
 void GLCanvas3D::reset_select_plate_toolbar_selection() {
@@ -2784,11 +3138,15 @@ void GLCanvas3D::enable_separator_toolbar(bool enable)
 void GLCanvas3D::enable_dynamic_background(bool enable)
 {
     m_dynamic_background_enabled = enable;
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::allow_multisample(bool allow)
 {
     m_multisample_allowed = allow;
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::zoom_to_bed()
@@ -2862,6 +3220,8 @@ void GLCanvas3D::ZoomToFit()
 void GLCanvas3D::select_view(const std::string& direction)
 {
     wxGetApp().plater()->get_camera().select_view(direction);
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
     if (m_canvas != nullptr)
         m_canvas->Refresh();
 }
@@ -2905,7 +3265,7 @@ bool GLCanvas3D::make_current_for_postinit() {
     return _set_current();
 }
 
-void GLCanvas3D::render(bool only_init)
+void GLCanvas3D::render(bool only_init, bool overlayOnly)
 {
     if (m_in_render) {
         // if called recursively, return
@@ -2925,8 +3285,16 @@ void GLCanvas3D::render(bool only_init)
         return;
 
     // ensures this canvas is current and initialized
-    if (!_is_shown_on_screen() || !_set_current() || !wxGetApp().init_opengl())
+    if (!_is_shown_on_screen()) {
+        on_view_deactivated();
         return;
+    }
+    if (!_set_current() || !wxGetApp().init_opengl())
+        return;
+
+    wxGetApp().get_opengl_manager().FlushPendingBufferDeletes();
+    if (wxGetApp().app_config->get("render_ao_quality") == "off")
+        ReleaseDisabledAOResources();
 
     if (!is_initialized() && !init())
         return;
@@ -2946,6 +3314,17 @@ void GLCanvas3D::render(bool only_init)
         return;
 
     _update_pla_petg_mix_warning();
+
+    bool fullSceneRefresh = !overlayOnly || m_dirty;
+    // Explosion state is shared by GLVolume, but belongs to the active canvas.
+    // Restore it before camera bounds, picking and depth rendering on a view switch.
+    const float scene_explosion_ratio = m_canvas_type == CanvasAssembleView ? m_explosion_ratio : 1.0f;
+    if (ApplyExplosionRatio(scene_explosion_ratio)) {
+        fullSceneRefresh = true;
+    }
+    GLint targetDrawFramebuffer = 0;
+    if (OpenGLManager::get_framebuffers_type() == OpenGLManager::EFramebufferType::Arb)
+        glsafe(::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &targetDrawFramebuffer));
 
 #if ENABLE_ENVIRONMENT_MAP
     if (wxGetApp().is_editor())
@@ -2981,17 +3360,113 @@ void GLCanvas3D::render(bool only_init)
 
     camera.apply_projection(_max_bounding_box(true, true, true));
     camera.UpdateFrustum();
+#if ORCA_RENDER_DIAGNOSTICS
+    if (m_ao_diagnostics.comparison_active() && !IsAOSceneView())
+        finish_ao_diagnostics("ABORTED: left AO-supported view");
+    if (m_ao_diagnostics.benchmark_active() && !IsAOSceneView())
+        m_ao_diagnostics.benchmark_finish("ABORTED: left AO-supported view");
+    if ((m_ao_diagnostics.benchmark_active() || m_ao_diagnostics.comparison_active()) && IsAOSceneView()) {
+        const auto&        startup = AO::startup_options();
+        std::ostringstream signature;
+        signature.imbue(std::locale::classic());
+        signature << std::setprecision(17) << "viewport=" << cnv_size.get_width() << 'x' << cnv_size.get_height()
+                  << "\ncanvas=" << (m_canvas_type == CanvasAssembleView ? "assembly" : "prepare")
+                  << "\nexplosion_ratio=" << (m_canvas_type == CanvasAssembleView ? GLVolume::explosion_ratio : 1.0f)
+                  << "\nassembly_clipped=" << IsAssembleClipped() << "\nui_quality=" << wxGetApp().app_config->get("render_ao_quality")
+                  << "\nstrength=" << AO::AOSettings::DEFAULT_STRENGTH << "\ndebug="
+                  << wxGetApp().app_config->get("render_ao_debug")
+                  // Unified comparisons measure the validated reuse programs over the full pipeline.
+                  << "\nevaluation_variant=reuse"
+                  << "\nfilter_variant=reuse"
+                  << "\nbenchmark_scope=pipeline"
+                  << "\nrequested_backend="
+                  << (startup.backend == AO::AOStartupOptions::Backend::Compute  ? "cs" :
+                      startup.backend == AO::AOStartupOptions::Backend::Fragment ? "fs" :
+                                                                                   "auto")
+                  << "\ncs_denoise_passes=" << (startup.cs_denoise_passes ? std::to_string(startup.cs_denoise_passes) : "quality_default")
+                  << "\nview=" << camera.get_view_matrix().matrix() << "\nprojection=" << camera.get_projection_matrix().matrix();
+        GLint samples = 0;
+        glGetIntegerv(GL_SAMPLES, &samples);
+        signature << "\nsamples=" << samples;
+        if (m_ao_diagnostics.comparison_active()) {
+            signature << "\nscene_count=" << m_volumes.volumes.size();
+            for (const GLVolume* volume : m_volumes.volumes)
+                if (volume)
+                    signature << '\n' << volume << ' ' << volume->is_active << ' ' << volume->visible
+                              << ' ' << volume->selected << ' ' << volume->world_matrix().matrix();
+            if (m_ao_diagnostics.comparison_signature_changed(signature.str())) {
+                m_ao_diagnostics.benchmark_finish("ABORTED: comparison view or settings changed");
+                finish_ao_diagnostics("ABORTED: comparison view or settings changed");
+            }
+        }
+        const char* quality_names[] = {"low", "medium", "high"};
+        signature << "\nquality="
+                  << (m_ao_diagnostics.comparison_active() && m_ao_diagnostics.runner().mode_is_low() ?
+                          "low" :
+                      m_ao_diagnostics.comparison_active() && m_ao_diagnostics.runner().mode_is_qualities() ?
+                          quality_names[m_ao_diagnostics.runner().run() / 2] :
+                          wxGetApp().app_config->get("render_ao_quality"));
+        m_ao_diagnostics.benchmark_begin(signature.str());
+        fullSceneRefresh = true;
+    }
+#endif
+    if (UpdateVolumeClippingState()) {
+#if ORCA_RENDER_DIAGNOSTICS
+        if (m_ao_diagnostics.comparison_active()) {
+            m_ao_diagnostics.benchmark_finish("ABORTED: clipping changed");
+            finish_ao_diagnostics("ABORTED: clipping changed");
+        }
+#endif
+        fullSceneRefresh = true;
+    }
+    for (GLVolume* volume : m_volumes.volumes)
+    {
+        if (volume != nullptr && volume->promote_ready_lod_models()) {
+#if ORCA_RENDER_DIAGNOSTICS
+            if (m_ao_diagnostics.comparison_active()) {
+                m_ao_diagnostics.benchmark_finish("ABORTED: model LOD changed; retry after loading completes");
+                finish_ao_diagnostics("ABORTED: model LOD changed; retry after loading completes");
+            }
+#endif
+            InvalidatePickingBuffer();
+            fullSceneRefresh = true;
+        }
+    }
+
+    const bool isRectanglePicking = m_rectangle_selection.is_dragging();
+    const bool isRegularPicking = !m_mouse.dragging && m_mouse.position != Vec2d(DBL_MAX, DBL_MAX) && !m_gizmos.is_dragging();
+    const bool isGpuPointPicking = ENABLE_GPU_VOLUME_PICKING != 0 && isRegularPicking;
+    const bool shouldRenderPickingBuffer = m_picking_enabled && (isRectanglePicking || isGpuPointPicking);
+    const bool pickingBufferSizeChanged = !m_pickingBuffer.IsReady() || m_pickingBuffer.GetWidth() != camera.get_viewport()[2] ||
+                                          m_pickingBuffer.GetHeight() != camera.get_viewport()[3];
+    const bool shouldUpdatePickingBuffer = shouldRenderPickingBuffer && (m_pickingBufferDirty || pickingBufferSizeChanged);
+
+    if (shouldUpdatePickingBuffer)
+    {
+        const bool rendered = RenderPickingBuffer(camera);
+        if (!rendered && m_pickingBuffer.IsReady())
+            m_pickingBuffer.Reset();
+        m_pickingBufferDirty = !rendered;
+    }
+
     wxGetApp().imgui()->new_frame();
 
+    // Context-loss exits must close the CPU frame without drawing on the lost context.
+    // After normal render(), cancel_frame() is a no-op.
+    ScopeGuard imgui_frame_guard([imgui = wxGetApp().imgui()]() { imgui->cancel_frame(); });
+
+    const int oldPlateHoverId = m_hover_plate_idxs.empty() ? -1 : m_hover_plate_idxs.front();
+    bool sinkingContourSceneChanged = false;
+    std::optional<PickingPassResult> currentMousePick;
     if (m_picking_enabled) {
-        if (m_rectangle_selection.is_dragging())
+        if (isRectanglePicking)
             // picking pass using rectangle selection
-            _rectangular_selection_picking_pass();
+            sinkingContourSceneChanged = _rectangular_selection_picking_pass();
         //BBS: enable picking when no volumes for partplate logic
         //else if (!m_volumes.empty())
         else {
             // regular picking pass
-            _picking_pass();
+            currentMousePick = _picking_pass(sinkingContourSceneChanged);
 
 #if ENABLE_RAYCAST_PICKING_DEBUG
             ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -3002,11 +3477,9 @@ void GLCanvas3D::render(bool only_init)
         }
     }
 
-    const ESelectionHighlightMode highlightMode = ResolveSelectionHighlightMode();
-
-    // draw scene
-    glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
-    _render_background();
+    const int newPlateHoverId = m_hover_plate_idxs.empty() ? -1 : m_hover_plate_idxs.front();
+    if (sinkingContourSceneChanged || PlateHoverChangeAffectsScene(oldPlateHoverId, newPlateHoverId))
+        fullSceneRefresh = true;
 
     //BBS add partplater rendering logic
     bool only_current = false, only_body = false, show_axes = true, no_partplate = false;
@@ -3015,27 +3488,186 @@ void GLCanvas3D::render(bool only_init)
     if (!m_main_toolbar.is_enabled()) {
         //only_body = true;
         only_current = true;
-    }
-    else if ((gizmo_type == GLGizmosManager::FdmSupports) || (gizmo_type == GLGizmosManager::Seam) || (gizmo_type == GLGizmosManager::MmSegmentation) || (gizmo_type == GLGizmosManager::FuzzySkin))
+    } else if ((gizmo_type == GLGizmosManager::FdmSupports) || (gizmo_type == GLGizmosManager::Seam) ||
+               (gizmo_type == GLGizmosManager::MmSegmentation) || (gizmo_type == GLGizmosManager::FuzzySkin) ||
+               (gizmo_type == GLGizmosManager::LocalSubdivision))
         no_partplate = true;
     else if (gizmo_type == GLGizmosManager::BrimEars && !camera.is_looking_downward())
         show_grid = false;
 
-    /* view3D render*/
-    int hover_id = (m_hover_plate_idxs.size() > 0)?m_hover_plate_idxs.front():-1;
-    if (m_canvas_type == ECanvasType::CanvasView3D) {
-        //BBS: add outline logic
-        _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
-        _render_sla_slices();
-        _render_selection();
-        if (!no_partplate)
-            _render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), show_axes);
-        if (!no_partplate) //BBS: add outline logic
-            _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), only_current, only_body, hover_id, true, show_grid);
+    const bool softShadowsVisible = IsSoftShadowVisible(no_partplate);
+    UpdateSoftShadows(softShadowsVisible);
+    // Hidden shadows skip Update(), so their last rebuild flag may be stale.
+    if (softShadowsVisible && _softShadowRenderer != nullptr && _softShadowRenderer->WasRebuilt())
+        fullSceneRefresh = true;
+
+    bool                  ao_rendered     = false;
+    bool                  ao_scene_cached = false;
+    const int             hover_id        = m_hover_plate_idxs.empty() ? -1 : m_hover_plate_idxs.front();
+    MainSceneRenderParams sceneParams;
+    sceneParams.onlyCurrent  = only_current;
+    sceneParams.onlyBody     = only_body;
+    sceneParams.showAxes     = show_axes;
+    sceneParams.noPartplate  = no_partplate;
+    sceneParams.showGrid     = show_grid;
+    sceneParams.hoverPlateId = hover_id;
+    sceneParams.softShadowsVisible = softShadowsVisible;
+
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    const Size                sceneCacheSize(viewport[2], viewport[3]);
+    auto                      ao_plan                = BuildAOFramePlan(camera);
+    const bool                owned_target_requested = ao_plan.owned_target;
+    if (!owned_target_requested)
+        m_ao_frame_target.release();
+    bool owned_target_active = false;
+    if (owned_target_requested) {
+        std::string unavailable = "full-frame MSAA requires a linear RGB8 window and OpenGL 4";
+        // Sample paths need a canvas-owned MSAA target; strict pixel comparisons must not degrade.
+        const bool composite_available = m_ao_catalog.composite_sample_ready(ao_plan.request.composite, true);
+        if (targetDrawFramebuffer == 0 && wxGetApp().is_gl_version_greater_or_equal_to(4, 0) && composite_available) {
+            GLAOFrameTarget::Description description;
+            description.context = m_context;
+            description.width   = viewport[2];
+            description.height  = viewport[3];
+            if (QueryDefaultAOFrameTargetLayout(description)) {
+                owned_target_active = m_ao_frame_target.prepare(description);
+                unavailable         = m_ao_frame_target.failure_reason();
+            } else {
+                bool context_lost = false;
+                AO::consume_errors(&context_lost);
+                if (context_lost)
+                    unavailable = "OpenGL context lost";
+            }
+        }
+        if (!owned_target_active) {
+            if (unavailable == "OpenGL context lost") {
+                m_ao_frame_target.forget_context();
+                ReleaseSoftShadows(false);
+#if ORCA_RENDER_DIAGNOSTICS
+                m_ao_diagnostics.benchmark_finish("ABORTED: OpenGL context lost", false);
+                finish_ao_diagnostics("ABORTED: OpenGL context lost");
+                m_ao_diagnostics.finalize_capture(ao_plan.input, false);
+#endif
+                InvalidateSceneAndPickingCaches();
+                return;
+            }
+            if (m_frameTargetFallbackReason != unavailable) {
+                BOOST_LOG_TRIVIAL(warning) << "AO frame target unavailable: " << unavailable;
+                m_frameTargetFallbackReason = unavailable;
+            }
+            InvalidateSceneCache();
+            if (ao_plan.strict_target) {
+#if ORCA_RENDER_DIAGNOSTICS
+                m_ao_diagnostics.benchmark_finish("ABORTED: " + unavailable);
+                finish_ao_diagnostics("ABORTED: " + unavailable);
+                m_ao_diagnostics.finalize_capture(ao_plan.input, false);
+#endif
+                ao_plan.settings.quality = AO::AOSettings::Quality::Off;
+            } else {
+                // Safe window fallback: regenerate the plan from a pixel-composite request
+                // instead of patching a single flag on an unsatisfiable one.
+                ao_plan.request.composite = AO::CompositeVariant::Pixel;
+            }
+        }
+    }
+    if (m_ownedFrameLastRender != owned_target_active)
+        InvalidateSceneCache();
+    m_ownedFrameLastRender = owned_target_active;
+    GLAOFrameTarget::Session frame_target_session(owned_target_active ? &m_ao_frame_target : nullptr);
+    if (owned_target_active) {
+        ao_plan.input.source = ao_plan.input.target = m_ao_frame_target.framebuffer();
+        ao_plan.input.viewport[0] = ao_plan.input.viewport[1] = 0;
+        ao_plan.input.target_kind                             = AO::FrameTargetKind::CanvasMsaa;
+    } else {
+        ao_plan.input.target_kind = owned_target_requested ? AO::FrameTargetKind::WindowFallback : AO::FrameTargetKind::Window;
+    }
+    int        sceneCacheSamples  = 0;
+    const bool sceneCacheEligible = !owned_target_requested && CanUseSceneCache(sceneCacheSize, targetDrawFramebuffer, sceneCacheSamples);
+    if (owned_target_requested)
+        fullSceneRefresh = true;
+    // Request-derived cache key; program identity changes (context rebuild, availability)
+    // invalidate the cache alongside quality/debug/composite-route changes.
+    const std::string ao_configuration = std::to_string(static_cast<int>(ao_plan.settings.quality)) + ":" +
+                                         wxGetApp().app_config->get("render_ao_debug") + ":" +
+                                         std::to_string(static_cast<int>(ao_plan.request.composite)) + ":g" +
+                                         std::to_string(m_ao_catalog.identity().generation);
+    if (IsAOSceneView() && m_sceneCacheValid &&
+        (m_sceneCacheAOConfiguration != ao_configuration ||
+         m_sceneCacheSoftShadowsVisible != sceneParams.softShadowsVisible ||
+         (m_sceneCacheHasAO && m_sceneCacheAOSignature != m_ao_feature.visual_signature()) ||
+         !camera.get_view_matrix().matrix().isApprox(m_sceneCacheViewMatrix, 0.0) ||
+         !camera.get_projection_matrix().matrix().isApprox(m_sceneCacheProjectionMatrix, 0.0) ||
+         m_sceneCacheResources.width != static_cast<unsigned int>(sceneCacheSize.get_width()) ||
+         m_sceneCacheResources.height != static_cast<unsigned int>(sceneCacheSize.get_height()) ||
+         m_sceneCacheResources.samples != sceneCacheSamples ||
+         (m_canvas_type == CanvasAssembleView && m_sceneCacheExplosionRatio != GLVolume::explosion_ratio)))
+        InvalidateSceneCache();
+    if (IsAOSceneView() && !fullSceneRefresh && (!sceneCacheEligible || !m_sceneCacheValid))
+        fullSceneRefresh = true;
+
+    // Preparation and assembly share opaque rendering/AO and canvas-owned caching.
+    if (IsAOSceneView()) {
+        bool sceneReady = false;
+        if (!fullSceneRefresh) {
+            sceneReady      = PresentSceneCache();
+            ao_scene_cached = sceneReady && m_sceneCacheHasAO;
+            if (!sceneReady) {
+                InvalidateSceneCache();
+                fullSceneRefresh = true;
+            }
+        }
+
+        if (!sceneReady) {
+            m_selectionHighlightValid = false;
+#if ORCA_RENDER_DIAGNOSTICS
+            m_ao_diagnostics.canvas_mark(AO::AOStage::MainSceneBegin);
+#endif
+            ao_rendered = RenderMainSceneContent(camera, sceneParams, ao_plan);
+            if (m_ao_feature.failure_reason() == "OpenGL context lost") {
+                frame_target_session.forget();
+                m_ao_frame_target.forget_context();
+                ReleaseSoftShadows(false);
+#if ORCA_RENDER_DIAGNOSTICS
+                m_ao_diagnostics.benchmark_finish("ABORTED: OpenGL context lost", false);
+                finish_ao_diagnostics("ABORTED: OpenGL context lost");
+                m_ao_diagnostics.finalize_capture(ao_plan.input, false);
+#endif
+                InvalidateSceneCache();
+                return;
+            }
+#if ORCA_RENDER_DIAGNOSTICS
+            m_ao_diagnostics.canvas_mark(AO::AOStage::MainSceneEnd);
+#endif
+            InvalidateSceneCache();
+            const bool sceneIsActivelyChanging = m_mouse.dragging || m_gizmos.is_dragging() || m_sceneCacheCaptureDeferred;
+            m_sceneCacheCaptureDeferred        = false;
+            if (!sceneIsActivelyChanging && sceneCacheEligible && EnsureSceneCacheResources(sceneCacheSize, sceneCacheSamples) &&
+                CaptureSceneCache()) {
+                m_sceneCacheViewMatrix         = camera.get_view_matrix().matrix();
+                m_sceneCacheProjectionMatrix   = camera.get_projection_matrix().matrix();
+                m_sceneCacheAOConfiguration    = ao_configuration;
+                m_sceneCacheAOSignature        = ao_rendered ? m_last_ao_result.visual_signature : std::string();
+                m_sceneCacheExplosionRatio     = GLVolume::explosion_ratio;
+                m_sceneCacheHasAO              = ao_rendered;
+                m_sceneCacheSoftShadowsVisible = sceneParams.softShadowsVisible;
+                m_sceneCacheValid              = true;
+            }
+        }
+
+        if (m_canvas_type == CanvasAssembleView && m_show_world_axes)
+            m_axes.render();
+        RenderSelectionBoxWithExplicitState();
+        if (m_canvas_type == CanvasAssembleView)
+            _render_plane();
         _render_objects(GLVolumeCollection::ERenderType::Transparent, !m_gizmos.is_running());
+        if (m_canvas_type == CanvasView3D)
+            RenderPlateIconTooltip(sceneParams, oldPlateHoverId);
     }
     /* preview render */
     else if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview) {
+        m_selectionHighlightValid = false;
+        glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        _render_background();
         _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
         _render_sla_slices();
         _render_selection();
@@ -3044,28 +3676,26 @@ void GLCanvas3D::render(bool only_init)
         // BBS: GUI refactor: add canvas size as parameters
         _render_gcode(cnv_size.get_width(), cnv_size.get_height());
     }
-    /* assemble render*/
-    else if (m_canvas_type == ECanvasType::CanvasAssembleView) {
-        //BBS: add outline logic
-        if (m_show_world_axes) {
-            m_axes.render();
-        }
-        _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
-        _render_selection();
-        //_render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), show_axes);
-        _render_plane();
-        //BBS: add outline logic insteadof selection under assemble view
-        //_render_selection();
-        // BBS: add outline logic
-        _render_objects(GLVolumeCollection::ERenderType::Transparent, !m_gizmos.is_running());
+    // All-plates stats page draws no scene, but the frame still needs clearing
+    else if (m_canvas_type == ECanvasType::CanvasPreview) {
+        glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        _render_background();
     }
 
-    if (highlightMode == ESelectionHighlightMode::UnifiedFramebuffer)
-    {
-        CompositeSelectionHighlight();
-    }
-    else if (highlightMode == ESelectionHighlightMode::StencilFallback)
-    {
+    if (m_selectionHighlightValid && m_selectionHighlightVolumeIndices != m_selection.get_volume_idxs())
+        m_selectionHighlightValid = false;
+
+    const ESelectionHighlightMode highlightMode = ResolveSelectionHighlightMode();
+    if (highlightMode == ESelectionHighlightMode::UnifiedFramebuffer) {
+        if (!m_selectionHighlightValid && UpdateSelectionHighlightCache()) {
+            m_selectionHighlightVolumeIndices = m_selection.get_volume_idxs();
+            m_selectionHighlightValid = true;
+        }
+
+        const bool highlightRendered = m_selectionHighlightValid && CompositeSelectionHighlight();
+        if (!highlightRendered && m_stencilFallbackAvailable)
+            RenderSelectionStencilFallback();
+    } else if (highlightMode == ESelectionHighlightMode::StencilFallback) {
         RenderSelectionStencilFallback();
     }
 
@@ -3077,8 +3707,25 @@ void GLCanvas3D::render(bool only_init)
     // we need to set the mouse's scene position here because the depth buffer
     // could be invalidated by the following gizmo render methods
     // this position is used later into on_mouse() to drag the objects
-    if (m_picking_enabled)
-        m_mouse.scene_position = _mouse_to_3d(m_mouse.position.cast<coord_t>());
+    if (m_picking_enabled) {
+        if (currentMousePick.has_value()) {
+            m_mouse.scene_position = currentMousePick->interactionPosition;
+            if (currentMousePick->hit.is_valid() && currentMousePick->hit.type == SceneRaycaster::EType::Volume) {
+                m_mouse.volumeHitPosition = currentMousePick->hit.position.cast<double>();
+                m_mouse.volumeHitIndex = currentMousePick->hit.raycaster_id;
+            } else {
+                m_mouse.volumeHitPosition = Mouse::Drag::Invalid_3D_Point;
+                m_mouse.volumeHitIndex = -1;
+            }
+        } else {
+            m_mouse.scene_position = _mouse_to_3d(m_mouse.position.cast<coord_t>());
+            m_mouse.volumeHitPosition = Mouse::Drag::Invalid_3D_Point;
+            m_mouse.volumeHitIndex = -1;
+        }
+    } else {
+        m_mouse.volumeHitPosition = Mouse::Drag::Invalid_3D_Point;
+        m_mouse.volumeHitIndex = -1;
+    }
 
     // sidebar hints need to be rendered before the gizmos because the depth buffer
     // could be invalidated by the following gizmo render methods
@@ -3109,6 +3756,26 @@ void GLCanvas3D::render(bool only_init)
         ImGui::SameLine();
         imgui.text(std::to_string(m_render_stats.get_fps_and_reset_if_needed()));
         ImGui::Separator();
+        if (!m_ao_feature.failure_reason().empty())
+            imgui.text("AO unavailable: " + m_ao_feature.failure_reason());
+        else if (ao_scene_cached)
+            imgui.text("AO: cached scene");
+#if ORCA_RENDER_DIAGNOSTICS
+        else if (ao_rendered && m_ao_diagnostics.panel_has_sample()) {
+            static const char* labels[] = {"AO depth copy", "AO bed receivers", "AO normals", "GTAO", "AO filter", "AO upsample", "AO composite", "AO total"};
+            const auto& gpu_ms = m_ao_diagnostics.panel_gpu_ms();
+            for (size_t i = 0; i < gpu_ms.size(); ++i) {
+                // The compact timer's CS interval includes both prefilter and
+                // evaluation. The benchmark CSV records these stages separately.
+                const char* label = i == 3 && m_ao_diagnostics.panel_backend_label(m_last_ao_result) == "cs" ? "AO depth prefilter + GTAO" :
+                                                                                                               labels[i];
+                imgui.text(std::string(label) + ": " + std::to_string(gpu_ms[i]) + " ms");
+            }
+        } else if (ao_rendered)
+            imgui.text(m_ao_diagnostics.panel_timing_supported() ? "AO: waiting for GPU timing" : "AO: GPU timing unavailable");
+#endif
+        else if (!ao_rendered)
+            imgui.text("AO: inactive");
         imgui.text("Compressed textures:");
         ImGui::SameLine();
         imgui.text(OpenGLManager::are_compressed_textures_supported() ? "supported" : "not supported");
@@ -3186,14 +3853,60 @@ void GLCanvas3D::render(bool only_init)
 
     wxGetApp().imgui()->render();
 
+    // Every geometry/UI layer is complete before any owned color samples are averaged.
+#if ORCA_RENDER_DIAGNOSTICS
+    const bool frame_presented = frame_target_session.present([this](int index) { m_ao_diagnostics.canvas_mark(AO::AOStage(index)); });
+    AO::AOFrameInput presented_input = ao_plan.input;
+    presented_input.target           = static_cast<unsigned int>(targetDrawFramebuffer);
+    presented_input.viewport         = viewport;
+    m_ao_diagnostics.finalize_capture(presented_input, frame_presented && (ao_rendered || ao_scene_cached));
+    if (!frame_presented) {
+        BOOST_LOG_TRIVIAL(warning) << "AO frame presentation failed: " << m_ao_frame_target.failure_reason();
+        const bool context_lost = m_ao_frame_target.failure_reason() == "OpenGL context lost";
+        m_ao_diagnostics.benchmark_finish("ABORTED: frame presentation failed", !context_lost);
+        finish_ao_diagnostics("ABORTED: frame presentation failed");
+        InvalidateSceneAndPickingCaches();
+        if (context_lost) {
+            m_ao_frame_target.forget_context();
+            ReleaseSoftShadows(false);
+            return;
+        }
+        set_as_dirty();
+        request_extra_frame();
+        return;
+    }
+    m_ao_diagnostics.benchmark_end();
     m_canvas->SwapBuffers();
+    m_ao_diagnostics.advance_comparison(m_last_ao_result);
+    if (m_ao_diagnostics.benchmark_active() || m_ao_diagnostics.comparison_active()) {
+        set_as_dirty();
+        request_extra_frame();
+    }
+#else
+    const bool frame_presented_plain = frame_target_session.present();
+    if (!frame_presented_plain) {
+        BOOST_LOG_TRIVIAL(warning) << "AO frame presentation failed: " << m_ao_frame_target.failure_reason();
+        const bool context_lost = m_ao_frame_target.failure_reason() == "OpenGL context lost";
+        InvalidateSceneAndPickingCaches();
+        if (context_lost) {
+            m_ao_frame_target.forget_context();
+            ReleaseSoftShadows(false);
+            return;
+        }
+        set_as_dirty();
+        request_extra_frame();
+        return;
+    }
+    m_canvas->SwapBuffers();
+#endif
     m_render_stats.increment_fps_counter();
+    m_overlayDirty = false;
 }
 
-void GLCanvas3D::render_thumbnail(ThumbnailData &         thumbnail_data,
+void GLCanvas3D::render_thumbnail(ThumbnailData&          thumbnail_data,
                                   unsigned int            w,
                                   unsigned int            h,
-                                  const ThumbnailsParams &thumbnail_params,
+                                  const ThumbnailsParams& thumbnail_params,
                                   Camera::EType           camera_type,
                                   bool                    use_top_view,
                                   bool                    for_picking,
@@ -3222,7 +3935,7 @@ void GLCanvas3D::render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w,
                                   bool                      ban_light)
 {
     GLShaderProgram* shader = nullptr;
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         shader = wxGetApp().get_shader("flat");
     else
         shader = wxGetApp().get_shader("thumbnail");
@@ -3261,7 +3974,7 @@ void GLCanvas3D::render_thumbnail(ThumbnailData& thumbnail_data, unsigned int w,
                                   bool                      ban_light)
 {
     GLShaderProgram* shader = nullptr;
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         shader = wxGetApp().get_shader("flat");
     else
         shader = wxGetApp().get_shader("thumbnail");
@@ -3296,19 +4009,19 @@ void GLCanvas3D::render_calibration_thumbnail(ThumbnailData& thumbnail_data, uns
 void GLCanvas3D::select_curr_plate_all()
 {
     m_selection.add_curr_plate();
-    m_dirty = true;
+    SetSelectionAsDirty();
 }
 
 void GLCanvas3D::select_object_from_idx(std::vector<int>& object_idxs) {
     m_selection.add_object_from_idx(object_idxs);
-    m_dirty = true;
+    SetSelectionAsDirty();
 }
 
 //BBS
 void GLCanvas3D::remove_curr_plate_all()
 {
     m_selection.remove_curr_plate();
-    m_dirty = true;
+    SetSelectionAsDirty();
 }
 
 void GLCanvas3D::update_plate_thumbnails()
@@ -3322,7 +4035,7 @@ void GLCanvas3D::select_all()
         return;
     }
     m_selection.add_all();
-    m_dirty = true;
+    SetSelectionAsDirty();
 }
 
 void GLCanvas3D::deselect_all()
@@ -3333,6 +4046,7 @@ void GLCanvas3D::deselect_all()
     m_gizmos.reset_all_states();
     m_gizmos.update_data();
     post_event(SimpleEvent(EVT_GLCANVAS_OBJECT_SELECT));
+    SetSelectionAsDirty();
 }
 
 void GLCanvas3D::exit_gizmo() {
@@ -3389,6 +4103,11 @@ void GLCanvas3D::ensure_on_bed(unsigned int object_idx, bool allow_negative_z)
         if (it != instances_min_z.end())
             volume->set_instance_offset(Z, volume->get_instance_offset(Z) - it->second);
     }
+    if (!instances_min_z.empty()) {
+        InvalidatePickingBuffer();
+        InvalidateSceneCache();
+        set_as_dirty();
+    }
 }
 
 
@@ -3410,6 +4129,9 @@ void GLCanvas3D::set_gcode_options_visibility_from_flags(unsigned int flags)
 void GLCanvas3D::set_volumes_z_range(const std::array<double, 2>& range)
 {
     m_volumes.set_range(range[0] - 1e-6, range[1] + 1e-6);
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 std::vector<int> GLCanvas3D::load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs, bool lodEnabled)
@@ -3419,7 +4141,14 @@ std::vector<int> GLCanvas3D::load_object(const ModelObject& model_object, int ob
             instance_idxs.emplace_back(i);
         }
     }
-    return m_volumes.load_object(&model_object, obj_idx, instance_idxs, m_color_by, m_initialized, true, lodEnabled);
+    const std::vector<int> loadedVolumeIndices =
+        m_volumes.load_object(&model_object, obj_idx, instance_idxs, m_color_by, m_initialized, true, lodEnabled);
+    if (!loadedVolumeIndices.empty()) {
+        InvalidatePickingBuffer();
+        InvalidateSceneCache();
+        set_as_dirty();
+    }
+    return loadedVolumeIndices;
 }
 
 std::vector<int> GLCanvas3D::load_object(const Model& model, int obj_idx, bool lodEnabled)
@@ -3459,6 +4188,8 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
     if (!m_initialized)
         return;
 
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
     _set_current();
 
     m_hover_volume_idxs.clear();
@@ -3876,6 +4607,7 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
         bool need_wipe_tower = timelapse_type ? (timelapse_type->value == TimelapseType::tlSmooth) : false;
 
         if (wt && (need_wipe_tower || filaments_count > 1)) {
+            const DynamicPrintConfig full_cfg = wxGetApp().preset_bundle->full_config();
             for (int plate_id = 0; plate_id < n_plates; plate_id++) {
                 // If print ByObject and there is only one object in the plate, the wipe tower is allowed to be generated.
                 PartPlate* part_plate = ppl.get_plate(plate_id);
@@ -3895,18 +4627,24 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 // BBS
                 Vec3d plate_origin = ppl.get_plate(plate_id)->get_origin();
 
-                const Print* print = m_process->fff_print();
                 const Print* current_print = part_plate->fff_print();
+                if (current_print == nullptr)
+                    continue;
                 int extruder_nums = part_plate->get_extruders(true).size();
                 if (!need_wipe_tower && extruder_nums < 2)
                     continue;
                 if (part_plate->get_objects_on_this_plate().empty())
                     continue;
 
-                const auto& wipe_tower_data = print->wipe_tower_data(extruder_nums);
+                // Slicing finished but no wipe tower was actually generated (e.g. every extrusion ended up on a
+                // single filament, so no tool change ever happens): keep the estimated tower box hidden instead
+                // of falling back to it on the prepare page.
+                if (current_print->is_step_done(psWipeTower) && !current_print->wipe_tower_data().wipe_tower_mesh_data)
+                    continue;
+
+                const auto&               wipe_tower_data = current_print->wipe_tower_data(extruder_nums);
                 float brim_width = wipe_tower_data.brim_width;
-                const DynamicPrintConfig &print_cfg   = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-                Vec3d wipe_tower_size = ppl.get_plate(plate_id)->estimate_wipe_tower_size(print_cfg, w, v, extruder_nums);
+                Vec3d wipe_tower_size = ppl.get_plate(plate_id)->estimate_wipe_tower_size(full_cfg, w, v, extruder_nums);
 
                 if (!current_print->is_step_done(psWipeTower) || !current_print->wipe_tower_data().wipe_tower_mesh_data) {
                     int volume_idx_wipe_tower_new = m_volumes.load_wipe_tower_preview(1000 + plate_id, x + plate_origin(0), y + plate_origin(1),
@@ -3914,8 +4652,7 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                     int volume_idx_wipe_tower_old = volume_idxs_wipe_tower_old[plate_id];
                     if (volume_idx_wipe_tower_old != -1) 
                         map_glvolume_old_to_new[volume_idx_wipe_tower_old] = volume_idx_wipe_tower_new;
-                }
-                else {
+                } else {
                     int volume_idx_wipe_tower_new = m_volumes.load_real_wipe_tower_preview(1000 + plate_id, x + plate_origin(0), y + plate_origin(1),
                         current_print->wipe_tower_data().wipe_tower_mesh_data->real_wipe_tower_mesh,
                         current_print->wipe_tower_data().wipe_tower_mesh_data->real_brim_mesh,
@@ -4114,6 +4851,7 @@ void GLCanvas3D::bind_event_handlers()
         m_canvas->Bind(wxEVT_KEY_DOWN, &GLCanvas3D::on_key, this);
         m_canvas->Bind(wxEVT_KEY_UP, &GLCanvas3D::on_key, this);
         m_canvas->Bind(wxEVT_MOUSEWHEEL, &GLCanvas3D::on_mouse_wheel, this);
+        m_canvas->Bind(wxEVT_MOUSE_CAPTURE_LOST, &GLCanvas3D::OnMouseCaptureLost, this);
         m_canvas->Bind(wxEVT_TIMER, &GLCanvas3D::on_timer, this);
         m_canvas->Bind(EVT_GLCANVAS_RENDER_TIMER, &GLCanvas3D::on_render_timer, this);
         m_toolbar_highlighter.set_timer_owner(m_canvas, 0);
@@ -4160,6 +4898,7 @@ void GLCanvas3D::unbind_event_handlers()
         m_canvas->Unbind(wxEVT_KEY_DOWN, &GLCanvas3D::on_key, this);
         m_canvas->Unbind(wxEVT_KEY_UP, &GLCanvas3D::on_key, this);
         m_canvas->Unbind(wxEVT_MOUSEWHEEL, &GLCanvas3D::on_mouse_wheel, this);
+        m_canvas->Unbind(wxEVT_MOUSE_CAPTURE_LOST, &GLCanvas3D::OnMouseCaptureLost, this);
         m_canvas->Unbind(wxEVT_TIMER, &GLCanvas3D::on_timer, this);
         m_canvas->Unbind(EVT_GLCANVAS_RENDER_TIMER, &GLCanvas3D::on_render_timer, this);
         m_canvas->Unbind(wxEVT_LEFT_DOWN, &GLCanvas3D::on_mouse, this);
@@ -4187,32 +4926,48 @@ void GLCanvas3D::unbind_event_handlers()
 void GLCanvas3D::on_size(wxSizeEvent& evt)
 {
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    m_selectionHighlightValid = false;
 }
 
 void GLCanvas3D::on_idle(wxIdleEvent& evt)
 {
     if (!m_initialized)
         return;
+#if ORCA_RENDER_DIAGNOSTICS
+    if ((m_ao_diagnostics.comparison_active() || m_ao_diagnostics.benchmark_active()) && !_is_shown_on_screen()) {
+        on_view_deactivated();
+        return;
+    }
+#endif
 
-    m_dirty |= m_main_toolbar.update_items_state();
+    m_overlayDirty |= m_main_toolbar.update_items_state();
     //BBS: GUI refactor: GLToolbar
-    m_dirty |= m_assemble_view_toolbar.update_items_state();
+    m_overlayDirty |= m_assemble_view_toolbar.update_items_state();
     // BBS
     //m_dirty |= wxGetApp().plater()->get_view_toolbar().update_items_state();
-    m_dirty |= wxGetApp().plater()->get_collapse_toolbar().update_items_state();
+    m_overlayDirty |= wxGetApp().plater()->get_collapse_toolbar().update_items_state();
     _update_imgui_select_plate_toolbar();
     bool mouse3d_controller_applied = wxGetApp().plater()->get_mouse3d_controller().apply(wxGetApp().plater()->get_camera());
+    if (mouse3d_controller_applied)
+        m_sceneCacheCaptureDeferred = true;
+    if (mouse3d_controller_applied)
+        InvalidatePickingBuffer();
+    if (mouse3d_controller_applied)
+        InvalidateSceneCache();
     m_dirty |= mouse3d_controller_applied;
-    m_dirty |= wxGetApp().plater()->get_notification_manager()->update_notifications(*this);
+    m_overlayDirty |= wxGetApp().plater()->get_notification_manager()->update_notifications(*this);
     auto gizmo = wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager().get_current();
-    if (gizmo != nullptr) m_dirty |= gizmo->update_items_state();
+    if (gizmo != nullptr)
+        m_overlayDirty |= gizmo->update_items_state();
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     // ImGuiWrapper::m_requires_extra_frame may have been set by a render made outside of the OnIdle mechanism
     bool imgui_requires_extra_frame = wxGetApp().imgui()->requires_extra_frame();
-    m_dirty |= imgui_requires_extra_frame;
+    m_overlayDirty |= imgui_requires_extra_frame;
 #endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
 
-    if (!m_dirty)
+    if (!m_dirty && !m_overlayDirty)
         return;
 
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
@@ -4221,7 +4976,7 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
     wxGetApp().imgui()->reset_requires_extra_frame();
 #endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
 
-    _refresh_if_shown_on_screen();
+    _refresh_if_shown_on_screen(!m_dirty);
 
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     if (m_extra_frame_requested || mouse3d_controller_applied || imgui_requires_extra_frame || wxGetApp().imgui()->requires_extra_frame()) {
@@ -4232,8 +4987,10 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
         m_extra_frame_requested = false;
         evt.RequestMore();
     }
-    else
+    else {
         m_dirty = false;
+        m_overlayDirty = false;
+    }
 }
 
 void GLCanvas3D::on_char(wxKeyEvent& evt)
@@ -4661,10 +5418,61 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
             trafo_type.set_relative();
             m_selection.translate(displacement, trafo_type);
             m_dirty = true;
+            InvalidatePickingBuffer();
+            InvalidateSceneCache();
         }
     );}
 
     const int keyCode = evt.GetKeyCode();
+
+#if ORCA_RENDER_DIAGNOSTICS
+    // Opt-in unified AO test. F10 starts/cancels; F11 captures a single frame.
+    if (evt.GetEventType() == wxEVT_KEY_UP && evt.ControlDown() && evt.ShiftDown() && keyCode == WXK_F10 &&
+        IsAOSceneView()) {
+        const std::string& root = AO::startup_options().comparison_dir;
+        if (!root.empty() && _set_current()) {
+            if (m_ao_diagnostics.comparison_active()) {
+                m_ao_diagnostics.benchmark_finish("ABORTED: comparison cancelled");
+                finish_ao_diagnostics("ABORTED: cancelled by shortcut");
+            } else if (!m_ao_diagnostics.benchmark_active() && ResolveAOQualityForView() == AO::AOSettings::Quality::High &&
+                       wxGetApp().app_config->get("render_ao_debug") != "ao" && wxGetApp().app_config->get("render_ao_debug") != "depth" &&
+                       wxGetApp().app_config->get("render_ao_debug") != "normal") {
+                const auto id = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                const std::string comparison_root = (std::filesystem::path(root) / ("comparison-" + std::to_string(id))).string();
+                std::error_code error;
+                if (std::filesystem::create_directories(comparison_root, error) && !error) {
+                    if (!m_ao_diagnostics.start_comparison(comparison_root, AO::startup_options().comparison_mode)) {
+                        m_ao_diagnostics.finish_comparison("ABORTED: cannot start benchmark");
+                        set_as_dirty();
+                    } else
+                        set_as_dirty();
+                }
+            } else {
+                BOOST_LOG_TRIVIAL(warning) << "AO comparison requires High quality, normal composite and no active benchmark";
+            }
+            return;
+        }
+    }
+    if (m_ao_diagnostics.comparison_active() && evt.GetEventType() == wxEVT_KEY_UP && evt.ControlDown() && evt.ShiftDown() &&
+        keyCode == WXK_F11)
+        return;
+
+    // A one-shot GPU capture can be requested after positioning the camera.
+    // The capture directory is opt-in so the shortcut has no effect in ordinary sessions.
+    if (evt.GetEventType() == wxEVT_KEY_UP && evt.ControlDown() && evt.ShiftDown() && keyCode == WXK_F11 &&
+        IsAOSceneView()) {
+        const std::string& capture_dir = AO::startup_options().capture_dir;
+        if (!capture_dir.empty()) {
+            if (m_ao_diagnostics.benchmark_active())
+                return;
+            m_ao_diagnostics.request_capture(capture_dir);
+            set_as_dirty();
+            BOOST_LOG_TRIVIAL(info) << "AO capture requested for next render";
+            return;
+        }
+    }
+#endif
 
     auto imgui = wxGetApp().imgui();
     if (imgui->update_key_data(evt)) {
@@ -4677,7 +5485,7 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
                 if (evt.ShiftDown() && evt.ControlDown() && keyCode == WXK_SPACE) {
 #if !BBL_RELEASE_TO_PUBLIC
                     wxGetApp().plater()->toggle_render_statistic_dialog();
-                    m_dirty = true;
+                    SetOverlayAsDirty();
 #endif
                 } else if ((evt.ShiftDown() && evt.ControlDown() && keyCode == WXK_RETURN) ||
                     (evt.ShiftDown() && evt.AltDown() && keyCode == WXK_RETURN)) {
@@ -4806,6 +5614,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
                         m_selection.setup_cache();
                         m_selection.rotate(Vec3d(0.0, 0.0, angle_z_rad), TransformationType(TransformationType::World_Relative_Joint));
                         m_dirty = true;
+                        InvalidatePickingBuffer();
+                        InvalidateSceneCache();
 //                        wxGetApp().obj_manipul()->set_dirty();
                     };
 
@@ -4950,16 +5760,12 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
             m_explosion_ratio = rotation < 0.f
                 ? std::max(1., m_explosion_ratio - 0.01)
                 : std::min(3., m_explosion_ratio + 0.01);
-            if (m_explosion_ratio != GLVolume::explosion_ratio) {
-                for (GLVolume* volume : m_volumes.volumes) {
-                    volume->set_bounding_boxes_as_dirty();
-                }
-                GLVolume::explosion_ratio = m_explosion_ratio;
-            }
+            ApplyExplosionRatio(m_explosion_ratio);
         }
         return;
     }
     // Calculate the zoom delta and apply it to the current zoom factor
+    m_sceneCacheCaptureDeferred = true;
     double direction_factor = wxGetApp().app_config->get_bool("reverse_mouse_wheel_zoom") ? -1.0 : 1.0;
     auto delta = direction_factor * (double)evt.GetWheelRotation() / (double)evt.GetWheelDelta();
     bool zoom_to_mouse = wxGetApp().app_config->get("zoom_to_mouse") == "true";
@@ -5016,7 +5822,7 @@ void GLCanvas3D::schedule_extra_frame(int miliseconds)
         if (m_in_render)
             miliseconds = 33;
         else {
-            m_dirty = true;
+            SetOverlayAsDirty();
             wxWakeUpIdle();
             return;
         }
@@ -5120,7 +5926,10 @@ void GLCanvas3D::on_gesture(wxGestureEvent &evt)
             camera.rotate_on_sphere(-rotate, 0, rotate_limit);
         camera.auto_type(Camera::EType::Perspective);
     }
+    m_sceneCacheCaptureDeferred = true;
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::on_mouse(wxMouseEvent& evt)
@@ -5149,11 +5958,15 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             m_canvas->SetFocus();
         m_mouse.position = evt.Leaving() ? Vec2d(-1.0, -1.0) : pos.cast<double>();
         m_tooltip.set_in_imgui(true);
-        render();
+        const bool overlayOnly = evt.Moving();
+        render(false, overlayOnly);
 #ifdef SLIC3R_DEBUG_MOUSE_EVENTS
         printf((format_mouse_event_debug_message(evt) + " - Consumed by ImGUI\n").c_str());
 #endif /* SLIC3R_DEBUG_MOUSE_EVENTS */
-        m_dirty = true;
+        if (overlayOnly)
+            SetOverlayAsDirty();
+        else
+            m_dirty = true;
         // do not return if dragging or tooltip not empty to allow for tooltip update
         // also, do not return if the mouse is moving and also is inside MM gizmo to allow update seed fill selection
         if (!m_mouse.dragging && m_tooltip.is_empty() && (m_gizmos.get_current_type() != GLGizmosManager::MmSegmentation || !evt.Moving()))
@@ -5259,7 +6072,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 (fff_print()->config().print_sequence == PrintSequence::ByObject)) {
                 if (can_sequential_clearance_show_in_gizmo())
                     update_sequential_clearance();
-            } else {
+            }
+            else {
+                if (current_printer_technology() == ptFFF && can_sequential_clearance_show_in_gizmo())
+                    update_no_sparse_layers_clearance();
                 if (c == GLGizmosManager::EType::Move ||
                     c == GLGizmosManager::EType::Scale ||
                     c == GLGizmosManager::EType::Rotate)
@@ -5313,7 +6129,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
     else if (evt.Leaving()) {
         // to remove hover on objects when the mouse goes out of this canvas
         m_mouse.position = Vec2d(-1.0, -1.0);
-        m_dirty = true;
+        SetOverlayAsDirty();
     }
     else if (evt.LeftDClick()) {
         // switch to object panel if double click on object, otherwise switch to global panel if double click on background
@@ -5347,9 +6163,10 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                     && m_gizmos.get_current_type() != GLGizmosManager::Seam
                     && m_gizmos.get_current_type() != GLGizmosManager::Cut
                     && m_gizmos.get_current_type() != GLGizmosManager::MmSegmentation
-                    && m_gizmos.get_current_type() != GLGizmosManager::FuzzySkin) {
+                    && m_gizmos.get_current_type() != GLGizmosManager::FuzzySkin
+                    && m_gizmos.get_current_type() != GLGizmosManager::LocalSubdivision) {
                     m_rectangle_selection.start_dragging(m_mouse.position, evt.ShiftDown() ? GLSelectionRectangle::Select : GLSelectionRectangle::Deselect);
-                    m_dirty = true;
+                    SetOverlayAsDirty();
                 }
             }
             else {
@@ -5396,7 +6213,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
                             m_gizmos.update_data();
                             post_event(SimpleEvent(EVT_GLCANVAS_OBJECT_SELECT));
-                            m_dirty = true;
+                            SetSelectionAsDirty();
+                            render(false, true);
                         }
                     }
                 }
@@ -5408,7 +6226,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                         BoundingBoxf3 volume_bbox = m_volumes.volumes[volume_idx]->transformed_bounding_box();
                         volume_bbox.offset(1.0);
                         const bool is_cut_connector_selected = m_selection.is_any_connector();
-                        if ((!any_gizmo_active || !evt.CmdDown()) && volume_bbox.contains(m_mouse.scene_position) && !is_cut_connector_selected) {
+                        const bool hasMatchingVolumeHit = m_mouse.volumeHitIndex == volume_idx;
+                        if ((!any_gizmo_active || !evt.CmdDown()) && hasMatchingVolumeHit &&
+                            volume_bbox.contains(m_mouse.volumeHitPosition) && !is_cut_connector_selected) {
                             m_volumes.volumes[volume_idx]->hover = GLVolume::HS_None;
                             // The dragging operation is initiated.
                             m_mouse.drag.move_volume_idx = volume_idx;
@@ -5464,8 +6284,12 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 TransformationType trafo_type;
                 trafo_type.set_relative();
                 m_selection.translate(cur_pos - m_mouse.drag.start_position_3D, trafo_type);
+                InvalidatePickingBuffer();
+                InvalidateSceneCache();
                 if (current_printer_technology() == ptFFF && (fff_print()->config().print_sequence == PrintSequence::ByObject))
                     update_sequential_clearance();
+                else if (current_printer_technology() == ptFFF)
+                    update_no_sparse_layers_clearance();
                 // BBS
                 //wxGetApp().obj_manipul()->set_dirty();
                 m_dirty = true;
@@ -5476,7 +6300,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         //BBS not in assemble view
         if (m_canvas_type != ECanvasType::CanvasAssembleView) {
             m_rectangle_selection.dragging(pos.cast<double>());
-            m_dirty = true;
+            SetOverlayAsDirty();
         }
     }
     else if (evt.Dragging() || is_camera_rotate(evt, swap_mouse_buttons) || is_camera_pan(evt, swap_mouse_buttons)) {
@@ -5499,7 +6323,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 const Vec3d rot = (Vec3d(pos.x(), pos.y(), 0.) - m_mouse.drag.start_position_3D) * (PI * TRACKBALLSIZE / 180.) * mult;
                 if (this->m_canvas_type == ECanvasType::CanvasAssembleView || m_gizmos.get_current_type() == GLGizmosManager::FdmSupports ||
                     m_gizmos.get_current_type() == GLGizmosManager::Seam || m_gizmos.get_current_type() == GLGizmosManager::MmSegmentation ||
-                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin) {
+                    m_gizmos.get_current_type() == GLGizmosManager::FuzzySkin || m_gizmos.get_current_type() == GLGizmosManager::LocalSubdivision) {
                     Vec3d rotate_target = Vec3d::Zero();
                     if (!m_selection.is_empty())
                         rotate_target = m_selection.get_bounding_box().center();
@@ -5559,6 +6383,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
                 camera.auto_type(Camera::EType::Perspective);
                 m_dirty = true;
+                InvalidatePickingBuffer();
+                InvalidateSceneCache();
                 m_mouse.ignore_right_up = true;  // will be reset on button up event even if not right button is pressed
             }
 
@@ -5584,6 +6410,8 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 
                 camera.set_target(camera.get_target() + orig - cur_pos);
                 m_dirty = true;
+                InvalidatePickingBuffer();
+                InvalidateSceneCache();
                 m_mouse.ignore_right_up = true;  // will be reset on button up event even if not right button is pressed
             }
 
@@ -5619,11 +6447,14 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
                 _update_selection_from_hover();
 
             m_rectangle_selection.stop_dragging();
+            SetOverlayAsDirty();
         }
         else if (evt.LeftUp() && !m_mouse.ignore_left_up && !m_mouse.dragging && m_hover_volume_idxs.empty() && m_hover_plate_idxs.empty() && !is_layers_editing_enabled()) {
             // deselect and propagate event through callback
-            if (!evt.ShiftDown() && (!any_gizmo_active || !evt.CmdDown()) && m_picking_enabled)
+            if (!evt.ShiftDown() && (!any_gizmo_active || !evt.CmdDown()) && m_picking_enabled) {
                 deselect_all();
+                render(false, true);
+            }
         }
         //BBS Select plate in this 3D canvas.
         else if (evt.LeftUp() && !m_mouse.dragging && m_picking_enabled && !m_hover_plate_idxs.empty() && (m_canvas_type == CanvasView3D) && !is_layers_editing_enabled())
@@ -5706,7 +6537,7 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         if (m_selection.is_empty())
             m_gizmos.reset_all_states();
 
-        m_dirty = true;
+        SetOverlayAsDirty();
     }
     else
         evt.Skip();
@@ -5745,13 +6576,20 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
         }
     }
 
-    if (m_moving)
+    if (m_moving && m_mouse.dragging)
         show_sinking_contours();
 
 #ifdef __WXMSW__
 	if (on_enter_workaround)
 		m_mouse.position = Vec2d(-1., -1.);
 #endif /* __WXMSW__ */
+}
+
+void GLCanvas3D::OnMouseCaptureLost(wxMouseCaptureLostEvent& event)
+{
+    m_gizmos.OnMouseCaptureLost();
+    mouse_up_cleanup();
+    event.Skip();
 }
 
 void GLCanvas3D::on_paint(wxPaintEvent& evt)
@@ -5775,7 +6613,7 @@ void GLCanvas3D::on_set_focus(wxFocusEvent& evt)
         wxGetApp().plater()->update_all_plate_thumbnails();
         _update_imgui_select_plate_toolbar();
     }
-    _refresh_if_shown_on_screen();
+    _refresh_if_shown_on_screen(true);
     m_tooltip_enabled = true;
     m_is_touchpad_navigation = wxGetApp().app_config->get_bool("camera_navigation_style");
 }
@@ -5846,8 +6684,8 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
     if (!snapshot_type.empty())
         wxGetApp().plater()->take_snapshot(snapshot_type);
 
-    std::set<std::pair<int, int>> done;  // keeps track of modified instances
-    bool object_moved = false;
+    ModelMove model_move(*m_model);
+    bool assembly_moved = false;
 
     // BBS: support wipe-tower for multi-plates
     int n_plates = wxGetApp().plater()->get_partplate_list().get_plate_count();
@@ -5863,34 +6701,24 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
         if (volume_idx < 0)
             continue;
 
-        std::pair<int, int> done_id(object_idx, instance_idx);
-
         if (0 <= object_idx && object_idx < (int)m_model->objects.size()) {
-            done.insert(done_id);
-
-            // Move instances/volumes
             ModelObject* model_object = m_model->objects[object_idx];
-            if (model_object != nullptr) {
-                if (selection_mode == Selection::Instance) {
-                    if (m_canvas_type == GLCanvas3D::ECanvasType::CanvasAssembleView) {
-                        if ((model_object->instances[instance_idx]->get_assemble_offset() - v->get_instance_offset()).norm() > 1e-2) {
-                            model_object->instances[instance_idx]->set_assemble_transformation(v->get_instance_transformation());
-                        }
-                    } else {
-                        model_object->instances[instance_idx]->set_transformation(v->get_instance_transformation());
-                    }
-                }
-                else if (selection_mode == Selection::Volume) {
-                    auto cur_mv = model_object->volumes[volume_idx];
-                    if (cur_mv->get_transformation() != v->get_volume_transformation()) {
-                        cur_mv->set_transformation(v->get_volume_transformation());
-                        // BBS: backup
-                        Slic3r::save_object_mesh(*model_object);
-                    }
-                }
+            if (model_object == nullptr)
+                continue;
 
-                object_moved = true;
-                model_object->invalidate_bounding_box();
+            if (selection_mode == Selection::Instance) {
+                const Geometry::Transformation& transform = v->get_instance_transformation();
+                if (m_canvas_type == CanvasAssembleView) {
+                    ModelInstance* instance = model_object->instances[instance_idx];
+                    if ((instance->get_assemble_offset() - v->get_instance_offset()).norm() > 1e-2) {
+                        instance->set_assemble_transformation(transform);
+                        assembly_moved = true;
+                    }
+                } else {
+                    model_move.set_instance_transform(object_idx, instance_idx, transform);
+                }
+            } else if (model_move.set_volume_transform(object_idx, volume_idx, v->get_volume_transformation())) {
+                Slic3r::save_object_mesh(*model_object);
             }
         }
         else if (object_idx >= 1000 && object_idx < 1000 + n_plates) {
@@ -5899,27 +6727,20 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
         }
     }
 
-    //BBS: notify instance updates to part plater list
-    m_selection.notify_instance_update(-1, 0);
+    const bool wipe_tower_selected = m_selection.is_wipe_tower();
+    if (wipe_tower_selected)
+        m_selection.notify_instance_update(-1, 0);
 
-    // Fixes flying instances
-    for (const std::pair<int, int>& i : done) {
-        ModelObject* m = m_model->objects[i.first];
-        const double shift_z = m->get_instance_min_z(i.second);
-        //BBS: don't call translate if the z is zero
-        if ((current_printer_technology() == ptSLA || shift_z > SINKING_Z_THRESHOLD) && (shift_z != 0.0f)) {
-            const Vec3d shift(0.0, 0.0, -shift_z);
-            m_selection.translate(i.first, i.second, shift);
-            m->translate_instance(i.second, shift);
-            //BBS: notify instance updates to part plater list
-            m_selection.notify_instance_update(i.first, i.second);
-        }
-        wxGetApp().obj_list()->update_info_items(static_cast<size_t>(i.first));
-    }
+    const bool model_moved = model_move.commit(current_printer_technology(), [this](int object_idx, int instance_idx, double correction) {
+        if (correction != 0.0)
+            m_selection.translate(object_idx, instance_idx, Vec3d(0.0, 0.0, correction));
+        m_selection.notify_instance_update(object_idx, instance_idx);
+        wxGetApp().obj_list()->update_info_items(static_cast<size_t>(object_idx));
+    });
     //BBS: nofity object list to update
     wxGetApp().plater()->sidebar().obj_list()->update_plate_values_for_items();
 
-    if (object_moved)
+    if (model_moved || assembly_moved || wipe_tower_selected)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_MOVED));
 
     // BBS: support wipe-tower for multi-plates
@@ -5945,6 +6766,8 @@ void GLCanvas3D::do_move(const std::string& snapshot_type)
     wxGetApp().plater()->notify_filament_usage_changed();
 
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::do_rotate(const std::string& snapshot_type)
@@ -6039,6 +6862,8 @@ void GLCanvas3D::do_rotate(const std::string& snapshot_type)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_ROTATED));
 
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::do_scale(const std::string& snapshot_type)
@@ -6124,6 +6949,8 @@ void GLCanvas3D::do_scale(const std::string& snapshot_type)
         post_event(SimpleEvent(EVT_GLCANVAS_INSTANCE_SCALED));
 
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::do_center()
@@ -6132,6 +6959,9 @@ void GLCanvas3D::do_center()
         return;
 
     m_selection.center();
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::do_drop()
@@ -6140,6 +6970,9 @@ void GLCanvas3D::do_drop()
         return;
 
     m_selection.drop();
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::do_center_plate(const int plate_idx) {
@@ -6147,6 +6980,9 @@ void GLCanvas3D::do_center_plate(const int plate_idx) {
         return;
 
     m_selection.center_plate(plate_idx);
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
+    set_as_dirty();
 }
 
 void GLCanvas3D::do_mirror(const std::string& snapshot_type)
@@ -6231,6 +7067,8 @@ void GLCanvas3D::do_mirror(const std::string& snapshot_type)
     post_event(SimpleEvent(EVT_GLCANVAS_SCHEDULE_BACKGROUND_PROCESS));
 
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::update_gizmos_on_off_state()
@@ -6240,15 +7078,26 @@ void GLCanvas3D::update_gizmos_on_off_state()
     m_gizmos.refresh_on_off_state();
 }
 
+void GLCanvas3D::UpdateGizmosForSelectionChange()
+{
+    m_gizmos.update_data();
+    m_gizmos.refresh_on_off_state();
+    SetSelectionAsDirty();
+}
+
 void GLCanvas3D::handle_sidebar_focus_event(const std::string& opt_key, bool focus_on)
 {
-    m_sidebar_field = focus_on ? opt_key : "";
+    const std::string sidebarField = focus_on ? opt_key : "";
+    if (m_sidebar_field == sidebarField)
+        return;
+
+    m_sidebar_field = sidebarField;
 
     //BBS: this event was sent from gizmo now, no need to clear gizmo
     //if (!m_sidebar_field.empty())
     //    m_gizmos.reset_all_states();
 
-    m_dirty = true;
+    SetOverlayAsDirty();
 }
 
 void GLCanvas3D::handle_layers_data_focus_event(const t_layer_height_range range, const EditorType type)
@@ -6388,6 +7237,93 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point, const Ve
     return cells_ret;
 }
 
+// Live arranging preview of the no-sparse-layers tower clearance, the by-layer counterpart of
+// update_sequential_clearance(). Print::no_sparse_layers_arrange_valid() answers the same
+// question at validate time, but it reads the tower position from the config, which only
+// catches up once the drag is released; recomputing from the volumes here is what makes the
+// keep-out zone follow the tower and the objects under the cursor. The rejection rule is the
+// two preview boxes meeting, exactly like sequential printing: the tower keep-out ring and the
+// per-object outline each carry half of that object's clearance, so an outline touching a tower
+// ring is precisely the moment validate() rejects. There is no height tier under this rule, so
+// no height limit planes are drawn.
+void GLCanvas3D::update_no_sparse_layers_clearance()
+{
+    if (current_printer_technology() != ptFFF)
+        return;
+    const Print *print = fff_print();
+    if (print == nullptr)
+        return;
+    const PrintConfig &config = print->config();
+    if (! config.wipe_tower_no_sparse_layers || config.print_sequence != PrintSequence::ByLayer || ! print->has_wipe_tower())
+        return;
+
+    PartPlateList &plate_list = wxGetApp().plater()->get_partplate_list();
+    PartPlate *plate = plate_list.get_curr_plate();
+    if (plate == nullptr)
+        return;
+    const int plate_id = plate_list.get_curr_plate_index();
+
+    // Once the tower has been generated the scene shows its real mesh with the brim merged in
+    // (load_real_wipe_tower_preview), otherwise it is a bare estimated cube; only the latter needs
+    // the brim added here, and the width comes from WipeTowerData, the same source the preview box
+    // is sized from, so the zone cannot be padded against a brim the preview was not built with.
+    const bool   preview_carries_brim = print->is_step_done(psWipeTower) && print->wipe_tower_data().wipe_tower_mesh_data.has_value();
+    const double brim                 = preview_carries_brim ? 0. : double(print->wipe_tower_data(print->extruders().size()).brim_width);
+    const double padding              = compacted_tower_footprint_padding(config, brim);
+
+    // Tower footprint straight from the volume the user sees, so dragging either the tower or
+    // an object updates the zone on the very next frame.
+    Polygon tower_footprint;
+    for (const GLVolume *v : m_volumes.volumes) {
+        if (! v->is_wipe_tower || v->object_idx() - 1000 != plate_id)
+            continue;
+        const BoundingBoxf3 bbox = v->transformed_convex_hull_bounding_box();
+        tower_footprint = Polygon({ Point(scale_(bbox.min.x() - padding), scale_(bbox.min.y() - padding)),
+                                    Point(scale_(bbox.max.x() + padding), scale_(bbox.min.y() - padding)),
+                                    Point(scale_(bbox.max.x() + padding), scale_(bbox.max.y() + padding)),
+                                    Point(scale_(bbox.min.x() - padding), scale_(bbox.max.y() + padding)) });
+        break;
+    }
+
+    const CompactedTowerZone zone = compacted_wipe_tower_zone(config, tower_footprint);
+    if (zone.empty()) {
+        reset_sequential_print_clearance();
+        return;
+    }
+
+    // Outline every on-plate instance next to the tower ring, the way sequential print outlines
+    // every object. Both carry half of the clearance, so the two outlines meeting is precisely
+    // the moment that object goes over its limit. The tier is per object, so a short object
+    // gets the narrow nozzle outline rather than the wide body one it is not subject to.
+    Polygons    outlines;
+    bool        body_tier_used = false;
+    const BoundingBox plate_bb = plate->get_bounding_box_crd();
+    for (const ModelObject *model_object : m_model->objects) {
+        for (size_t i = 0; i < model_object->instances.size(); ++i) {
+            Geometry::Transformation trafo(model_object->instances[i]->get_transformation());
+            const Vec3d              offset = trafo.get_offset();
+            trafo.set_offset(Vec3d(offset.x(), offset.y(), 0.0));
+            const Polygon inst_hull = model_object->convex_hull_2d(trafo.get_matrix());
+            if (inst_hull.points.empty() || ! plate_bb.overlap(inst_hull.bounding_box()))
+                continue;
+
+            const double                  object_top = model_object->get_instance_max_z(i);
+            const CompactedTowerClearance clearance  = compacted_wipe_tower_clearance(config, zone, inst_hull, object_top);
+            body_tier_used                           = body_tier_used || compacted_tower_body_tier(clearance);
+
+            const Polygon outline = compacted_wipe_tower_offender_outline(inst_hull, clearance.body_clearance);
+            outlines.emplace_back(outline);
+        }
+    }
+
+    Polygons polygons = compacted_wipe_tower_rings(zone, body_tier_used);
+    append(polygons, outlines);
+
+    set_sequential_print_clearance_visible(true);
+    set_sequential_print_clearance_render_fill(false);
+    set_sequential_print_clearance_polygons(polygons, {});
+}
+
 Vec2f GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point, const Vec2f step)
 {
     std::vector<Vec2f> empty_cells = get_empty_cells(start_point, step);
@@ -6429,6 +7365,7 @@ void GLCanvas3D::export_toolpaths_to_obj(const char* filename) const
 
 void GLCanvas3D::mouse_up_cleanup()
 {
+    const bool sceneChanged = m_mouse.dragging || m_camera_movement;
     m_moving = false;
     m_camera_movement = false;
     m_mouse.drag.move_volume_idx = -1;
@@ -6437,7 +7374,10 @@ void GLCanvas3D::mouse_up_cleanup()
     m_mouse.dragging = false;
     m_mouse.ignore_left_up = false;
     m_mouse.ignore_right_up = false;
-    m_dirty = true;
+    if (sceneChanged)
+        m_dirty = true;
+    else
+        SetOverlayAsDirty();
 
     if (m_canvas->HasCapture())
         m_canvas->ReleaseMouse();
@@ -6945,7 +7885,8 @@ void GLCanvas3D::_render_3d_navigator()
     style.Colors[ImGuizmo::COLOR::DIRECTION_Y] = ImGuiWrapper::to_ImVec4(ColorRGBA::Z());
     style.Colors[ImGuizmo::COLOR::DIRECTION_Z] = ImGuiWrapper::to_ImVec4(ColorRGBA::X());
     style.Colors[ImGuizmo::COLOR::TEXT] = m_is_dark ? ImVec4(224 / 255.f, 224 / 255.f, 224 / 255.f, 1.f) : ImVec4(.2f, .2f, .2f, 1.0f);
-    style.Colors[ImGuizmo::COLOR::FACE]        = m_is_dark ? ImVec4(0.23f, 0.23f, 0.23f, 1.f) : ImVec4(0.77f, 0.77f, 0.77f, 1);
+    // brighter base, the navigator cube is shaded by 0.6~1.0 in ImGuizmo
+    style.Colors[ImGuizmo::COLOR::FACE]        = m_is_dark ? ImVec4(0.38f, 0.38f, 0.38f, 1.f) : ImVec4(0.96f, 0.96f, 0.96f, 1);
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_X], "Y"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Y], "Z"); // ORCA use uppercase to match text on tranform widgets
     strcpy(style.AxisLabels[ImGuizmo::Axis::Axis_Z], "X"); // ORCA use uppercase to match text on tranform widgets
@@ -7014,6 +7955,8 @@ void GLCanvas3D::_render_3d_navigator()
             }
         }
 
+        InvalidatePickingBuffer();
+        InvalidateSceneCache();
         request_extra_frame();
     }
 
@@ -7248,13 +8191,20 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
     }
     const Transform3d &projection_matrix = camera.get_projection_matrix();
 
-    if (for_picking) {
+    if (for_picking || thumbnail_params.material_ids) {
         //if (OpenGLManager::can_multisample())
               // This flag is often ignored by NVIDIA drivers if rendering into a screen buffer.
         //    glsafe(::glDisable(GL_MULTISAMPLE));
         shader->start_using();
 
         glsafe(::glDisable(GL_BLEND));
+        const GLboolean dither      = glIsEnabled(GL_DITHER);
+        const bool      multisample = thumbnail_params.material_ids && OpenGLManager::can_multisample() && glIsEnabled(GL_MULTISAMPLE);
+        if (thumbnail_params.material_ids) {
+            glsafe(::glDisable(GL_DITHER));
+            if (multisample)
+                glsafe(::glDisable(GL_MULTISAMPLE));
+        }
 
         static const GLfloat INV_255 = 1.0f / 255.0f;
 
@@ -7272,7 +8222,8 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             unsigned int g = (id & (0x000000FF << 8)) >> 8;
             unsigned int b = (id & (0x000000FF << 16)) >> 16;
             unsigned int a = 0xFF;
-            vol->model.set_color({(GLfloat)r * INV_255, (GLfloat)g * INV_255, (GLfloat)b * INV_255, (GLfloat)a * INV_255});
+            if (!thumbnail_params.material_ids)
+                vol->model.set_color({(GLfloat) r * INV_255, (GLfloat) g * INV_255, (GLfloat) b * INV_255, (GLfloat) a * INV_255});
             /*curr_color[0] = (GLfloat)r * INV_255;
             curr_color[1] = (GLfloat)g * INV_255;
             curr_color[2] = (GLfloat)b * INV_255;
@@ -7284,22 +8235,30 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             const Transform3d model_matrix = vol->world_matrix();
             shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
             shader->set_uniform("projection_matrix", projection_matrix);
-            vol->simple_render(shader, model_objects, extruder_colors);
+            vol->simple_render(shader, model_objects, extruder_colors, false, nullptr, thumbnail_params.material_ids);
             vol->is_active = is_active;
         }
 
         //glsafe(::glDisableClientState(GL_NORMAL_ARRAY));
         //glsafe(::glDisableClientState(GL_VERTEX_ARRAY));
 
+        if (thumbnail_params.material_ids) {
+            if (dither)
+                glsafe(::glEnable(GL_DITHER));
+            if (multisample)
+                glsafe(::glEnable(GL_MULTISAMPLE));
+            shader->stop_using();
+        }
         glsafe(::glEnable(GL_CULL_FACE));
 
         //if (OpenGLManager::can_multisample())
         //    glsafe(::glEnable(GL_MULTISAMPLE));
-    }
-    else {
+    } else {
         shader->start_using();
         shader->set_uniform("emission_factor", 0.1f);
         shader->set_uniform("ban_light", ban_light);
+        shader->set_uniform("z_range", std::array<float, 2>{0.f, std::numeric_limits<float>::max()});
+        const auto domains = ban_light ? GLVolumeCollection::InstanceGradientDomains{} : volumes.collect_gradient_domains(model_objects);
         for (GLVolume* vol : visible_volumes) {
             //BBS set render color for thumbnails
             curr_color = vol->color;
@@ -7326,7 +8285,9 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
             shader->set_uniform("projection_matrix", projection_matrix);
             const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
             shader->set_uniform("view_normal_matrix", view_normal_matrix);
-            vol->simple_render(shader,  model_objects, extruder_colors, ban_light);
+            const auto it = domains.find({vol->object_idx(), vol->instance_idx()});
+            vol->simple_render(shader, model_objects, extruder_colors, ban_light, nullptr, false,
+                               it == domains.end() ? nullptr : &it->second);
             vol->is_active = is_active;
         }
         shader->stop_using();
@@ -7352,7 +8313,7 @@ void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, uns
         return;
 
     bool multisample = OpenGLManager::can_multisample();
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         multisample = false;
     //if (!multisample)
     //    glsafe(::glEnable(GL_MULTISAMPLE));
@@ -7437,6 +8398,8 @@ void GLCanvas3D::render_thumbnail_framebuffer(ThumbnailData& thumbnail_data, uns
     }
     else {
         BOOST_LOG_TRIVIAL(info) << boost::format("render_thumbnail prepare: GL_FRAMEBUFFER not complete");
+        if (thumbnail_params.material_ids)
+            thumbnail_data.reset();
     }
 
     glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
@@ -7461,7 +8424,7 @@ void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data,
         return;
 
     bool multisample = OpenGLManager::can_multisample();
-    if (for_picking)
+    if (for_picking || thumbnail_params.material_ids)
         multisample = false;
     //if (!multisample)
     //    glsafe(::glEnable(GL_MULTISAMPLE));
@@ -7542,6 +8505,8 @@ void GLCanvas3D::render_thumbnail_framebuffer_ext(ThumbnailData& thumbnail_data,
 #if ENABLE_THUMBNAIL_GENERATOR_DEBUG_OUTPUT
         debug_output_thumbnail(thumbnail_data);
 #endif // ENABLE_THUMBNAIL_GENERATOR_DEBUG_OUTPUT
+    } else if (thumbnail_params.material_ids) {
+        thumbnail_data.reset();
     }
 
     glsafe(::glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0));
@@ -8096,15 +9061,19 @@ void GLCanvas3D::_zoom_to_box(const BoundingBoxf3& box, double margin_factor)
 {
     wxGetApp().plater()->get_camera().zoom_to_box(box, margin_factor);
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
 void GLCanvas3D::_update_camera_zoom(double zoom)
 {
     wxGetApp().plater()->get_camera().update_zoom(zoom);
     m_dirty = true;
+    InvalidatePickingBuffer();
+    InvalidateSceneCache();
 }
 
-void GLCanvas3D::_refresh_if_shown_on_screen()
+void GLCanvas3D::_refresh_if_shown_on_screen(bool overlayOnly)
 {
     if (_is_shown_on_screen()) {
         const Size& cnv_size = get_canvas_size();
@@ -8112,12 +9081,1048 @@ void GLCanvas3D::_refresh_if_shown_on_screen()
 
         // Because of performance problems on macOS, where PaintEvents are not delivered
         // frequently enough, we call render() here directly when we can.
-        render();
+        render(false, overlayOnly);
     }
 }
 
-void GLCanvas3D::_picking_pass()
+void GLCanvas3D::InvalidatePickingBuffer()
 {
+    m_pickingBufferDirty = true;
+}
+
+void GLCanvas3D::InvalidateSceneCache()
+{
+    m_sceneCacheValid = false;
+}
+
+void GLCanvas3D::InvalidateSceneAndPickingCaches()
+{
+    InvalidateSceneCache();
+    InvalidatePickingBuffer();
+}
+
+void GLCanvas3D::SetOverlayAsDirty()
+{
+    if (!m_dirty)
+        m_overlayDirty = true;
+}
+
+void GLCanvas3D::SetSelectionAsDirty()
+{
+    m_selectionHighlightValid = false;
+    SetOverlayAsDirty();
+}
+
+bool GLCanvas3D::CanUseSceneCache(const Size& canvasSize, int targetDrawFramebuffer, int& samples) const
+{
+    samples = 0;
+    if (!IsAOSceneView() || targetDrawFramebuffer != 0 ||
+        OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb || canvasSize.get_width() <= 0 ||
+        canvasSize.get_height() <= 0)
+        return false;
+    // Clipped assembly caps and tools hiding instances retain their original
+    // redraw path; only ordinary opaque assembly scenes are cacheable.
+    if (m_canvas_type == CanvasAssembleView &&
+        (IsAssembleClipped() || m_gizmos.is_hiding_instances() ||
+         (m_gizmos.get_current_type() != GLGizmosManager::Undefined &&
+          m_gizmos.get_current_type() != GLGizmosManager::Move && m_gizmos.get_current_type() != GLGizmosManager::Rotate &&
+          m_gizmos.get_current_type() != GLGizmosManager::Scale && m_gizmos.get_current_type() != GLGizmosManager::Assembly)))
+        return false;
+
+    GLint redBits = 0;
+    GLint greenBits = 0;
+    GLint blueBits = 0;
+    GLint alphaBits = 0;
+    GLint depthBits = 0;
+    GLint stencilBits = 0;
+    GLint actualSamples = 0;
+    glsafe(::glGetIntegerv(GL_RED_BITS, &redBits));
+    glsafe(::glGetIntegerv(GL_GREEN_BITS, &greenBits));
+    glsafe(::glGetIntegerv(GL_BLUE_BITS, &blueBits));
+    glsafe(::glGetIntegerv(GL_ALPHA_BITS, &alphaBits));
+    glsafe(::glGetIntegerv(GL_DEPTH_BITS, &depthBits));
+    glsafe(::glGetIntegerv(GL_STENCIL_BITS, &stencilBits));
+    glsafe(::glGetIntegerv(GL_SAMPLES, &actualSamples));
+    if (redBits != 8 || greenBits != 8 || blueBits != 8 || alphaBits != 8 || depthBits != 24 || stencilBits != 8 ||
+        actualSamples < 0)
+        return false;
+
+    const uint64_t width = static_cast<uint64_t>(canvasSize.get_width());
+    const uint64_t height = static_cast<uint64_t>(canvasSize.get_height());
+    const uint64_t sampleCount = static_cast<uint64_t>(std::max(actualSamples, 1));
+    if (width * height * sampleCount * 8ull > SCENE_CACHE_MEMORY_BUDGET)
+        return false;
+
+    samples = actualSamples;
+    return m_sceneCacheFailedWidth != static_cast<unsigned int>(canvasSize.get_width()) ||
+           m_sceneCacheFailedHeight != static_cast<unsigned int>(canvasSize.get_height()) || m_sceneCacheFailedSamples != samples;
+}
+
+bool GLCanvas3D::EnsureSceneCacheResources(const Size& canvasSize, int samples)
+{
+    const unsigned int width = static_cast<unsigned int>(canvasSize.get_width());
+    const unsigned int height = static_cast<unsigned int>(canvasSize.get_height());
+    if (m_sceneCacheResources.framebuffer != 0 && m_sceneCacheResources.width == width &&
+        m_sceneCacheResources.height == height && m_sceneCacheResources.samples == samples)
+        return true;
+
+    ReleaseSceneCacheResources();
+    LogPreExistingOpenGlErrors("Scene Cache creation");
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    GLint previousRenderbuffer = 0;
+    glsafe(::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer));
+    glsafe(::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer));
+    glsafe(::glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer));
+
+    GLuint framebuffer = 0;
+    GLuint colorRenderbuffer = 0;
+    GLuint depthStencilRenderbuffer = 0;
+    ::glGenFramebuffers(1, &framebuffer);
+    ::glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    ::glGenRenderbuffers(1, &colorRenderbuffer);
+    ::glBindRenderbuffer(GL_RENDERBUFFER, colorRenderbuffer);
+    if (samples == 0)
+        ::glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    else
+        ::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, static_cast<GLsizei>(width),
+                                           static_cast<GLsizei>(height));
+    ::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colorRenderbuffer);
+
+    ::glGenRenderbuffers(1, &depthStencilRenderbuffer);
+    ::glBindRenderbuffer(GL_RENDERBUFFER, depthStencilRenderbuffer);
+    if (samples == 0)
+        ::glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    else
+        ::glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH24_STENCIL8, static_cast<GLsizei>(width),
+                                           static_cast<GLsizei>(height));
+    ::glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depthStencilRenderbuffer);
+
+    const GLenum framebufferStatus = ::glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    const bool failed = LogOpenGlErrors("Scene Cache creation") || framebufferStatus != GL_FRAMEBUFFER_COMPLETE;
+    ::glBindRenderbuffer(GL_RENDERBUFFER, static_cast<GLuint>(previousRenderbuffer));
+    ::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+    ::glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer));
+
+    if (failed) {
+        if (depthStencilRenderbuffer != 0)
+            glsafe(::glDeleteRenderbuffers(1, &depthStencilRenderbuffer));
+        if (colorRenderbuffer != 0)
+            glsafe(::glDeleteRenderbuffers(1, &colorRenderbuffer));
+        if (framebuffer != 0)
+            glsafe(::glDeleteFramebuffers(1, &framebuffer));
+        m_sceneCacheFailedWidth = width;
+        m_sceneCacheFailedHeight = height;
+        m_sceneCacheFailedSamples = samples;
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create Scene Cache framebuffer " << width << 'x' << height
+                                   << " samples=" << samples;
+        return false;
+    }
+
+    m_sceneCacheResources.framebuffer = framebuffer;
+    m_sceneCacheResources.colorRenderbuffer = colorRenderbuffer;
+    m_sceneCacheResources.depthStencilRenderbuffer = depthStencilRenderbuffer;
+    m_sceneCacheResources.width = width;
+    m_sceneCacheResources.height = height;
+    m_sceneCacheResources.samples = samples;
+    m_sceneCacheCaptureValidated = false;
+    m_sceneCachePresentValidated = false;
+    m_sceneCacheFailedWidth = 0;
+    m_sceneCacheFailedHeight = 0;
+    m_sceneCacheFailedSamples = -1;
+    return true;
+}
+
+void GLCanvas3D::ReleaseSceneCacheResources()
+{
+    if (m_sceneCacheResources.depthStencilRenderbuffer != 0)
+        glsafe(::glDeleteRenderbuffers(1, &m_sceneCacheResources.depthStencilRenderbuffer));
+    if (m_sceneCacheResources.colorRenderbuffer != 0)
+        glsafe(::glDeleteRenderbuffers(1, &m_sceneCacheResources.colorRenderbuffer));
+    if (m_sceneCacheResources.framebuffer != 0)
+        glsafe(::glDeleteFramebuffers(1, &m_sceneCacheResources.framebuffer));
+    m_sceneCacheResources = SceneCacheResources{};
+    m_sceneCacheValid = false;
+    m_sceneCacheCaptureValidated = false;
+    m_sceneCachePresentValidated = false;
+}
+
+bool GLCanvas3D::ApplyExplosionRatio(float ratio)
+{
+    // Another canvas can have restored the global ratio already. Track this
+    // canvas's last applied value as well so its local selection cannot stay stale.
+    if (!m_explosionBoundsDirty && GLVolume::explosion_ratio == ratio && m_appliedExplosionRatio == ratio)
+        return false;
+    m_explosionBoundsDirty    = false;
+    GLVolume::explosion_ratio = ratio;
+    m_appliedExplosionRatio   = ratio;
+    for (GLVolume* volume : m_volumes.volumes)
+        if (volume)
+            volume->set_bounding_boxes_as_dirty();
+    m_selection.invalidate_render_bounds();
+    m_selectionHighlightValid = false;
+    InvalidateSceneAndPickingCaches();
+    request_extra_frame();
+    return true;
+}
+
+void GLCanvas3D::ReleaseDisabledAOResources()
+{
+    // The active canvas has already made its context current. Prepare and Assemble
+    // normally share it, so turning AO off also frees buffers on the hidden canvas.
+    const auto release = [this](GLCanvas3D* canvas) {
+        if (canvas == nullptr || canvas->m_context != m_context || canvas->m_ao_feature.failure_reason() == "OpenGL context lost" ||
+            canvas->m_ao_frame_target.failure_reason() == "OpenGL context lost")
+            return;
+        if (canvas->m_ao_feature.has_resources() || !canvas->m_ao_feature.failure_reason().empty()) {
+            canvas->m_ao_feature.release();
+            canvas->InvalidateSceneCache();
+        }
+        if (canvas->m_ao_frame_target.framebuffer() != 0 || !canvas->m_ao_frame_target.failure_reason().empty())
+            canvas->m_ao_frame_target.release();
+    };
+    release(this);
+    if (Plater* plater = wxGetApp().plater()) {
+        for (GLCanvas3D* canvas : {plater->get_view3D_canvas3D(), plater->get_assmeble_canvas3D()})
+            if (canvas != this)
+                release(canvas);
+    }
+}
+
+bool GLCanvas3D::IsAOSceneView() const { return m_canvas_type == CanvasView3D || m_canvas_type == CanvasAssembleView; }
+
+bool GLCanvas3D::IsAssembleClipped() const
+{
+    return m_canvas_type == CanvasAssembleView &&
+           m_gizmos.get_assemble_view_clipping_plane().get_data() != ClippingPlane::ClipsNothing().get_data();
+}
+
+AO::AOSettings::Quality GLCanvas3D::ResolveAOQualityForView() const
+{
+    const auto gizmo_type      = m_gizmos.get_current_type();
+    const bool supported_gizmo = gizmo_type == GLGizmosManager::Undefined || gizmo_type == GLGizmosManager::Move ||
+                                 gizmo_type == GLGizmosManager::Rotate || gizmo_type == GLGizmosManager::Scale ||
+                                 (m_canvas_type == CanvasAssembleView && gizmo_type == GLGizmosManager::Assembly);
+    const Size size = get_canvas_size();
+    if (!IsAOSceneView() || !supported_gizmo || size.get_width() < 10 || size.get_height() < 10 || is_layers_editing_enabled() ||
+        is_overhang_shown() || m_use_clipping_planes || IsAssembleClipped() ||
+        (m_canvas_type == CanvasAssembleView && m_gizmos.is_hiding_instances()) || !wxGetApp().is_gl_version_greater_or_equal_to(3, 1))
+        return AO::AOSettings::Quality::Off;
+    return AO::resolve_quality(wxGetApp().app_config->get("render_ao_quality"), OpenGLManager::get_gl_info().get_renderer());
+}
+
+GLCanvas3D::AOFramePlan GLCanvas3D::BuildAOFramePlan(const Camera& camera)
+{
+    AOFramePlan plan;
+    auto&       settings = plan.settings;
+    auto&       input    = plan.input;
+    const bool  assembly = m_canvas_type == CanvasAssembleView;
+    // Both scene views share quality/backend controls; assembly clipping remains legacy.
+    settings.quality = ResolveAOQualityForView();
+
+    // The immutable startup options are folded in here, once, as typed overrides. No AO code
+    // below or inside the feature re-reads the environment.
+    const auto&             startup = AO::startup_options();
+    AO::AOExecutionRequest& request = plan.request;
+    request.backend                 = startup.backend == AO::AOStartupOptions::Backend::Compute  ? AO::BackendPreference::Compute :
+                                      startup.backend == AO::AOStartupOptions::Backend::Fragment ? AO::BackendPreference::Fragment :
+                                                                                                   AO::BackendPreference::Auto;
+    request.composite               = startup.composite == AO::AOStartupOptions::Composite::Pixel      ? AO::CompositeVariant::Pixel :
+                                      startup.composite == AO::AOStartupOptions::Composite::Reference  ? AO::CompositeVariant::Reference :
+                                      startup.composite == AO::AOStartupOptions::Composite::Confidence ? AO::CompositeVariant::Confidence :
+                                      startup.composite == AO::AOStartupOptions::Composite::Split      ? AO::CompositeVariant::SplitMsaa :
+                                                                                                         AO::CompositeVariant::Sample;
+    request.cs_denoise_passes       = startup.cs_denoise_passes;
+    request.cs_legacy_high_sampling = startup.cs_sampling_legacy;
+    request.cs_slices_override      = 0;
+    request.fs_slices_override      = startup.fs_geometry_filter || startup.fs_directions4_sampling ? 0 : 3;
+    request.fs_edge_passes          = startup.fs_denoise_passes == 2 ? 2 : 3;
+    request.fs_edge_filter          = !startup.fs_geometry_filter;
+    request.fs_fast_reconstruction  = startup.fs_fast_reconstruction;
+    request.cs_low_reference        = startup.cs_low_legacy;
+
+    if (settings.quality != AO::AOSettings::Quality::Off) {
+        plan.scene_view          = assembly ? "assembly" : "prepare";
+        plan.explosion_ratio     = assembly ? GLVolume::explosion_ratio : 1.0f;
+        input.projection         = camera.get_projection_matrix().matrix();
+        input.inverse_projection = input.projection.inverse();
+        input.perspective        = camera.get_type() == Camera::EType::Perspective;
+        input.context            = m_context;
+        glGetIntegerv(GL_VIEWPORT, input.viewport.data());
+        GLint target = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);
+        input.source = input.target  = static_cast<unsigned int>(target);
+        const std::string debug_view = wxGetApp().app_config->get("render_ao_debug");
+        settings.debug_view          = debug_view == "depth" ? 1 : debug_view == "normal" ? 2 : debug_view == "ao" ? 3 : 0;
+    }
+
+#if ORCA_RENDER_DIAGNOSTICS
+    // Typed experiment overrides replace the former comparison flag arithmetic.
+    if (m_ao_diagnostics.comparison_active())
+        m_ao_diagnostics.runner().apply_overrides(request, settings);
+#endif
+
+    // Diagnostic A/B switch from the launcher; keeps the parent environment untouched.
+    const bool comparison_active =
+#if ORCA_RENDER_DIAGNOSTICS
+        m_ao_diagnostics.comparison_active();
+#else
+        false;
+#endif
+    if (!comparison_active && startup.disable_sample_composite)
+        request.composite = AO::CompositeVariant::Pixel;
+
+    const bool sample_diagnostics = startup.capture_samples;
+    bool       capture_requested = false, measurement_active = false;
+#if ORCA_RENDER_DIAGNOSTICS
+    capture_requested  = m_ao_diagnostics.capture_requested();
+    measurement_active = m_ao_diagnostics.benchmark_active();
+#endif
+    const auto requirements = AO::make_frame_requirements(request, settings, capture_requested, measurement_active, sample_diagnostics,
+                                                          comparison_active);
+    plan.sample_capture     = requirements.sample_capture;
+    plan.owned_target       = requirements.owned_msaa_target;
+    plan.strict_target      = requirements.strict_layout;
+    request.require_sample_composite = requirements.strict_layout && requirements.owned_msaa_target &&
+                                       request.composite != AO::CompositeVariant::Pixel && settings.debug_view == 0;
+
+    if (settings.quality == AO::AOSettings::Quality::Off)
+        return plan;
+
+    // Refresh the catalog on eligible frames so program revisions invalidate the scene cache.
+    AO::GLAOProgramCatalog::Refs refs;
+    refs.normal           = wxGetApp().get_shader(AO::ShaderNames::normal);
+    refs.evaluate         = wxGetApp().get_shader(AO::ShaderNames::evaluate_fs);
+    refs.filter_geometry  = wxGetApp().get_shader(AO::ShaderNames::filter_geometry);
+    refs.upsample         = wxGetApp().get_shader(AO::ShaderNames::upsample);
+    refs.composite_pixel  = wxGetApp().get_shader(AO::ShaderNames::composite_pixel);
+    refs.receiver_depth   = wxGetApp().get_shader(AO::ShaderNames::receiver_depth);
+    refs.edge_evaluate    = wxGetApp().get_shader(AO::ShaderNames::evaluate_edges_fs);
+    refs.edge_evaluate_xy = wxGetApp().get_shader(AO::ShaderNames::evaluate_edges_xy_fs);
+    refs.edge_denoise     = wxGetApp().get_shader(AO::ShaderNames::filter_edge_guided_fs);
+    refs.compute = {{wxGetApp().get_shader(AO::ShaderNames::compute_prefilter), wxGetApp().get_shader(AO::ShaderNames::compute_evaluate),
+                     wxGetApp().get_shader(AO::ShaderNames::compute_denoise)}};
+    refs.compute_evaluate_legacy_low = wxGetApp().get_shader(AO::ShaderNames::compute_evaluate_legacy_low);
+    refs.composite_sample            = wxGetApp().get_shader(AO::ShaderNames::composite_sample);
+    refs.composite_sample_confidence = wxGetApp().get_shader(AO::ShaderNames::composite_sample_confidence);
+    refs.composite_sample_reference  = wxGetApp().get_shader(AO::ShaderNames::composite_sample_reference);
+    refs.composite_pixel_reference   = wxGetApp().get_shader(AO::ShaderNames::composite_pixel_reference);
+    refs.composite_pixel_confidence  = wxGetApp().get_shader(AO::ShaderNames::composite_pixel_confidence);
+    refs.normal_confidence           = wxGetApp().get_shader(AO::ShaderNames::normal_confidence);
+    refs.split_classify              = wxGetApp().get_shader(AO::ShaderNames::split_classify);
+    refs.split_fast                  = wxGetApp().get_shader(AO::ShaderNames::split_fast);
+    refs.split_edges                 = wxGetApp().get_shader(AO::ShaderNames::split_edges);
+    // Assembly has no bed receiver draw and therefore needs no receiver shader.
+    if (!assembly && !refs.receiver_depth)
+        refs.normal = nullptr;
+    m_ao_catalog.update(refs, m_context);
+    return plan;
+}
+
+bool GLCanvas3D::RenderMainSceneContent(const Camera& camera, const MainSceneRenderParams& params, const AOFramePlan& plan)
+{
+    const bool assembly     = m_canvas_type == CanvasAssembleView;
+    const bool no_partplate = assembly || params.noPartplate, show_axes = params.showAxes;
+    const bool only_current = params.onlyCurrent, only_body = params.onlyBody, show_grid = params.showGrid;
+    const int  hover_id     = params.hoverPlateId;
+    SoftShadowRenderer* const shadows = params.softShadowsVisible ? _softShadowRenderer.get() : nullptr;
+    const unsigned int shadowFramebuffer = plan.input.target_kind == AO::FrameTargetKind::CanvasMsaa ? plan.input.target : 0;
+    const auto render_object_shadows = [&]() {
+        // The depth buffer holds only opaque objects until the bed and plates draw.
+        if (shadows != nullptr)
+            shadows->RenderObjectShadows(camera, m_is_dark, shadowFramebuffer);
+    };
+    const auto render_receiver_shadows = [&]() {
+        if (shadows != nullptr)
+            shadows->RenderReceivers(camera, wxGetApp().plater()->get_partplate_list(), m_is_dark);
+    };
+    const auto legacy_scene = [&]() {
+        glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        _render_background();
+        _render_objects(GLVolumeCollection::ERenderType::Opaque, !m_gizmos.is_running());
+        render_object_shadows();
+        if (!assembly)
+            _render_sla_slices();
+        if (!no_partplate)
+            _render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), params.showAxes);
+        if (!no_partplate) {
+            _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), params.onlyCurrent,
+                                    params.onlyBody, params.hoverPlateId, true, params.showGrid);
+        }
+        render_receiver_shadows();
+    };
+    const auto& ao_settings = plan.settings;
+#if ORCA_RENDER_DIAGNOSTICS
+    if (ao_settings.quality == AO::AOSettings::Quality::Off)
+        m_ao_diagnostics.benchmark_pipeline("actual_backend=off");
+    // Frame diagnostics context: perf-panel sampling, capture products and scene tags.
+    AO::AODiagnosticRequest diagnostics;
+    diagnostics.scene_view               = plan.scene_view;
+    diagnostics.explosion_ratio          = plan.explosion_ratio;
+    diagnostics.capture_samples          = plan.sample_capture;
+    diagnostics.defer_capture_completion = true;
+    diagnostics.frame_timing_requested   = wxGetApp().plater()->is_render_statistic_dialog_visible() || m_ao_diagnostics.benchmark_active();
+    diagnostics.measurement_active       = m_ao_diagnostics.benchmark_active();
+    m_ao_diagnostics.begin_frame(plan.request, ao_settings, plan.input, diagnostics);
+    const bool observe = diagnostics.frame_timing_requested || m_ao_diagnostics.capture_requested() || m_ao_diagnostics.comparison_active();
+    AO::AOFrameObserver* observer = observe ? &m_ao_diagnostics : nullptr;
+#else
+    AO::AOFrameObserver* observer = nullptr;
+#endif
+    const auto preparation = ao_settings.quality == AO::AOSettings::Quality::Off ?
+                                 AO::GLAOFeature::Preparation::Failed :
+                                 m_ao_feature.prepare(plan.request, ao_settings, plan.input, m_ao_catalog, observer);
+    const bool ao_ready    = ao_settings.quality != AO::AOSettings::Quality::Off && preparation == AO::GLAOFeature::Preparation::Prepared;
+    if (!ao_ready) {
+        const bool context_lost            = preparation == AO::GLAOFeature::Preparation::ContextLost;
+        m_last_ao_result                   = AO::AOResult{};
+        m_last_ao_result.requested_backend = plan.request.backend;
+        m_last_ao_result.fallback          = plan.request.fallback;
+        m_last_ao_result.status            = ao_settings.quality == AO::AOSettings::Quality::Off ?
+                                                 (wxGetApp().app_config->get("render_ao_quality") == "off" ? AO::AOStatus::DisabledByUser :
+                                                                                                             AO::AOStatus::UnsupportedByView) :
+                                             context_lost                                           ? AO::AOStatus::ContextLost :
+                                             preparation == AO::GLAOFeature::Preparation::Forbidden ? AO::AOStatus::Forbidden :
+                                                                                                      AO::AOStatus::Failed;
+        m_last_ao_result.reason            = preparation == AO::GLAOFeature::Preparation::Forbidden ? m_ao_feature.forbidden_reason() :
+                                                                                                      m_ao_feature.failure_reason();
+#if ORCA_RENDER_DIAGNOSTICS
+        if (ao_settings.quality != AO::AOSettings::Quality::Off)
+            m_ao_diagnostics.benchmark_finish("ABORTED: " + m_last_ao_result.reason, !context_lost);
+#endif
+        if (!context_lost)
+            legacy_scene();
+        return false;
+    } else {
+        auto bed_stage = [&](SceneRenderStage stage) {
+            if (no_partplate)
+                return;
+            float scale = 1.0f;
+#if ENABLE_RETINA_GL
+            scale = m_retina_helper->get_scale_factor();
+#endif
+            m_bed.set_axes_mode(m_main_toolbar.is_enabled());
+            m_bed.render(*this, camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), scale, show_axes,
+                         stage);
+            _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), only_current,
+                              only_body, hover_id, true, show_grid, stage);
+        };
+        AO::AOResult ao_result;
+        const bool   success = [&]() {
+            glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+            _render_background();
+            _render_objects(GLVolumeCollection::ERenderType::Opaque, true, true);
+            render_object_shadows();
+            if (!assembly)
+                _render_sla_slices();
+            bed_stage(SceneRenderStage::Surface);
+            ao_result = m_ao_feature.render(
+                plan.request, ao_settings, plan.input,
+                [&]() {
+                    if (assembly)
+                        return; // Use the opaque assembly depth, with no virtual ground receiver.
+                    GLShaderProgram* shader = wxGetApp().get_shader(AO::ShaderNames::receiver_depth);
+                    shader->start_using();
+                    shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+                    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                    bed_stage(SceneRenderStage::AOReceiverDepth);
+                },
+                observer);
+            m_last_ao_result = ao_result;
+            return ao_result.status == AO::AOStatus::Success || ao_result.status == AO::AOStatus::SuccessWithFallback;
+        }();
+        if (!success) {
+            const bool context_lost = ao_result.status == AO::AOStatus::ContextLost;
+#if ORCA_RENDER_DIAGNOSTICS
+            m_ao_diagnostics.benchmark_finish("ABORTED: AO rendering failed", !context_lost);
+#endif
+            // Retry the scene only, before SwapBuffers; no recursive render/picking/ImGui new_frame.
+            // A lost context must not receive further GL calls from the retry.
+            if (!context_lost)
+                legacy_scene();
+            return false;
+        } else {
+            // Keep decorations outside AO, but draw them before transparent volumes write depth.
+            // The opaque surface pass suppressed its contours; transparent contours stay in their normal pass.
+            if (!assembly && !m_gizmos.is_hiding_instances()) {
+                m_volumes.render_sinking_contours(GLVolumeCollection::ERenderType::Opaque, camera, [this](const GLVolume& volume) {
+                    return m_render_sla_auxiliaries || volume.composite_id.volume_id >= 0;
+                });
+            }
+            bed_stage(SceneRenderStage::Decoration);
+            render_receiver_shadows();
+            return true;
+        }
+    }
+}
+
+void GLCanvas3D::RenderPlateIconTooltip(const MainSceneRenderParams& params, int oldPlateHoverId)
+{
+    // Same visibility conditions as the plate icons drawn in RenderMainSceneContent
+    const int hoverId = params.hoverPlateId;
+    if (PlateHoverAction(hoverId) < 1 || params.noPartplate || params.onlyBody)
+        return;
+
+    PartPlateList& plateList = wxGetApp().plater()->get_partplate_list();
+    if (params.onlyCurrent && hoverId / static_cast<int>(PartPlate::GRABBER_COUNT) != plateList.get_curr_plate_index())
+        return;
+
+    plateList.RenderHoverTooltip(hoverId);
+    // ImGui hides a new tooltip on its first frame, so request one more overlay frame
+    if (hoverId != oldPlateHoverId)
+        wxGetApp().imgui()->set_requires_extra_frame();
+}
+
+bool GLCanvas3D::CaptureSceneCache()
+{
+    if (m_sceneCacheResources.framebuffer == 0)
+        return false;
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    glsafe(::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer));
+    glsafe(::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer));
+    glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, 0));
+    glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_sceneCacheResources.framebuffer));
+
+    bool success = true;
+    if (!m_sceneCacheCaptureValidated) {
+        LogPreExistingOpenGlErrors("Scene Cache first capture");
+        ::glBlitFramebuffer(0, 0, static_cast<GLint>(m_sceneCacheResources.width), static_cast<GLint>(m_sceneCacheResources.height), 0, 0,
+                            static_cast<GLint>(m_sceneCacheResources.width), static_cast<GLint>(m_sceneCacheResources.height),
+                            GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        success                      = !LogOpenGlErrors("Scene Cache first capture");
+        m_sceneCacheCaptureValidated = success;
+    } else {
+        glsafe(::glBlitFramebuffer(0, 0, static_cast<GLint>(m_sceneCacheResources.width), static_cast<GLint>(m_sceneCacheResources.height),
+                                   0, 0, static_cast<GLint>(m_sceneCacheResources.width), static_cast<GLint>(m_sceneCacheResources.height),
+                                   GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST));
+    }
+
+    glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer)));
+    glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer)));
+    if (!success) {
+        m_sceneCacheFailedWidth = m_sceneCacheResources.width;
+        m_sceneCacheFailedHeight = m_sceneCacheResources.height;
+        m_sceneCacheFailedSamples = m_sceneCacheResources.samples;
+    }
+    return success;
+}
+
+bool GLCanvas3D::PresentSceneCache()
+{
+    if (m_sceneCacheResources.framebuffer == 0)
+        return false;
+
+    GLint previousDrawFramebuffer = 0;
+    GLint previousReadFramebuffer = 0;
+    glsafe(::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer));
+    glsafe(::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer));
+    glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneCacheResources.framebuffer));
+    glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0));
+
+    bool success = true;
+    if (!m_sceneCachePresentValidated) {
+        LogPreExistingOpenGlErrors("Scene Cache first present");
+        ::glBlitFramebuffer(0, 0, static_cast<GLint>(m_sceneCacheResources.width),
+                            static_cast<GLint>(m_sceneCacheResources.height), 0, 0,
+                            static_cast<GLint>(m_sceneCacheResources.width),
+                            static_cast<GLint>(m_sceneCacheResources.height), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
+                            GL_NEAREST);
+        success = !LogOpenGlErrors("Scene Cache first present");
+        m_sceneCachePresentValidated = success;
+    } else {
+        glsafe(::glBlitFramebuffer(0, 0, static_cast<GLint>(m_sceneCacheResources.width),
+                                   static_cast<GLint>(m_sceneCacheResources.height), 0, 0,
+                                   static_cast<GLint>(m_sceneCacheResources.width),
+                                   static_cast<GLint>(m_sceneCacheResources.height), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT,
+                                   GL_NEAREST));
+    }
+
+    glsafe(::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer)));
+    glsafe(::glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(previousReadFramebuffer)));
+    if (!success) {
+        m_sceneCacheFailedWidth = m_sceneCacheResources.width;
+        m_sceneCacheFailedHeight = m_sceneCacheResources.height;
+        m_sceneCacheFailedSamples = m_sceneCacheResources.samples;
+    }
+    return success;
+}
+
+void GLCanvas3D::RenderSelectionBoxWithExplicitState()
+{
+    const GLboolean depthTestEnabled = ::glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blendEnabled = ::glIsEnabled(GL_BLEND);
+    GLboolean depthWriteEnabled = GL_TRUE;
+    GLint depthFunction = GL_LESS;
+    glsafe(::glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWriteEnabled));
+    glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depthFunction));
+
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glDepthFunc(GL_LESS));
+    glsafe(::glDepthMask(GL_TRUE));
+    glsafe(::glDisable(GL_BLEND));
+    _render_selection();
+
+    glsafe(::glDepthMask(depthWriteEnabled));
+    glsafe(::glDepthFunc(static_cast<GLenum>(depthFunction)));
+    RestoreCapability(GL_DEPTH_TEST, depthTestEnabled);
+    RestoreCapability(GL_BLEND, blendEnabled);
+}
+
+bool GLCanvas3D::UpdateVolumeClippingState()
+{
+    const std::array<float, 2> previousZRange = m_volumes.get_z_range();
+    const std::array<double, 4> previousClippingPlane = m_volumes.get_clipping_plane();
+    m_camera_clipping_plane = m_gizmos.get_clipping_plane();
+
+    if (m_use_clipping_planes) {
+        m_volumes.set_z_range(-m_clipping_planes[0].get_data()[3], m_clipping_planes[1].get_data()[3]);
+    } else {
+        m_volumes.set_z_range(-FLT_MAX, FLT_MAX);
+    }
+
+    GLGizmoBase* currentGizmo = m_gizmos.get_current();
+    if (m_canvas_type == CanvasAssembleView) {
+        m_volumes.set_clipping_plane(m_gizmos.get_assemble_view_clipping_plane().get_data());
+    } else if (currentGizmo != nullptr && !currentGizmo->apply_clipping_plane()) {
+        m_volumes.set_clipping_plane(ClippingPlane::ClipsNothing().get_data());
+    } else {
+        m_volumes.set_clipping_plane(m_camera_clipping_plane.get_data());
+    }
+
+    const bool changed = previousZRange != m_volumes.get_z_range() || previousClippingPlane != m_volumes.get_clipping_plane();
+    if (changed)
+        InvalidatePickingBuffer();
+    return changed;
+}
+
+bool GLCanvas3D::RenderPickingBuffer(const Camera& camera)
+{
+    if (!OpenGLManager::are_framebuffers_supported() || m_volumes.volumes.size() > 0x1000000u) {
+        return false;
+    }
+
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    if (viewport[2] <= 0 || viewport[3] <= 0 || !m_pickingBuffer.EnsureSize(viewport[2], viewport[3]) ||
+        !m_pickingBuffer.BeginRender()) {
+        return false;
+    }
+
+    GLint previousViewport[4];
+    GLfloat previousClearColor[4];
+    GLint previousDepthFunction = GL_LESS;
+    GLint previousCullFaceMode = GL_BACK;
+    GLint previousFrontFace = GL_CCW;
+    GLboolean previousDepthMask = GL_TRUE;
+    GLboolean previousColorMask[4];
+
+    const GLboolean blendEnabled = glIsEnabled(GL_BLEND);
+    const GLboolean multisampleEnabled = glIsEnabled(GL_MULTISAMPLE);
+    const GLboolean depthTestEnabled = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    const GLboolean scissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+    const GLboolean ditherEnabled = glIsEnabled(GL_DITHER);
+
+    glsafe(::glGetIntegerv(GL_VIEWPORT, previousViewport));
+    glsafe(::glGetFloatv(GL_COLOR_CLEAR_VALUE, previousClearColor));
+    glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &previousDepthFunction));
+    glsafe(::glGetIntegerv(GL_CULL_FACE_MODE, &previousCullFaceMode));
+    glsafe(::glGetIntegerv(GL_FRONT_FACE, &previousFrontFace));
+    glsafe(::glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask));
+    glsafe(::glGetBooleanv(GL_COLOR_WRITEMASK, previousColorMask));
+
+    Slic3r::ScopeGuard restoreState([this, previousViewport, previousClearColor, previousDepthFunction,
+                                     previousCullFaceMode, previousFrontFace, previousDepthMask, previousColorMask,
+                                     blendEnabled, multisampleEnabled, depthTestEnabled, cullFaceEnabled,
+                                     scissorEnabled, ditherEnabled]() {
+        RestoreCapability(GL_BLEND, blendEnabled);
+        RestoreCapability(GL_MULTISAMPLE, multisampleEnabled);
+        RestoreCapability(GL_DEPTH_TEST, depthTestEnabled);
+        RestoreCapability(GL_CULL_FACE, cullFaceEnabled);
+        RestoreCapability(GL_SCISSOR_TEST, scissorEnabled);
+        RestoreCapability(GL_DITHER, ditherEnabled);
+
+        glsafe(::glDepthMask(previousDepthMask));
+        glsafe(::glDepthFunc(previousDepthFunction));
+        glsafe(::glCullFace(previousCullFaceMode));
+        glsafe(::glFrontFace(previousFrontFace));
+        glsafe(::glColorMask(previousColorMask[0], previousColorMask[1], previousColorMask[2], previousColorMask[3]));
+        glsafe(::glClearColor(previousClearColor[0], previousClearColor[1], previousClearColor[2], previousClearColor[3]));
+        glsafe(::glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]));
+        m_pickingBuffer.EndRender();
+    });
+
+    glsafe(::glViewport(0, 0, viewport[2], viewport[3]));
+    glsafe(::glDisable(GL_BLEND));
+    glsafe(::glDisable(GL_MULTISAMPLE));
+    glsafe(::glDisable(GL_SCISSOR_TEST));
+    glsafe(::glDisable(GL_DITHER));
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glDepthMask(GL_TRUE));
+    glsafe(::glDepthFunc(GL_LESS));
+    glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+    glsafe(::glClearColor(0.0f, 0.0f, 0.0f, 0.0f));
+    glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+
+    if (!_render_volumes_for_picking(camera))
+        return false;
+
+    return true;
+}
+
+GLCanvas3D::VolumePickResult GLCanvas3D::QueryVolumeFromPickingBuffer(const Vec2d& screenPosition, const Camera& camera,
+                                                                      int toleranceRadiusPx)
+{
+    VolumePickResult result;
+
+#if !ENABLE_GPU_VOLUME_PICKING
+    (void)screenPosition;
+    (void)camera;
+    (void)toleranceRadiusPx;
+    return result;
+#else
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    if (!std::isfinite(screenPosition.x()) || !std::isfinite(screenPosition.y())) {
+        result.status = EPickingQueryStatus::NoHit;
+        return result;
+    }
+
+    const int pixelX = static_cast<int>(std::floor(screenPosition.x()));
+    const int pixelYFromTop = static_cast<int>(std::floor(screenPosition.y()));
+    if (pixelX < 0 || pixelYFromTop < 0 || pixelX >= viewport[2] || pixelYFromTop >= viewport[3]) {
+        result.status = EPickingQueryStatus::NoHit;
+        return result;
+    }
+
+    if (!m_pickingBuffer.IsReady() || m_pickingBuffer.GetWidth() != viewport[2] || m_pickingBuffer.GetHeight() != viewport[3])
+        return result;
+
+    const int readY = m_pickingBuffer.GetHeight() - 1 - pixelYFromTop;
+    const int radius = std::max(0, toleranceRadiusPx);
+    const int left = std::max(0, pixelX - radius);
+    const int right = std::min(m_pickingBuffer.GetWidth() - 1, pixelX + radius);
+    const int bottom = std::max(0, readY - radius);
+    const int top = std::min(m_pickingBuffer.GetHeight() - 1, readY + radius);
+    const int width = right - left + 1;
+    const int height = top - bottom + 1;
+
+    std::vector<GLPickingBuffer::ColorPixel> pixels;
+    if (!m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels))
+        return result;
+
+    const int centerLocalX = pixelX - left;
+    const int centerLocalY = readY - bottom;
+    const size_t centerIndex = static_cast<size_t>(centerLocalY) * static_cast<size_t>(width) + static_cast<size_t>(centerLocalX);
+    const GLPickingBuffer::ColorPixel& centerPixel = pixels[centerIndex];
+    std::optional<PickingPixelCandidate> candidate;
+    int nearestInvalidDistanceSquared = std::numeric_limits<int>::max();
+
+    if (!centerPixel.IsBackground()) {
+        if (!centerPixel.IsValid())
+            return result;
+
+        candidate = PickingPixelCandidate{centerPixel.DecodeId(), pixelX, readY, 0};
+    } else {
+        int preferredVolumeIndex = -1;
+        if (m_selection.is_single_volume() || m_selection.is_single_modifier()) {
+            const Selection::IndicesList& selectedIndices = m_selection.get_volume_idxs();
+            if (!selectedIndices.empty())
+                preferredVolumeIndex = static_cast<int>(*selectedIndices.begin());
+        }
+
+        const int radiusSquared = radius * radius;
+        for (int localY = 0; localY < height; ++localY) {
+            for (int localX = 0; localX < width; ++localX) {
+                const int candidateX = left + localX;
+                const int candidateY = bottom + localY;
+                const int dx = candidateX - pixelX;
+                const int dy = candidateY - readY;
+                const int distanceSquared = dx * dx + dy * dy;
+                if (distanceSquared == 0 || distanceSquared > radiusSquared)
+                    continue;
+
+                const size_t pixelIndex = static_cast<size_t>(localY) * static_cast<size_t>(width) + static_cast<size_t>(localX);
+                const GLPickingBuffer::ColorPixel& pixel = pixels[pixelIndex];
+                if (pixel.IsBackground())
+                    continue;
+
+                if (!pixel.IsValid()) {
+                    nearestInvalidDistanceSquared = std::min(nearestInvalidDistanceSquared, distanceSquared);
+                    continue;
+                }
+
+                const uint32_t volumeId = pixel.DecodeId();
+                if (volumeId >= m_volumes.volumes.size() || m_volumes.volumes[volumeId] == nullptr ||
+                    !ShouldRenderVolumeForPicking(*m_volumes.volumes[volumeId])) {
+                    nearestInvalidDistanceSquared = std::min(nearestInvalidDistanceSquared, distanceSquared);
+                    continue;
+                }
+
+                const bool isCloser = !candidate.has_value() || distanceSquared < candidate->distanceSquared;
+                const bool isPreferredTie = candidate.has_value() && distanceSquared == candidate->distanceSquared &&
+                                            static_cast<int>(volumeId) == preferredVolumeIndex &&
+                                            static_cast<int>(candidate->volumeId) != preferredVolumeIndex;
+                if (isCloser || isPreferredTie)
+                    candidate = PickingPixelCandidate{volumeId, candidateX, candidateY, distanceSquared};
+            }
+        }
+    }
+
+    if (!candidate.has_value()) {
+        if (nearestInvalidDistanceSquared == std::numeric_limits<int>::max())
+            result.status = EPickingQueryStatus::NoHit;
+        return result;
+    }
+
+    if (nearestInvalidDistanceSquared <= candidate->distanceSquared)
+        return result;
+
+    if (candidate->volumeId >= m_volumes.volumes.size())
+        return result;
+
+    GLVolume* volume = m_volumes.volumes[candidate->volumeId];
+    if (volume == nullptr || !ShouldRenderVolumeForPicking(*volume))
+        return result;
+
+    GLfloat depth = 1.0f;
+    if (!m_pickingBuffer.ReadDepthPoint(candidate->x, candidate->y, depth) || !std::isfinite(depth))
+        return result;
+
+    const Vec4i32 viewportData(camera.get_viewport().data());
+    Vec3d worldPosition;
+    igl::unproject(Vec3d(static_cast<double>(candidate->x) + 0.5, static_cast<double>(candidate->y) + 0.5,
+                         static_cast<double>(depth)),
+                   camera.get_view_matrix().matrix(), camera.get_projection_matrix().matrix(), viewportData, worldPosition);
+    if (!worldPosition.allFinite())
+        return result;
+
+    result.status = EPickingQueryStatus::Hit;
+    result.depth = depth;
+    result.samplePosition = Vec2d(static_cast<double>(candidate->x) + 0.5,
+                                  static_cast<double>(m_pickingBuffer.GetHeight() - 1 - candidate->y) + 0.5);
+    result.screenDistanceSquared = candidate->distanceSquared;
+    result.hit.type = SceneRaycaster::EType::Volume;
+    result.hit.raycaster_id = static_cast<int>(candidate->volumeId);
+    result.hit.position = worldPosition.cast<float>();
+    result.hit.normal = Vec3f::Zero();
+    return result;
+#endif
+}
+
+GLCanvas3D::PickingPassResult GLCanvas3D::QueryHybridPickingHit(const Vec2d& screenPosition, const Camera& camera,
+                                                                const ClippingPlane& clippingPlane,
+                                                                int volumeToleranceRadiusPx)
+{
+    if (!std::isfinite(screenPosition.x()) || !std::isfinite(screenPosition.y())) {
+        return {};
+    }
+
+    const Vec2d samplePosition(std::floor(screenPosition.x()) + 0.5, std::floor(screenPosition.y()) + 0.5);
+    const auto buildCenterResult = [this, &samplePosition](const SceneRaycaster::HitResult& hit) {
+        PickingPassResult result;
+        result.hit = hit;
+        result.interactionPosition = hit.is_valid() ? hit.position.cast<double>()
+                                                   : _mouse_to_bed_3d(samplePosition.cast<coord_t>());
+        return result;
+    };
+
+    const VolumePickResult volumeResult = QueryVolumeFromPickingBuffer(samplePosition, camera, volumeToleranceRadiusPx);
+    if (volumeResult.status == EPickingQueryStatus::Unavailable) {
+        return buildCenterResult(m_scene_raycaster.hit(samplePosition, camera, &clippingPlane, SceneRaycaster::EHitMask::All));
+    }
+
+    const SceneRaycaster::HitResult nonVolumeHit =
+        m_scene_raycaster.hit(samplePosition, camera, nullptr, SceneRaycaster::EHitMask::NonVolume);
+    if (volumeResult.status == EPickingQueryStatus::NoHit)
+        return buildCenterResult(nonVolumeHit);
+
+    SceneRaycaster::HitResult volumeHit = volumeResult.hit;
+    if (volumeResult.screenDistanceSquared > 0) {
+        const SceneRaycaster::HitResult candidateBedHit =
+            m_scene_raycaster.hit(volumeResult.samplePosition, camera, nullptr, SceneRaycaster::EHitMask::Bed);
+        const SceneRaycaster::HitResult visibleCandidate =
+            m_scene_raycaster.ResolveHitCandidates(candidateBedHit, volumeHit, camera);
+        if (visibleCandidate.type == SceneRaycaster::EType::Bed)
+            return buildCenterResult(nonVolumeHit);
+    }
+
+    ResolveSelectedVolumeOverlap(volumeResult.samplePosition, camera, clippingPlane, volumeHit);
+    if (volumeResult.screenDistanceSquared == 0)
+        return buildCenterResult(m_scene_raycaster.ResolveHitCandidates(nonVolumeHit, volumeHit, camera));
+
+    const bool exactGizmoHit =
+        nonVolumeHit.type == SceneRaycaster::EType::Gizmo || nonVolumeHit.type == SceneRaycaster::EType::FallbackGizmo;
+    if (exactGizmoHit)
+        return buildCenterResult(nonVolumeHit);
+
+    const bool exactBedIconHit = nonVolumeHit.type == SceneRaycaster::EType::Bed && nonVolumeHit.raycaster_id >= 0 &&
+                                 nonVolumeHit.raycaster_id % PartPlate::GRABBER_COUNT != 0;
+    if (exactBedIconHit)
+        return buildCenterResult(nonVolumeHit);
+
+    PickingPassResult result;
+    result.hit = volumeHit;
+    result.interactionPosition = ComputeVolumeDragAnchor(samplePosition, volumeHit.position.cast<double>(), camera);
+    return result;
+}
+
+Vec3d GLCanvas3D::ComputeVolumeDragAnchor(const Vec2d& screenPosition, const Vec3d& surfacePosition, const Camera& camera)
+{
+    const Linef3 ray = mouse_ray(screenPosition.cast<coord_t>());
+    Vec3d interactionPosition;
+    if (std::abs(camera.get_dir_forward().z()) < EPSILON) {
+        const Vec3d direction = ray.unit_vector();
+        const double directionSquaredNorm = direction.squaredNorm();
+        if (directionSquaredNorm <= 0.0)
+            return surfacePosition;
+
+        interactionPosition = ray.a + (surfacePosition - ray.a).dot(direction) / directionSquaredNorm * direction;
+    } else {
+        interactionPosition = ray.intersect_plane(surfacePosition.z());
+    }
+
+    return interactionPosition.allFinite() ? interactionPosition : surfacePosition;
+}
+
+bool GLCanvas3D::RaycastVolume(int volumeIndex, const Vec2d& screenPosition, const Camera& camera,
+                               const ClippingPlane* clippingPlane, SceneRaycaster::HitResult& hit) const
+{
+    hit = {};
+    if (volumeIndex < 0 || volumeIndex >= static_cast<int>(m_volumes.volumes.size())) {
+        return false;
+    }
+
+    const GLVolume* volume = m_volumes.volumes[volumeIndex];
+    if (volume == nullptr || !volume->is_active || volume->disabled || volume->mesh_raycaster == nullptr) {
+        return false;
+    }
+
+    Vec3f localPosition = Vec3f::Zero();
+    Vec3f localNormal = Vec3f::Zero();
+    const Transform3d worldMatrix = volume->world_matrix();
+    if (!volume->mesh_raycaster->closest_hit(screenPosition, worldMatrix, camera, localPosition, localNormal, clippingPlane)) {
+        return false;
+    }
+
+    const Vec3d transformedNormal = worldMatrix.matrix().block(0, 0, 3, 3).inverse().transpose() * localNormal.cast<double>();
+    if (transformedNormal.squaredNorm() == 0.0)
+        return false;
+
+    const Vec3f worldNormal = transformedNormal.normalized().cast<float>();
+    if (worldNormal.dot(camera.get_dir_forward().cast<float>()) >= 0.0f)
+        return false;
+
+    hit.type = SceneRaycaster::EType::Volume;
+    hit.raycaster_id = volumeIndex;
+    hit.position = (worldMatrix * localPosition.cast<double>()).cast<float>();
+    hit.normal = worldNormal;
+    return true;
+}
+
+void GLCanvas3D::ResolveSelectedVolumeOverlap(const Vec2d& screenPosition, const Camera& camera,
+                                              const ClippingPlane& clippingPlane, SceneRaycaster::HitResult& volumeHit) const
+{
+    if (!volumeHit.is_valid() || volumeHit.type != SceneRaycaster::EType::Volume || m_use_clipping_planes ||
+        (!m_selection.is_single_volume() && !m_selection.is_single_modifier())) {
+        return;
+    }
+
+    const GLVolume* selectedVolume = m_selection.get_first_volume();
+    const Selection::IndicesList& selectedIndices = m_selection.get_volume_idxs();
+    if (selectedVolume == nullptr || selectedIndices.empty() || selectedVolume->is_wipe_tower || selectedVolume->is_sla_pad() ||
+        selectedVolume->is_sla_support()) {
+        return;
+    }
+
+    const int selectedIndex = static_cast<int>(*selectedIndices.begin());
+    if (selectedIndex == volumeHit.raycaster_id)
+        return;
+
+    SceneRaycaster::HitResult selectedHit;
+    SceneRaycaster::HitResult gpuPickedCpuHit;
+    if (!RaycastVolume(selectedIndex, screenPosition, camera, &clippingPlane, selectedHit) ||
+        !RaycastVolume(volumeHit.raycaster_id, screenPosition, camera, &clippingPlane, gpuPickedCpuHit)) {
+        return;
+    }
+
+    if (selectedHit.position.isApprox(gpuPickedCpuHit.position))
+        volumeHit = selectedHit;
+}
+
+bool GLCanvas3D::ShouldRenderVolumeForPicking(const GLVolume& volume) const
+{
+    if (!volume.is_active || volume.disabled)
+        return false;
+
+    if (m_canvas_type == CanvasAssembleView)
+        return !volume.is_modifier && !volume.is_wipe_tower;
+
+    return m_render_sla_auxiliaries || volume.composite_id.volume_id >= 0;
+}
+
+void GLCanvas3D::ApplyPickingHit(const SceneRaycaster::HitResult& hit)
+{
+    if (!hit.is_valid()) {
+        wxGetApp().plater()->get_partplate_list().reset_hover_id();
+        m_gizmos.set_hover_id(-1);
+        return;
+    }
+
+    switch (hit.type)
+    {
+    case SceneRaycaster::EType::Volume:
+    {
+        if (hit.raycaster_id < 0 || hit.raycaster_id >= static_cast<int>(m_volumes.volumes.size())) {
+            assert(false);
+            break;
+        }
+
+        const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
+        if (volume != nullptr && ShouldRenderVolumeForPicking(*volume)) {
+            const bool allowVolumeHover = m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !wxGetKeyState(WXK_CONTROL);
+            if (allowVolumeHover)
+                m_hover_volume_idxs.emplace_back(hit.raycaster_id);
+
+            m_gizmos.set_hover_id(-1);
+        }
+        break;
+    }
+
+    case SceneRaycaster::EType::Gizmo:
+    case SceneRaycaster::EType::FallbackGizmo:
+    {
+        const Size& canvasSize = get_canvas_size();
+        const bool inside = m_mouse.position.x() >= 0.0 && m_mouse.position.y() >= 0.0 &&
+                            m_mouse.position.x() < canvasSize.get_width() && m_mouse.position.y() < canvasSize.get_height();
+        m_gizmos.set_hover_id(inside ? hit.raycaster_id : -1);
+        break;
+    }
+
+    case SceneRaycaster::EType::Bed:
+    {
+        const int plateHoverId = hit.raycaster_id;
+        const int maxPlateHoverId = PartPlateList::MAX_PLATES_COUNT * PartPlate::GRABBER_COUNT;
+        if (plateHoverId >= 0 && plateHoverId < maxPlateHoverId) {
+            wxGetApp().plater()->get_partplate_list().set_hover_id(plateHoverId);
+            m_hover_plate_idxs.emplace_back(plateHoverId);
+        } else {
+            wxGetApp().plater()->get_partplate_list().reset_hover_id();
+        }
+        m_gizmos.set_hover_id(-1);
+        break;
+    }
+
+    default:
+        assert(false);
+        break;
+    }
+}
+
+std::optional<GLCanvas3D::PickingPassResult> GLCanvas3D::_picking_pass(bool& sinkingContourSceneChanged)
+{
+    sinkingContourSceneChanged = false;
     if (!m_picking_enabled || m_mouse.dragging || m_mouse.position == Vec2d(DBL_MAX, DBL_MAX) || m_gizmos.is_dragging()) {
 #if ENABLE_RAYCAST_PICKING_DEBUG
         ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -8125,7 +10130,7 @@ void GLCanvas3D::_picking_pass()
         imgui.text("Picking disabled");
         imgui.end();
 #endif // ENABLE_RAYCAST_PICKING_DEBUG
-        return;
+        return std::nullopt;
     }
 
     m_hover_volume_idxs.clear();
@@ -8136,59 +10141,12 @@ void GLCanvas3D::_picking_pass()
     const ClippingPlane clipping_plane = ((!current_gizmo || current_gizmo->apply_clipping_plane()) ? m_gizmos.get_clipping_plane() :
                                                                                                       ClippingPlane::ClipsNothing())
                                              .inverted_normal();
-    const SceneRaycaster::HitResult hit = m_scene_raycaster.hit(m_mouse.position, wxGetApp().plater()->get_camera(), &clipping_plane);
-    if (hit.is_valid()) {
-        switch (hit.type)
-        {
-        case SceneRaycaster::EType::Volume:
-        {
-            if (0 <= hit.raycaster_id && hit.raycaster_id < (int)m_volumes.volumes.size()) {
-                const GLVolume* volume = m_volumes.volumes[hit.raycaster_id];
-                if (volume->is_active && !volume->disabled && (volume->composite_id.volume_id >= 0 || m_render_sla_auxiliaries)) {
-                    // do not add the volume id if any gizmo is active and CTRL is pressed
-                    if (m_gizmos.get_current_type() == GLGizmosManager::EType::Undefined || !wxGetKeyState(WXK_CONTROL))
-                        m_hover_volume_idxs.emplace_back(hit.raycaster_id);
-                    m_gizmos.set_hover_id(-1);
-                }
-            }
-            else
-                assert(false);
+    const PickingPassResult result = QueryHybridPickingHit(m_mouse.position, wxGetApp().plater()->get_camera(), clipping_plane,
+                                                            VOLUME_PICKING_TOLERANCE_RADIUS_PX);
+    const SceneRaycaster::HitResult& hit = result.hit;
+    ApplyPickingHit(hit);
 
-            break;
-        }
-        case SceneRaycaster::EType::Gizmo:
-        case SceneRaycaster::EType::FallbackGizmo:
-        {
-            const Size& cnv_size = get_canvas_size();
-            const bool inside = 0 <= m_mouse.position.x() && m_mouse.position.x() < cnv_size.get_width() &&
-                0 <= m_mouse.position.y() && m_mouse.position.y() < cnv_size.get_height();
-            m_gizmos.set_hover_id(inside ? hit.raycaster_id : -1);
-            break;
-        }
-        case SceneRaycaster::EType::Bed:
-        {
-            // BBS: add plate picking logic
-            int plate_hover_id = hit.raycaster_id;
-            if (plate_hover_id >= 0 && plate_hover_id < PartPlateList::MAX_PLATES_COUNT * PartPlate::GRABBER_COUNT) {
-                wxGetApp().plater()->get_partplate_list().set_hover_id(plate_hover_id);
-                m_hover_plate_idxs.emplace_back(plate_hover_id);
-            } else {
-                wxGetApp().plater()->get_partplate_list().reset_hover_id();
-            }
-            m_gizmos.set_hover_id(-1);
-            break;
-        }
-        default:
-        {
-            assert(false);
-            break;
-        }
-        }
-    }
-    else
-        m_gizmos.set_hover_id(-1);
-
-    _update_volumes_hover_state();
+    sinkingContourSceneChanged = _update_volumes_hover_state();
 
 #if ENABLE_RAYCAST_PICKING_DEBUG
     ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -8288,13 +10246,62 @@ void GLCanvas3D::_picking_pass()
 
     imgui.end();
 #endif // ENABLE_RAYCAST_PICKING_DEBUG
+
+    return result;
 }
 
-void GLCanvas3D::_rectangular_selection_picking_pass()
+bool GLCanvas3D::_rectangular_selection_picking_pass()
 {
     m_gizmos.set_hover_id(-1);
 
     std::set<int> idxs;
+
+    if (m_picking_enabled) {
+        const Camera& camera = wxGetApp().plater()->get_camera();
+        const std::array<int, 4>& viewport = camera.get_viewport();
+        if (m_pickingBuffer.IsReady() && m_pickingBuffer.GetWidth() == viewport[2] &&
+            m_pickingBuffer.GetHeight() == viewport[3]) {
+            const int bufferWidth = m_pickingBuffer.GetWidth();
+            const int bufferHeight = m_pickingBuffer.GetHeight();
+            const int left = std::max(0, static_cast<int>(std::floor(m_rectangle_selection.get_left())));
+            const int right = std::min(bufferWidth, static_cast<int>(std::ceil(m_rectangle_selection.get_right())));
+            const int bottom = std::max(0, bufferHeight - static_cast<int>(std::ceil(m_rectangle_selection.get_top())));
+            const int top = std::min(bufferHeight, bufferHeight - static_cast<int>(std::floor(m_rectangle_selection.get_bottom())));
+            const int width = right - left;
+            const int height = top - bottom;
+
+            if (width <= 0 || height <= 0) {
+                m_hover_volume_idxs.clear();
+                return _update_volumes_hover_state();
+            }
+
+            std::vector<GLPickingBuffer::ColorPixel> pixels;
+            if (m_pickingBuffer.ReadColorRect(left, bottom, width, height, pixels)) {
+                tbb::spin_mutex mutex;
+                tbb::parallel_for(tbb::blocked_range<size_t>(0, pixels.size(), static_cast<size_t>(width)),
+                                  [this, &pixels, &idxs, &mutex](const tbb::blocked_range<size_t>& range) {
+                    std::set<int> localIds;
+                    for (size_t index = range.begin(); index < range.end(); ++index) {
+                        const GLPickingBuffer::ColorPixel& pixel = pixels[index];
+                        if (!pixel.IsValid())
+                            continue;
+
+                        const uint32_t id = pixel.DecodeId();
+                        if (id < m_volumes.volumes.size())
+                            localIds.insert(static_cast<int>(id));
+                    }
+
+                    if (!localIds.empty()) {
+                        tbb::spin_mutex::scoped_lock lock(mutex);
+                        idxs.insert(localIds.begin(), localIds.end());
+                    }
+                });
+
+                m_hover_volume_idxs.assign(idxs.begin(), idxs.end());
+                return _update_volumes_hover_state();
+            }
+        }
+    }
 
     if (m_picking_enabled) {
         const size_t width  = std::max<size_t>(m_rectangle_selection.get_width(), 1);
@@ -8464,7 +10471,7 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
     }
 
     m_hover_volume_idxs.assign(idxs.begin(), idxs.end());
-    _update_volumes_hover_state();
+    return _update_volumes_hover_state();
 }
 
 void GLCanvas3D::_render_background()
@@ -8551,9 +10558,9 @@ void GLCanvas3D::_render_bed(const Transform3d& view_matrix, const Transform3d& 
     m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
 }
 
-void GLCanvas3D::_render_platelist(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool only_current, bool only_body, int hover_id, bool render_cali, bool show_grid)
+void GLCanvas3D::_render_platelist(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool only_current, bool only_body, int hover_id, bool render_cali, bool show_grid, SceneRenderStage stage)
 {
-    wxGetApp().plater()->get_partplate_list().render(view_matrix, projection_matrix, bottom, only_current, only_body, hover_id, render_cali, show_grid);
+    wxGetApp().plater()->get_partplate_list().render(view_matrix, projection_matrix, bottom, only_current, only_body, hover_id, render_cali, show_grid, stage);
 }
 
 void GLCanvas3D::_render_plane() const
@@ -8562,14 +10569,14 @@ void GLCanvas3D::_render_plane() const
 }
 
 //BBS: add outline drawing logic
-void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with_outline)
+void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with_outline, bool surface_only)
 {
     if (m_volumes.empty())
         return;
 
     glsafe(::glEnable(GL_DEPTH_TEST));
 
-    m_camera_clipping_plane = m_gizmos.get_clipping_plane();
+    UpdateVolumeClippingState();
 
     if (m_picking_enabled)
         // Update the layer editing selection to the first object selected, update the current object maximum Z.
@@ -8605,26 +10612,10 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         }
     }
 
-    if (m_use_clipping_planes)
-        m_volumes.set_z_range(-m_clipping_planes[0].get_data()[3], m_clipping_planes[1].get_data()[3]);
-    else
-        m_volumes.set_z_range(-FLT_MAX, FLT_MAX);
-
-    GLGizmosManager& gm = get_gizmos_manager();
-    GLGizmoBase* current_gizmo = gm.get_current();
-    if (m_canvas_type == CanvasAssembleView) {
-        m_volumes.set_clipping_plane(m_gizmos.get_assemble_view_clipping_plane().get_data());
-    }
-    else if (current_gizmo && !current_gizmo->apply_clipping_plane()) {
-        m_volumes.set_clipping_plane(ClippingPlane::ClipsNothing().get_data());
-    }
-    else {
-        m_volumes.set_clipping_plane(m_camera_clipping_plane.get_data());
-    }
     if (m_canvas_type == CanvasAssembleView)
         m_volumes.set_show_sinking_contours(false);
     else
-        m_volumes.set_show_sinking_contours(!m_gizmos.is_hiding_instances());
+        m_volumes.set_show_sinking_contours(!surface_only && !m_gizmos.is_hiding_instances());
 
     GLShaderProgram* shader = wxGetApp().get_shader("gouraud");
     ECanvasType canvas_type = this->m_canvas_type;
@@ -8643,10 +10634,12 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
                 if (m_picking_enabled && m_layers_editing.is_enabled() && (m_layers_editing.last_object_id != -1) && (m_layers_editing.object_max_z() > 0.0f)) {
                     int object_id = m_layers_editing.last_object_id;
                 const Camera& camera = wxGetApp().plater()->get_camera();
-                m_volumes.render(type, false, camera, [object_id](const GLVolume& volume) {
+                const bool lodStateChanged = m_volumes.render(type, false, camera, [object_id](const GLVolume& volume) {
                     // Which volume to paint without the layer height profile shader?
                     return volume.is_active && (volume.is_modifier || volume.composite_id.object_id != object_id);
                     });
+                    if (lodStateChanged)
+                        InvalidatePickingBuffer();
                     m_layers_editing.render_volumes(*this, m_volumes);
                 }
                 else {
@@ -8657,9 +10650,10 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
                             shader->set_uniform("show_wireframe", false);
                     }*/
                     //BBS:add assemble view related logic
-                    // do not cull backfaces to show broken geometry, if any
+                    // Cull back faces while rendering Volumes to reduce fragment processing.
                 const Camera& camera = wxGetApp().plater()->get_camera();
-                    m_volumes.render(type, m_picking_enabled, camera, [this, canvas_type](const GLVolume& volume) {
+                    const bool lodStateChanged = m_volumes.render(type, false, camera,
+                        [this, canvas_type](const GLVolume& volume) {
                         if (canvas_type == ECanvasType::CanvasAssembleView) {
                             return !volume.is_modifier && !volume.is_wipe_tower;
                         }
@@ -8668,6 +10662,8 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
                         }
                         },
                         partly_inside_enable);
+                    if (lodStateChanged)
+                        InvalidatePickingBuffer();
                 }
             }
             else {
@@ -8694,7 +10690,7 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             }*/
             const Camera& camera = wxGetApp().plater()->get_camera();
             //BBS:add assemble view related logic
-            m_volumes.render(type, false, camera, [canvas_type](const GLVolume& volume) {
+            const bool lodStateChanged = m_volumes.render(type, false, camera, [canvas_type](const GLVolume& volume) {
                 if (canvas_type == ECanvasType::CanvasAssembleView) {
                     return !volume.is_modifier;
                 }
@@ -8703,6 +10699,8 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
                 }
                 },
                 partly_inside_enable);
+            if (lodStateChanged)
+                InvalidatePickingBuffer();
             if (m_canvas_type == CanvasAssembleView && m_gizmos.m_assemble_view_data->model_objects_clipper()->get_position() > 0) {
                 const GLGizmosManager& gm = get_gizmos_manager();
                 shader->stop_using();
@@ -9009,41 +11007,65 @@ void GLCanvas3D::_render_style_editor()
     ImGui::End();
 }
 
-void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
+bool GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
 {
     GLShaderProgram* shader = wxGetApp().get_shader("flat_clip");
     if (shader == nullptr)
-        return;
+        return false;
 
-    // do not cull backfaces to show broken geometry, if any
-    glsafe(::glDisable(GL_CULL_FACE));
+    // Cull back faces to reduce the Picking FBO geometry workload.
+    const GLboolean cullFaceEnabled = glIsEnabled(GL_CULL_FACE);
+    Slic3r::ScopeGuard restoreCullFace([cullFaceEnabled]()
+    {
+        RestoreCapability(GL_CULL_FACE, cullFaceEnabled);
+    });
+    glsafe(::glEnable(GL_CULL_FACE));
 
     const Transform3d& view_matrix = camera.get_view_matrix();
-    for (size_t type = 0; type < 2; ++ type) {
-        GLVolumeWithIdAndZList to_render = volumes_to_render(m_volumes.volumes, (type == 0) ? GLVolumeCollection::ERenderType::Opaque : GLVolumeCollection::ERenderType::Transparent, view_matrix);
-        for (const GLVolumeWithIdAndZ& volume : to_render)
-	        if (!volume.first->disabled && (volume.first->composite_id.volume_id >= 0 || m_render_sla_auxiliaries)) {
-		        // Object picking mode. Render the object with a color encoding the object index.
-                // we reserve color = (0,0,0) for occluders (as the printbed)
-                // so we shift volumes' id by 1 to get the proper color
-                //BBS: remove the bed picking logic
-                const unsigned int id = volume.second.first;
-                //const unsigned int id = 1 + volume.second.first;
-                volume.first->model.set_color(picking_decode(id));
-                shader->start_using();
-                shader->set_uniform("view_model_matrix", view_matrix * volume.first->world_matrix());
-                shader->set_uniform("projection_matrix", camera.get_projection_matrix());
-                shader->set_uniform("volume_world_matrix", volume.first->world_matrix());
-                shader->set_uniform("z_range", m_volumes.get_z_range());
-                shader->set_uniform("clipping_plane", m_volumes.get_clipping_plane());
-                volume.first->picking = true;
-                volume.first->render();
-                volume.first->picking = false;
-                shader->stop_using();
-	        }
-	}
+    shader->start_using();
+    Slic3r::ScopeGuard stopShader([shader]() { shader->stop_using(); });
+    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+    shader->set_uniform("z_range", m_volumes.get_z_range());
+    shader->set_uniform("clipping_plane", m_volumes.get_clipping_plane());
 
-    glsafe(::glEnable(GL_CULL_FACE));
+    // Keep equal-depth picking deterministic and independent of the current selection.
+    for (size_t volumeIndex = 0; volumeIndex < m_volumes.volumes.size(); ++volumeIndex)
+    {
+        GLVolume* volume = m_volumes.volumes[volumeIndex];
+        if (volume == nullptr || !ShouldRenderVolumeForPicking(*volume))
+            continue;
+
+        const ColorRGBA previousColor = volume->model.get_color();
+        const bool previousPicking = volume->picking;
+        GLWipeTowerVolume* wipeTower = dynamic_cast<GLWipeTowerVolume*>(volume);
+        std::vector<ColorRGBA> previousWipeTowerColors;
+        if (wipeTower != nullptr)
+        {
+            previousWipeTowerColors.reserve(wipeTower->model_per_colors.size());
+            for (const GLModel& model : wipeTower->model_per_colors)
+                previousWipeTowerColors.emplace_back(model.get_color());
+        }
+
+        Slic3r::ScopeGuard restoreVolumeState([volume, previousColor, previousPicking, wipeTower, previousWipeTowerColors]()
+        {
+            volume->model.set_color(previousColor);
+            volume->picking = previousPicking;
+            if (wipeTower != nullptr)
+            {
+                for (size_t index = 0; index < wipeTower->model_per_colors.size() && index < previousWipeTowerColors.size(); ++index)
+                    wipeTower->model_per_colors[index].set_color(previousWipeTowerColors[index]);
+            }
+        });
+
+        const unsigned int id = static_cast<unsigned int>(volumeIndex);
+        volume->model.set_color(picking_decode(id));
+        shader->set_uniform("view_model_matrix", view_matrix * volume->world_matrix());
+        shader->set_uniform("volume_world_matrix", volume->world_matrix());
+        volume->picking = true;
+        volume->render();
+    }
+
+    return true;
 }
 
 void GLCanvas3D::_render_current_gizmo() const
@@ -9563,7 +11585,13 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
     }
 
     imgui.end();
-    if (!m_sel_plate_toolbar.m_items.empty())
+    // Only confirm render completion when the rendered items match the current
+    // plate list. The items may be stale from an earlier project state (e.g. the
+    // single-plate toolbar rebuilt for an empty "New Project"); confirming on
+    // stale items makes _update_imgui_select_plate_toolbar() skip the rebuild
+    // that should follow a plate list change (e.g. reopening a gcode.3mf).
+    const int rendered_items = static_cast<int>(m_sel_plate_toolbar.m_items.size());
+    if (!m_sel_plate_toolbar.m_items.empty() && rendered_items == plate_list.get_plate_count())
         m_sel_plate_toolbar.is_render_finish = true;
 }
 
@@ -9905,7 +11933,8 @@ float GLCanvas3D::_show_assembly_tooltip_information(float caption_max, float x,
 void GLCanvas3D::_render_assemble_control()
 {
     if (m_canvas_type != ECanvasType::CanvasAssembleView) {
-        GLVolume::explosion_ratio = m_explosion_ratio = 1.0;
+        m_explosion_ratio = 1.0f;
+        ApplyExplosionRatio(1.0f);
         return;
     }
     if (m_gizmos.get_current_type() == GLGizmosManager::EType::MmSegmentation) {
@@ -10032,13 +12061,7 @@ void GLCanvas3D::_render_assemble_control()
 
     ImGuiWrapper::pop_toolbar_style();
 
-    //BBS check ratio changed
-    if (m_explosion_ratio != GLVolume::explosion_ratio) {
-        for (GLVolume* volume : m_volumes.volumes) {
-            volume->set_bounding_boxes_as_dirty();
-        }
-        GLVolume::explosion_ratio = m_explosion_ratio;
-    }
+    ApplyExplosionRatio(m_explosion_ratio);
 }
 void GLCanvas3D::_render_assemble_info() const
 {
@@ -10275,14 +12298,41 @@ void GLCanvas3D::_render_selection_sidebar_hints()
     m_selection.render_sidebar_hints(m_sidebar_field, m_gizmos.get_uniform_scaling());
 }
 
-void GLCanvas3D::_update_volumes_hover_state()
+bool GLCanvas3D::_update_volumes_hover_state()
 {
-    for (GLVolume* v : m_volumes.volumes) {
-        v->hover = GLVolume::HS_None;
+    std::vector<int> oldSensitiveHover;
+    std::vector<int> newSensitiveHover;
+    oldSensitiveHover.reserve(4);
+    newSensitiveHover.reserve(4);
+
+    for (size_t index = 0; index < m_volumes.volumes.size(); ++index) {
+        GLVolume* volume = m_volumes.volumes[index];
+        if (volume == nullptr)
+            continue;
+        if (volume->hover != GLVolume::HS_None && HoverAffectsSinkingContour(m_volumes, *volume))
+            oldSensitiveHover.push_back(static_cast<int>(index));
+        volume->hover = GLVolume::HS_None;
     }
 
+    const auto finalize = [&oldSensitiveHover, &newSensitiveHover]() {
+        std::sort(newSensitiveHover.begin(), newSensitiveHover.end());
+        newSensitiveHover.erase(std::unique(newSensitiveHover.begin(), newSensitiveHover.end()), newSensitiveHover.end());
+        return oldSensitiveHover != newSensitiveHover;
+    };
+
+    const auto setHover = [this, &newSensitiveHover](int index, GLVolume::EHoverState state) {
+        if (index < 0 || index >= static_cast<int>(m_volumes.volumes.size()))
+            return;
+        GLVolume* volume = m_volumes.volumes[static_cast<size_t>(index)];
+        if (volume == nullptr)
+            return;
+        volume->hover = state;
+        if (state != GLVolume::HS_None && HoverAffectsSinkingContour(m_volumes, *volume))
+            newSensitiveHover.push_back(index);
+    };
+
     if (m_hover_volume_idxs.empty())
-        return;
+        return finalize();
 
     bool ctrl_pressed = wxGetKeyState(WXK_CONTROL); // additive select/deselect
     bool shift_pressed = wxGetKeyState(WXK_SHIFT);  // select by rectangle
@@ -10291,7 +12341,7 @@ void GLCanvas3D::_update_volumes_hover_state()
     if (alt_pressed && (shift_pressed || ctrl_pressed)) {
         // illegal combinations of keys
         m_hover_volume_idxs.clear();
-        return;
+        return finalize();
     }
 
     bool selection_modifiers_only = m_selection.is_empty() || m_selection.is_any_modifier();
@@ -10315,7 +12365,7 @@ void GLCanvas3D::_update_volumes_hover_state()
     if (hover_modifiers_only && !hover_from_single_instance) {
         // do not allow to select volumes from different instances
         m_hover_volume_idxs.clear();
-        return;
+        return finalize();
     }
 
     for (int i : m_hover_volume_idxs) {
@@ -10336,20 +12386,24 @@ void GLCanvas3D::_update_volumes_hover_state()
                 );
 
             if (as_volume)
-                volume.hover = deselect ? GLVolume::HS_Deselect : GLVolume::HS_Select;
+                setHover(i, deselect ? GLVolume::HS_Deselect : GLVolume::HS_Select);
             else {
                 int object_idx = volume.object_idx();
                 int instance_idx = volume.instance_idx();
 
-                for (GLVolume* v : m_volumes.volumes) {
-                    if (v->object_idx() == object_idx && v->instance_idx() == instance_idx)
-                        v->hover = deselect ? GLVolume::HS_Deselect : GLVolume::HS_Select;
+                for (size_t index = 0; index < m_volumes.volumes.size(); ++index) {
+                    GLVolume* sameInstanceVolume = m_volumes.volumes[index];
+                    if (sameInstanceVolume != nullptr && sameInstanceVolume->object_idx() == object_idx &&
+                        sameInstanceVolume->instance_idx() == instance_idx) {
+                        setHover(static_cast<int>(index), deselect ? GLVolume::HS_Deselect : GLVolume::HS_Select);
+                    }
                 }
             }
         }
         else if (volume.selected)
-            volume.hover = GLVolume::HS_Hover;
+            setHover(i, GLVolume::HS_Hover);
     }
+    return finalize();
 }
 
 void GLCanvas3D::_perform_layer_editing_action(wxMouseEvent* evt)
@@ -10380,17 +12434,37 @@ Vec3d GLCanvas3D::_mouse_to_3d(const Point& mouse_pos, float* z)
     if (m_canvas == nullptr)
         return Vec3d(DBL_MAX, DBL_MAX, DBL_MAX);
 
-    if (z == nullptr) {
-        const SceneRaycaster::HitResult hit = m_scene_raycaster.hit(mouse_pos.cast<double>(), wxGetApp().plater()->get_camera(), nullptr);
-        return hit.is_valid() ? hit.position.cast<double>() : _mouse_to_bed_3d(mouse_pos);
-    }
-    else {
+    if (z != nullptr) {
         const Camera& camera = wxGetApp().plater()->get_camera();
         const Vec4i32 viewport(camera.get_viewport().data());
         Vec3d out;
         igl::unproject(Vec3d(mouse_pos.x(), viewport[3] - mouse_pos.y(), *z), camera.get_view_matrix().matrix(), camera.get_projection_matrix().matrix(), viewport, out);
         return out;
     }
+
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    const int draggedVolumeIndex = m_mouse.drag.move_volume_idx;
+    if (m_mouse.dragging && draggedVolumeIndex != -1) {
+        SceneRaycaster::HitResult draggedVolumeHit;
+        if (RaycastVolume(draggedVolumeIndex, mouse_pos.cast<double>(), camera, nullptr, draggedVolumeHit)) {
+            return draggedVolumeHit.position.cast<double>();
+        }
+
+        return _mouse_to_bed_3d(mouse_pos);
+    }
+
+    if (m_gizmos.is_dragging() || m_mouse.dragging) {
+        const SceneRaycaster::HitResult dragHit =
+            m_scene_raycaster.hit(mouse_pos.cast<double>(), camera, nullptr, SceneRaycaster::EHitMask::All);
+        return dragHit.is_valid() ? dragHit.position.cast<double>() : _mouse_to_bed_3d(mouse_pos);
+    }
+
+    GLGizmoBase* currentGizmo = m_gizmos.get_current();
+    const bool applyClippingPlane = currentGizmo == nullptr || currentGizmo->apply_clipping_plane();
+    const ClippingPlane clippingPlane =
+        (applyClippingPlane ? m_gizmos.get_clipping_plane() : ClippingPlane::ClipsNothing()).inverted_normal();
+    const PickingPassResult result = QueryHybridPickingHit(mouse_pos.cast<double>(), camera, clippingPlane, 0);
+    return result.hit.is_valid() ? result.hit.position.cast<double>() : _mouse_to_bed_3d(mouse_pos);
 }
 
 Vec3d GLCanvas3D::_mouse_to_bed_3d(const Point& mouse_pos)
@@ -11231,8 +13305,10 @@ void GLCanvas3D::_update_selection_from_hover()
     bool ctrl_pressed = wxGetKeyState(WXK_CONTROL);
 
     if (m_hover_volume_idxs.empty()) {
-        if (!ctrl_pressed && (m_rectangle_selection.get_state() == GLSelectionRectangle::Select))
+        if (!ctrl_pressed && m_rectangle_selection.get_state() == GLSelectionRectangle::Select && !m_selection.is_empty()) {
             m_selection.remove_all();
+            SetSelectionAsDirty();
+        }
 
         return;
     }
@@ -11307,7 +13383,7 @@ void GLCanvas3D::_update_selection_from_hover()
 
     m_gizmos.update_data();
     post_event(SimpleEvent(EVT_GLCANVAS_OBJECT_SELECT));
-    m_dirty = true;
+    SetSelectionAsDirty();
 }
 
 bool GLCanvas3D::_deactivate_arrange_menu()

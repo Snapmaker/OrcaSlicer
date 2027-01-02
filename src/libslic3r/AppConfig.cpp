@@ -198,6 +198,9 @@ void AppConfig::set_defaults()
     if (get("use_free_camera").empty())
         set_bool("use_free_camera", false);
 
+    const std::string ao_quality = get("render_ao_quality");
+    if (ao_quality.empty() || ao_quality == "auto")
+        set("render_ao_quality", "medium");
     if (get("camera_navigation_style").empty())
         set("camera_navigation_style", "0");
 
@@ -256,6 +259,9 @@ void AppConfig::set_defaults()
 
     if (get("developer_mode").empty())
         set_bool("developer_mode", false);
+
+    if (get("keep_painting").empty())
+        set_bool("keep_painting", false);
 
     if (get("enable_ssl_for_mqtt").empty())
         set_bool("enable_ssl_for_mqtt", true);

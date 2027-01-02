@@ -99,12 +99,28 @@ void ExtrusionCalibration::create()
     select_sizer->Add(m_comboBox_bed_type, 0, wxEXPAND);
 
     // get bed type
+    // Show the UI label for each key, not the key itself: keys and labels diverged
+    // with the bed renames (the "Cool Plate" key is btPC, whose label is
+    // "Smooth Cool Plate"). Search the generic, u1 and extended label lists.
     const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
     if (bed_type_def && bed_type_def->enum_keys_map) {
-        for (auto item : *bed_type_def->enum_keys_map) {
+        auto bed_type_label = [bed_type_def](const std::string& key) -> wxString {
+            const std::vector<std::string>* values[] = {
+                &bed_type_def->enum_values, &bed_type_def->enum_values_u1, &bed_type_def->enum_values_ex
+            };
+            const std::vector<std::string>* labels[] = {
+                &bed_type_def->enum_labels, &bed_type_def->enum_labels_u1, &bed_type_def->enum_labels_ex
+            };
+            for (size_t p = 0; p < 3; ++p)
+                for (size_t i = 0; i < values[p]->size() && i < labels[p]->size(); ++i)
+                    if ((*values[p])[i] == key)
+                        return _L((*labels[p])[i]);
+            return _L(key);
+        };
+        for (const auto& item : *bed_type_def->enum_keys_map) {
             if (item.first == "Default Plate")
                 continue;
-            m_comboBox_bed_type->AppendString(_L(item.first));
+            m_comboBox_bed_type->AppendString(bed_type_label(item.first));
         }
     }
 
@@ -834,7 +850,26 @@ void ExtrusionCalibration::update_filament_info()
 
 int ExtrusionCalibration::get_bed_temp(DynamicPrintConfig* config)
 {
-    BedType curr_bed_type = BedType(m_comboBox_bed_type->GetSelection() + btDefault + 1);
+    const ConfigOptionDef* bed_type_def = print_config_def.get("curr_bed_type");
+    if (bed_type_def == nullptr || bed_type_def->enum_keys_map == nullptr)
+        return -1;
+    const int sel = m_comboBox_bed_type->GetSelection();
+    if (sel < 0)
+        return -1;
+    // The combo is filled from the keys map in key order (Default Plate skipped),
+    // so the selection maps back to a BedType through the same iteration.
+    BedType curr_bed_type = btCount;
+    int idx = -1;
+    for (const auto& item : *bed_type_def->enum_keys_map) {
+        if (item.first == "Default Plate")
+            continue;
+        if (++idx == sel) {
+            curr_bed_type = static_cast<BedType>(item.second);
+            break;
+        }
+    }
+    if (curr_bed_type == btCount)
+        return -1;
     const ConfigOptionInts* opt_bed_temp_ints = config->option<ConfigOptionInts>(get_bed_temp_key(curr_bed_type));
     if (opt_bed_temp_ints) {
         return opt_bed_temp_ints->get_at(0);

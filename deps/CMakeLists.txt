@@ -294,6 +294,7 @@ include(Boost/Boost.cmake)
 
 # The order of includes respects the dependencies between libraries
 include(Cereal/Cereal.cmake)
+include(Assimp/Assimp.cmake)
 include(Qhull/Qhull.cmake)
 include(GLEW/GLEW.cmake)
 
@@ -355,17 +356,23 @@ if(NOT FREETYPE_FOUND)
 endif()
 
 execute_process(
-    COMMAND ${GIT_EXECUTABLE} rev-parse --is-inside-work-tree
+    COMMAND ${GIT_EXECUTABLE} rev-parse --show-toplevel
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
     RESULT_VARIABLE REV_PARSE_RESULT
-    OUTPUT_VARIABLE REV_PARSE_OUTPUT
+    OUTPUT_VARIABLE GIT_TOPLEVEL_DIR
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
-# Will output "true" and have a 0 return code if within a git repo
-if((REV_PARSE_RESULT EQUAL 0) AND (REV_PARSE_OUTPUT STREQUAL "true"))
+# Will have a 0 return code and non-empty toplevel if CMAKE_BINARY_DIR is within a git repo.
+# Using --show-toplevel from CMAKE_BINARY_DIR ensures BINARY_DIR_REL matches the git repo
+# that git apply actually sees even when CMAKE_BINARY_DIR is inside a separate nested repo
+# (e.g. gitlab_vendor/gitlab_deps/build while CMAKE_SOURCE_DIR is deps/).
+if((REV_PARSE_RESULT EQUAL 0) AND (NOT "${GIT_TOPLEVEL_DIR}" STREQUAL ""))
     set(IN_GIT_REPO TRUE)
-    # Find relative path from root to source used for adjusting patch command
-    file(RELATIVE_PATH BINARY_DIR_REL  ${CMAKE_SOURCE_DIR}/.. ${CMAKE_BINARY_DIR})
+    file(TO_CMAKE_PATH "${GIT_TOPLEVEL_DIR}" _git_toplevel_cmake)
+    get_filename_component(_git_toplevel_real "${_git_toplevel_cmake}" REALPATH)
+    get_filename_component(_binary_dir_real "${CMAKE_BINARY_DIR}" REALPATH)
+    file(RELATIVE_PATH BINARY_DIR_REL "${_git_toplevel_real}" "${_binary_dir_real}")
 endif ()
 
 include(OCCT/OCCT.cmake)
@@ -379,6 +386,7 @@ set(_dep_list
     ${SENTRY_PKG}
     ${WXWIDGETS_PKG}
     dep_Cereal
+    dep_Assimp
     dep_NLopt
     dep_OpenVDB
     dep_OpenCSG

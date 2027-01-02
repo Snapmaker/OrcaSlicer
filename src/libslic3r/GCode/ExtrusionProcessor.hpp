@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <unordered_map>
@@ -34,41 +35,14 @@ struct ExtendedPoint
     float curvature;
 };
 
-template<bool SCALED_INPUT, bool ADD_INTERSECTIONS, bool PREV_LAYER_BOUNDARY_OFFSET, bool SIGNED_DISTANCE, typename POINTS, typename L>
+template<bool SCALED_INPUT, bool ADD_INTERSECTIONS, bool PREV_LAYER_BOUNDARY_OFFSET, bool SIGNED_DISTANCE, bool CALCULATE_CURVATURE = true,
+         typename POINTS, typename L>
 std::vector<ExtendedPoint> estimate_points_properties(const POINTS                           &input_points,
                                                       const AABBTreeLines::LinesDistancer<L> &unscaled_prev_layer,
                                                       float                                   flow_width,
                                                       float                                   max_line_length = -1.0f,
                                                       float                                   min_distance = -1.0f)
 {
-    bool   looped     = input_points.front() == input_points.back();
-    std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
-        if (idx > 0) {
-            return idx - 1;
-        } else
-            return idx;
-    };
-    if (looped) {
-        get_prev_index = [](size_t idx, size_t count) {
-            if (idx == 0)
-                idx = count;
-            return --idx;
-        };
-    };
-    std::function<size_t(size_t,size_t)> get_next_index = [](size_t idx, size_t size) {
-        if (idx + 1 < size) {
-            return idx + 1;
-        } else
-            return idx;
-    };
-    if (looped) {
-        get_next_index = [](size_t idx, size_t count) {
-            if (++idx == count)
-                idx = 0;
-            return idx;
-        };
-    };
-
     using P = typename POINTS::value_type;
     // ORCA:
     // minimum spacing threshold for any newly generated points
@@ -214,6 +188,39 @@ std::vector<ExtendedPoint> estimate_points_properties(const POINTS              
         }
         points = std::move(new_points);
     }
+
+    // G-code quality evaluation consumes only positions and boundary distances.
+    // Support analysis keeps the default curvature calculation.
+    if constexpr (!CALCULATE_CURVATURE)
+        return points;
+
+    bool   looped     = input_points.front() == input_points.back();
+    std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
+        if (idx > 0) {
+            return idx - 1;
+        } else
+            return idx;
+    };
+    if (looped) {
+        get_prev_index = [](size_t idx, size_t count) {
+            if (idx == 0)
+                idx = count;
+            return --idx;
+        };
+    };
+    std::function<size_t(size_t,size_t)> get_next_index = [](size_t idx, size_t size) {
+        if (idx + 1 < size) {
+            return idx + 1;
+        } else
+            return idx;
+    };
+    if (looped) {
+        get_next_index = [](size_t idx, size_t count) {
+            if (++idx == count)
+                idx = 0;
+            return idx;
+        };
+    };
 
     // Curvature calculation
     float accumulated_distance = 0;

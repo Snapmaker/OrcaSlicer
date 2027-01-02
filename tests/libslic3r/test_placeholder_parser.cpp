@@ -5,6 +5,33 @@
 
 using namespace Slic3r;
 
+TEST_CASE("G-code templates use the text before a NUL in each placeholder", "[PlaceholderParser][NulCompatibility]")
+{
+    PlaceholderParser parser;
+    const std::string note = std::string("front") + '\0' + "back";
+    parser.set("notes", std::vector<std::string>{"first", note});
+    parser.set("slot", 1);
+    const std::string templ = "[notes[slot]]/{notes[slot]}!";
+    CHECK(parser.process_gcode(templ, 0, nullptr, nullptr, nullptr) == "front/front!");
+    CHECK(parser.process(templ) == note + "/" + note + "!");
+    CHECK(parser.process_gcode(templ + '\0' + "{missing}", 0, nullptr, nullptr, nullptr) == "front/front!");
+}
+
+TEST_CASE("G-code conditions and assignments use the complete note", "[PlaceholderParser][NulCompatibility]")
+{
+    PlaceholderParser parser;
+    const std::string prefix = std::string("U1") + '\0';
+    parser.set("printer_notes", prefix + "backup");
+    parser.set("filament_notes", std::vector<std::string>{prefix + "other"});
+    DynamicConfig outputs;
+    outputs.set_key_value("saved", new ConfigOptionString);
+    const std::string script = "{saved=printer_notes}{if saved == \"U1\"}M117 Exact{else}M117 Other{endif}\n"
+                               "{if saved == filament_notes[0]}M117 Same{else}M117 Different{endif}\n"
+                               ";{saved + \"/\" + filament_notes[0] + \"!\"}";
+    CHECK(parser.process_gcode(script, 0, nullptr, &outputs, nullptr) == "M117 Other\nM117 Different\n;U1/U1!");
+    CHECK(outputs.opt_string("saved") == prefix + "backup");
+}
+
 SCENARIO("Placeholder parser scripting", "[PlaceholderParser]") {
 	PlaceholderParser 	parser;
 	auto 				config = DynamicPrintConfig::full_print_config();

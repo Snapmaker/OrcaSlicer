@@ -49,7 +49,7 @@ WipeTower2 make_tower(const FullPrintConfig &config)
     WipeTower2 wt(config, config, 0, Vec3d::Zero(), { { 0.f, 50.f }, { 50.f, 0.f } }, 0);
     wt.set_extruder(0, config);
     wt.set_extruder(1, config);
-    wt.set_filament_categories({ 0, 0 }); // production calls this before generate_new (Print.cpp:3461)
+    wt.set_filament_categories({ 0, 0 }); // production calls this before generate_new
     return wt;
 }
 

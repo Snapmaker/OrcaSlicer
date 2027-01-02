@@ -54,6 +54,41 @@ coord_t total_coverage(const BeadingStrategy::Beading &b)
 
 } // namespace
 
+TEST_CASE("Arachne: concentric infill keeps a short open line in a narrow island", "[Arachne][infill]")
+{
+    // A narrow solid fill island, translated near the origin. Match the 0.4 mm nozzle
+    // parameters supplied by FillConcentricInternal, which has no perimeter settings.
+    const Polygons      outline{Polygon{Point(216536, 116066), Point(-152895, 398691), Point(-159472, 394321), Point(-146224, 354685),
+                                   Point(-95780, 173064), Point(-92527, 159673), Point(80943, 75008), Point(161368, 23729)}};
+    WallToolPathsParams params{};
+    params.min_bead_width                   = 0.34f;
+    params.min_feature_size                 = 0.1f;
+    params.wall_transition_length           = 0.4f;
+    params.wall_transition_angle            = 10.f;
+    params.wall_transition_filter_deviation = 0.1f;
+    params.wall_distribution_count          = 1;
+
+    const auto open_lines = [&]() {
+        constexpr coord_t spacing = 392452;
+        WallToolPaths     paths(outline, spacing, spacing, 1, 0, 0.12836368, params);
+        size_t            count = 0;
+        for (const auto& inset : paths.getToolPaths())
+            for (const auto& line : inset)
+                if (line.is_odd && !line.is_closed && !line.empty())
+                    ++count;
+        return count;
+    };
+
+    CHECK(params.min_length_factor == 0.5f);
+    CHECK_FALSE(params.is_top_or_bottom_layer);
+    CHECK(open_lines() == 1);
+
+    params.min_length_factor = 2.f;
+    CHECK(open_lines() == 0);
+    params.is_top_or_bottom_layer = true;
+    CHECK(open_lines() == 1);
+}
+
 SCENARIO("Arachne: WallToolPaths constructs and generates without Print", "[Arachne]")
 {
     GIVEN("a 10x10mm square outline and a hand-filled WallToolPathsParams (bypassing make_paths_params)")

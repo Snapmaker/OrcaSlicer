@@ -330,8 +330,8 @@ VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram_by_rotation(const Segm
                     cell_range.edge_begin->vertex0()->color(color);
                 }
             } else {
-                // This could happen when there is a missing Voronoi vertex even after rotation.
-                assert(cell_range.is_valid());
+                // A failed rotation may still be missing a vertex. Let the caller try the next angle or report failure.
+                assert(issue_type != IssueType::NO_ISSUE_DETECTED);
             }
         }
 

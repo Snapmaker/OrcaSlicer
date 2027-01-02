@@ -8252,7 +8252,7 @@ msgstr ""
 "significa que o filamento não suporta impressão na Placa Fria SuperTack."
 
 msgid "Cool Plate"
-msgstr "Placa Fria"
+msgstr "Placa fria"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8262,7 +8262,7 @@ msgstr ""
 "que o filamento não suporta impressão na Placa Fria."
 
 msgid "Textured Cool Plate"
-msgstr "Placa Fria Texturizada"
+msgstr "Placa fria texturizada"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8272,7 +8272,7 @@ msgstr ""
 "0 significa que o filamento não suporta impressão na Placa Fria Texturizada."
 
 msgid "Engineering Plate"
-msgstr "Placa de Engenharia"
+msgstr "Placa para materiais de engenharia"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8294,7 +8294,7 @@ msgstr ""
 "Placa PEI Lisa/Placa de Alta Temperatura."
 
 msgid "Textured PEI Plate"
-msgstr "Placa PEI Texturizada"
+msgstr "Placa PEI texturizada"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8302,6 +8302,12 @@ msgid ""
 msgstr ""
 "Temperatura da mesa quando a Placa PEI Texturizada está instalado. O valor 0 "
 "significa que o filamento não suporta impressão na Placa PEI Texturizada."
+
+msgid "Smooth PEI Plate"
+msgstr "Placa PEI lisa"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Placa com efeito gráfico (fibra de carbono)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitação de fluxo volumétrico"
@@ -8851,12 +8857,13 @@ msgstr ""
 "Nota: a cor foi selecionada, você pode escolher OK \n"
 "para continuar ou ajustá-la manualmente."
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 "Aviso: A contagem de extrusoras \n"
-"novas e atuais excede 16."
+"novas e atuais excede %u."
 
 msgid "Ramming customization"
 msgstr "Customização de moldeamento"
@@ -10307,7 +10314,7 @@ msgid "Bed types supported by the printer."
 msgstr "Tipos de placa suportadas pela impressora."
 
 msgid "Smooth Cool Plate"
-msgstr "Placa Fria Lisa"
+msgstr "Placa fria lisa"
 
 msgid "Smooth High Temp Plate"
 msgstr "Placa de Alta Temp. Lisa"
@@ -19823,3 +19830,35 @@ msgstr ""
 
 #~ msgid "Printer local connection failed, please try again."
 #~ msgstr "Falha na conexão local da impressora, por favor tente novamente."
+
+msgid "Jump to: Support on build plate only"
+msgstr "Ir para: Suporte apenas na placa de construção"
+
+msgid "Jump to: Support"
+msgstr "Ir para: Suporte"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Foram detectadas saliências sem suporte.\n"
+"O modelo “%1%” possui %2% região(ões) de saliência. Como a opção “Suporte apenas na placa de construção” está ativada, os suportes não podem se estender até a placa de construção. Tente desativar essa opção."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Foram detectadas saliências sem suporte.\n"
+"O modelo “%1%” possui %2% região(ões) de saliência que não puderam receber suporte. Tente ajustar as configurações de suporte ou reorientar o objeto."
+
+msgid "Print Preprocessing"
+msgstr "Pré-processamento de impressão"
+
+msgid "Upload Preprocessing"
+msgstr "Pré-processamento do envio"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "O nome do arquivo não pode conter os seguintes caracteres: # * ; \\ / : \" < > |"
+

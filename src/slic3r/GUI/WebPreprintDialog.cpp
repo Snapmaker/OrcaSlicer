@@ -157,7 +157,7 @@ bool WebPreprintDialog::run()
 
     auto real_url = build_web_url();
     if(m_send_page){
-        this->SetTitle(_L("Pretreat the uploaded content"));
+        this->SetTitle(_L("Upload Preprocessing"));
     }else{
         this->SetTitle(_L("Print Preprocessing"));
     }

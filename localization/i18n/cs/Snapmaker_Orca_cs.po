@@ -8021,7 +8021,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool Podložka"
+msgstr "Chladicí deska"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8031,7 +8031,7 @@ msgstr ""
 "filament nepodporuje tisk na Cool Podložku"
 
 msgid "Textured Cool Plate"
-msgstr ""
+msgstr "Texturovaná chladicí deska"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8039,7 +8039,7 @@ msgid ""
 msgstr ""
 
 msgid "Engineering Plate"
-msgstr "Engineering Podložka"
+msgstr "Inženýrská deska"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8061,7 +8061,7 @@ msgstr ""
 "PEI Podložka/High temperature Podložka"
 
 msgid "Textured PEI Plate"
-msgstr "Textured PEI Podložka"
+msgstr "Texturovaná PEI deska"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8069,6 +8069,12 @@ msgid ""
 msgstr ""
 "Teplota podložky při instalaci Textured PEI Podložky. Hodnota 0 znamená "
 "filament nepodporuje tisk na Textured PEI Podložku"
+
+msgid "Smooth PEI Plate"
+msgstr "Hladká PEI deska"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Deska s grafickým efektem (uhlíkové vlákno)"
 
 msgid "Volumetric speed limitation"
 msgstr "Omezení objemové rychlosti"
@@ -8590,9 +8596,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -9953,7 +9960,7 @@ msgid "Bed types supported by the printer."
 msgstr "Typy podložek podporované tiskárnou"
 
 msgid "Smooth Cool Plate"
-msgstr ""
+msgstr "Hladká chladicí deska"
 
 msgid "Smooth High Temp Plate"
 msgstr ""
@@ -18965,3 +18972,22 @@ msgstr ""
 #~ "Zadejte prosím platné hodnoty:\n"
 #~ "start > 10 kroků >= 0\n"
 #~ "konec > začátek + krok)"
+
+msgid "Jump to: Support on build plate only"
+msgstr ""
+
+msgid "Jump to: Support"
+msgstr ""
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+

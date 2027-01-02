@@ -8328,7 +8328,7 @@ msgid ""
 msgstr ""
 
 msgid "Cool Plate"
-msgstr "Cool Plate/Plaque PLA"
+msgstr "Plateau froid"
 
 msgid ""
 "Bed temperature when the Cool Plate is installed. A value of 0 means the "
@@ -8339,7 +8339,7 @@ msgstr ""
 "sur la plaque Cool Plate"
 
 msgid "Textured Cool Plate"
-msgstr "Plaque Cool plate texturée"
+msgstr "Plateau froid texturé"
 
 msgid ""
 "Bed temperature when the Textured Cool Plate is installed. A value of 0 "
@@ -8350,7 +8350,7 @@ msgstr ""
 "texturée"
 
 msgid "Engineering Plate"
-msgstr "Plaque Engineering"
+msgstr "Plateau pour matériaux techniques"
 
 msgid ""
 "Bed temperature when the Engineering Plate is installed. A value of 0 means "
@@ -8373,7 +8373,7 @@ msgstr ""
 "l'impression sur le plateau PEI lisse/haute température"
 
 msgid "Textured PEI Plate"
-msgstr "Plaque PEI texturée"
+msgstr "Plateau PEI texturé"
 
 msgid ""
 "Bed temperature when the Textured PEI Plate is installed. A value of 0 means "
@@ -8382,6 +8382,12 @@ msgstr ""
 "Température du plateau lorsque la plaque PEI texturée est installée. La "
 "valeur 0 signifie que le filament n'est pas supporté par la plaque PEI "
 "texturée"
+
+msgid "Smooth PEI Plate"
+msgstr "Plateau PEI lisse"
+
+msgid "Graphic Effect Plate (Carbon-Fiber)"
+msgstr "Plateau à effet graphique (fibre de carbone)"
 
 msgid "Volumetric speed limitation"
 msgstr "Limitation de vitesse volumétrique"
@@ -8936,9 +8942,10 @@ msgid ""
 "to continue or manually adjust it."
 msgstr ""
 
+#, c-format
 msgid ""
 "Warning: The count of newly added and \n"
-"current extruders exceeds 16."
+"current extruders exceeds %u."
 msgstr ""
 
 msgid "Ramming customization"
@@ -10418,7 +10425,7 @@ msgid "Bed types supported by the printer."
 msgstr "Types de plateaux pris en charge par l'imprimante"
 
 msgid "Smooth Cool Plate"
-msgstr "Plaque Cool plate lisse"
+msgstr "Plateau froid lisse"
 
 msgid "Smooth High Temp Plate"
 msgstr "Plaque lisse haute température"
@@ -21598,3 +21605,35 @@ msgstr ""
 #~ "Veuillez saisir des valeurs valides :\n"
 #~ "Début > 10 intervalles >= 0\n"
 #~ "Fin > Début + Intervalle"
+
+msgid "Jump to: Support on build plate only"
+msgstr "Aller à : Support uniquement sur la plaque d'impression"
+
+msgid "Jump to: Support"
+msgstr "Aller à : Support"
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s). Because \"Support on build plate only\" is enabled, supports cannot grow down to the build plate. Try turning this option off."
+msgstr ""
+"Des surplombs non supportés ont été détectés.\n"
+"Le modèle \"%1%\" possède %2% région(s) de surplomb. Comme l'option \" Support uniquement sur la plaque d'impression \" est activée, les supports ne peuvent pas descendre jusqu'à la plaque d'impression. Essayez de désactiver cette option."
+
+#, boost-format
+msgid ""
+"Unsupported overhangs were detected.\n"
+"Model \"%1%\" has %2% overhang region(s) that could not get support. Try adjusting the support settings or re-orienting the object."
+msgstr ""
+"Des surplombs non supportés ont été détectés.\n"
+"Le modèle \"%1%\" possède %2% région(s) de surplomb qui n'ont pas pu être supportées. Essayez d'ajuster les paramètres de support ou de réorienter l'objet."
+
+msgid "Print Preprocessing"
+msgstr "Prétraitement de l'impression"
+
+msgid "Upload Preprocessing"
+msgstr "Prétraitement du chargement"
+
+msgid "The filename cannot contain the following characters: # * ; \\ / : \" < > |"
+msgstr "Le nom de fichier ne peut pas contenir les caractères suivants : # * ; \\ / : \" < > |"
+

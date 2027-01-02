@@ -255,7 +255,11 @@ bool OpenGLManager::init_gl(bool popup_error)
     if (!m_gl_initialized) {
         GLenum result = glewInit();
         if (result != GLEW_OK) {
-            BOOST_LOG_TRIVIAL(error) << "Unable to init glew library";
+            BOOST_LOG_TRIVIAL(error) << "Unable to initialize GLEW (error " << result << ")";
+#if defined(__linux__) && defined(GLEW_ERROR_NO_GLX_DISPLAY)
+            if (result == GLEW_ERROR_NO_GLX_DISPLAY)
+                BOOST_LOG_TRIVIAL(error) << "No current GLX display. Check that wxWidgets and GLEW both use GLX.";
+#endif
             return false;
         }
 	//BOOST_LOG_TRIVIAL(info) << "glewInit Success."<< std::endl;

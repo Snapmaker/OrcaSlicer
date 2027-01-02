@@ -397,6 +397,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PlateSettingsDialog.cpp
     GUI/PlateSettingsDialog.hpp
     GUI/Plater.cpp
+    GUI/ExportSnapmakerU1.cpp
+    GUI/Plater_export_snapmaker_u1.cpp
     GUI/Plater.hpp
     GUI/Preferences.cpp
     GUI/Preferences.hpp
